@@ -119,15 +119,15 @@ pub fn refresh_stale_models(
     providers: Arc<ProviderRegistry>,
     store: Arc<CredentialStore>,
     cache_dir: PathBuf,
-) {
+) -> Option<std::thread::JoinHandle<()>> {
     let stale: Vec<Account> = stale_accounts(accounts, &cache_dir, SystemTime::now())
         .into_iter()
         .cloned()
         .collect();
     if stale.is_empty() {
-        return;
+        return None;
     }
-    std::thread::spawn(move || {
+    Some(std::thread::spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
             return;
         };
@@ -141,7 +141,7 @@ pub fn refresh_stale_models(
             ));
             tracing::debug!(account = %a.name, ok = matches!(refreshed, Ok(Ok(_))), "model list refresh");
         }
-    });
+    }))
 }
 
 #[cfg(test)]
@@ -230,6 +230,25 @@ mod tests {
         ];
         let names: Vec<_> = stale_accounts(&accounts, dir.path(), now).iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["o1", "k"]);
+    }
+
+    /// The refresh runs on its own thread with its own runtime; it must not panic there.
+    #[test]
+    fn refreshing_a_stale_list_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        // Nothing listens on port 1, so the fetch fails at once and the failure is dropped.
+        let defs = [local("local", "http://127.0.0.1:1/v1")];
+        let mut accounts = [account("l", "local", None)];
+        accounts[0].auth.none = true;
+        let configs = provider_configs(&accounts, &defs, &paths()).unwrap();
+        let registry = Arc::new(ProviderRegistry::new(&builtin(), &configs).unwrap());
+        let store = Arc::new(CredentialStore::new(
+            Arc::new(aibus_core::MemoryKeychain::default()),
+            aibus_core::Redactor::new(),
+        ));
+        assert!(store.resolve(&accounts[0]).is_ok(), "the refresh must reach the fetch");
+        let thread = refresh_stale_models(&accounts, registry, store, dir.path().into()).expect("the list is stale");
+        assert!(thread.join().is_ok(), "the refresh thread panicked");
     }
 
     fn local(id: &str, url: &str) -> ProviderDef {
