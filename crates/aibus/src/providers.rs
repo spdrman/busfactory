@@ -135,10 +135,10 @@ pub fn refresh_stale_models(
             let (Ok(provider), Ok(cred)) = (providers.get(&a.provider), store.resolve(a)) else {
                 continue;
             };
-            let refreshed = rt.block_on(tokio::time::timeout(
-                Duration::from_secs(30),
-                provider.refresh_models(&cred),
-            ));
+            // `timeout` needs the runtime when it is built, not only when it is polled.
+            let refreshed = rt.block_on(async {
+                tokio::time::timeout(Duration::from_secs(30), provider.refresh_models(&cred)).await
+            });
             tracing::debug!(account = %a.name, ok = matches!(refreshed, Ok(Ok(_))), "model list refresh");
         }
     }))
