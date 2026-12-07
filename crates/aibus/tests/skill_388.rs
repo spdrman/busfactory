@@ -1,4 +1,4 @@
-//! H1.1 (#388): `aibus skill list|show|validate|import` and what `agent validate` says about skills.
+//! H1.1 (#388): `busfactory skill list|show|validate|import` and what `agent validate` says about skills.
 
 mod common;
 

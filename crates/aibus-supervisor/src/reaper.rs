@@ -74,11 +74,11 @@ pub fn run(args: Vec<OsString>) -> u8 {
         args.next()
             .filter(|p| std::path::Path::new(p).is_absolute()),
     ) else {
-        eprintln!("aibus: internal mode, not a command");
+        eprintln!("busfactory: internal mode, not a command");
         return 2;
     };
     if std::io::stdin().is_terminal() {
-        eprintln!("aibus: internal mode, not a command");
+        eprintln!("busfactory: internal mode, not a command");
         return 2;
     }
 
@@ -88,31 +88,34 @@ pub fn run(args: Vec<OsString>) -> u8 {
     );
     for sig in [SIGTERM, SIGINT, SIGHUP] {
         if signal_hook::flag::register(sig, term.clone()).is_err() {
-            eprintln!("aibus: cannot handle signals");
+            eprintln!("busfactory: cannot handle signals");
             return 70;
         }
     }
     if signal_hook::flag::register(SIGUSR1, hard.clone()).is_err() {
-        eprintln!("aibus: cannot handle signals");
+        eprintln!("busfactory: cannot handle signals");
         return 70;
     }
     // The supervisor's death ends the tree, seen by the parent check on every turn. A parent that
     // is not the supervisor already (it died first) means there is nothing to run for.
     let parent = Some(supervisor);
     if getppid() != parent {
-        eprintln!("aibus: the supervisor is gone");
+        eprintln!("busfactory: the supervisor is gone");
         return 1;
     }
     let me = getpid();
     if let Err(e) = set_child_subreaper(Some(me)) {
-        eprintln!("aibus: cannot become a subreaper: {e}");
+        eprintln!("busfactory: cannot become a subreaper: {e}");
         return 70;
     }
 
     let child = match Command::new(&program).args(args).spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("aibus: cannot start {}: {e}", program.to_string_lossy());
+            eprintln!(
+                "busfactory: cannot start {}: {e}",
+                program.to_string_lossy()
+            );
             return if e.kind() == std::io::ErrorKind::NotFound {
                 127
             } else {

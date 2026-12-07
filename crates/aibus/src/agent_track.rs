@@ -1,4 +1,4 @@
-//! `aibus agent stats <name>` and `aibus agent eval <name>` (H1.5): what the index knows about an
+//! `busfactory agent stats <name>` and `busfactory agent eval <name>` (H1.5): what the index knows about an
 //! agent's past runs, and a directory of prompt plus `done_when` cases run against it.
 //!
 //! Both print counts, case names and exit codes. Neither prints anything a run said, so the lines
@@ -118,7 +118,7 @@ fn exit_within(mut cmd: Command, limit: Duration) -> Option<i32> {
     }
 }
 
-/// `agent eval`: each case is one `aibus run --agent <name>`, then its `done_when` in the project
+/// `agent eval`: each case is one `busfactory run --agent <name>`, then its `done_when` in the project
 /// directory; the case passes when both exit 0. The scorecard names every case. Exit 1 when any
 /// case fails.
 pub fn eval(

@@ -1,4 +1,4 @@
-//! `aibus account add|list|show|test|remove|enable|disable` (06 section 1, 04 section 5).
+//! `busfactory account add|list|show|test|remove|enable|disable` (06 section 1, 04 section 5).
 //!
 //! The config file gets `auth = { keyring = true }` (or `env`, `file`) and never a key. A key goes
 //! from stdin or a hidden prompt to the keychain, and only after the provider accepted it.
@@ -137,7 +137,7 @@ fn add(a: &AccountAdd, file: &Path, io: &mut Io) -> Result<(), AibusError> {
     }
     if accounts(file)?.iter().any(|x| x.name == a.name) {
         return Err(AibusError::Usage(format!(
-            "account {} exists; remove it first: aibus account remove {}",
+            "account {} exists; remove it first: busfactory account remove {}",
             a.name, a.name
         )));
     }
@@ -228,7 +228,7 @@ fn add(a: &AccountAdd, file: &Path, io: &mut Io) -> Result<(), AibusError> {
             if let Some(var) = def.env_vars.first() {
                 writeln!(
                     io.out,
-                    "Enter the {} key. To read it from the environment instead, run: aibus account add {} --provider {} --env {var}",
+                    "Enter the {} key. To read it from the environment instead, run: busfactory account add {} --provider {} --env {var}",
                     account.provider, a.name, account.provider
                 )?;
             }
@@ -451,7 +451,7 @@ fn remove(name: &str, file: &Path, io: &mut Io) -> Result<(), AibusError> {
         match store(io).remove(&a.account_name()) {
             Ok(()) => {}
             Err(CredentialError::NoKeychain(why)) => {
-                eprintln!("aibus: warning: no keychain ({why}), the account is removed from the config only");
+                eprintln!("busfactory: warning: no keychain ({why}), the account is removed from the config only");
             }
             Err(e) => return Err(e.into()),
         }
@@ -499,7 +499,7 @@ fn revoke(name: &str, file: &Path, io: &mut Io) -> Result<(), AibusError> {
         io.out,
         "revoked {name} locally: the key is {local}, and the account is disabled.\n\
          The key is still valid at OpenRouter, so it is not revoked there: delete it at https://openrouter.ai/settings/keys.\n\
-         `aibus account add {name} --provider openrouter --oauth` signs in again."
+         `busfactory account add {name} --provider openrouter --oauth` signs in again."
     )?;
     Ok(())
 }

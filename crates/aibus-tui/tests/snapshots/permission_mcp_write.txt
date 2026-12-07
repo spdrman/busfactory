@@ -41,6 +41,6 @@
 │                                                                                                │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- ~/app $ aibus --model sonnet --advisor opus ▌
+ ~/app $ busfactory --model sonnet --advisor opus ▌
 
  swarm [idle]  subagents [0/0]  opus [on call]  jev [ 0 forks]         ! 1 permission waiting (p)

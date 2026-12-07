@@ -89,7 +89,7 @@ Each test boots `aibus_core::Engine` with temp XDG dirs, the fake provider, and 
 2. the mini and causl backends produce byte-identical snapshots and identical `commit_log` intents (the differential gate);
 3. every `view:` node at the end equals the recorded one.
 
-Recording a new fixture is `aibus run --record tests/replay/<name> ...` with the fake provider. Replay runs in under a second per fixture; there are about 20.
+Recording a new fixture is `busfactory run --record tests/replay/<name> ...` with the fake provider. Replay runs in under a second per fixture; there are about 20.
 
 ## 6. TUI snapshots
 

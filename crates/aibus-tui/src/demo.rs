@@ -1,9 +1,9 @@
 //! The README demo: a recorded fake-provider session played into the real dashboard on a
 //! virtual clock. Nothing here reads the wall clock, a tty, a config file or the network, so two
-//! plays draw the same frames. `aibus demo` (hidden) is the only caller; `tools/record-demo.sh`
+//! plays draw the same frames. `busfactory demo` (hidden) is the only caller; `tools/record-demo.sh`
 //! explains how the recording and the GIF are made.
 //!
-//! The messages come from `docs/media/demo/msgs.jsonl`, which `aibus run --record` wrote when the
+//! The messages come from `docs/media/demo/msgs.jsonl`, which `busfactory run --record` wrote when the
 //! real engine ran `script.ron` on the fake provider. This module adds only what a recording
 //! cannot hold: the pace (text arrives a few characters per tick), the typed prompt, and two
 //! mouse gestures. Everything goes through the same event layer, reducer and renderer as a live
@@ -32,7 +32,7 @@ pub const ROWS: u16 = 40;
 /// The demo is this long, and a frame is drawn every `FRAME_MS`.
 pub const LENGTH_MS: u64 = 10_000;
 pub const FRAME_MS: u64 = 100;
-/// The messages `aibus run --record` wrote for `docs/media/demo/script.ron`.
+/// The messages `busfactory run --record` wrote for `docs/media/demo/script.ron`.
 pub const RECORDING: &str = include_str!("../../../docs/media/demo/msgs.jsonl");
 /// What the user types at the start; `tools/record-demo.sh` passes the same text to the lead.
 pub const PROMPT: &str = "harden the login flow and add tests";
@@ -186,7 +186,7 @@ pub fn play<B: Backend>(
     app.step(Msg::Resize { cols: COLS, rows: ROWS }).map_err(fail)?;
 
     let mut ui = Ui::new(Theme::recording());
-    ui.prompt.placeholder = "aibus".into();
+    ui.prompt.placeholder = "busfactory".into();
     ui.prompt.cwd = "~/project".into();
     let mut input = Input::default();
     let base = Instant::now();
@@ -268,7 +268,7 @@ fn lead_of(jsonl: &str) -> Option<RunId> {
     })
 }
 
-/// What `aibus demo` does. With `text`, each frame is written as plain text under a `=== t=<ms>`
+/// What `busfactory demo` does. With `text`, each frame is written as plain text under a `=== t=<ms>`
 /// line. Without, the rows that changed since the last frame are drawn with ANSI at a fixed
 /// `COLS` by `ROWS` (no tty is asked its size), each frame followed by the private sequence
 /// `ESC ] 7777 ; <ms> BEL`. An emulator ignores it; `tools/demo-cast.py` takes it as the frame's

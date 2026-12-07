@@ -49,7 +49,7 @@ only step that sees it. See `docs/BUILD.md`.
 
 The Phase 1 reference suite (#285) is `crates/aibus/tests/reference_285.rs`: ten repo-review cases (native delegation, failed tool, timeout, cancelled run, restart, overlapping output, malformed event, missing usage, approval, trace replay) run offline against the spike's recordings and the stand-in CLIs in `fixtures/claude-code/reference-285/stand-ins/`, and the run has to produce the committed `scorecard.json` and `example-trace/` byte for byte (`AIBUS_BLESS=1 cargo test -p aibus --test reference_285` rewrites them; read the diff). `live_reference` is ignored by default, needs `AIBUS_REFERENCE_LIVE=1` and an `AIBUS_REFERENCE_OUT` directory, runs the real CLIs that are installed and signed in, and is never part of CI. A `defect_*` test is written red and ignored until its issue is fixed, then un-ignored (the one for #324 now passes). The results and the Phase 2 recommendation are in `docs/spikes/A1.5-reference-pilot/`.
 
-The views of #284 (`aibus_trace::view`, `aibus runs`, `/runs`) are tested on recorded traces rather than on hand-written ones: `aibus-supervisor/tests/traces_284.rs` stores every spike run through the normaliser and a real `TraceStore` under `fixtures/claude-code/traces-284/` (stream alone, stream plus hooks, and one with payloads kept), and checks on every push that the store still writes those exact bytes. `aibus-trace/tests/view.rs` renders every one of them against its golden in `fixtures/claude-code/views-284/` (graph, timeline and an inspector per node in `<run>.txt`, the replay in `<run>.replay.txt`, the fleet in `fleet.txt`), and runs hand-made hostile traces and a seeded 32,000-trace fuzz run through every view. `AIBUS_BLESS=1 cargo test -p aibus-supervisor --test traces_284` rewrites the traces and `AIBUS_BLESS=1 cargo test -p aibus-trace --test view` the goldens; read the diff before committing either. `aibus/tests/runs_cli.rs` checks the commands print the same strings, and `aibus-tui/tests/runs_screen.rs` the screen, with its frames in `tests/snapshots/runs_*.txt`.
+The views of #284 (`aibus_trace::view`, `busfactory runs`, `/runs`) are tested on recorded traces rather than on hand-written ones: `aibus-supervisor/tests/traces_284.rs` stores every spike run through the normaliser and a real `TraceStore` under `fixtures/claude-code/traces-284/` (stream alone, stream plus hooks, and one with payloads kept), and checks on every push that the store still writes those exact bytes. `aibus-trace/tests/view.rs` renders every one of them against its golden in `fixtures/claude-code/views-284/` (graph, timeline and an inspector per node in `<run>.txt`, the replay in `<run>.replay.txt`, the fleet in `fleet.txt`), and runs hand-made hostile traces and a seeded 32,000-trace fuzz run through every view. `AIBUS_BLESS=1 cargo test -p aibus-supervisor --test traces_284` rewrites the traces and `AIBUS_BLESS=1 cargo test -p aibus-trace --test view` the goldens; read the diff before committing either. `aibus/tests/runs_cli.rs` checks the commands print the same strings, and `aibus-tui/tests/runs_screen.rs` the screen, with its frames in `tests/snapshots/runs_*.txt`.
 
 ## The test kit
 
@@ -101,12 +101,12 @@ the advisor, `same_error_x2`, the router sharp and split, compaction, a ledger a
 To record or re-record, run it in the build container after building `aibus`:
 
 ```
-AIBUS=/tmp/target/debug/aibus tools/record-replay.sh            # all of them
-AIBUS=/tmp/target/debug/aibus tools/record-replay.sh router-split   # one
+AIBUS=/tmp/target/debug/busfactory tools/record-replay.sh            # all of them
+AIBUS=/tmp/target/debug/busfactory tools/record-replay.sh router-split   # one
 ```
 
 For a new scenario add a `rec <name> <expected exit code> <script> <agent file or -> <args>` line.
-The command under it is `aibus run --json --record tests/replay/<name> --script <file> ...`, which
+The command under it is `busfactory run --json --record tests/replay/<name> --script <file> ...`, which
 is the interface to use by hand too: `--record <dir>` writes the four files when the lead has
 finished. A re-recorded fixture gets new run ids and so a new hash, and its four files change
 together, so commit the directory as a whole.
@@ -199,7 +199,7 @@ them in the crate's `tests/conformance.rs`.
 
 ## The MCP conformance harness
 
-`crates/aibus/tests/common/mcp_client.rs` is a scripted MCP client: it starts `aibus mcp <args>` in the `xdg_temp()` home, speaks newline JSON-RPC, and keeps every stdout line so a test can check that nothing but JSON-RPC came out. `McpClient::v2026_07_28` sends `_meta` (protocol version, client capabilities, client info) on every request and has no handshake, `McpClient::v2025_11_25` runs `initialize` and `notifications/initialized`. `discover`, `list_tools` (it follows cursors), `call`, `read_resource`, `list_prompts`, `get_prompt` and `raw` cover the rest. A server that exits before it answers is reported with its exit status and its stderr, so a binary without the subcommand fails every test with "unrecognized subcommand".
+`crates/aibus/tests/common/mcp_client.rs` is a scripted MCP client: it starts `busfactory mcp <args>` in the `xdg_temp()` home, speaks newline JSON-RPC, and keeps every stdout line so a test can check that nothing but JSON-RPC came out. `McpClient::v2026_07_28` sends `_meta` (protocol version, client capabilities, client info) on every request and has no handshake, `McpClient::v2025_11_25` runs `initialize` and `notifications/initialized`. `discover`, `list_tools` (it follows cursors), `call`, `read_resource`, `list_prompts`, `get_prompt` and `raw` cover the rest. A server that exits before it answers is reported with its exit status and its stderr, so a binary without the subcommand fails every test with "unrecognized subcommand".
 
 `common/transcript.rs` records the exchanges and compares them with `fixtures/mcp-server/<scenario>.jsonl`. It drops ids, the request `_meta`, and the `resultType`, `ttlMs` and `cacheScope` framing, and turns ULIDs, timestamps and the temp home into `<ulid>`, `<time>` and `<home>`, so one golden file serves both protocols. `AIBUS_UPDATE_TRANSCRIPTS=1` rewrites the file; read the diff before you commit it.
 

@@ -48,9 +48,10 @@ fn the_package_builds_busfactory_and_no_aibus_binary() {
 #[test]
 fn no_text_tells_anyone_to_run_aibus_or_installs_it() {
     let subs = "run|agent|skill|account|session|sessions|handoff|ledger|memory|workflow|runs|extensions|init|schedule|config|mcp|doctor|completions|version|demo";
-    // `aibus <subcommand or flag>`, with the word before it kept to tell prose apart.
+    // `aibus <subcommand or flag>`, with the word before it kept to tell prose ("a live aibus
+    // session") apart. Inside backticks it is a command whatever comes before.
     let command = Regex::new(&format!(
-        r#"(?:^|([A-Za-z]+) )?[^A-Za-z0-9_.\-\n]?\baibus(?:\.exe)?"?[ \t]+(?:((?:{subs})\b)(?:[ \t]+([a-z]+))?|--?[a-z])"#
+        r#"(?:^|([A-Za-z]+) )?([^A-Za-z0-9_.\-\n])?\baibus(?:\.exe)?"?[ \t]+(?:((?:{subs})\b)(?:[ \t]+([a-z]+))?|--?[a-z])"#
     ))
     .unwrap();
     // The binary as a file, a release artifact or a client's `command`.
@@ -86,34 +87,37 @@ fn no_text_tells_anyone_to_run_aibus_or_installs_it() {
             continue;
         };
         for (n, line) in text.lines().enumerate() {
-            let line = line.replace(kept, "");
+            // `-p aibus` is the package, which keeps its name.
+            let line = line.replace(kept, "").replace("-p aibus", "-p");
             let is_command = command.captures_iter(&line).any(|c| {
-                let article = c.get(1).is_some_and(|w| {
-                    [
-                        "a",
-                        "an",
-                        "the",
-                        "The",
-                        "this",
-                        "live",
-                        "interactive",
-                        "other",
-                        "your",
-                        "of",
-                        "to",
-                        "no",
-                        "two",
-                        "another",
-                        "same",
-                        "one",
-                        "that",
-                        "each",
-                    ]
-                    .contains(&w.as_str())
-                });
+                let quoted = c.get(2).is_some_and(|q| q.as_str() == "`");
+                let article = !quoted
+                    && c.get(1).is_some_and(|w| {
+                        [
+                            "a",
+                            "an",
+                            "the",
+                            "The",
+                            "this",
+                            "live",
+                            "interactive",
+                            "other",
+                            "your",
+                            "of",
+                            "to",
+                            "no",
+                            "two",
+                            "another",
+                            "same",
+                            "one",
+                            "that",
+                            "each",
+                        ]
+                        .contains(&w.as_str())
+                    });
                 // "aibus runs it" is a sentence; `aibus runs list` is a command.
-                let verb = c.get(2).is_some_and(|s| s.as_str() == "runs")
-                    && !c.get(3).is_some_and(|s| {
+                let verb = c.get(3).is_some_and(|s| s.as_str() == "runs")
+                    && !c.get(4).is_some_and(|s| {
                         ["list", "inspect", "replay", "compare", "repro", "rerun"]
                             .contains(&s.as_str())
                     });

@@ -103,4 +103,4 @@ files = ["fixtures/basic.jsonl", "fixtures/tool-run.jsonl", "fixtures/crash.json
 
 [notes]
 upgrade = "Install the new version from the registry. A version that asks for more executables, environment names, flags or capabilities has to be accepted by name."
-rollback = "aibus extensions rollback org.devshell.aibus.cursor-cli returns to the previous installed version."
+rollback = "busfactory extensions rollback org.devshell.aibus.cursor-cli returns to the previous installed version."

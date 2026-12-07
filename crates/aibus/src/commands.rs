@@ -108,7 +108,7 @@ pub fn workflow_list(g: &Global, names: bool) -> Result<u8, AibusError> {
     Ok(0)
 }
 
-/// `aibus init`: puts the four shipped workflows in `.aibus/workflows/`, leaving any file that is
+/// `busfactory init`: puts the four shipped workflows in `.aibus/workflows/`, leaving any file that is
 /// already there alone.
 pub fn init(g: &Global) -> Result<u8, AibusError> {
     let dir = aibus_core::workflow::dirs(&g.project_dir()?, None).remove(0);
@@ -151,7 +151,7 @@ pub fn config(cmd: &ConfigCmd, g: &Global) -> Result<u8, AibusError> {
             let mut loaded = config::load(&user, Some(&project))?;
             crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
             for w in &loaded.warnings {
-                eprintln!("aibus: warning: {w}");
+                eprintln!("busfactory: warning: {w}");
             }
             if g.json {
                 println!(
@@ -177,7 +177,7 @@ pub fn config(cmd: &ConfigCmd, g: &Global) -> Result<u8, AibusError> {
                 .open(&user)?;
             std::io::Write::write_all(
                 &mut file,
-                format!("# aibus config: every value shown is the default (07 section 3).\n{text}")
+                format!("# busfactory config: every value shown is the default (07 section 3).\n{text}")
                     .as_bytes(),
             )?;
             println!("wrote {}", user.display());
@@ -185,7 +185,7 @@ pub fn config(cmd: &ConfigCmd, g: &Global) -> Result<u8, AibusError> {
         ConfigCmd::Validate => {
             let loaded = config::load(&user, Some(&project))?;
             for w in &loaded.warnings {
-                eprintln!("aibus: warning: {w}");
+                eprintln!("busfactory: warning: {w}");
             }
             if g.json {
                 println!("{}", json!({ "ok": true, "warnings": loaded.warnings }));
@@ -215,7 +215,7 @@ pub fn config(cmd: &ConfigCmd, g: &Global) -> Result<u8, AibusError> {
             // A config that no longer parses is exit 3 now, not at the next run.
             let loaded = config::load(&user, Some(&project))?;
             for w in &loaded.warnings {
-                eprintln!("aibus: warning: {w}");
+                eprintln!("busfactory: warning: {w}");
             }
         }
     }
@@ -254,7 +254,7 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, AibusEr
             let found = workflow::list(&dirs)
                 .into_iter()
                 .find(|f| f.name == name)
-                .ok_or_else(|| AibusError::Usage(format!("no workflow named {name} (aibus workflow list)")))?;
+                .ok_or_else(|| AibusError::Usage(format!("no workflow named {name} (busfactory workflow list)")))?;
             let text = found.text.clone().ok_or_else(|| {
                 let why = found.parsed.as_ref().err().map(ToString::to_string).unwrap_or_default();
                 AibusError::Usage(format!("{}: {why}", found.path.display()))
@@ -301,7 +301,7 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, AibusEr
                         step: Some(i + 1),
                         field: Some("gate".into()),
                         message: format!(
-                            "{stem} comes from the bundle {b} and has a gate, so it does not run until you trust it: aibus workflow install {} --allow gates",
+                            "{stem} comes from the bundle {b} and has a gate, so it does not run until you trust it: busfactory workflow install {} --allow gates",
                             path.display()
                         ),
                     },
@@ -341,7 +341,7 @@ pub fn workflow_show(g: &Global, name: &str) -> Result<u8, AibusError> {
     let found = aibus_core::workflow::list(&dirs)
         .into_iter()
         .find(|f| f.name == name)
-        .ok_or_else(|| AibusError::Usage(format!("no workflow named {name} (aibus workflow list)")))?;
+        .ok_or_else(|| AibusError::Usage(format!("no workflow named {name} (busfactory workflow list)")))?;
     let (path, source) = (found.path.clone(), found.source());
     let not_runnable = found.runnable().err();
     let w = found.parsed.map_err(|e| AibusError::Usage(format!("{}: {e}", path.display())))?;
@@ -427,7 +427,7 @@ pub fn workflow_pack(
         let f = found
             .iter()
             .find(|f| f.name == *name)
-            .ok_or_else(|| usage(format!("no workflow named {name} (aibus workflow list)")))?;
+            .ok_or_else(|| usage(format!("no workflow named {name} (busfactory workflow list)")))?;
         let (Ok(w), Some(text)) = (&f.parsed, &f.text) else {
             let why = f.parsed.as_ref().err().map(ToString::to_string).unwrap_or_default();
             return Err(usage(format!("{name} does not parse: {why}")));
@@ -511,7 +511,7 @@ pub fn workflow_install(
         let name = p.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
         if builtins.iter().any(|b| b.as_str() == name) {
             eprintln!(
-                "aibus: warning: {} replaces the built-in {name} for every session that reads this directory",
+                "busfactory: warning: {} replaces the built-in {name} for every session that reads this directory",
                 p.display()
             );
         }

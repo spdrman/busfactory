@@ -1,32 +1,32 @@
 # 06. CLI
 
-`aibus` is one binary. With no subcommand on a TTY it opens the dashboard. Everything the TUI can do has a subcommand or flag, so scripts and CI get the same engine.
+`busfactory` is one binary. With no subcommand on a TTY it opens the dashboard. Everything the TUI can do has a subcommand or flag, so scripts and CI get the same engine.
 
 ## 1. Surface
 
 ```
-aibus [OPTIONS] [PROMPT]                 open the TUI (optionally with a first prompt)
-aibus run [OPTIONS] <PROMPT>             headless session, NDJSON events on stdout
-aibus agent  list | show <name> | new <name> | validate [path] | import <dir> | where
-aibus account add <name> --provider <id> [--key-stdin|--env VAR|--file PATH] [--base-url URL] [--label TEXT]
+busfactory [OPTIONS] [PROMPT]                 open the TUI (optionally with a first prompt)
+busfactory run [OPTIONS] <PROMPT>             headless session, NDJSON events on stdout
+busfactory agent  list | show <name> | new <name> | validate [path] | import <dir> | where
+busfactory account add <name> --provider <id> [--key-stdin|--env VAR|--file PATH] [--base-url URL] [--label TEXT]
              list | show <name> | test <name> | remove <name> | enable|disable <name> | revoke <name>   (revoke: OpenRouter keys only)
-aibus session list | show <id> | resume <id> [--run <run-id>] [MESSAGE] | export <id> [--format md|jsonl] | log <id> | replay <id> | prune [--older-than 30d]
-aibus handoff create [--topic T] [--outcome O] | list | show [PATH]
-aibus ledger show | new <topic> | update <section> <text>
-aibus memory recall <query> [-k N] | add <text> [--type T] [--scope S] | index
-aibus workflow list | show <name> | validate [<name>|<path>|<file>.aibus] | run <name> <input>
+busfactory session list | show <id> | resume <id> [--run <run-id>] [MESSAGE] | export <id> [--format md|jsonl] | log <id> | replay <id> | prune [--older-than 30d]
+busfactory handoff create [--topic T] [--outcome O] | list | show [PATH]
+busfactory ledger show | new <topic> | update <section> <text>
+busfactory memory recall <query> [-k N] | add <text> [--type T] [--scope S] | index
+busfactory workflow list | show <name> | validate [<name>|<path>|<file>.aibus] | run <name> <input>
                pack <name>... -o <file>.aibus [--description T] [--with-agents] [--force]
                install <file>.aibus [--user] [--force] [--allow gates]
                plan <target> --dry-run [--locked <plan.json>] | diff <a> <b> | manifest <target> [--input <text>|-] | export <target> [--dir <dir>] [--apply <hash>]
-aibus runs list | inspect <run> [--node ID | --event N] | replay <run> [--offline] [--events] | rerun <run>   recorded runs (15-recorded-runs.md)
-aibus sessions [list] | tap <session> [--follow] | hooks install|uninstall --client claude | allow-transcripts claude [--revoke]   Claude Code sessions open in other terminals, read-only (17-tap-in.md)
-aibus extensions search <query> | install <id>[@ver] | verify|update|disable|enable|pin|unpin|rollback|remove <id> | list | test <path-or-id> --fixtures | publish <dir>   extensions for official CLIs (16-extensions.md)
-aibus schedule print [<name>] [--bin <path>]   the config's [[schedule]] runs as a crontab line, a launchd plist and systemd units; prints, installs nothing (#391, docs/MCP.md)
-aibus config path | show | init | validate | edit
-aibus mcp [--allow write|gates|run|session-*|permission]... [--session <id>] [--allow-tool <pattern>]... [--http <ip:port> [--origin <o>]...]   MCP server (section 8, docs/MCP.md)
-aibus doctor
-aibus completions <bash|zsh|fish|powershell>
-aibus version
+busfactory runs list | inspect <run> [--node ID | --event N] | replay <run> [--offline] [--events] | rerun <run>   recorded runs (15-recorded-runs.md)
+busfactory sessions [list] | tap <session> [--follow] | hooks install|uninstall --client claude | allow-transcripts claude [--revoke]   Claude Code sessions open in other terminals, read-only (17-tap-in.md)
+busfactory extensions search <query> | install <id>[@ver] | verify|update|disable|enable|pin|unpin|rollback|remove <id> | list | test <path-or-id> --fixtures | publish <dir>   extensions for official CLIs (16-extensions.md)
+busfactory schedule print [<name>] [--bin <path>]   the config's [[schedule]] runs as a crontab line, a launchd plist and systemd units; prints, installs nothing (#391, docs/MCP.md)
+busfactory config path | show | init | validate | edit
+busfactory mcp [--allow write|gates|run|session-*|permission]... [--session <id>] [--allow-tool <pattern>]... [--http <ip:port> [--origin <o>]...]   MCP server (section 8, docs/MCP.md)
+busfactory doctor
+busfactory completions <bash|zsh|fish|powershell>
+busfactory version
 ```
 
 Global options (before or after the subcommand):
@@ -49,19 +49,19 @@ Global options (before or after the subcommand):
 | `--theme <name>`, `--ascii`, `--no-mouse` | UI |
 | `-v`, `-vv`, `-q` | log verbosity to the log file (never to the terminal in TUI mode) |
 | `--trace <file>` | write a Chrome trace of commits and effects (08 section 6) |
-| `--no-control` | the terminal session opens no control socket for `aibus mcp --session` (section 8) |
-| `--control-permission` | a client of `aibus mcp --allow permission` may answer this session's permission prompts; off, only the keyboard can |
-| `--control-attach` | an agent session may attach through `aibus mcp --allow attach`, accepted by a typed `/attach accept <code>` (#322) |
-| `--control-present` | a client of `aibus mcp --allow present` may put a read-only panel on the screen, the first one accepted at the keyboard (#322) |
+| `--no-control` | the terminal session opens no control socket for `busfactory mcp --session` (section 8) |
+| `--control-permission` | a client of `busfactory mcp --allow permission` may answer this session's permission prompts; off, only the keyboard can |
+| `--control-attach` | an agent session may attach through `busfactory mcp --allow attach`, accepted by a typed `/attach accept <code>` (#322) |
+| `--control-present` | a client of `busfactory mcp --allow present` may put a read-only panel on the screen, the first one accepted at the keyboard (#322) |
 
-## 2. `aibus run`
+## 2. `busfactory run`
 
-The headless mode. Stdout is NDJSON, one event per line, stderr is human-readable status. The prompt comes from the argument or stdin (`-` or no TTY on stdin). An argument is visible to every local user in `ps` while the run lives, and in shell history when typed, so pipe anything secret (`aibus mcp` always does, for the input of a workflow run).
+The headless mode. Stdout is NDJSON, one event per line, stderr is human-readable status. The prompt comes from the argument or stdin (`-` or no TTY on stdin). An argument is visible to every local user in `ps` while the run lives, and in shell history when typed, so pipe anything secret (`busfactory mcp` always does, for the input of a workflow run).
 
 ```bash
-aibus run --agent code-reviewer --json "review the diff on this branch" > events.jsonl
-echo "summarise README.md" | aibus run --model haiku --permission-mode dont-ask
-aibus run --workflow fix --outcome PARTIAL_PLUS "login fails silently"
+busfactory run --agent code-reviewer --json "review the diff on this branch" > events.jsonl
+echo "summarise README.md" | busfactory run --model haiku --permission-mode dont-ask
+busfactory run --workflow fix --outcome PARTIAL_PLUS "login fails silently"
 ```
 
 Event schema (one JSON object per line, `type` discriminated, same names as `Msg`):
@@ -134,7 +134,7 @@ Timestamps are RFC 3339 UTC. Ids are ULIDs as strings. Nothing in any `--json` o
 
 ## 5. Non-TTY behaviour
 
-- stdout not a TTY and no subcommand: behave as `aibus run` with the prompt from stdin, and print a one-line stderr note saying so.
+- stdout not a TTY and no subcommand: behave as `busfactory run` with the prompt from stdin, and print a one-line stderr note saying so.
 - stdin not a TTY and no prompt argument: read the prompt from stdin.
 - `NO_COLOR` set or stdout not a TTY: no ANSI in human output.
 - `TERM=dumb`: `run` only; the TUI refuses with exit 2 and a message.
@@ -143,7 +143,7 @@ Timestamps are RFC 3339 UTC. Ids are ULIDs as strings. Nothing in any `--json` o
 
 ## 6. Completions and help
 
-`aibus completions zsh > ~/.zfunc/_aibus`. Agent names, account names, session ids and workflow names complete dynamically (`aibus agent list --names` is the hidden helper the completion scripts call). `aibus help <sub>` and `-h` are clap's; `--help` on the root also prints the key map summary.
+`busfactory completions zsh > ~/.zfunc/_busfactory`. Agent names, account names, session ids and workflow names complete dynamically (`busfactory agent list --names` is the hidden helper the completion scripts call). `aibus help <sub>` and `-h` are clap's; `--help` on the root also prints the key map summary.
 
 ## 7. Environment variables
 
@@ -161,7 +161,7 @@ Timestamps are RFC 3339 UTC. Ids are ULIDs as strings. Nothing in any `--json` o
 
 No environment variable carries a credential except the explicit `env` auth method, and aibus never enumerates the environment into logs.
 
-## 8. `aibus mcp`
+## 8. `busfactory mcp`
 
 An MCP server for other programs to read workflows through. It starts read-only, speaks stdio unless `--http` is given, and answers `2026-07-28` and `2025-11-25`.
 
@@ -177,7 +177,7 @@ An MCP server for other programs to read workflows through. It starts read-only,
 
 The tools, resources and prompts are in `docs/MCP.md`. Logging goes to stderr, and each call leaves a redacted line under `<state>/logs/mcp/`.
 
-A terminal session (`aibus` with no subcommand) opens a control socket for the session tools unless `--no-control` is given: `$XDG_RUNTIME_DIR/aibus/sessions/<session>.sock`, or `$TMPDIR/aibus-<uid>/sessions/` without `XDG_RUNTIME_DIR`, with a token file and an info file next to it, all removed on exit. One JSON object per line each way, like the headless control channel in section 2. What a client sends is stepped as if typed and tagged `via: "mcp"` (05 section 2.7, 07 section 2.2). docs/MCP.md, Live sessions, has the checks and the limits.
+A terminal session (`busfactory` with no subcommand) opens a control socket for the session tools unless `--no-control` is given: `$XDG_RUNTIME_DIR/aibus/sessions/<session>.sock`, or `$TMPDIR/aibus-<uid>/sessions/` without `XDG_RUNTIME_DIR`, with a token file and an info file next to it, all removed on exit. One JSON object per line each way, like the headless control channel in section 2. What a client sends is stepped as if typed and tagged `via: "mcp"` (05 section 2.7, 07 section 2.2). docs/MCP.md, Live sessions, has the checks and the limits.
 
 ## 9. Where workflows come from, and `.aibus` bundles
 
@@ -194,7 +194,7 @@ agents/<name>.md         optional: agent definitions the workflows name
 README or README.md      optional
 ```
 
-`aibus workflow pack` writes one. By hand, list the files by name and keep to ustar: GNU `tar --format=ustar -cf kit.aibus manifest.toml workflows` (GNU's default format works too), or on macOS `COPYFILE_DISABLE=1 tar --format=ustar -cf kit.aibus manifest.toml workflows`, so no `._` or extended-attribute entries go in. A pax archive (`tar --format=posix`, or any tar that adds pax headers) is refused, and so is `tar -cf kit.aibus .`, whose entries start with `./`.
+`busfactory workflow pack` writes one. By hand, list the files by name and keep to ustar: GNU `tar --format=ustar -cf kit.aibus manifest.toml workflows` (GNU's default format works too), or on macOS `COPYFILE_DISABLE=1 tar --format=ustar -cf kit.aibus manifest.toml workflows`, so no `._` or extended-attribute entries go in. A pax archive (`tar --format=posix`, or any tar that adds pax headers) is refused, and so is `tar -cf kit.aibus .`, whose entries start with `./`.
 
 Loose `.toml` files stay the editable source: `/workflow save` and the MCP write tools write loose files, `pack` builds a bundle from them, `install` unpacks one. A bundle is read in memory and never unpacked to disk just to be listed. It is refused whole, with nothing of it listed or run, when any of these holds: it is over 1 MiB or has more than 64 entries; an entry is over 64 KiB, a symlink, a hard link, a device, a fifo, a pax or GNU extension header, an absolute path, a path with `..`, a duplicate, or anything outside the layout above; a name does not match `^[a-z0-9][a-z0-9_-]{0,63}$`; a header is cut short, has a bad checksum or a size that is not plain octal; a file is not UTF-8, holds a control character (raw, or through a TOML or YAML escape, so no escape sequence can reach a terminal) or text the redactor would change; the manifest does not list exactly what is there; a workflow does not parse, has more than 32 steps or a `name` that is not its file name; an agent file does not parse or names another agent. A refused bundle shows in `workflow list` as one row named after its file, with the reason. At most 64 bundles are read in one directory; past that each further bundle is a row saying it was not read.
 
@@ -208,15 +208,15 @@ A bundled workflow with a `gate` is listed but does not run (`workflow run`, `ru
 
 ## 10. Compiling a workflow (#283)
 
-`aibus workflow plan <target> --dry-run` compiles a workflow (a name, found as `workflow run` finds it, or a path) against the agents discovery finds and prints the plan: every step with its key, agent, runtime, resolved mode, prompt hash and the invocation it would get, the typed edges, fan-out groups, the envelope, the approval boundary and the routing decisions, under one `plan_hash`. Nothing runs, no gate included. `--dry-run` is required: running a plan is the scheduler's (#288), and plan without it is exit 2. A workflow that does not validate, has a step that `requires` what its agent's tools don't grant, has more than 256 steps or holds something credential-shaped gets no plan and exit 12. The same input gives the same bytes on any host (`fixtures/workflows/plans/` is checked on each one).
+`busfactory workflow plan <target> --dry-run` compiles a workflow (a name, found as `workflow run` finds it, or a path) against the agents discovery finds and prints the plan: every step with its key, agent, runtime, resolved mode, prompt hash and the invocation it would get, the typed edges, fan-out groups, the envelope, the approval boundary and the routing decisions, under one `plan_hash`. Nothing runs, no gate included. `--dry-run` is required: running a plan is the scheduler's (#288), and plan without it is exit 2. A workflow that does not validate, has a step that `requires` what its agent's tools don't grant, has more than 256 steps or holds something credential-shaped gets no plan and exit 12. The same input gives the same bytes on any host (`fixtures/workflows/plans/` is checked on each one).
 
 `--locked <plan.json>` holds the plan to one saved earlier with `plan --dry-run --json`; any difference (a prompt edited, an agent definition changed, a route added) is printed as paths like `steps.tests.prompt.sha256` and is exit 13. A saved plan whose `plan_hash` does not match its content was edited by hand, which is said on stderr.
 
-`aibus workflow diff <a> <b>` compares two workflows or saved plans (`.json`). Steps are matched by key and edges by their ends, so moving a step in the file is not a change. It always exits 0.
+`busfactory workflow diff <a> <b>` compares two workflows or saved plans (`.json`). Steps are matched by key and edges by their ends, so moving a step in the file is not a change. It always exits 0.
 
-`aibus workflow manifest <target> [--input <text>|-]` prints the `run-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and agent hash, the task input as a hash and a length (`-` reads it from stdin), the aibus version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
+`busfactory workflow manifest <target> [--input <text>|-]` prints the `run-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and agent hash, the task input as a hash and a length (`-` reads it from stdin), the aibus version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
 
-`aibus workflow export <target>` shows the Claude Code agent files (`.claude/agents/<key>.md`, or `--dir`) the workflow's native subagents would become, as a diff against what is there, and writes nothing. `--apply <hash>` writes them only when `<hash>` is the hash of the diff that preview printed and the files are still what it showed; a symlink or anything not a plain file is refused. A plan needs none of this: the invocation passes native subagents inline with `--agents`, which writes no file.
+`busfactory workflow export <target>` shows the Claude Code agent files (`.claude/agents/<key>.md`, or `--dir`) the workflow's native subagents would become, as a diff against what is there, and writes nothing. `--apply <hash>` writes them only when `<hash>` is the hash of the diff that preview printed and the files are still what it showed; a symlink or anything not a plain file is refused. A plan needs none of this: the invocation passes native subagents inline with `--agents`, which writes no file.
 
 The format is in `docs/spec/01-agents-and-continuity.md` section 8.4 and `docs/schemas/workflow/v1.json`.
 

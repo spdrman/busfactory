@@ -1,6 +1,6 @@
 //! What a person reads of a recorded run (#284, spec A1.4 and sections 7.3 and 8.1): the fleet of
 //! runs, one run's planned and execution graph, its timeline, the inspector for one node or one
-//! event, and the offline replay of its state transitions. The CLI (`aibus runs`) and the TUI
+//! event, and the offline replay of its state transitions. The CLI (`busfactory runs`) and the TUI
 //! (`/runs`) print these same strings, and the fleet's `RunRow` is the typed row a fleet with
 //! actions (#290) builds on.
 //!
@@ -618,7 +618,7 @@ pub fn render_fleet(rows: &[RunRow]) -> String {
     s
 }
 
-/// `aibus runs inspect <run>`: the header, the planned graph, the execution graph and the gaps.
+/// `busfactory runs inspect <run>`: the header, the planned graph, the execution graph and the gaps.
 pub fn graph(rec: &Recorded, name: &str) -> String {
     fn header(s: &mut String, rec: &Recorded, name: &str) {
         let _ = writeln!(s, "run {}", clean(name, 160));

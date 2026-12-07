@@ -3,6 +3,14 @@
 All notable changes go here, newest first. The section for a version is what the release workflow
 uses as the release notes, so every release needs its entry before it is merged into `release`.
 
+## [Unreleased]
+
+### Changed
+
+* The command is now `busfactory` (#425). There is no `aibus` alias: update shell aliases, scripts, MCP client configs (`"command": "busfactory"`), scheduled runs (print them again with `busfactory schedule print`) and completions. Release archives are `busfactory-<target>`, the formula is `busfactory`, and on Windows the install directory is `%LOCALAPPDATA%\Programs\busfactory\bin`. An old `aibus` binary stays where it is until you remove it.
+* Your config, data, state and cache directories, keychain entries, `AIBUS_*` variables, the `.aibus` project folder and `.aibus` bundles keep their names, so nothing has to be moved.
+* The `plan_hash` of a plan-only workflow changes, because the plan quotes the command: save any `--locked` plan again.
+
 ## [0.2.1] - 2026-11-13
 
 A maintenance release: `aibus mcp` handles a run's output and input more carefully, and the release gate and attestation scripts are harder to steer. Nothing in the `aibus` command line or the config format changes.

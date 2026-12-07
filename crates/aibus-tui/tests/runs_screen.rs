@@ -1,6 +1,6 @@
 //! #284: `/runs` in the dashboard. The prompt turns the line into `Command::Runs`, the terminal
 //! loop answers through `runs::apply` (the rig stands in for it), and the screen shows the same
-//! text `aibus runs` prints: the fleet, a run's planned and execution graph and timeline, the
+//! text `busfactory runs` prints: the fleet, a run's planned and execution graph and timeline, the
 //! inspector and the replay. The keys scroll it and never past its end; a hostile trace reaches
 //! the buffer as text.
 

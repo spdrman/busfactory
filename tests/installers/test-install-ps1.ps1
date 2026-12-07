@@ -26,14 +26,14 @@ function Invoke-Installer([string]$dir, [hashtable]$envs, [string]$file = $scrip
 }
 
 $ok = "$Base/ok"
-$exe = { param($d) Join-Path $d 'aibus.exe' }
+$exe = { param($d) Join-Path $d 'busfactory.exe' }
 
 # good install
 $d = Join-Path $Scratch 'a'
 $r = Invoke-Installer $d @{ AIBUS_VERSION = '0.1.0'; AIBUS_RELEASE_BASE = $ok }
 Check 'good install exits 0' ($r.Code -eq 0)
 Check 'binary is installed' (Test-Path (& $exe $d))
-Check 'the windows build was picked' ((Get-Content (& $exe $d) -Raw) -match 'aibus 0.1.0 x86_64-pc-windows-msvc')
+Check 'the windows build was picked' ((Get-Content (& $exe $d) -Raw) -match 'busfactory 0.1.0 x86_64-pc-windows-msvc')
 Check 'sha256 reported' ($r.Out -match 'sha256 ok')
 Check 'only the binary lands in the install dir' ((Get-ChildItem -Force $d | Measure-Object).Count -eq 1)
 
@@ -64,7 +64,7 @@ Check 'nothing installed for unknown version' (-not (Test-Path (& $exe $d)))
 # upgrade
 $d = Join-Path $Scratch 'a'
 $r = Invoke-Installer $d @{ AIBUS_VERSION = '0.1.1'; AIBUS_RELEASE_BASE = $ok }
-Check 'upgrade replaces the binary' ($r.Code -eq 0 -and (Get-Content (& $exe $d) -Raw) -match 'aibus 0.1.1 ')
+Check 'upgrade replaces the binary' ($r.Code -eq 0 -and (Get-Content (& $exe $d) -Raw) -match 'busfactory 0.1.1 ')
 
 # uninstall, twice
 $r = Invoke-Installer $d @{ AIBUS_RELEASE_BASE = $ok } -Uninstall

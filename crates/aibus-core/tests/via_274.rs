@@ -1,4 +1,4 @@
-//! #274: what a client of `aibus mcp` sends into a live session carries a tag, `via: "mcp"` and
+//! #274: what a client of `busfactory mcp` sends into a live session carries a tag, `via: "mcp"` and
 //! the client's name, in the session log, the run's meta, `model:last_msg`, the commit log and
 //! the run's transcript. What the user typed carries none, and both go through the same reducer
 //! arms.

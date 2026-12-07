@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# The command (#425). The package keeps its name, only the binary is called busfactory.
+[[bin]]
+name = "busfactory"
+path = "src/main.rs"
+
 [features]
 # Hosts WASM extension modules (#333). Off by default until the owner decides.
 wasm = ["aibus-extension/wasm"]
@@ -33,7 +38,7 @@ indexmap = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 notify = "8"
 rand = "0.9"
-# `aibus mcp --http` (E11): the listener lives here and nowhere else; `aibus-mcp` stays
+# `busfactory mcp --http` (E11): the listener lives here and nowhere else; `aibus-mcp` stays
 # transport-free. `server` + the Streamable HTTP service, no client and no reqwest.
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
 http = "1"

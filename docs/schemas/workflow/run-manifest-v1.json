@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/workflow/run-manifest-v1.json",
-  "title": "aibus run manifest v1",
+  "title": "busfactory run manifest v1",
   "description": "run-manifest.json (spec section 4.3, #283): what a run of a compiled plan starts from. Every value that a person could mistake for a fact is wrapped: {\"value\": ...} when known, {\"unknown\": \"<why>\"} when nobody knows it yet, {\"not_applicable\": \"<why>\"} when it does not apply. The task input is kept as a hash and a length, never as text; environment variables by name, never by value; no credential, cookie or provider session id.",
   "type": "object",
   "additionalProperties": false,

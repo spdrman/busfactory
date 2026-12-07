@@ -1,5 +1,5 @@
 //! `[[schedule]]` (#391): a run a scheduler outside aibus starts. aibus only prints the crontab
-//! line, launchd plist and systemd units for it (`aibus schedule print`); it never installs one.
+//! line, launchd plist and systemd units for it (`busfactory schedule print`); it never installs one.
 
 use std::path::PathBuf;
 

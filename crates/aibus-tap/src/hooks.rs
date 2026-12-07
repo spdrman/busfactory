@@ -42,7 +42,7 @@ pub const SCRIPT_NAME: &str = "aibus-tap-hook.sh";
 
 const SCRIPT: &str = r#"#!/bin/sh
 # aibus tap hook (#355). Posts the hook event on stdin to the owner-only unix socket of
-# `aibus sessions tap --follow`. It never prints, never reads the reply and always exits 0, so it
+# `busfactory sessions tap --follow`. It never prints, never reads the reply and always exits 0, so it
 # cannot allow, deny or add anything to the session, and it gives up after one second.
 exec 2>/dev/null
 d=${0%/*}

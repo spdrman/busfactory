@@ -1200,7 +1200,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), AibusError> {
                 None => String::new(),
             };
             if !prompt.is_empty() {
-                // A task a client of `aibus mcp` gave wears its badge on screen too (#274).
+                // A task a client of `busfactory mcp` gave wears its badge on screen too (#274).
                 let prompt = match get(&old, "client").and_then(as_str) {
                     Some(client) => format!("[mcp {client}] {prompt}"),
                     None => prompt,

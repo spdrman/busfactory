@@ -2,7 +2,7 @@
 //! cannot read files or start `claude agents --json`, so a `Command::Sessions` reaches the
 //! terminal loop, which calls `apply` and steps what comes back: the text (`Msg::RunsLoaded`,
 //! the same screen `/runs` uses) and the screen to open. The text is `aibus_tap::show`'s, the
-//! same `aibus sessions` prints, cleaned of anything a terminal would act on. Read-only: nothing
+//! same `busfactory sessions` prints, cleaned of anything a terminal would act on. Read-only: nothing
 //! here sends to a session.
 
 use std::path::{Path, PathBuf};

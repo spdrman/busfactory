@@ -671,7 +671,7 @@ fn the_tap_text_is_the_runs_inspect_text_with_a_header_and_a_status_line() {
     );
     assert!(
         text.contains(&inspect),
-        "same renderer as `aibus runs inspect`:\n{text}"
+        "same renderer as `busfactory runs inspect`:\n{text}"
     );
     assert!(
         text.contains("refactor parser") && text.contains("version: unavailable"),

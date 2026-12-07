@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus workflow validate --json",
+  "title": "busfactory workflow validate --json",
   "type": "object",
   "required": ["ok", "errors", "warnings"],
   "properties": {

@@ -274,7 +274,7 @@ pub(crate) fn from_fields(
         },
     };
 
-    // `aibus agent import` parks the hooks of a foreign definition here; the user renames the key
+    // `busfactory agent import` parks the hooks of a foreign definition here; the user renames the key
     // to `hooks` to turn them on, so it is not an unknown key.
     m.remove("disabled_hooks");
     warnings.extend(m.into_keys().map(|k| format!("unknown key `{k}`")));
@@ -313,7 +313,7 @@ pub(crate) fn from_fields(
 }
 
 /// The definition as the frontmatter fields (snake_case) plus `prompt`, which is what
-/// `aibus agent show --json` prints. Unset optional fields and empty lists are left out.
+/// `busfactory agent show --json` prints. Unset optional fields and empty lists are left out.
 pub fn to_json(def: &AgentDef) -> Value {
     let mut m = Map::new();
     m.insert("name".into(), def.name.as_str().into());

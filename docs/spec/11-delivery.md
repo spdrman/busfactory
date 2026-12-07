@@ -12,16 +12,16 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 - `aibus-graph`: the `Graph` trait, the `mini` backend, the conformance suite green.
 - `aibus-provider`: `Provider` trait, `AccountRegistry`, `CredentialStore` with keyring and env and file backends, the fake provider with scripts and `FakeClock`.
 - `aibus-core`: ids, `AgentDef` parsing and discovery, config loading, XDG paths, the redactor, `Msg`/`reduce` for the agent and account facts.
-- `aibus version`, `aibus config path|show|validate|init`, `aibus agent list|show|validate`, `aibus account add|list|test|remove`, `aibus doctor`.
-- Exit: `aibus account add fake --provider fake --key-stdin` stores into the keychain; `aibus agent validate` on the fixture corpus matches the expected output; no secret in any file under the temp dirs in the test suite.
+- `busfactory version`, `busfactory config path|show|validate|init`, `busfactory agent list|show|validate`, `busfactory account add|list|test|remove`, `busfactory doctor`.
+- Exit: `busfactory account add fake --provider fake --key-stdin` stores into the keychain; `busfactory agent validate` on the fixture corpus matches the expected output; no secret in any file under the temp dirs in the test suite.
 
 ### M1: one run, headless
 
 - The run loop, `Conversation`, tool executor with `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`, tool policy enforcement, permission modes, `pre_tool_use`/`post_tool_use`/`stop` hooks.
 - `aibus-provider-anthropic` with cassettes; `ProviderError` mapping; retries.
-- `aibus run` with NDJSON output, the stdin control channel, exit codes.
-- Transcript JSONL, session dir, `session.json`, SQLite index, `aibus session list|show|export`.
-- Exit: `aibus run --agent explore "map this repo"` works against a real Anthropic account and against the fake; the replay fixture for it is recorded and green.
+- `busfactory run` with NDJSON output, the stdin control channel, exit codes.
+- Transcript JSONL, session dir, `session.json`, SQLite index, `busfactory session list|show|export`.
+- Exit: `busfactory run --agent explore "map this repo"` works against a real Anthropic account and against the fake; the replay fixture for it is recorded and green.
 
 ### M2: sub-agents
 
@@ -34,8 +34,8 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 
 - `aibus-tui`: the recorded screen (header, legend, rail, lead box, fork layer, cards, return box, session log, prompt, status bar), transcript view, permission modal, palette, help, themes, key map, `TestBackend` snapshots for the frame set in 10 section 6.
 - Streaming pipeline with coalescing and the block store; the `commit_stream` and `render_dashboard` benches with baselines.
-- Snapshot persistence, `hydrate` on resume, `aibus session resume`.
-- Exit: the dashboard matches the f01/f02/f03/f04/f09/f21 snapshots; a 100k-line replay fixture renders under budget; `aibus session resume` restores the dashboard mid-session.
+- Snapshot persistence, `hydrate` on resume, `busfactory session resume`.
+- Exit: the dashboard matches the f01/f02/f03/f04/f09/f21 snapshots; a 100k-line replay fixture renders under budget; `busfactory session resume` restores the dashboard mid-session.
 
 ### M4: advisor and router
 

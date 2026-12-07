@@ -300,7 +300,7 @@ fn set_model_never_makes_a_request_by_itself() {
 
 // ---- G9: the author child ---------------------------------------------------------------------
 
-/// The child `/workflow new` starts is `aibus mcp` with the default `McpServer` environment
+/// The child `/workflow new` starts is `busfactory mcp` with the default `McpServer` environment
 /// settings (`aibus/src/author.rs` pins that `env` and `pass_env` stay empty). What a child like
 /// that inherits is whatever `Client::connect` scrubs: here a stub that writes its environment to
 /// a file and then behaves as the recorded MCP server.

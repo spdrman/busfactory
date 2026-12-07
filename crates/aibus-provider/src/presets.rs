@@ -220,7 +220,7 @@ impl ProviderDef {
             if ["auth", "key", "token", "secret", "password", "cookie", "credential"].iter().any(|w| lower.contains(w)) {
                 out.push((
                     "headers",
-                    format!("{name} looks like a credential; credentials do not go in config, run: aibus account add <name> --key-stdin"),
+                    format!("{name} looks like a credential; credentials do not go in config, run: busfactory account add <name> --key-stdin"),
                 ));
             }
         }

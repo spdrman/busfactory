@@ -1,4 +1,4 @@
-//! `aibus mcp` and secrets (SECURITY.md): whatever a client sends, nothing key-shaped comes back
+//! `busfactory mcp` and secrets (SECURITY.md): whatever a client sends, nothing key-shaped comes back
 //! over stdio, reaches the audit log or the trace on stderr.
 
 mod common;
@@ -181,7 +181,7 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
     }
 }
 
-/// G9: every tool `aibus mcp --allow write` adds to the read-only set is one the author's session
+/// G9: every tool `busfactory mcp --allow write` adds to the read-only set is one the author's session
 /// asks about every time and never offers "always" for. The list comes from the server itself, so
 /// a write tool added later fails here until `mcp::asks_every_time` knows it.
 #[test]

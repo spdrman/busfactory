@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Records the fixtures under tests/replay/ with `aibus run --record` on the fake provider
+# Records the fixtures under tests/replay/ with `busfactory run --record` on the fake provider
 # (10 section 5). Each one is a throwaway $HOME with a small project in it, a RON script the
 # fake plays, and one command line. Nothing here touches a network or a real keychain.
 #
 #   tools/record-replay.sh                  record every scenario
 #   tools/record-replay.sh retry-after-429  record one
 #
-# AIBUS=<path to the binary> (default target/debug/aibus), OUT=<fixture root> (default
+# AIBUS=<path to the binary> (default target/debug/busfactory), OUT=<fixture root> (default
 # tests/replay). Run it in the build container, see docs/TESTING.md. Re-recording changes the
 # run ids and so every hash: commit the whole directory of a fixture together.
 set -euo pipefail
 
-AIBUS=$(realpath "${AIBUS:-target/debug/aibus}")
+AIBUS=$(realpath "${AIBUS:-target/debug/busfactory}")
 OUT=$(realpath -m "${OUT:-tests/replay}")
 ONLY=${1:-}
 mkdir -p "$OUT"
 
-# rec <name> <expected exit code> <script|-> [agent file contents|-] <aibus run args...>
+# rec <name> <expected exit code> <script|-> [agent file contents|-] <busfactory run args...>
 # A "-" script plays the built-in one for the agent.
 rec() {
   local name=$1 want=$2 script=$3 agent=$4
@@ -53,7 +53,7 @@ rec() {
 
 # ---- M1: one run, headless ----------------------------------------------------------------
 
-# The built-in script of `aibus run --agent explore`.
+# The built-in script of `busfactory run --agent explore`.
 rec explore-fake 0 - - --agent explore "map this repo"
 
 rec read-then-answer 0 '[

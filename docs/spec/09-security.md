@@ -24,7 +24,7 @@ The honest table. "Boundary" means the mechanism holds even if the model is adve
 | System prompt instructions ("never edit files") | **advisory** | Useful, not security. |
 | Anything a `bash` command does once it runs | **not a boundary in v1** | A process started by `bash` has the user's full rights. The allow-list decides whether it starts, not what it can touch. |
 
-So: the tool policy is a real boundary at the aibus process boundary and nothing more. There is no OS sandbox in v1. The spec says this plainly and the `--help` for `--permission-mode bypass` repeats it. An optional OS sandbox for `bash` (`sandbox-exec` profiles on macOS, `bubblewrap` on Linux, both restricting the filesystem to the project and `$TMPDIR` and optionally cutting network) is M6 (11-delivery section 2), behind `[tools] sandbox = "bwrap"`, and until it lands `aibus doctor` prints `shell sandbox: none`.
+So: the tool policy is a real boundary at the aibus process boundary and nothing more. There is no OS sandbox in v1. The spec says this plainly and the `--help` for `--permission-mode bypass` repeats it. An optional OS sandbox for `bash` (`sandbox-exec` profiles on macOS, `bubblewrap` on Linux, both restricting the filesystem to the project and `$TMPDIR` and optionally cutting network) is M6 (11-delivery section 2), behind `[tools] sandbox = "bwrap"`, and until it lands `busfactory doctor` prints `shell sandbox: none`.
 
 ## 3. Who runs shell commands, and with what confirmation
 
@@ -53,17 +53,17 @@ A `redact` layer sits in front of every writer: tracing, transcript JSONL, `msgs
 - Known-secret redaction: every credential currently resolved (section 1) is registered with the redactor for its lifetime; any occurrence of the exact value or its base64 in output is replaced with `[redacted:<account>]`. This is the reliable half.
 - Pattern redaction: `sk-ant-[A-Za-z0-9_-]{20,}`, `sk-[A-Za-z0-9]{20,}`, `ghp_[A-Za-z0-9]{36}`, `gho_`, `github_pat_`, `xox[baprs]-`, `AKIA[0-9A-Z]{16}`, `-----BEGIN [A-Z ]*PRIVATE KEY-----` blocks, `Bearer [A-Za-z0-9._-]{20,}`, JWT shapes `eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.`, `password=`/`passwd=`/`token=` query and env assignments. Replaced with `[redacted:pattern:<name>]`. Patterns live in `redact/patterns.toml` and are tested against a corpus. This is the best-effort half; the spec does not claim it catches everything.
 - Thinking blocks are written to transcripts only when `[persist] store_thinking = true` (default false); the model sees them regardless.
-- `aibus session export` runs the same redactor again on the way out.
+- `busfactory session export` runs the same redactor again on the way out.
 
 ## 5. Child results and prompt injection
 
 A worker's summary is data, not instructions (01 section 5.3): wrapped with a fixed header, markers escaped, capped. Hook stdout on `user_prompt_submit` and `session_start` is also data and is labelled `[hook <name>]`. Project rules files are trusted by definition (they are in the repo the user chose to run in), but `agents.extra_dirs` definitions are not: their hooks are stripped unless the directory is trusted, and their `permission_mode` is clamped to `default`.
 
-Web content (`web_fetch`, M5) is wrapped the same way and never merged into a system prompt. MCP results are data in both directions: what `aibus mcp` returns from a file or an agent definition is wrapped and redacted before a client sees it, and what an MCP server answers to a tool call of ours is wrapped before the lead sees it.
+Web content (`web_fetch`, M5) is wrapped the same way and never merged into a system prompt. MCP results are data in both directions: what `busfactory mcp` returns from a file or an agent definition is wrapped and redacted before a client sees it, and what an MCP server answers to a tool call of ours is wrapped before the lead sees it.
 
 ## 6. Hooks and definitions as code
 
-A hook is a shell command the user configured. aibus treats `~/.config/aibus/` and `.aibus/` as trusted; it does not run hooks from `agents.extra_dirs` without `trusted_dirs`. `aibus agent import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
+A hook is a shell command the user configured. aibus treats `~/.config/aibus/` and `.aibus/` as trusted; it does not run hooks from `agents.extra_dirs` without `trusted_dirs`. `busfactory agent import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
 
 Workflows can carry `gate` commands; same rule.
 
@@ -76,7 +76,7 @@ Workflows can carry `gate` commands; same rule.
 
 ## 8. Network
 
-Only provider crates open sockets, plus `web_fetch` when enabled and `http` hooks in M5, and one listener: `aibus mcp --http` (E11, off unless the flag is given; `aibus mcp` on stdio opens no socket), which binds a loopback address only, wants a bearer token on every request and checks `Origin` and `Host`; it lives in the `aibus` binary, not in `aibus-core` or `aibus-mcp`. TLS via `rustls` (no OpenSSL). Proxies from `HTTPS_PROXY` honoured. Every request carries `User-Agent: aibus/<version>` and a `RequestMetadata` with session and run ids for provider-side tracing, never usernames or paths. There is no telemetry; `aibus` does not phone home.
+Only provider crates open sockets, plus `web_fetch` when enabled and `http` hooks in M5, and one listener: `busfactory mcp --http` (E11, off unless the flag is given; `busfactory mcp` on stdio opens no socket), which binds a loopback address only, wants a bearer token on every request and checks `Origin` and `Host`; it lives in the `aibus` binary, not in `aibus-core` or `aibus-mcp`. TLS via `rustls` (no OpenSSL). Proxies from `HTTPS_PROXY` honoured. Every request carries `User-Agent: aibus/<version>` and a `RequestMetadata` with session and run ids for provider-side tracing, never usernames or paths. There is no telemetry; `aibus` does not phone home.
 
 ## 9. Supply chain
 

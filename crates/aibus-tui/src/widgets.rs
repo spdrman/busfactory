@@ -517,7 +517,7 @@ pub fn session_log(
     for (y, line) in lines[first..end].iter().enumerate() {
         let y = y as u16;
         put(buf, inner, 0, y, text(line, "time"), Style::new().fg(th.dim_text));
-        // What a client of `aibus mcp` caused wears the `mcp` badge in place of the actor (#274).
+        // What a client of `busfactory mcp` caused wears the `mcp` badge in place of the actor (#274).
         if text(line, "via").is_empty() {
             let colour = role_colour(text(line, "actor_colour"), th);
             put(buf, inner, 10, y, &clip(text(line, "actor"), 10), Style::new().fg(colour));
@@ -655,7 +655,7 @@ pub fn popup(buf: &mut Buffer, full: Rect, above: Rect, items: &[String], sel: u
     (rect, rows)
 }
 
-/// The `mcp` badge: what a client of `aibus mcp` did, and who is connected (#274).
+/// The `mcp` badge: what a client of `busfactory mcp` did, and who is connected (#274).
 fn badge(th: &Theme) -> Style {
     Style::new().fg(th.warn).add_modifier(Modifier::BOLD)
 }

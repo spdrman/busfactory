@@ -307,7 +307,7 @@ pub fn index(set: &SkillSet, budget_tokens: u64) -> (String, usize) {
     let left_out = set.skills.len() - listed;
     if left_out > 0 {
         out.push_str(&format!(
-            "[{left_out} more skills are not listed to keep this under {budget_tokens} tokens; skill(name) still loads any of them by name, and `aibus skill list` shows all]\n"
+            "[{left_out} more skills are not listed to keep this under {budget_tokens} tokens; skill(name) still loads any of them by name, and `busfactory skill list` shows all]\n"
         ));
     }
     (out, left_out)

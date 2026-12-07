@@ -38,7 +38,7 @@ pub fn audit_lines(home: &Xdg) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// A stand-in for `aibus run --workflow <name> --json -- <input>` that plays one scripted
+/// A stand-in for `busfactory run --workflow <name> --json -- <input>` that plays one scripted
 /// chain, chosen by the input. The input is the last argument, or stdin when that argument is `-`
 /// (what the server uses, so a key in it is never on a command line); `<dir>/input-via.txt` says
 /// which, and `<dir>/input-len.txt` is its length in bytes. `deaf` (when `<dir>/deaf` exists and

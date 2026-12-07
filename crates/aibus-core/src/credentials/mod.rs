@@ -69,7 +69,7 @@ impl From<KeychainError> for CredentialError {
     }
 }
 
-/// What `aibus doctor` reports for the credential store.
+/// What `busfactory doctor` reports for the credential store.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum StoreHealth {
     /// The keychain's name, as in `keyring (Secret Service)`.
@@ -354,7 +354,7 @@ impl CredentialStore {
             return Ok(self.oauth_credential(name, &tokens));
         }
         let fail = |m: &str| {
-            CredentialError::OAuth(format!("{m}; run: aibus account add {name} --oauth"))
+            CredentialError::OAuth(format!("{m}; run: busfactory account add {name} --oauth"))
         };
         let refresh = tokens
             .refresh

@@ -145,12 +145,12 @@ fn the_prompt_takes_text_and_plain_keys_are_not_commands_there() {
 fn aibus_opens_with_an_empty_prompt_and_its_placeholder() {
     let mut r = rig((80, 24));
     assert_eq!(r.ui.prompt.text, "");
-    r.ui.prompt.placeholder = "aibus --model sonnet".into();
+    r.ui.prompt.placeholder = "busfactory --model sonnet".into();
     r.ui.prompt.cwd = "~/proj".into();
     r.settle();
     let text = r.text();
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[lines.len() - 2].starts_with(" ~/proj $ aibus --model sonnet"), "{text}");
+    assert!(lines[lines.len() - 2].starts_with(" ~/proj $ busfactory --model sonnet"), "{text}");
 }
 
 #[test]

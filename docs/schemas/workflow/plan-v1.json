@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/workflow/plan-v1.json",
-  "title": "aibus workflow plan v1",
-  "description": "What `aibus workflow plan --dry-run --json` prints and the MCP tool `workflow_plan` returns: the compiled plan of a workflow (#283). Every value comes from the workflow file and the agent definitions; nothing comes from the host, the clock or a run, so the same input compiles to the same bytes anywhere. plan_hash is the sha256 of the plan's canonical JSON (keys sorted, no whitespace) without the plan_hash key. Content hashes read CRLF as LF.",
+  "title": "busfactory workflow plan v1",
+  "description": "What `busfactory workflow plan --dry-run --json` prints and the MCP tool `workflow_plan` returns: the compiled plan of a workflow (#283). Every value comes from the workflow file and the agent definitions; nothing comes from the host, the clock or a run, so the same input compiles to the same bytes anywhere. plan_hash is the sha256 of the plan's canonical JSON (keys sorted, no whitespace) without the plan_hash key. Content hashes read CRLF as LF.",
   "type": "object",
   "additionalProperties": false,
   "required": [

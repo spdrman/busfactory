@@ -12,7 +12,7 @@ use toml::{Table, Value};
 
 use super::Config;
 
-/// A config problem with where it is. `aibus config validate` prints it and exits 3.
+/// A config problem with where it is. `busfactory config validate` prints it and exits 3.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ConfigFileError {
     pub path: PathBuf,
@@ -63,7 +63,7 @@ pub fn parse_file(path: &Path, text: &str) -> Result<(Table, Vec<String>), Confi
                 path: path.to_owned(),
                 line,
                 // The spec's exact words (07 section 3).
-                message: "credentials do not go in config; run: aibus account add <name> --key-stdin"
+                message: "credentials do not go in config; run: busfactory account add <name> --key-stdin"
                     .to_owned(),
             });
         }
@@ -314,7 +314,7 @@ fn find_line_flat(text: &str, dotted: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
-    const KEY_MSG: &str = "credentials do not go in config; run: aibus account add <name> --key-stdin";
+    const KEY_MSG: &str = "credentials do not go in config; run: busfactory account add <name> --key-stdin";
 
     fn p() -> &'static Path {
         Path::new("config.toml")

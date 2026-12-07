@@ -1,4 +1,4 @@
-//! The README demo (`aibus demo`, hidden): two plays draw the same frames, nothing personal
+//! The README demo (`busfactory demo`, hidden): two plays draw the same frames, nothing personal
 //! shows in them, and the committed GIF is about ten seconds long.
 
 mod common;

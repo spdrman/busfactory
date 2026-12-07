@@ -17,30 +17,30 @@ refuse() { name=$1; shift; if "$@"; then bad "$name"; else ok "$name"; fi; }
 # A SHA256SUMS where every file has a different, recognisable checksum (target index repeated).
 i=0
 : >"$t/SHA256SUMS"
-for f in aibus-aarch64-apple-darwin.tar.gz aibus-x86_64-apple-darwin.tar.gz \
-  aibus-x86_64-unknown-linux-gnu.tar.gz aibus-aarch64-unknown-linux-gnu.tar.gz \
-  aibus-x86_64-unknown-linux-musl.tar.gz aibus-x86_64-pc-windows-msvc.zip aibus.cdx.json; do
+for f in busfactory-aarch64-apple-darwin.tar.gz busfactory-x86_64-apple-darwin.tar.gz \
+  busfactory-x86_64-unknown-linux-gnu.tar.gz busfactory-aarch64-unknown-linux-gnu.tar.gz \
+  busfactory-x86_64-unknown-linux-musl.tar.gz busfactory-x86_64-pc-windows-msvc.zip busfactory.cdx.json; do
   i=$((i + 1))
   d=$(printf '%x' "$i")
   printf '%s  %s\n' "$(printf '%064s' '' | tr ' ' "$d")" "$f" >>"$t/SHA256SUMS"
 done
 
-sh "$render" 0.1.0 "$t/SHA256SUMS" "$t/aibus.rb" >/dev/null
-f=$t/aibus.rb
+sh "$render" 0.1.0 "$t/SHA256SUMS" "$t/busfactory.rb" >/dev/null
+f=$t/busfactory.rb
 
 # The sha256 on the line after each url must be that target's checksum.
 sum_after() { awk -v u="$1" 'index($0, u) {getline; gsub(/.*sha256 "|".*/, ""); print; exit}' "$f"; }
 want() { printf '%064s' '' | tr ' ' "$1"; }
-expect "aarch64 macOS checksum" test "$(sum_after aibus-aarch64-apple-darwin.tar.gz)" = "$(want 1)"
-expect "x86_64 macOS checksum" test "$(sum_after aibus-x86_64-apple-darwin.tar.gz)" = "$(want 2)"
-expect "aarch64 linux (glibc) checksum" test "$(sum_after aibus-aarch64-unknown-linux-gnu.tar.gz)" = "$(want 4)"
-expect "x86_64 linux (musl) checksum" test "$(sum_after aibus-x86_64-unknown-linux-musl.tar.gz)" = "$(want 5)"
+expect "aarch64 macOS checksum" test "$(sum_after busfactory-aarch64-apple-darwin.tar.gz)" = "$(want 1)"
+expect "x86_64 macOS checksum" test "$(sum_after busfactory-x86_64-apple-darwin.tar.gz)" = "$(want 2)"
+expect "aarch64 linux (glibc) checksum" test "$(sum_after busfactory-aarch64-unknown-linux-gnu.tar.gz)" = "$(want 4)"
+expect "x86_64 linux (musl) checksum" test "$(sum_after busfactory-x86_64-unknown-linux-musl.tar.gz)" = "$(want 5)"
 refuse "the glibc x86_64 and windows sums are not used" grep -E "$(want 3)|$(want 6)|$(want 7)" "$f"
 expect "version is set" grep -q '^  version "0.1.0"$' "$f"
 refuse "no template tokens left" grep -q '@[A-Z0-9_]*@' "$f"
 refuse "real sums carry no placeholder header" grep -q PLACEHOLDER "$f"
 expect "livecheck block present" grep -q 'livecheck do' "$f"
-expect "test block runs aibus version" grep -q 'bin}/aibus version' "$f"
+expect "test block runs busfactory version" grep -q 'bin}/busfactory version' "$f"
 expect "rendered formula passes ruby -c" ruby -c "$f"
 
 # A leading v on the version is accepted.
@@ -50,7 +50,7 @@ expect "leading v is stripped" grep -q '^  version "0.2.0"$' "$t/v.rb"
 # Placeholder checksums are marked loudly.
 zero=$(printf '%064s' '' | tr ' ' 0)
 for tg in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-musl; do
-  printf '%s  aibus-%s.tar.gz\n' "$zero" "$tg"
+  printf '%s  busfactory-%s.tar.gz\n' "$zero" "$tg"
 done >"$t/ZERO"
 sh "$render" 0.1.0 "$t/ZERO" "$t/z.rb" >/dev/null
 expect "all-zero sums get a PLACEHOLDER header" grep -q '^# PLACEHOLDER CHECKSUMS' "$t/z.rb"
@@ -58,13 +58,13 @@ expect "placeholder formula passes ruby -c" ruby -c "$t/z.rb"
 
 # The committed formula is exactly what the script renders from its own version and checksums
 # (placeholder zeros before the first release, the release's real sums after the finalize job).
-c=$repo/Formula/aibus.rb
+c=$repo/Formula/busfactory.rb
 cver=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$c")
 for tg in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-musl; do
-  printf '%s  aibus-%s.tar.gz\n' "$(awk -v u="aibus-$tg.tar.gz" 'index($0, u) {getline; gsub(/.*sha256 "|".*/, ""); print; exit}' "$c")" "$tg"
+  printf '%s  busfactory-%s.tar.gz\n' "$(awk -v u="busfactory-$tg.tar.gz" 'index($0, u) {getline; gsub(/.*sha256 "|".*/, ""); print; exit}' "$c")" "$tg"
 done >"$t/COMMITTED"
 sh "$render" "$cver" "$t/COMMITTED" "$t/committed.rb" >/dev/null
-expect "committed Formula/aibus.rb is what the script renders from its own sums" diff -u "$c" "$t/committed.rb"
+expect "committed Formula/busfactory.rb is what the script renders from its own sums" diff -u "$c" "$t/committed.rb"
 
 # Failure modes.
 grep -v musl "$t/SHA256SUMS" >"$t/MISSING"

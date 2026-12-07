@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/workflow/v1.json",
-  "title": "aibus workflow v1",
-  "description": "A workflow file (.aibus/workflows/<name>.toml, or workflows/<name>.toml inside a .aibus bundle) read as JSON: a named chain of delegations, or with [[route]] a graph of them. Every field added for the compiler (#283) is optional, and a file that uses none of them is the chain it always was. This schema covers the shape only. It cannot express the template rules (a {{...}} must close, be one of input, prev.summary or steps.<key>.summary, and read a step that runs before this one), the graph rules (routes name steps, forward routes make a DAG from the first step that reaches every scheduled step, a route back needs max_iterations, a native subagent has a parent on its own runtime and is never routed to), or which agents exist and what their tools grant. `aibus workflow validate` and `aibus workflow plan --dry-run` check all of them.",
+  "title": "busfactory workflow v1",
+  "description": "A workflow file (.aibus/workflows/<name>.toml, or workflows/<name>.toml inside a .aibus bundle) read as JSON: a named chain of delegations, or with [[route]] a graph of them. Every field added for the compiler (#283) is optional, and a file that uses none of them is the chain it always was. This schema covers the shape only. It cannot express the template rules (a {{...}} must close, be one of input, prev.summary or steps.<key>.summary, and read a step that runs before this one), the graph rules (routes name steps, forward routes make a DAG from the first step that reaches every scheduled step, a route back needs max_iterations, a native subagent has a parent on its own runtime and is never routed to), or which agents exist and what their tools grant. `busfactory workflow validate` and `busfactory workflow plan --dry-run` check all of them.",
   "type": "object",
   "additionalProperties": false,
   "required": [

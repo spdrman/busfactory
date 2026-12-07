@@ -1,4 +1,4 @@
-//! `aibus mcp`: the stdio MCP server of `aibus-mcp`. stdout carries JSON-RPC and nothing else;
+//! `busfactory mcp`: the stdio MCP server of `aibus-mcp`. stdout carries JSON-RPC and nothing else;
 //! the log goes to stderr, through the redactor, at the level `-v`, `AIBUS_LOG` or `RUST_LOG`
 //! give (warnings by default).
 
@@ -53,7 +53,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
         tracing::warn!("log directive {d:?} ignored");
     }
 
-    tracing::info!(write = caps.write, gates = caps.gates, run = caps.run, session = caps.session(), "aibus mcp starting");
+    tracing::info!(write = caps.write, gates = caps.gates, run = caps.run, session = caps.session(), "busfactory mcp starting");
     let caps_session = caps.session();
     let (project, paths) = (g.project_dir()?, g.paths()?);
     // `--max-cost-usd` defaults to the configured per-run limit. Reading the config reads no
@@ -131,7 +131,7 @@ fn http_setup(text: &str, redactor: &Redactor) -> Result<(std::net::SocketAddr, 
         Err(_) => {
             let t: String = rand::random::<[u8; 32]>().iter().map(|b| format!("{b:02x}")).collect();
             eprintln!(
-                "aibus mcp: AIBUS_MCP_TOKEN is not set, so this run made a token. It is shown once and not stored.\n\
+                "busfactory mcp: AIBUS_MCP_TOKEN is not set, so this run made a token. It is shown once and not stored.\n\
                  Authorization: Bearer {t}"
             );
             t

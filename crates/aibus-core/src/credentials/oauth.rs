@@ -268,7 +268,7 @@ mod tests {
         };
         store.store_oauth(&name, &expired(Some("some-refresh"))).unwrap();
         let e = store.resolve(&account).unwrap_err().to_string();
-        assert!(e.contains("no OAuth flow") && e.contains("aibus account add w --oauth"), "{e}");
+        assert!(e.contains("no OAuth flow") && e.contains("busfactory account add w --oauth"), "{e}");
         store.store_oauth(&name, &expired(None)).unwrap();
         assert!(store.resolve(&account).unwrap_err().to_string().contains("no refresh token"));
     }

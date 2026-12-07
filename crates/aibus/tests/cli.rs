@@ -7,7 +7,7 @@ use std::fs;
 use common::{aibus, command, stderr};
 use aibus_testkit::xdg_temp;
 
-const KEY_MSG: &str = "credentials do not go in config; run: aibus account add <name> --key-stdin";
+const KEY_MSG: &str = "credentials do not go in config; run: busfactory account add <name> --key-stdin";
 
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -18,9 +18,9 @@ fn version_prints_and_exits_0() {
     let home = xdg_temp();
     let out = aibus(home.path(), &["version"]);
     assert_eq!(out.status.code(), Some(0));
-    // `aibus <version> (commit <sha>)`, with `tag <tag>, ` before the commit on a tagged build.
+    // `busfactory <version> (commit <sha>)`, with `tag <tag>, ` before the commit on a tagged build.
     let text = stdout(&out);
-    let prefix = format!("aibus {} (", env!("CARGO_PKG_VERSION"));
+    let prefix = format!("busfactory {} (", env!("CARGO_PKG_VERSION"));
     assert!(text.starts_with(&prefix) && text.contains("commit ") && text.ends_with(")\n"), "{text}");
     let json: serde_json::Value =
         serde_json::from_str(&stdout(&aibus(home.path(), &["version", "--json"]))).unwrap();
@@ -142,7 +142,7 @@ fn validate_exits_3_with_path_and_line_and_the_exact_key_message() {
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(
         stderr(&out),
-        format!("aibus: config: {}:7: {KEY_MSG}\n", file.display())
+        format!("busfactory: config: {}:7: {KEY_MSG}\n", file.display())
     );
 
     fs::write(&file, "[limits\nmax_turns = 1\n").unwrap();

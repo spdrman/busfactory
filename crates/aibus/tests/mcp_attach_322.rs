@@ -1,4 +1,4 @@
-//! #322 (Phase 1 spike) end to end: the real `aibus mcp` binary over stdio, a fake attached agent
+//! #322 (Phase 1 spike) end to end: the real `busfactory mcp` binary over stdio, a fake attached agent
 //! (the test's MCP client), the session's real control endpoint, and behind it the terminal
 //! loop's own handler (`aibus_tui::remote::handle`) over a real graph. One workflow step goes
 //! out to the attached session and its result comes back; the user's side is typed lines.

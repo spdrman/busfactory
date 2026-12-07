@@ -33,7 +33,7 @@ impl Env {
         let paths = g.paths()?;
         let loaded = config::load(&paths.config_file(), Some(&project_dir(&cwd).join("settings.toml")))?;
         for w in &loaded.warnings {
-            eprintln!("aibus: warning: {w}");
+            eprintln!("busfactory: warning: {w}");
         }
         Ok(Self {
             user_dir: paths.config.join("agents"),
@@ -89,7 +89,7 @@ impl Env {
         )
         .map_err(|e| AibusError::Usage(e.to_string()))?;
         for w in &found.warnings {
-            eprintln!("aibus: warning: {w}");
+            eprintln!("busfactory: warning: {w}");
         }
         Ok(found)
     }

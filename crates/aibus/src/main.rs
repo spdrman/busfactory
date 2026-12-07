@@ -67,7 +67,7 @@ fn main() -> std::process::ExitCode {
     match outcome {
         Ok(Ok(code)) => std::process::ExitCode::from(code),
         Ok(Err(e)) => {
-            eprintln!("aibus: {}", aibus_core::text::strip_ansi(&redactor.redact(&e.to_string())));
+            eprintln!("busfactory: {}", aibus_core::text::strip_ansi(&redactor.redact(&e.to_string())));
             std::process::ExitCode::from(e.exit_code())
         }
         Err(_) => std::process::ExitCode::from(1),
@@ -92,7 +92,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
                     })
                 );
             } else {
-                println!("aibus {}", doctor::build_id());
+                println!("busfactory {}", doctor::build_id());
             }
             Ok(0)
         }
@@ -147,7 +147,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
             workflow_plan::export(&cli.global, &target, dir.as_deref(), apply.as_deref(), redactor)
         }
         Some(Command::Workflow(WorkflowCmd::Run { name, input, script })) => {
-            // The same session as `aibus run --workflow <name> <input>`.
+            // The same session as `busfactory run --workflow <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
                 workflow: Some(name),
@@ -171,7 +171,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
     }
 }
 
-/// No subcommand (06 section 5). With stdout piped this is `aibus run`, with a note on stderr;
+/// No subcommand (06 section 5). With stdout piped this is `busfactory run`, with a note on stderr;
 /// on a terminal it is the dashboard, which a `TERM=dumb` terminal cannot draw.
 fn bare(
     global: cli::Global,
@@ -179,7 +179,7 @@ fn bare(
     redactor: &Redactor,
 ) -> Result<u8, AibusError> {
     if !std::io::stdout().is_terminal() {
-        eprintln!("aibus: stdout is not a terminal, running as `aibus run`");
+        eprintln!("busfactory: stdout is not a terminal, running as `busfactory run`");
         let args = RunArgs {
             prompt,
             ..RunArgs::default()

@@ -1,5 +1,5 @@
-//! Stamps the binary with the tag and commit it was built from, for `aibus version` and
-//! `aibus doctor`. The release workflow sets `AIBUS_TAG` and `AIBUS_COMMIT`; a build from a git
+//! Stamps the binary with the tag and commit it was built from, for `busfactory version` and
+//! `busfactory doctor`. The release workflow sets `AIBUS_TAG` and `AIBUS_COMMIT`; a build from a git
 //! checkout asks git; a build from a crates.io tarball has neither and says `unknown`.
 
 use std::process::Command;

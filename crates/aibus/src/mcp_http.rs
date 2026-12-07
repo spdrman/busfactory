@@ -1,4 +1,4 @@
-//! `aibus mcp --http`: the Streamable HTTP listener (E11, #106). It lives in the binary so that
+//! `busfactory mcp --http`: the Streamable HTTP listener (E11, #106). It lives in the binary so that
 //! `aibus-mcp` keeps no socket and no HTTP stack in its closure; rmcp's Tower service does the
 //! protocol, the `Host` and `Origin` checks (403) and the `MCP-Protocol-Version` check (400), and
 //! this file adds the three things aibus insists on: the listener is already bound to a loopback
@@ -72,8 +72,8 @@ pub fn serve(
             StreamableHttpService::new(move || Ok(shared.clone()), Arc::new(LocalSessionManager::default()), config);
         let token = Arc::new(token);
 
-        println!("aibus mcp listening on http://{local}{ENDPOINT}");
-        tracing::info!(%local, "aibus mcp serving Streamable HTTP");
+        println!("busfactory mcp listening on http://{local}{ENDPOINT}");
+        tracing::info!(%local, "busfactory mcp serving Streamable HTTP");
 
         loop {
             tokio::select! {
@@ -108,7 +108,7 @@ pub fn serve(
         }
         // Ends every open stream; the runtime going away closes the rest.
         stop.cancel();
-        tracing::info!("aibus mcp stopped");
+        tracing::info!("busfactory mcp stopped");
         Ok(())
     })
 }

@@ -1,4 +1,4 @@
-//! The workflow author's side of the binary (G6, G8): the program's own `aibus mcp` as the
+//! The workflow author's side of the binary (G6, G8): the program's own `busfactory mcp` as the
 //! server it talks to, and the call the lead makes to start it.
 //!
 //! The server is read-only unless the owner starts the author with `/workflow new --write` or

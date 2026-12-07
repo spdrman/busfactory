@@ -14,7 +14,9 @@ pub enum CredentialError {
     #[error("account {0} was rejected")]
     Rejected(AccountName),
     /// Also the TUI banner.
-    #[error("no account serves model {0}; add one with: aibus account add <name> --provider <id>")]
+    #[error(
+        "no account serves model {0}; add one with: busfactory account add <name> --provider <id>"
+    )]
     NoAccountForModel(String),
     /// A `key_ref` that is not `keyring:`, `env:` or `file:`. The value is never echoed: it may
     /// be the secret itself.
@@ -54,7 +56,7 @@ pub enum AibusError {
     #[error("config: {0}")]
     ConfigFile(#[from] crate::config::ConfigFileError),
     /// `--agent <name>` or `@agent-<name>` names no definition.
-    #[error("no agent named {0}; see: aibus agent list")]
+    #[error("no agent named {0}; see: busfactory agent list")]
     UnknownAgent(String),
     #[error("auth: {0}")]
     Auth(#[from] CredentialError),

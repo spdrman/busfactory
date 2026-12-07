@@ -325,7 +325,7 @@ fn step_7_no_account_is_exit_4_with_a_hint_the_banner_can_show() {
     let r = registry(|_| {});
     let e = r.select(&full("gpt-9"), &hints()).unwrap_err();
     assert_eq!(e, SelectError::NoAccount { model: "gpt-9".into() });
-    assert!(e.to_string().contains("aibus account add"));
+    assert!(e.to_string().contains("busfactory account add"));
     assert_eq!(AibusError::from(e).exit_code(), 4);
     for e in [
         SelectError::Unknown(name("x")),

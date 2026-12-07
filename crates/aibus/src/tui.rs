@@ -77,7 +77,7 @@ pub fn options(
         prompt: {
             let mut p = Prompt::default().with_text(prompt);
             p.cwd = tilde(&env.cwd, env.home.as_deref());
-            p.placeholder = std::iter::once("aibus").chain(launch).collect::<Vec<_>>().join(" ");
+            p.placeholder = std::iter::once("busfactory").chain(launch).collect::<Vec<_>>().join(" ");
             p.hints = cfg.ui.hints && sessions_seen(&paths.state) < aibus_tui::prompt::HINT_SESSIONS;
             p
         },
@@ -123,7 +123,7 @@ fn count_session(state: &Path) {
         .and_then(|()| aibus_core::persist::fs::write_private(state.join("sessions_seen"), n.to_string()));
 }
 
-/// One account operation from the Accounts screen, run by the same code as `aibus account`. It
+/// One account operation from the Accounts screen, run by the same code as `busfactory account`. It
 /// returns at once: a provider verify takes seconds, and the dashboard keeps drawing meanwhile.
 /// The work runs on a thread of its own (`account test` starts a runtime of its own), and what
 /// it did comes back as `Msg::AccountOpDone`, after a `Msg::AccountsReloaded` when the accounts
@@ -260,7 +260,7 @@ impl std::io::Write for Lines {
     }
 }
 
-/// The session's control socket for `aibus mcp --session` (#274), served on `rt`: what a client
+/// The session's control socket for `busfactory mcp --session` (#274), served on `rt`: what a client
 /// sends reaches the loop through `opts.remote`. A socket that cannot be opened is a line in the
 /// log and a line on the screen, not a reason to refuse the session.
 #[cfg(unix)]
@@ -301,7 +301,7 @@ fn control(
                 _ => e.to_string(),
             };
             let _ = app.step(Msg::IoError {
-                context: format!("control socket, so `aibus mcp` will not find this session: {why}"),
+                context: format!("control socket, so `busfactory mcp` will not find this session: {why}"),
                 error: String::new(),
             });
             None
@@ -339,7 +339,7 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
         &Env::from_process(&ctx.cwd),
     );
     for w in warnings {
-        eprintln!("aibus: warning: {w}");
+        eprintln!("busfactory: warning: {w}");
     }
     let (Some(rt), Some(mut app)) = (ctx.rt.as_ref(), ctx.app.take()) else {
         return Err(not_ready("runtime"));
@@ -370,7 +370,7 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
     };
     app.step(Msg::WorkflowsLoaded { rows: aibus_core::workflow::rows(&workflows.dirs), shown: None, said: None })?;
     opts.workflows = Some(workflows);
-    // `/runs` reads the recorded runs of external CLIs where `aibus runs` does.
+    // `/runs` reads the recorded runs of external CLIs where `busfactory runs` does.
     opts.recorded = Some(paths.state.join("traces"));
     opts.sessions = Some(aibus_tui::sessions::Setup {
         state: paths.state.clone(),
@@ -484,7 +484,7 @@ mod tests {
     use crate::cli::Cli;
 
     fn global(args: &[&str]) -> Global {
-        let mut argv = vec!["aibus"];
+        let mut argv = vec!["busfactory"];
         argv.extend(args);
         Cli::parse_from(argv).global
     }
@@ -535,13 +535,13 @@ mod tests {
         let env = Env {
             home: Some("/home/me".into()),
             cwd: PathBuf::from("/home/me/app"),
-            args: vec!["/usr/bin/aibus".into(), "--model".into(), "sonnet".into()],
+            args: vec!["/usr/bin/busfactory".into(), "--model".into(), "sonnet".into()],
             ..Env::default()
         };
         let (o, warnings) = options(&global(&[]), &cfg, &paths(), None, "", &env);
         assert_eq!(o.prompt.cwd, "~/app");
         assert_eq!(o.prompt.text, "");
-        assert_eq!(o.prompt.placeholder, "aibus --model sonnet");
+        assert_eq!(o.prompt.placeholder, "busfactory --model sonnet");
         assert_eq!(o.layout_file, Some(PathBuf::from("/home/me/.local/state/aibus/ui.toml")));
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("unknown action `nonsense`"), "{warnings:?}");

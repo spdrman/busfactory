@@ -93,7 +93,7 @@ pub struct Ctx {
     /// Starts the lead's children, hands their results back and holds the limits.
     pub orch: Option<Arc<Orchestrator>>,
     pub launcher: Option<Arc<ChildLauncher>>,
-    /// The connection to this program's own `aibus mcp`, which the workflow author uses; `None`
+    /// The connection to this program's own `busfactory mcp`, which the workflow author uses; `None`
     /// when the user has their own `[mcp.aibus]` or it did not start.
     pub author: Option<Arc<aibus_core::mcp::Client>>,
     /// What runs `[hooks]` and the definitions' hooks; runs nothing under `--no-hooks`.
@@ -285,7 +285,7 @@ impl Step for ParseCli {
         // `--agent` may bring its own `initial_prompt`, which the loop step looks up.
         if ctx.prompt.trim().is_empty() && ctx.global.agent.is_none() {
             return Err(usage(
-                "aibus run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)",
+                "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)",
             ));
         }
         Ok(())
@@ -306,7 +306,7 @@ impl Step for LoadConfig {
         let project = project_dir(&ctx.cwd).join("settings.toml");
         let mut loaded = config::load(&paths.config_file(), Some(&project))?;
         for w in &loaded.warnings {
-            eprintln!("aibus: warning: {w}");
+            eprintln!("busfactory: warning: {w}");
         }
         crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
 
@@ -340,7 +340,7 @@ impl Step for OpenSession {
         // Sessions past their retention go first, at most once a day (07 section 4).
         let days = u64::from(cfg.persist.session_retention_days);
         if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
-            eprintln!("aibus: warning: pruning old sessions: {e}");
+            eprintln!("busfactory: warning: pruning old sessions: {e}");
         }
         let id = SessionId::new();
         let dir = ctx
@@ -391,7 +391,7 @@ impl Step for OpenSession {
         let indexed = Index::open(&paths.data.join("index.sqlite"))
             .and_then(|mut i| i.upsert(&session.meta, &read_runs(&session.dir)));
         if let Err(e) = indexed {
-            eprintln!("aibus: warning: {e}");
+            eprintln!("busfactory: warning: {e}");
         }
         Ok(())
     }
@@ -447,7 +447,7 @@ impl Step for DiscoverAgents {
         )
         .map_err(|e| AibusError::Usage(e.to_string()))?;
         for w in &found.warnings {
-            eprintln!("aibus: warning: {w}");
+            eprintln!("busfactory: warning: {w}");
         }
         let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
         app.step(Msg::AgentsReloaded {
@@ -611,7 +611,7 @@ impl Step for StartRuntime {
 
 // 8 ---------------------------------------------------------------------------------------
 
-/// Headless is the only loop so far (`aibus run`); the TUI loop, with raw mode and the alternate
+/// Headless is the only loop so far (`busfactory run`); the TUI loop, with raw mode and the alternate
 /// screen, is entered here when it is wired to a terminal. This step settles the lead run.
 struct EnterLoop;
 
@@ -667,7 +667,7 @@ impl Step for EnterLoop {
         }
         if prompt.trim().is_empty() && !ctx.interactive {
             return Err(AibusError::Usage(
-                "aibus run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)".into(),
+                "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)".into(),
             ));
         }
         // `@agent-<name> <rest>` opens the lead with a delegate to that agent (01 section 4.2).
@@ -766,7 +766,7 @@ impl Step for EnterLoop {
                             Some((s.runs, s.completed))
                         })
                 }
-                Err(e) => eprintln!("aibus: warning: roster stats: {e}"),
+                Err(e) => eprintln!("busfactory: warning: roster stats: {e}"),
             }
         }
         orch.set_roster(roster);
@@ -774,7 +774,7 @@ impl Step for EnterLoop {
             result_max_bytes: cfg.limits.result_max_bytes,
             bash_max_output_bytes: cfg.tools.bash_max_output_bytes,
         };
-        // Only the `--json` control channel can answer a prompt in `aibus run`. Without it
+        // Only the `--json` control channel can answer a prompt in `busfactory run`. Without it
         // `default` mode refuses what would ask, with `PermissionNeeded` then
         // `PermissionDecided { denied, "no tty" }`.
         let bash = Arc::new(
@@ -803,7 +803,7 @@ impl Step for EnterLoop {
         let (triggers, trigger_warnings) =
             Triggers::load(&Triggers::files(&ctx.cwd, Some(&paths.config)));
         for w in trigger_warnings {
-            eprintln!("aibus: warning: {w}");
+            eprintln!("busfactory: warning: {w}");
         }
         let hooks = Arc::new(
             if ctx.global.no_hooks {
@@ -837,13 +837,13 @@ impl Step for EnterLoop {
                 &session.id.to_string(),
             ));
             for w in warnings {
-                eprintln!("aibus: warning: {w}");
+                eprintln!("busfactory: warning: {w}");
             }
             for tool in found {
                 registry.register(tool);
             }
         }
-        // The workflow author talks to `aibus mcp` over stdio, read-only (no `--allow`): started
+        // The workflow author talks to `busfactory mcp` over stdio, read-only (no `--allow`): started
         // here, at the first point the registry is built, because it is built once. A user's own
         // `[mcp.aibus]` is theirs and is left alone.
         let wants_author = ctx.interactive || ctx.global.agent.as_deref() == Some("workflow-author");
@@ -863,7 +863,7 @@ impl Step for EnterLoop {
                     Some(client)
                 }
                 Err(why) => {
-                    eprintln!("aibus: warning: mcp.aibus (the workflow author): {why}");
+                    eprintln!("busfactory: warning: mcp.aibus (the workflow author): {why}");
                     None
                 }
             }
@@ -963,7 +963,7 @@ impl Step for EnterLoop {
                         fallback: None,
                     });
                 }
-                Err(e) => eprintln!("aibus: warning: prompt hooks have no model to ask: {e}"),
+                Err(e) => eprintln!("busfactory: warning: prompt hooks have no model to ask: {e}"),
             }
         }
         // The advisor and the router get their own models and accounts, or a note on stderr
@@ -1115,7 +1115,7 @@ impl Step for EnterLoop {
             };
             match agent_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
                 Ok(w) => ctx.agent_watch = Some(w),
-                Err(e) => eprintln!("aibus: warning: not watching agent directories: {e}"),
+                Err(e) => eprintln!("busfactory: warning: not watching agent directories: {e}"),
             }
         }
 
@@ -1138,7 +1138,7 @@ impl Step for EnterLoop {
         ctx.continuity = Some(session_continuity);
         match agent_watch::start(&[handoffs], RecursiveMode::Recursive, &tx, reload) {
             Ok(w) => ctx.handoff_watch = Some(w),
-            Err(e) => eprintln!("aibus: warning: not watching the handoff directory: {e}"),
+            Err(e) => eprintln!("busfactory: warning: not watching the handoff directory: {e}"),
         }
         Ok(())
     }
@@ -1146,10 +1146,10 @@ impl Step for EnterLoop {
     fn stop(&mut self, ctx: &mut Ctx) -> Result<(), AibusError> {
         ctx.agent_watch = None;
         // Session end: a clean worktree a killed run left behind goes, a dirty one stays and
-        // `aibus doctor` lists it (09 section 7).
+        // `busfactory doctor` lists it (09 section 7).
         if let Some(l) = &ctx.launcher {
             for kept in aibus_core::worktree::sweep(&l.worktrees) {
-                eprintln!("aibus: kept worktree with changes: {}", kept.path.display());
+                eprintln!("busfactory: kept worktree with changes: {}", kept.path.display());
             }
         }
         ctx.handoff_watch = None;
@@ -1197,7 +1197,7 @@ impl StartHooks {
         let fired = rt.block_on(hooks.fire(&input, &def_hooks, &cancel));
         for ran in &fired.ran {
             if let Some(m) = ran.outcome.message.as_deref().filter(|m| m.starts_with("hook error: ")) {
-                eprintln!("aibus: warning: {m}");
+                eprintln!("busfactory: warning: {m}");
             }
             if let Some(app) = ctx.app.as_mut() {
                 let _ = app.step(Msg::HookFired {
@@ -1218,7 +1218,7 @@ impl Step for StartHooks {
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), AibusError> {
         if ctx.global.no_hooks {
-            eprintln!("aibus: warning: --no-hooks: no hooks will run");
+            eprintln!("busfactory: warning: --no-hooks: no hooks will run");
             return Ok(());
         }
         let (cfg, _) = ctx.plan.as_ref().ok_or_else(|| not_ready("loop"))?;

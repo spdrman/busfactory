@@ -1,6 +1,6 @@
 //! The MCP conformance harness tested on its own (#96), against the recorded stdio server in
 //! `fixtures/mcp/server.sh`, the one the client tests in aibus-core use. These pass without
-//! `aibus mcp`; `mcp_server.rs` is what needs the server.
+//! `busfactory mcp`; `mcp_server.rs` is what needs the server.
 
 mod common;
 

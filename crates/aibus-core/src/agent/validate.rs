@@ -1,4 +1,4 @@
-//! `aibus agent validate` (01 section 1.4): what a definition promises against what exists.
+//! `busfactory agent validate` (01 section 1.4): what a definition promises against what exists.
 //! `def::parse` has already checked the shape of the fields; this checks them against the tools,
 //! accounts, models and hook commands the session really has.
 

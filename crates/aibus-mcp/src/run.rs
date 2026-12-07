@@ -1,6 +1,6 @@
 //! `workflow_run`, `agent_run`, `run_status` and `run_cancel` (#104, #391, behind `--allow run`).
 //!
-//! A run is a child `aibus run --workflow <name> --json` (or `--agent <name> run`) of this process, started with the
+//! A run is a child `busfactory run --workflow <name> --json` (or `--agent <name> run`) of this process, started with the
 //! permission mode `dont-ask` on the command line, `AIBUS_I_KNOW` removed from its environment,
 //! the `--allow-tool` patterns as its only pre-approvals, and its input on stdin (never on the
 //! command line, where `ps` shows it to other users) which is then closed, so nothing it does

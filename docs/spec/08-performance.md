@@ -60,7 +60,7 @@ A session running for 12 hours with 300 runs must stay under 500 MiB resident. T
 | tokio tasks | one per run plus one per hook process; `max_concurrent_runs` (8) and `max_runs_per_session` (500) bound them | orchestrator |
 | Model/tokenizer caches | under 20 MiB | lazy, per provider |
 
-`aibus doctor --session <id>` prints the live numbers; `eng:mem` is sampled every 10 s into the graph so the status bar can show `mem 212M` when `-v`.
+`busfactory doctor --session <id>` prints the live numbers; `eng:mem` is sampled every 10 s into the graph so the status bar can show `mem 212M` when `-v`.
 
 ## 6. Tracing
 

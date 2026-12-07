@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Records `aibus demo` in a pseudo-terminal and writes an asciicast v2 file.
+"""Records `busfactory demo` in a pseudo-terminal and writes an asciicast v2 file.
 
     demo-cast.py <cols> <rows> <out.cast> <command> [args...]
 

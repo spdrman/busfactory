@@ -1,6 +1,6 @@
-// What `aibus run` plays back against the fake when no --script is given: look at the top of
+// What `busfactory run` plays back against the fake when no --script is given: look at the top of
 // the tree, then answer. A turn ends at its `Stop`, and the next call to the model starts after
-// it, so the tail is for the calls that follow in a bigger run (`aibus run --workflow`, which
+// it, so the tail is for the calls that follow in a bigger run (`busfactory run --workflow`, which
 // the MCP server starts): each later step of a chain, the lead's report on it, and the learning
 // extraction at the end, which wants a JSON array and gets an empty one.
 [

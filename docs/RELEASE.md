@@ -13,25 +13,25 @@ fuzz targets.
 The credential store is `keyring`; the tests use an in-memory keychain. On each OS, with a fresh
 user and no `AIBUS_*` key variables set:
 
-* [ ] `aibus doctor` names the keychain backend it found, with no warning.
-* [ ] `printf %s "$KEY" | aibus account add smoke --provider anthropic --key-stdin` succeeds, and
-      `aibus account show smoke` prints the key reference and never the key.
+* [ ] `busfactory doctor` names the keychain backend it found, with no warning.
+* [ ] `printf %s "$KEY" | busfactory account add smoke --provider anthropic --key-stdin` succeeds, and
+      `busfactory account show smoke` prints the key reference and never the key.
 * [ ] The key is in the OS store, found by hand under the service name `aibus`:
       macOS Keychain Access, Windows Credential Manager, Linux Secret Service
       (`secret-tool search service aibus`).
-* [ ] `aibus account test smoke` reaches the provider. A wrong key reports an auth error.
-* [ ] `aibus run --agent explore "hello"` works with the key coming from the store.
+* [ ] `busfactory account test smoke` reaches the provider. A wrong key reports an auth error.
+* [ ] `busfactory run --agent explore "hello"` works with the key coming from the store.
 * [ ] Nothing under `~/.config/aibus`, `~/.local/share/aibus`, `~/.local/state/aibus` or
       `~/.cache/aibus` contains the key: `grep -r "$KEY" ~/.config/aibus ~/.local/share/aibus
       ~/.local/state/aibus ~/.cache/aibus` finds nothing.
-* [ ] `aibus account remove smoke` removes the entry from the OS store.
-* [ ] Linux without a running Secret Service: `aibus doctor` says so, and `--env` or `--file`
+* [ ] `busfactory account remove smoke` removes the entry from the OS store.
+* [ ] Linux without a running Secret Service: `busfactory doctor` says so, and `--env` or `--file`
       accounts still work.
 * [ ] macOS: the first access prompts once, "Always Allow" sticks across a binary update.
 
 ## Terminal emulators
 
-For each of iTerm2, Terminal.app, kitty, WezTerm and Windows Terminal, run `aibus` in a real
+For each of iTerm2, Terminal.app, kitty, WezTerm and Windows Terminal, run `busfactory` in a real
 window, then go through the list. Unix terminals on macOS and Linux, Windows Terminal on Windows
 (10 and 11).
 
@@ -55,8 +55,8 @@ window, then go through the list. Unix terminals on macOS and Linux, Windows Ter
 * [ ] Unicode: a streamed line with accents, CJK and an emoji keeps its alignment.
 * [ ] Quitting restores the terminal: the cursor is back, the alternate screen is left, the mouse
       mode is off.
-* [ ] `NO_COLOR=1` gives plain text, and `aibus run` with a piped stdout is a stream, never a TUI.
-* [ ] Windows Terminal only: `aibus run` from PowerShell and cmd, and the key reading when the
+* [ ] `NO_COLOR=1` gives plain text, and `busfactory run` with a piped stdout is a stream, never a TUI.
+* [ ] Windows Terminal only: `busfactory run` from PowerShell and cmd, and the key reading when the
       terminal is a tab in a split.
 
 ## Windows (unverified so far)
@@ -64,13 +64,13 @@ window, then go through the list. Unix terminals on macOS and Linux, Windows Ter
 I have no Windows machine at hand, so nothing in this section has been tried. The release workflow
 builds the `x86_64-pc-windows-msvc` binary, but a build is not a smoke run. On Windows 10 and 11:
 
-* [ ] The binary starts and `aibus doctor` passes. It names the keychain backend as Windows
+* [ ] The binary starts and `busfactory doctor` passes. It names the keychain backend as Windows
       Credential Manager (the `keyring` crate's `windows-native` feature).
 * [ ] The `account add` / `account show` / `account remove` steps of the keychain list above work,
       and the entry shows up in Credential Manager (service `aibus`, user `account:smoke`).
 * [ ] The TUI smoke-renders in Windows Terminal (not a blocker for the tag, Q21): dashboard,
       resize, quit restores the terminal.
-* [ ] `aibus version` prints the tag and commit of the release.
+* [ ] `busfactory version` prints the tag and commit of the release.
 
 Same for macOS arm64/x86_64 and Linux aarch64: the workflow builds them, I smoke-run the ones I
 have a machine for, and the rest go in the release notes as not tried.
@@ -90,10 +90,10 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
    no valid signed attestation (see "The release attestation" below).
 2. `build` runs `cargo build --release --locked -p aibus` on six runners (aarch64 and x86_64 macOS,
    x86_64 and aarch64 Linux glibc, x86_64 Linux musl, x86_64 Windows) with `AIBUS_TAG` and
-   `AIBUS_COMMIT` set, runs the binary once (`aibus version` must show the commit, and the tag on a
-   release), and packs `aibus-<target>.tar.gz` (`.zip` on Windows) holding `aibus-<target>/` with
+   `AIBUS_COMMIT` set, runs the binary once (`busfactory version` must show the commit, and the tag on a
+   release), and packs `busfactory-<target>.tar.gz` (`.zip` on Windows) holding `busfactory-<target>/` with
    the binary, `LICENSE` and `README.md`.
-3. `package` (read-only) writes the CycloneDX SBOM `aibus.cdx.json`, copies `install.sh` and
+3. `package` (read-only) writes the CycloneDX SBOM `busfactory.cdx.json`, copies `install.sh` and
    `install.ps1` from the repo root, and writes `SHA256SUMS` over all of it.
 4. `publish` (with `finalize`, the only job with `contents: write`, and the only one with
    `id-token: write`) signs every file with `cosign sign-blob` keyless (a `*.sigstore.json` bundle
@@ -102,10 +102,10 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
 5. `verify` downloads the published release and checks that the tag points at the release commit,
    that exactly the expected assets are there, that `SHA256SUMS` covers and matches them, that every
    bundle verifies against this workflow's identity
-   (`https://github.com/spdrman/aibus/.github/workflows/release.yml@refs/heads/release`), and that
-   `install.sh` from the release installs a working `aibus` on a Linux runner whose `aibus version`
+   (`https://github.com/spdrman/busfactory/.github/workflows/release.yml@refs/heads/release`), and that
+   `install.sh` from the release installs a working `busfactory` on a Linux runner whose `busfactory version`
    prints the tag and commit.
-6. `finalize` runs only if all of the above succeeded. It renders `Formula/aibus.rb` from the
+6. `finalize` runs only if all of the above succeeded. It renders `Formula/busfactory.rb` from the
    published `SHA256SUMS` (`packaging/homebrew/render-formula.sh <version> <SHA256SUMS>`), commits it
    to `release`, and merges `release` into `main` with a merge commit. It refuses if `release` or
    `main` moved during the run. If anything earlier failed it does not run, `main` is untouched,
@@ -123,9 +123,9 @@ exists. Every action is pinned to a full commit SHA, and `persist-credentials` i
 `finalize`. `main` has no branch protection, which `finalize` relies on for its push; if protection
 is added, `finalize` fails closed at the push and the merge is done by hand.
 
-Check a download with `cosign verify-blob --bundle aibus-<target>.tar.gz.sigstore.json
---certificate-identity https://github.com/spdrman/aibus/.github/workflows/release.yml@refs/heads/release
---certificate-oidc-issuer https://token.actions.githubusercontent.com aibus-<target>.tar.gz` and
+Check a download with `cosign verify-blob --bundle busfactory-<target>.tar.gz.sigstore.json
+--certificate-identity https://github.com/spdrman/busfactory/.github/workflows/release.yml@refs/heads/release
+--certificate-oidc-issuer https://token.actions.githubusercontent.com busfactory-<target>.tar.gz` and
 `sha256sum -c SHA256SUMS`.
 
 Not proven by a dry run: signing, publishing, `verify` and `finalize` only run on the real push, so
@@ -316,7 +316,7 @@ the tag `v<version>` when the PR lands on `release`.
    file is signed with it to prove it signs without a prompt (the sign preflight, see above).
 2. Cuts `release-prep/v<version>` from `origin/main`.
 3. One commit `Release v<version>`: `version` in `[workspace.package]` in `Cargo.toml` and the path
-   crates in `Cargo.lock` (what `lane/version-0.2.0` did). `Formula/aibus.rb` stays, `finalize` renders
+   crates in `Cargo.lock` (what `lane/version-0.2.0` did). `Formula/busfactory.rb` stays, `finalize` renders
    it. This is before the e2e, so the e2e and the attestation cover the tree that gets released.
 4. The full e2e (above). A stamp already there for the same tree is reused (`--rerun` forces it).
 5. `tools/release-attest/attest.sh`, then it checks the attestation covers the tree the e2e ran on.
@@ -356,10 +356,10 @@ fake runner, throwaway key, fake `gh`; no container).
       commit (squash and rebase fail in `prepare`). It does not close its issue: close that by hand. The merge
       is the trigger. If `release` does not exist yet, create it once from `main` (the one-time bootstrap; the stamp does not exist for that tree, so the skip is logged): `RELEASE_E2E_SKIP="bootstrap release branch" git push origin main:refs/heads/release`. A branch named `release/...` cannot exist next to `release`, so per-release work uses `release-prep/v<version>`.
 * [ ] Watch the run (`gh run watch`). The run summary says which job stopped it, if any.
-* [ ] When it is green: `main` has the merge commit and `Formula/aibus.rb`, the release has the
+* [ ] When it is green: `main` has the merge commit and `Formula/busfactory.rb`, the release has the
       assets listed above (six archives, SBOM, `SHA256SUMS`, two installers, and a bundle for
-      each), and `brew install spdrman/aibus/aibus` then `aibus version` works on a clean machine.
-* [ ] Verify one archive per OS with the command above, and run `aibus version` (it prints
+      each), and `brew install spdrman/busfactory/busfactory` then `busfactory version` works on a clean machine.
+* [ ] Verify one archive per OS with the command above, and run `busfactory version` (it prints
       `vX.Y.Z` and the commit).
 
 ### If a run dies halfway
@@ -372,7 +372,7 @@ got, and it has to be done before the next try, because `prepare` refuses an exi
   `gh release delete vX.Y.Z --cleanup-tag --yes`, and check `gh release list` and the remote tags.
   Fix, and push to `release` again.
 * Died in `finalize` after the formula commit but before the merge: the release is good. Merge
-  `release` into `main` by hand (a merge commit), after checking `Formula/aibus.rb` looks right.
+  `release` into `main` by hand (a merge commit), after checking `Formula/busfactory.rb` looks right.
 * Died in `finalize` before the formula commit: the release is good. Render the formula by hand
   with the published `SHA256SUMS`, commit it to `release`, and merge `release` into `main`.
 
@@ -387,16 +387,16 @@ message too. A bump never rides in a patch release.
 
 ### Homebrew and crates.io
 
-* Homebrew: this repository is the tap. The committed `Formula/aibus.rb` has all-zero placeholder
-  checksums (template `packaging/homebrew/aibus.rb.in`); `finalize` overwrites it, rendered from the
+* Homebrew: this repository is the tap. The committed `Formula/busfactory.rb` has all-zero placeholder
+  checksums (template `packaging/homebrew/busfactory.rb.in`); `finalize` overwrites it, rendered from the
   release's `SHA256SUMS` with `packaging/homebrew/render-formula.sh`, so it carries real checksums
-  after a release. Install with `brew tap spdrman/aibus https://github.com/spdrman/aibus && brew
-  install spdrman/aibus/aibus`.
-  [ ] On a clean macOS or Linux machine: install as above, then `aibus version`.
+  after a release. Install with `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew
+  install spdrman/busfactory/busfactory`.
+  [ ] On a clean macOS or Linux machine: install as above, then `busfactory version`.
 * crates.io: the workspace sets `publish = false`, so `cargo install aibus` does not work yet. When
   I decide to publish, `aibus` needs its path dependencies published first (or a single-crate
   package), `publish` turned on, and a crates.io token. None of that is done.
-  [ ] On a clean machine: `cargo install aibus --locked`, then `aibus version`. A crates.io build
+  [ ] On a clean machine: `cargo install busfactory --locked`, then `busfactory version`. A crates.io build
       has no git checkout, so it prints `commit unknown`, which is expected.
 * Record the result of each clean-machine run (OS, date, outcome) in the release notes.
 
@@ -415,6 +415,6 @@ ran them in it.
 
 ## Last
 
-* [ ] The version in `Cargo.toml` and in `aibus version` agree with the tag.
+* [ ] The version in `Cargo.toml` and in `busfactory version` agree with the tag.
 * [ ] `docs/BUILD.md` is current for any new build-time dependency.
 * [ ] The release notes list every box above that I did not tick, and why.

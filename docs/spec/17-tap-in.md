@@ -5,11 +5,11 @@ I wanted aibus to see the Claude Code sessions I started in other terminals. Thi
 ## Commands
 
 ```text
-aibus sessions [list]                     the live sessions: client, kind, name, state, started, what aibus can do (watch)
-aibus sessions tap <session> [--follow]   header, sources, graph, timeline, intent, status line
-aibus sessions hooks install --client claude [--config-dir DIR] [--yes]
-aibus sessions hooks uninstall --client claude [--config-dir DIR] [--yes]
-aibus sessions allow-transcripts claude [--revoke]
+busfactory sessions [list]                     the live sessions: client, kind, name, state, started, what aibus can do (watch)
+busfactory sessions tap <session> [--follow]   header, sources, graph, timeline, intent, status line
+busfactory sessions hooks install --client claude [--config-dir DIR] [--yes]
+busfactory sessions hooks uninstall --client claude [--config-dir DIR] [--yes]
+busfactory sessions allow-transcripts claude [--revoke]
 /sessions    /tap <session>               the same texts on the runs screen
 ```
 
@@ -29,15 +29,15 @@ The state column is the CLI's own word (`busy`, `idle`, `blocked`, `done`, ...).
 
 ## The tap text
 
-A header (client, version, state, kind, cwd), the sources and how good each is (a missing one says `unavailable` and how to turn it on), the status line (`control: watch only`), then exactly what `aibus runs inspect` prints for the graph and the timeline of the tap run, then the intent section and, with the opt-in, recent messages and a `trace_warning unknown_variant` count. `version` is `unavailable` unless a local session file carried one: the list does not.
+A header (client, version, state, kind, cwd), the sources and how good each is (a missing one says `unavailable` and how to turn it on), the status line (`control: watch only`), then exactly what `busfactory runs inspect` prints for the graph and the timeline of the tap run, then the intent section and, with the opt-in, recent messages and a `trace_warning unknown_variant` count. `version` is `unavailable` unless a local session file carried one: the list does not.
 
 ## The hook receiver
 
-`aibus sessions hooks install` writes `<state>/tap/aibus-tap-hook.sh` (0700) and, beside it, `hook.url` and `hook.header` (0600, the last holds the token), and `hook.target` (the socket's path), then adds one `command` hook to `<config>/settings.json` for each of `SessionStart`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart` and `SubagentStop`. It prints the exact diff and asks first. The token is not in the settings and not in the diff. The script posts the event to `http://localhost/aibus-tap/hook` over the receiver's unix socket with `curl -m 1 --unix-socket`, throws the reply away, prints nothing and exits 0: a receiver that is not there, or never answers, costs a session one second at most, and nothing on the other end of the socket can answer a permission prompt or add text to a session. It needs `curl`; without it the script does nothing. `allowedHttpHookUrls` does not apply to command hooks. The transport is an owner-only unix socket (`<state>/tap/hook.sock`, 0600, in a 0700 directory), so another local account cannot connect to it or take its place; there is no TCP port. A path over 100 bytes (macOS allows 104) moves to `<short>/aibus-<uid>/tap-<hash>.sock` (`$XDG_RUNTIME_DIR`, then `$TMPDIR`, then `/tmp`), and the script posts only to a socket in a directory the user owns, and a path too long even there is refused. `uninstall` takes out only the entries aibus wrote and rotates the token.
+`busfactory sessions hooks install` writes `<state>/tap/aibus-tap-hook.sh` (0700) and, beside it, `hook.url` and `hook.header` (0600, the last holds the token), and `hook.target` (the socket's path), then adds one `command` hook to `<config>/settings.json` for each of `SessionStart`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart` and `SubagentStop`. It prints the exact diff and asks first. The token is not in the settings and not in the diff. The script posts the event to `http://localhost/aibus-tap/hook` over the receiver's unix socket with `curl -m 1 --unix-socket`, throws the reply away, prints nothing and exits 0: a receiver that is not there, or never answers, costs a session one second at most, and nothing on the other end of the socket can answer a permission prompt or add text to a session. It needs `curl`; without it the script does nothing. `allowedHttpHookUrls` does not apply to command hooks. The transport is an owner-only unix socket (`<state>/tap/hook.sock`, 0600, in a 0700 directory), so another local account cannot connect to it or take its place; there is no TCP port. A path over 100 bytes (macOS allows 104) moves to `<short>/aibus-<uid>/tap-<hash>.sock` (`$XDG_RUNTIME_DIR`, then `$TMPDIR`, then `/tmp`), and the script posts only to a socket in a directory the user owns, and a path too long even there is refused. `uninstall` takes out only the entries aibus wrote and rotates the token.
 
 The settings edit keeps everything else as it was: other keys and events in their order, and your own empty lists. If the file is two-space JSON, install then uninstall gives back the same bytes; if it is written another way the diff shows it reformatted and it does not come back byte for byte. The old text is saved before every write as `settings.json.aibus-before` with the permissions of the settings file. A `hooks.<event>` that is not a list is refused, for install and uninstall.
 
-The receiver is `aibus sessions tap <id> --follow`. It binds that socket (a stale socket of yours is replaced, a live one or a foreign file is not), checks the peer's uid, serves 16 connections at most, cuts off a slow header or body after 2 s, requires the token, `Host: localhost` and the path, caps the body at 1 MiB, records the tapped session's events and answers every valid post with an empty 200. It prints the text again after a change, at most twice a second. `/tap` in the TUI shows what the store holds and does not listen: run `--follow` in another terminal for the live feed.
+The receiver is `busfactory sessions tap <id> --follow`. It binds that socket (a stale socket of yours is replaced, a live one or a foreign file is not), checks the peer's uid, serves 16 connections at most, cuts off a slow header or body after 2 s, requires the token, `Host: localhost` and the path, caps the body at 1 MiB, records the tapped session's events and answers every valid post with an empty 200. It prints the text again after a change, at most twice a second. `/tap` in the TUI shows what the store holds and does not listen: run `--follow` in another terminal for the live feed.
 
 ## Limits
 

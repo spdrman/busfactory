@@ -1,4 +1,4 @@
-//! The live-session tools (#274): `aibus mcp --session` acting on a terminal session that is
+//! The live-session tools (#274): `busfactory mcp --session` acting on a terminal session that is
 //! already open. The server has no socket of its own; the binary hands it a `SessionLink` (the
 //! control socket's client end, `aibus-control`) and these tools go through it. Every tool has its
 //! own `--allow` flag and is not listed without it. What the session sends back is redacted

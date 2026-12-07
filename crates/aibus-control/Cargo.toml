@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 # The control endpoint of a live session (#274): the Unix socket a terminal session listens on and
-# the client `aibus mcp --session` talks to it with. Both ends live here so the socket, its files,
+# the client `busfactory mcp --session` talks to it with. Both ends live here so the socket, its files,
 # the framing and the checks are in one place, and `aibus-mcp` stays without a transport.
 [dependencies]
 aibus-core.workspace = true

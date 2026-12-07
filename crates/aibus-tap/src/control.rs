@@ -308,6 +308,6 @@ pub fn status_lines(session: &Session, setting: Inbound) -> String {
         ""
     };
     format!(
-        "control: send guidance{held} with `aibus sessions send <session> <text>`, confirmed each time; change the plan: guidance that asks for it; cancel: not available for this client; {never}\n"
+        "control: send guidance{held} with `busfactory sessions send <session> <text>`, confirmed each time; change the plan: guidance that asks for it; cancel: not available for this client; {never}\n"
     )
 }

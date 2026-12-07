@@ -1,4 +1,4 @@
-//! `aibus session ...` and what `aibus run` leaves on disk (07 sections 1 to 4), end to end on
+//! `busfactory session ...` and what `busfactory run` leaves on disk (07 sections 1 to 4), end to end on
 //! the fake provider.
 
 mod common;

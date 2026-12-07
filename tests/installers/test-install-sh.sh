@@ -65,65 +65,65 @@ if command -v curl >/dev/null 2>&1; then echo "# downloader: curl"; else echo "#
 {
   # 1. good install, musl preferred on x86_64 Linux
   run a AIBUS_VERSION=0.1.0
-  expect "good install exits 0 and installs" test -x "$t/a/.local/bin/aibus"
-  expect "linux x86_64 gets the musl build" has "aibus 0.1.0 x86_64-unknown-linux-musl" "$t/a.out"
+  expect "good install exits 0 and installs" test -x "$t/a/.local/bin/busfactory"
+  expect "linux x86_64 gets the musl build" has "busfactory 0.1.0 x86_64-unknown-linux-musl" "$t/a.out"
   expect "sha256 reported" has "sha256 ok" "$t/a.out"
   expect "skipped cosign is said" has "skipping the signature check" "$t/a.out"
   expect "PATH hint printed" has "export PATH=" "$t/a.out"
   refuse "no .profile written by default" test -e "$t/a/.profile"
-  expect "only the binary lands in HOME" test "$(cd "$t/a" && find . -type f | sort)" = "./.local/bin/aibus"
+  expect "only the binary lands in HOME" test "$(cd "$t/a" && find . -type f | sort)" = "./.local/bin/busfactory"
 
   # 2. latest release when no version is given
   run b
-  expect "latest resolves" has "aibus 0.1.0 x86_64-unknown-linux-musl" "$t/b.out"
+  expect "latest resolves" has "busfactory 0.1.0 x86_64-unknown-linux-musl" "$t/b.out"
 
   # 3. glibc only when asked, and aarch64 / macOS targets
   run c AIBUS_VERSION=0.1.0 AIBUS_LIBC=gnu
-  expect "AIBUS_LIBC=gnu picks glibc" has "aibus 0.1.0 x86_64-unknown-linux-gnu" "$t/c.out"
+  expect "AIBUS_LIBC=gnu picks glibc" has "busfactory 0.1.0 x86_64-unknown-linux-gnu" "$t/c.out"
   ARGS=--gnu run c2 AIBUS_VERSION=0.1.0
-  expect "--gnu picks glibc" has "aibus 0.1.0 x86_64-unknown-linux-gnu" "$t/c2.out"
+  expect "--gnu picks glibc" has "busfactory 0.1.0 x86_64-unknown-linux-gnu" "$t/c2.out"
   run d AIBUS_VERSION=0.1.0 FAKE_M=aarch64
-  expect "linux aarch64 gets glibc build" has "aibus 0.1.0 aarch64-unknown-linux-gnu" "$t/d.out"
+  expect "linux aarch64 gets glibc build" has "busfactory 0.1.0 aarch64-unknown-linux-gnu" "$t/d.out"
   run e AIBUS_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64
-  expect "macOS arm64 target" has "aibus 0.1.0 aarch64-apple-darwin" "$t/e.out"
+  expect "macOS arm64 target" has "busfactory 0.1.0 aarch64-apple-darwin" "$t/e.out"
   run e2 AIBUS_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=x86_64
-  expect "macOS x86_64 target" has "aibus 0.1.0 x86_64-apple-darwin" "$t/e2.out"
+  expect "macOS x86_64 target" has "busfactory 0.1.0 x86_64-apple-darwin" "$t/e2.out"
   run e3 AIBUS_VERSION=v0.1.0
-  expect "leading v in AIBUS_VERSION is accepted" test -x "$t/e3/.local/bin/aibus"
+  expect "leading v in AIBUS_VERSION is accepted" test -x "$t/e3/.local/bin/busfactory"
 
   # 4. wrong checksum is refused and nothing is installed
   refuse "wrong checksum fails" run f AIBUS_VERSION=0.1.0 AIBUS_RELEASE_BASE="$base/bad"
   expect "mismatch is reported" has "checksum mismatch" "$t/f.out"
-  refuse "nothing installed after mismatch" test -e "$t/f/.local/bin/aibus"
+  refuse "nothing installed after mismatch" test -e "$t/f/.local/bin/busfactory"
   refuse "missing SHA256SUMS entry fails" run f2 AIBUS_VERSION=0.1.0 AIBUS_RELEASE_BASE="$base/nosum"
   expect "missing entry is reported" has "no entry" "$t/f2.out"
-  refuse "nothing installed without an entry" test -e "$t/f2/.local/bin/aibus"
+  refuse "nothing installed without an entry" test -e "$t/f2/.local/bin/busfactory"
   refuse "unknown version fails" run f3 AIBUS_VERSION=9.9.9
-  refuse "nothing installed for unknown version" test -e "$t/f3/.local/bin/aibus"
+  refuse "nothing installed for unknown version" test -e "$t/f3/.local/bin/busfactory"
 
   # 5. unsupported platforms
   refuse "FreeBSD refused" run g FAKE_S=FreeBSD FAKE_M=amd64
   expect "refusal explains itself" has "unsupported platform FreeBSD/amd64" "$t/g.out"
   refuse "linux riscv64 refused" run g2 FAKE_M=riscv64
-  refuse "nothing installed on unsupported platform" test -e "$t/g/.local/bin/aibus"
+  refuse "nothing installed on unsupported platform" test -e "$t/g/.local/bin/busfactory"
 
   # 6. upgrade: re-run with a newer release
   sh "$here/make-fake-release.sh" "$t/www/ok" 0.1.1
   run a AIBUS_VERSION=0.1.1
-  expect "upgrade replaces the binary" test "$("$t/a/.local/bin/aibus")" = "aibus 0.1.1 x86_64-unknown-linux-musl"
+  expect "upgrade replaces the binary" test "$("$t/a/.local/bin/busfactory")" = "busfactory 0.1.1 x86_64-unknown-linux-musl"
   run a2 AIBUS_INSTALL_DIR="$t/a/.local/bin"
-  expect "latest after publishing 0.1.1 is 0.1.1" test "$("$t/a/.local/bin/aibus")" = "aibus 0.1.1 x86_64-unknown-linux-musl"
-  refuse "no staging file left behind" test "$(ls -A "$t/a/.local/bin")" != "aibus"
+  expect "latest after publishing 0.1.1 is 0.1.1" test "$("$t/a/.local/bin/busfactory")" = "busfactory 0.1.1 x86_64-unknown-linux-musl"
+  refuse "no staging file left behind" test "$(ls -A "$t/a/.local/bin")" != "busfactory"
 
   # 7. uninstall (and uninstalling twice)
   ARGS=--uninstall run a AIBUS_INSTALL_DIR="$t/a/.local/bin"
-  refuse "uninstall removes the binary" test -e "$t/a/.local/bin/aibus"
+  refuse "uninstall removes the binary" test -e "$t/a/.local/bin/busfactory"
   ARGS=--uninstall run a AIBUS_INSTALL_DIR="$t/a/.local/bin"
   expect "second uninstall is a no-op" has "nothing to remove" "$t/a.out"
 
   # 8. AIBUS_INSTALL_DIR, creating directories
   run h AIBUS_VERSION=0.1.0 AIBUS_INSTALL_DIR="$t/h/deep/er/bin"
-  expect "custom dir is created and used" test -x "$t/h/deep/er/bin/aibus"
+  expect "custom dir is created and used" test -x "$t/h/deep/er/bin/busfactory"
 
   # 9. PATH handling
   ARGS=--modify-path run i AIBUS_VERSION=0.1.0
@@ -146,7 +146,7 @@ EOF
   expect "cosign on PATH is used" has "cosign signature ok" "$t/k.out"
   refuse "failing cosign aborts" run k2 AIBUS_VERSION=0.1.0 COSIGN_FAIL=1
   expect "cosign failure is reported" has "cosign signature check failed" "$t/k2.out"
-  refuse "nothing installed after cosign failure" test -e "$t/k2/.local/bin/aibus"
+  refuse "nothing installed after cosign failure" test -e "$t/k2/.local/bin/busfactory"
   rm "$t/shim/cosign"
 
   # 11. a truncated script runs nothing

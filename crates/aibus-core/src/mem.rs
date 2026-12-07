@@ -1,4 +1,4 @@
-//! Resident memory, and the live numbers of 08 section 5 that `aibus doctor --session` prints.
+//! Resident memory, and the live numbers of 08 section 5 that `busfactory doctor --session` prints.
 
 use aibus_graph::Graph;
 use serde_json::{json, Value};

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus doctor --json",
+  "title": "busfactory doctor --json",
   "type": "object",
   "required": [
     "checks"

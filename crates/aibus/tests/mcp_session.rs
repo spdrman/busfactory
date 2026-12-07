@@ -1,4 +1,4 @@
-//! #274 end to end: the real `aibus mcp` binary reaching a live session's control endpoint. The
+//! #274 end to end: the real `busfactory mcp` binary reaching a live session's control endpoint. The
 //! endpoint is the one a terminal session opens (`aibus_control::Endpoint`), with a stand-in for
 //! the terminal loop behind it that answers what reaches it, so the socket, the token, the
 //! handshake and the choice of session are all the shipped ones.
@@ -54,7 +54,7 @@ fn session(rt: &Rt, run: &Path, id: &str, seen: Seen) -> Endpoint {
 }
 
 /// A current-thread runtime driven on a thread of its own until the returned guard drops; the
-/// test thread meanwhile blocks on the `aibus mcp` child.
+/// test thread meanwhile blocks on the `busfactory mcp` child.
 struct Rt {
     handle: tokio::runtime::Handle,
     _stop: tokio::sync::oneshot::Sender<()>,
@@ -265,12 +265,12 @@ fn every_session_flag_is_on_the_help_text() {
     ] {
         assert!(
             help.contains(flag),
-            "{flag} is not in `aibus mcp --help`:\n{help}"
+            "{flag} is not in `busfactory mcp --help`:\n{help}"
         );
     }
     let top = String::from_utf8(common::aibus(home.path(), &["--help"]).stdout).unwrap();
     for flag in ["--no-control", "--control-permission"] {
-        assert!(top.contains(flag), "{flag} is not in `aibus --help`");
+        assert!(top.contains(flag), "{flag} is not in `busfactory --help`");
     }
 }
 
@@ -315,7 +315,7 @@ fn a_client_that_can_be_asked_confirms_a_change_by_retyping_the_tail_of_the_id()
     c.finish();
 }
 
-/// #320: no `XDG_RUNTIME_DIR` and a macOS-length `TMPDIR`: the session and `aibus mcp` both end
+/// #320: no `XDG_RUNTIME_DIR` and a macOS-length `TMPDIR`: the session and `busfactory mcp` both end
 /// up in the short fallback directory, so `session_list` sees the session.
 #[test]
 fn issue_320_aibus_mcp_finds_a_session_with_a_macos_length_tmpdir_and_no_xdg() {

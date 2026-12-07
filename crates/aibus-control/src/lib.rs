@@ -3,7 +3,7 @@
 //! A terminal session opens an `Endpoint`: a Unix socket in the runtime directory, mode 0600,
 //! named by the session id, with a token file and an info file next to it (both 0600), all three
 //! removed when the session ends and swept by the next session when one died without cleaning up.
-//! `aibus mcp --session` reaches it through a `Link`. One JSON object per line each way, the same
+//! `busfactory mcp --session` reaches it through a `Link`. One JSON object per line each way, the same
 //! framing as the headless control channel. Nothing here listens on a network.
 //!
 //! What a connection has to get past, in order: the peer is this user (the kernel's peer
@@ -72,7 +72,7 @@ pub fn runtime_dir(xdg_runtime: Option<&OsStr>, tmp: &Path, short: &Path) -> Pat
 }
 
 /// The directory this process uses: `runtime_dir` of `$XDG_RUNTIME_DIR`, the temporary directory
-/// and `/tmp`. The session and `aibus mcp` both call it, so they always agree on where to look.
+/// and `/tmp`. The session and `busfactory mcp` both call it, so they always agree on where to look.
 #[cfg(unix)]
 pub fn default_runtime_dir() -> PathBuf {
     runtime_dir(

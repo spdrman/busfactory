@@ -1,4 +1,4 @@
-//! #274: a client of `aibus mcp` drives the live session through the same `Msg` path a key takes.
+//! #274: a client of `busfactory mcp` drives the live session through the same `Msg` path a key takes.
 //! `remote::msgs` is what Enter on the prompt line does with the same text, `remote::handle` steps
 //! those messages (tagged `via: "mcp"`), and the screen says who sent them: an `mcp` badge on the
 //! session log row and the client's name on the status bar while it is connected. A permission
@@ -483,7 +483,7 @@ fn a_client_cannot_open_a_screen_with_live_keys_under_an_idle_user() {
     }
 }
 
-/// Review of #276, item 5: writing files is the keyboard's (and `aibus mcp --allow write`'s for
+/// Review of #276, item 5: writing files is the keyboard's (and `busfactory mcp --allow write`'s for
 /// its own tools), so a client line that would write one is refused.
 #[test]
 fn a_client_line_that_would_write_files_is_refused() {

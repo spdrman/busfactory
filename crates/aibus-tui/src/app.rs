@@ -81,7 +81,7 @@ pub struct Options {
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
     pub sessions: Option<crate::sessions::Setup>,
-    /// What a client of `aibus mcp` sends through the session's control socket (#274). Its
+    /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
     /// messages take the same `step` as the keyboard's.
     pub remote: Option<mpsc::Receiver<Remote>>,
     /// `--control-permission`: a client may answer a permission prompt. Off, only the keyboard can.
@@ -668,7 +668,7 @@ fn step_written<G: Graph>(app: &mut App<G>, writer: &mut Option<SessionWriter>, 
             Some(v) => as_str(&v).map(str::to_owned),
             None => None,
         };
-        // A run a client of `aibus mcp` started says so in its transcript too.
+        // A run a client of `busfactory mcp` started says so in its transcript too.
         let client = app.graph.read_key(&run_key(run, "meta")).and_then(|meta| get(meta, "client")).and_then(as_str).map(str::to_owned);
         if let Some(t) = text.filter(|t| !t.is_empty()) {
             w.prompt(*run, at, &t, client.as_deref())?;

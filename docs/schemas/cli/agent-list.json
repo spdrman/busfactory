@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus agent list --json",
+  "title": "busfactory agent list --json",
   "type": "array",
   "items": {
     "type": "object",

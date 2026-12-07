@@ -149,7 +149,7 @@ impl ChildLauncher {
         logprobs: bool,
     ) -> Option<(Seat, AgentDef)> {
         let note = |why: &str| {
-            eprintln!("aibus: note: the {role} is off: {why}");
+            eprintln!("busfactory: note: the {role} is off: {why}");
             None
         };
         if !enabled {

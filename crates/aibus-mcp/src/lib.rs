@@ -1,4 +1,4 @@
-//! The MCP server behind `aibus mcp` (epic #95, D-13): a handler over `aibus-core`'s public API
+//! The MCP server behind `busfactory mcp` (epic #95, D-13): a handler over `aibus-core`'s public API
 //! with no transport of its own. `serve_stdio` is the one place that touches stdin and stdout,
 //! and it writes nothing but JSON-RPC there; logging is the binary's business and goes to stderr.
 #![forbid(unsafe_code)]
@@ -86,13 +86,13 @@ pub struct Caps {
     pub session_cancel: bool,
     pub session_transcript: bool,
     /// `--allow permission`: `session_permission`, which the session itself also has to allow
-    /// (`aibus --control-permission`).
+    /// (`busfactory --control-permission`).
     pub permission: bool,
     /// `--allow attach`: `aibus_attach`, `next_step` and `step_result` (#322), which the session
-    /// also has to allow (`aibus --control-attach`).
+    /// also has to allow (`busfactory --control-attach`).
     pub attach: bool,
     /// `--allow present`: `session_present`, which the session also has to allow
-    /// (`aibus --control-present`).
+    /// (`busfactory --control-present`).
     pub present: bool,
 }
 
@@ -649,7 +649,7 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        tracing::debug!(version = env!("CARGO_PKG_VERSION"), "aibus mcp serving on stdio");
+        tracing::debug!(version = env!("CARGO_PKG_VERSION"), "busfactory mcp serving on stdio");
         let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
         running.waiting().await.map(|_| ()).map_err(|e| e.to_string())
     })

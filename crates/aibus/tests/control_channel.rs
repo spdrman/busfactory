@@ -1,4 +1,4 @@
-//! The stdin control channel of `aibus run --json` (06 section 2): a headless session driven by
+//! The stdin control channel of `busfactory run --json` (06 section 2): a headless session driven by
 //! `Permission` and `SendMessage` lines.
 
 mod common;

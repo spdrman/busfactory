@@ -733,7 +733,7 @@ impl Task<'_> {
                     } else {
                         &e.message
                     };
-                    let banner = format!("account {who}: {what}, run aibus account test {who}");
+                    let banner = format!("account {who}: {what}, run busfactory account test {who}");
                     let mut end = failed(conv, banner, false);
                     if let Some(e) = end.error.as_mut() {
                         e.kind = RunErrorKind::Auth;
@@ -743,7 +743,7 @@ impl Task<'_> {
                 ProviderErrorKind::Quota => {
                     let who = &self.now.lock().unwrap_or_else(PoisonError::into_inner).account.clone();
                     let banner = format!(
-                        "account {who}: quota or billing cap reached ({}), top up the plan or switch account, then run aibus account test {who}",
+                        "account {who}: quota or billing cap reached ({}), top up the plan or switch account, then run busfactory account test {who}",
                         e.message
                     );
                     let mut end = failed(conv, banner, false);

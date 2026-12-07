@@ -35,7 +35,7 @@ pub struct SelectHints {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SelectError {
     /// Exit code 4; the message is also the TUI banner.
-    #[error("no account serves model {model}; add one with: aibus account add <name> --provider <id>")]
+    #[error("no account serves model {model}; add one with: busfactory account add <name> --provider <id>")]
     NoAccount { model: String },
     #[error("no account named {0}")]
     Unknown(AccountName),
@@ -72,7 +72,7 @@ pub struct AccountRegistry {
     default_account: Option<String>,
     default_model: Option<String>,
     fallback_on: Vec<FallbackKind>,
-    /// Accounts a fallback moved away from, until when (`None`: until `aibus account test`
+    /// Accounts a fallback moved away from, until when (`None`: until `busfactory account test`
     /// passes). In memory only: a restart, or the reload a login or logout causes, forgets it.
     cooldowns: Mutex<BTreeMap<AccountName, Option<Instant>>>,
 }
@@ -169,7 +169,7 @@ impl AccountRegistry {
         }
     }
 
-    /// `aibus account test` passed for `name`: it is back in the chain.
+    /// `busfactory account test` passed for `name`: it is back in the chain.
     pub fn tested(&self, name: &AccountName) {
         self.cooldowns.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
     }

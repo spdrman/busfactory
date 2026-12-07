@@ -32,7 +32,7 @@ pub fn memory_dir(def: &AgentDef, project: &Path, data: Option<&Path>) -> Option
 }
 
 /// Keeps `.aibus/agent-memory-local/` out of version control (07 section 1): adds the line to
-/// the project's `.gitignore` unless it is there. There is no `aibus init` command yet, so this
+/// the project's `.gitignore` unless it is there. There is no `busfactory init` command yet, so this
 /// runs whenever the local scope gets written to.
 pub fn ensure_local_ignored(project: &Path) -> io::Result<()> {
     let file = project.join(".gitignore");

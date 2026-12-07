@@ -1,6 +1,6 @@
 //! #355: `/sessions` and `/tap` in the dashboard. The prompt turns the line into
 //! `Command::Sessions`, the terminal loop answers through `sessions::apply` (the rig stands in
-//! for it), and the screen shows the text `aibus sessions` prints.
+//! for it), and the screen shows the text `busfactory sessions` prints.
 
 mod common;
 

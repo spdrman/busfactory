@@ -32,7 +32,7 @@ provider = "home"
 auth = { none = true }
 ```
 
-`aibus doctor` prints the exact `[[provider]]` for any `openai-compatible` account that has a `base_url`. A few servers have a preset now (`ollama`, `lm-studio`, `vllm`, `llama-cpp`, `litellm`, `groq`, `openrouter` and others, listed in `docs/CAPABILITIES.md`), and for those you only write the account. Two accounts of one provider id that set different `base_url`s in the old form are still an error, since one provider instance cannot serve both; the fix is two `[[provider]]` ids.
+`busfactory doctor` prints the exact `[[provider]]` for any `openai-compatible` account that has a `base_url`. A few servers have a preset now (`ollama`, `lm-studio`, `vllm`, `llama-cpp`, `litellm`, `groq`, `openrouter` and others, listed in `docs/CAPABILITIES.md`), and for those you only write the account. Two accounts of one provider id that set different `base_url`s in the old form are still an error, since one provider instance cannot serve both; the fix is two `[[provider]]` ids.
 
 ### `api = "responses"`
 
@@ -64,7 +64,7 @@ Every capability field is optional and the layers merge field by field, so an ol
 * More `auth` forms: `oauth = true` (where a vendor publishes a login for third-party apps), `sigv4`, `aws_env` and `aws_profile` (Bedrock), `gcloud` (Vertex). The old forms are untouched.
 * More providers: `gemini` (the native API), `bedrock` and `vertex` (Claude on those clouds), and the presets in `docs/CAPABILITIES.md`.
 * The built-in model tables moved to `catalog/` at the repo root. Nothing about `models()` or prices changes, and I fetch no third-party catalog at run time.
-* `aibus doctor` prints a row per provider and warns about a `[[provider]]` no account uses. A `base_url` that is plain `http://` to an address that is not this machine or a private network gets a warning when the config loads.
+* `busfactory doctor` prints a row per provider and warns about a `[[provider]]` no account uses. A `base_url` that is plain `http://` to an address that is not this machine or a private network gets a warning when the config loads.
 
 # From 0.2.x to the EPIC A model (assumption, #295)
 
@@ -72,9 +72,9 @@ I am assuming "migration guidance from v2" in #295 means someone on aibus 0.2.x 
 
 Nothing here has to be done. I did not remove or rename a config key, a command or a file format in Phase 2 or 3 that I know of, and the 0.1.0 fixtures in `fixtures/config/` still load in the test run. I did not run a real 0.2.1 user directory through this build for this page, so treat "nothing breaks" as what the tests say and not as a promise. What is new, and off until you use it:
 
-* **Workflows** keep the v1 file format. The compiler adds a plan with a stable hash (`aibus workflow plan --dry-run`) and runtimes beyond `aibus` (`cli.codex`, `cli.gemini`, `openrouter`) that plan but do not run yet, because the scheduler has no host (D-283, D-359, docs/DEFERRED.md). A workflow you already have runs on the chain runner as before.
-* **Extensions**: `aibus extensions ...` manages local, signed or unsigned packages from a registry directory you point at. Nothing is installed by default, and nothing is fetched over a network. The program an extension may start has to be on the host's list (`claude`, `codex`, `gemini`, `kimi` and names you add to `extension-policy.toml`). See docs/spec/16-extensions.md.
-* **Runs and traces**: `aibus runs compare`, `runs repro` and `runs inspect --node --json` read recorded traces. They never start a run.
+* **Workflows** keep the v1 file format. The compiler adds a plan with a stable hash (`busfactory workflow plan --dry-run`) and runtimes beyond `aibus` (`cli.codex`, `cli.gemini`, `openrouter`) that plan but do not run yet, because the scheduler has no host (D-283, D-359, docs/DEFERRED.md). A workflow you already have runs on the chain runner as before.
+* **Extensions**: `busfactory extensions ...` manages local, signed or unsigned packages from a registry directory you point at. Nothing is installed by default, and nothing is fetched over a network. The program an extension may start has to be on the host's list (`claude`, `codex`, `gemini`, `kimi` and names you add to `extension-policy.toml`). See docs/spec/16-extensions.md.
+* **Runs and traces**: `busfactory runs compare`, `runs repro` and `runs inspect --node --json` read recorded traces. They never start a run.
 * **OTLP export** has no config key. It does not run, and the `OTEL_*` variables are ignored on purpose (docs/OTEL.md).
 * **Handoffs between providers** need a recorded consent per transfer once the scheduler runs them (D-360). Today nothing asks, and nothing sends.
 

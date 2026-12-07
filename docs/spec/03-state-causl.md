@@ -198,11 +198,11 @@ pub fn step(app: &mut App, msg: Msg) -> Result<(), AibusError> {
 }
 ```
 
-The commit log is the audit trail. Each `Commit` carries the `Msg` name as intent, and `reduce` adds a `model:last_msg` write with a redacted summary of the `Msg` payload (ids, counts, lengths; never text content). `aibus session log <id>` prints it. `explain(view:cards)` answers "why does this card say 98%" with the input chain.
+The commit log is the audit trail. Each `Commit` carries the `Msg` name as intent, and `reduce` adds a `model:last_msg` write with a redacted summary of the `Msg` payload (ids, counts, lengths; never text content). `busfactory session log <id>` prints it. `explain(view:cards)` answers "why does this card say 98%" with the input chain.
 
 Time travel: `read_at(node, t)` and `snapshot_at(t)` are what the transcript view's `[` / `]` keys use to step the dashboard back through the session ("what did the fork layer say at 23:48:21"). Retention is bounded (section 9), so stepping past the window shows `evicted, oldest retained t=...`.
 
-Replay: `msgs.jsonl` in the session dir records every `Msg` (redacted the same way). `aibus session replay <id> --provider fake` reconstructs the graph by replaying the stream against the fake provider and prints a snapshot hash; tests diff that hash against the recorded one (10 section 5).
+Replay: `msgs.jsonl` in the session dir records every `Msg` (redacted the same way). `busfactory session replay <id> --provider fake` reconstructs the graph by replaying the stream against the fake provider and prints a snapshot hash; tests diff that hash against the recorded one (10 section 5).
 
 ## 7. Side effects stay outside
 

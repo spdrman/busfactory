@@ -23,7 +23,7 @@ Keys in the dashboard:
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "aibus",
+    name = "busfactory",
     version,
     about = "Run agents against a shared graph, in a terminal or headless",
     after_help = KEY_MAP
@@ -111,23 +111,23 @@ pub struct Global {
     /// Write a Chrome trace of commits and effects
     #[arg(long, global = true, value_name = "FILE")]
     pub trace: Option<PathBuf>,
-    /// Open no control socket for `aibus mcp --session` in this terminal session
+    /// Open no control socket for `busfactory mcp --session` in this terminal session
     #[arg(long, global = true)]
     pub no_control: bool,
-    /// Let a client of `aibus mcp --allow permission` answer this session's permission prompts
+    /// Let a client of `busfactory mcp --allow permission` answer this session's permission prompts
     ///
     /// Off by default: a prompt is answered at the keyboard. An answer from a client is tagged
     /// and logged like everything else it sends.
     #[arg(long, global = true)]
     pub control_permission: bool,
-    /// Let an agent session attach to this one through `aibus mcp --allow attach` (#322)
+    /// Let an agent session attach to this one through `busfactory mcp --allow attach` (#322)
     ///
     /// Off by default. The agent asks, the screen shows a code, and only a typed
     /// `/attach accept <code>` attaches it. While attached it can pull a step you queue with
     /// `/attach step <text>` and answer it; everything it does is tagged `mcp` and audited.
     #[arg(long, global = true)]
     pub control_attach: bool,
-    /// Let a client of `aibus mcp --allow present` put a read-only panel on this screen (#322)
+    /// Let a client of `busfactory mcp --allow present` put a read-only panel on this screen (#322)
     ///
     /// Off by default. The first panel of a client waits for `/attach accept <code>`; a panel
     /// is plain text, takes no key and no focus, and Esc closes it.
@@ -219,7 +219,7 @@ pub enum Command {
     },
 }
 
-/// `aibus mcp`: read-only unless these say otherwise. The surface is fixed when the process
+/// `busfactory mcp`: read-only unless these say otherwise. The surface is fixed when the process
 /// starts and nothing the client sends can raise it.
 #[derive(Args, Debug)]
 pub struct McpArgs {
@@ -279,7 +279,7 @@ pub struct McpArgs {
     pub no_provenance: bool,
 }
 
-/// `aibus mcp --confirm`.
+/// `busfactory mcp --confirm`.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmMode {
     Elicit,
@@ -406,7 +406,7 @@ pub struct AccountAdd {
 }
 
 
-/// `aibus extensions` (#286): extensions are directories read as data and never run inside aibus.
+/// `busfactory extensions` (#286): extensions are directories read as data and never run inside aibus.
 /// They come from a local registry directory (no network) and are kept in `<data>/extensions`.
 #[derive(Args, Debug)]
 pub struct ExtensionsArgs {
@@ -464,7 +464,7 @@ pub enum ExtensionsCmd {
     Publish { dir: PathBuf },
 }
 
-/// `aibus sessions` (#355, phase 1 of #348): the list comes from `claude agents --json`; a tap
+/// `busfactory sessions` (#355, phase 1 of #348): the list comes from `claude agents --json`; a tap
 /// is built from hook events the session posts to a loopback endpoint of aibus. Guidance goes only through the
 /// session's documented inbox socket, after a keyboard confirmation.
 #[derive(Args, Debug)]
@@ -501,7 +501,7 @@ pub enum SessionsCmd {
     /// Put aibus's hooks in your Claude Code settings, or take them out again
     #[command(subcommand)]
     Hooks(SessionsHooksCmd),
-    /// Let `aibus sessions tap` read the end of a session's transcript (off by default)
+    /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
     AllowTranscripts {
         /// The client; only `claude` exists in phase 1
         client: String,
@@ -534,7 +534,7 @@ pub enum SessionsHooksCmd {
     },
 }
 
-/// `aibus schedule` (#391).
+/// `busfactory schedule` (#391).
 #[derive(Subcommand, Debug)]
 pub enum ScheduleCmd {
     /// Print one schedule (or every one) as a crontab line, a launchd plist and systemd units
@@ -547,7 +547,7 @@ pub enum ScheduleCmd {
     },
 }
 
-/// `aibus runs` (#284): recorded runs read from `<state>/traces/<run>/`, or from `--root`. All of it
+/// `busfactory runs` (#284): recorded runs read from `<state>/traces/<run>/`, or from `--root`. All of it
 /// reads files; none of it starts a provider or a process.
 #[derive(Subcommand, Debug)]
 pub enum RunsCmd {
@@ -991,7 +991,7 @@ mod tests {
         let mut paths = Vec::new();
         leaves(&Cli::command(), "", &mut paths);
         for p in std::iter::once(String::new()).chain(paths) {
-            let mut argv = vec!["aibus".to_owned()];
+            let mut argv = vec!["busfactory".to_owned()];
             argv.extend(p.split_whitespace().map(str::to_owned));
             argv.push("--help".into());
             let err = Cli::try_parse_from(&argv).unwrap_err();
@@ -1002,8 +1002,8 @@ mod tests {
     #[test]
     fn global_flags_work_before_and_after_the_subcommand() {
         for argv in [
-            ["aibus", "--model", "haiku", "--json", "run", "hi"].as_slice(),
-            ["aibus", "run", "hi", "--model", "haiku", "--json"].as_slice(),
+            ["busfactory", "--model", "haiku", "--json", "run", "hi"].as_slice(),
+            ["busfactory", "run", "hi", "--model", "haiku", "--json"].as_slice(),
         ] {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert_eq!(cli.global.model.as_deref(), Some("haiku"));
@@ -1015,7 +1015,7 @@ mod tests {
 
     #[test]
     fn a_bare_prompt_is_the_tui_prompt_and_verbosity_counts() {
-        let cli = Cli::try_parse_from(["aibus", "-vv", "fix the build"]).unwrap();
+        let cli = Cli::try_parse_from(["busfactory", "-vv", "fix the build"]).unwrap();
         assert_eq!(cli.prompt.as_deref(), Some("fix the build"));
         assert_eq!(cli.global.verbose, 2);
         assert!(cli.command.is_none());
@@ -1024,7 +1024,7 @@ mod tests {
     #[test]
     fn repeatable_flags_and_account_sources() {
         let cli = Cli::try_parse_from([
-            "aibus", "--allow", "bash(cargo *)", "--allow", "edit", "--deny", "web", "account",
+            "busfactory", "--allow", "bash(cargo *)", "--allow", "edit", "--deny", "web", "account",
             "add", "work", "--provider", "anthropic", "--env", "MY_KEY", "--label", "Work",
         ])
         .unwrap();
@@ -1033,18 +1033,18 @@ mod tests {
         let Some(Command::Account(AccountCmd::Add(a))) = cli.command else { panic!() };
         assert_eq!(a.env.as_deref(), Some("MY_KEY"));
         assert!(Cli::try_parse_from([
-            "aibus", "account", "add", "w", "--provider", "p", "--env", "X", "--key-stdin"
+            "busfactory", "account", "add", "w", "--provider", "p", "--env", "X", "--key-stdin"
         ])
         .is_err());
     }
 
     #[test]
     fn doctor_takes_a_session_and_the_name_helpers_parse() {
-        let cli = Cli::try_parse_from(["aibus", "doctor", "--session", "01JC0000000000000000000000"]).unwrap();
+        let cli = Cli::try_parse_from(["busfactory", "doctor", "--session", "01JC0000000000000000000000"]).unwrap();
         let Some(Command::Doctor { session }) = cli.command else { panic!() };
         assert_eq!(session.as_deref(), Some("01JC0000000000000000000000"));
         for sub in ["agent", "account", "session", "workflow"] {
-            assert!(Cli::try_parse_from(["aibus", sub, "list", "--names"]).is_ok(), "{sub}");
+            assert!(Cli::try_parse_from(["busfactory", sub, "list", "--names"]).is_ok(), "{sub}");
         }
     }
 
@@ -1057,7 +1057,7 @@ mod tests {
 
     #[test]
     fn a_bad_permission_mode_is_a_usage_error() {
-        let err = Cli::try_parse_from(["aibus", "--permission-mode", "yolo", "doctor"]).unwrap_err();
+        let err = Cli::try_parse_from(["busfactory", "--permission-mode", "yolo", "doctor"]).unwrap_err();
         assert_eq!(err.exit_code(), 2);
     }
 }

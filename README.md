@@ -17,81 +17,81 @@ Releases are built for macOS (arm64, x86_64), Linux (x86_64 musl and glibc, aarc
 macOS and Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/spdrman/aibus/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | sh
 ```
 
 Windows (PowerShell 5.1 or 7):
 
 ```powershell
-irm https://raw.githubusercontent.com/spdrman/aibus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/spdrman/busfactory/main/install.ps1 | iex
 ```
 
 Homebrew (macOS and Linux), this repository is the tap:
 
 ```sh
-brew tap spdrman/aibus https://github.com/spdrman/aibus && brew install spdrman/aibus/aibus
+brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew install spdrman/busfactory/busfactory
 ```
 
 What the installers do:
 
 * `install.sh` puts the binary in `$HOME/.local/bin` (no `sudo`). On Linux x86_64 it installs the musl build, which runs on any distro; `--gnu` asks for the glibc build, and aarch64 only has the glibc one. It uses `curl` or `wget`, and if `cosign` is on your `PATH` it also verifies the signature bundle (otherwise it says it skipped that). It never edits a shell startup file unless you pass `--modify-path`, and prints the `export PATH=...` line when the directory is not on your `PATH`.
-* `install.ps1` puts `aibus.exe` in `%LOCALAPPDATA%\Programs\aibus\bin` and adds that directory to your user `PATH`. It checks the SHA-256 only (no cosign step). There is no arm64 build, so on Windows on Arm it installs the x86_64 one.
+* `install.ps1` puts `busfactory.exe` in `%LOCALAPPDATA%\Programs\busfactory\bin` and adds that directory to your user `PATH`. It checks the SHA-256 only (no cosign step). There is no arm64 build, so on Windows on Arm it installs the x86_64 one.
 * Both read the same knobs: `AIBUS_VERSION` (for example `0.1.0`, default the latest release), `AIBUS_INSTALL_DIR`, and `AIBUS_NO_MODIFY_PATH=1`.
 
 ```sh
 # a specific version, somewhere else
-curl -fsSL https://raw.githubusercontent.com/spdrman/aibus/main/install.sh | AIBUS_VERSION=0.1.0 AIBUS_INSTALL_DIR=/opt/aibus/bin sh
+curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | AIBUS_VERSION=0.1.0 AIBUS_INSTALL_DIR=/opt/busfactory/bin sh
 ```
 
 ### First checks
 
 ```sh
-aibus version    # the release tag and the commit it was built from
-aibus doctor     # the install and the config: keychain backend, config files, anything off
+busfactory version    # the release tag and the commit it was built from
+busfactory doctor     # the install and the config: keychain backend, config files, anything off
 ```
 
-With no account configured, `aibus` starts on the built-in fake provider. Add a real one with `aibus account add`, see [docs/PROVIDERS.md](docs/PROVIDERS.md).
+With no account configured, `busfactory` starts on the built-in fake provider. Add a real one with `busfactory account add`, see [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
 ### Author workflows from an MCP client
 
-`aibus mcp` is an MCP server, so an editor or chat app can read your workflows and check a draft. Three lines of config in the client:
+`busfactory mcp` is an MCP server, so an editor or chat app can read your workflows and check a draft. Three lines of config in the client:
 
 ```json
-{"command": "aibus", "args": ["mcp"]}
+{"command": "busfactory", "args": ["mcp"]}
 ```
 
 By default it is read-only: it lists and explains workflows, validates a draft against your real agents, shows what a workflow would do for an input without calling a model, and serves the workflow schema and an authoring prompt. `--allow write` adds creating and updating workflows (a gate needs `--allow gates` as well), and `--allow run` adds starting, watching and cancelling runs under the tightest settings aibus has. A client that can be asked (MCP elicitation) is asked to retype the workflow name before a create, an update or a run; `--confirm never` turns that off for scripts. The server speaks stdio, or loopback HTTP with a bearer token when you pass `--http 127.0.0.1:<port>`. Setup for a few clients, the tool list and what the server logs are in [docs/MCP.md](docs/MCP.md).
 
 ### Upgrade
 
-Run the installer again (it replaces the binary in place), or `brew upgrade aibus`.
+Run the installer again (it replaces the binary in place), or `brew upgrade busfactory`.
 
 ### Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/spdrman/aibus/main/install.sh | sh -s -- --uninstall
-brew uninstall aibus && brew untap spdrman/aibus
+curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | sh -s -- --uninstall
+brew uninstall busfactory && brew untap spdrman/busfactory
 ```
 
 On Windows, run the script as a script block with `-Uninstall`:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/spdrman/aibus/main/install.ps1))) -Uninstall
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/spdrman/busfactory/main/install.ps1))) -Uninstall
 ```
 
-That removes the binary (and the `PATH` entry on Windows). Your config, session data and keychain entries stay: remove the accounts with `aibus account remove <name>` first if you want them gone.
+That removes the binary (and the `PATH` entry on Windows). Your config, session data and keychain entries stay: remove the accounts with `busfactory account remove <name>` first if you want them gone.
 
 ### Manual download and verification
 
-Each release has `aibus-<target>.tar.gz` (`.zip` on Windows), `SHA256SUMS`, `aibus.cdx.json` (the SBOM), and a `.sigstore.json` bundle next to every file. Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`.
+Each release has `busfactory-<target>.tar.gz` (`.zip` on Windows), `SHA256SUMS`, `busfactory.cdx.json` (the SBOM), and a `.sigstore.json` bundle next to every file. Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`.
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS      # shasum -a 256 -c on macOS
-cosign verify-blob --bundle aibus-<target>.tar.gz.sigstore.json \
-  --certificate-identity https://github.com/spdrman/aibus/.github/workflows/release.yml@refs/heads/release \
+cosign verify-blob --bundle busfactory-<target>.tar.gz.sigstore.json \
+  --certificate-identity https://github.com/spdrman/busfactory/.github/workflows/release.yml@refs/heads/release \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  aibus-<target>.tar.gz
-tar -xzf aibus-<target>.tar.gz && ./aibus-<target>/aibus version
+  busfactory-<target>.tar.gz
+tar -xzf busfactory-<target>.tar.gz && ./busfactory-<target>/busfactory version
 ```
 
 ### Build from source
@@ -99,9 +99,9 @@ tar -xzf aibus-<target>.tar.gz && ./aibus-<target>/aibus version
 You need the Rust version in [rust-toolchain.toml](rust-toolchain.toml) (1.89, the MSRV), which `rustup` picks up by itself.
 
 ```sh
-git clone https://github.com/spdrman/aibus && cd aibus
+git clone https://github.com/spdrman/busfactory && cd busfactory
 cargo build --release --locked
-target/release/aibus version
+target/release/busfactory version
 ```
 
 ### What is not proven

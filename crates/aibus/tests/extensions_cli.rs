@@ -1,4 +1,4 @@
-//! `aibus extensions` (#286) end to end: a third party packages an extension, publishes it to a
+//! `busfactory extensions` (#286) end to end: a third party packages an extension, publishes it to a
 //! registry directory, installs it, tests it offline and manages it, with no change to core source.
 #![cfg(unix)]
 
@@ -280,7 +280,7 @@ fn the_reference_extension_publishes_installs_and_tests_like_any_other() {
     assert!(text(&t).contains("pass  native-subagent: matches its expected events"));
 }
 
-/// The spec's command list and `aibus extensions --help` say the same thing.
+/// The spec's command list and `busfactory extensions --help` say the same thing.
 #[test]
 fn the_spec_names_every_extensions_subcommand_and_flag() {
     let home = tempfile::tempdir().unwrap();
@@ -303,7 +303,7 @@ fn the_spec_names_every_extensions_subcommand_and_flag() {
         );
         assert!(
             cli.lines()
-                .any(|l| l.starts_with("aibus extensions") && l.contains(v)),
+                .any(|l| l.starts_with("busfactory extensions") && l.contains(v)),
             "docs/spec/06-cli.md does not list `{v}`"
         );
     }

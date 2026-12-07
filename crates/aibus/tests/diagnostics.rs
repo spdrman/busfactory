@@ -343,10 +343,10 @@ fn bash_completes_account_names_dynamically() {
     let syntax = std::process::Command::new("bash").arg("-n").arg(&path).output().unwrap();
     assert!(syntax.status.success(), "{}", String::from_utf8_lossy(&syntax.stderr));
 
-    let bin_dir = Path::new(env!("CARGO_BIN_EXE_aibus")).parent().unwrap().to_owned();
+    let bin_dir = Path::new(env!("CARGO_BIN_EXE_busfactory")).parent().unwrap().to_owned();
     let complete = |words: &str, cword: usize| -> Vec<String> {
         let body = format!(
-            "source {}; COMP_WORDS=({words}); COMP_CWORD={cword}; _aibus_dynamic; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
+            "source {}; COMP_WORDS=({words}); COMP_CWORD={cword}; _busfactory_dynamic; printf '%s\\n' \"${{COMPREPLY[@]}}\"",
             path.display()
         );
         let mut cmd = std::process::Command::new("bash");
@@ -364,8 +364,8 @@ fn bash_completes_account_names_dynamically() {
         assert!(out.status.success(), "bash failed: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
     };
-    // `aibus account show w<TAB>` offers the two accounts that start with w.
-    assert_eq!(complete("aibus account show w", 3), ["work", "wasp"]);
-    assert_eq!(complete("aibus --account ''", 2).len(), 3);
-    assert_eq!(complete("aibus --account h", 2), ["home"]);
+    // `busfactory account show w<TAB>` offers the two accounts that start with w.
+    assert_eq!(complete("busfactory account show w", 3), ["work", "wasp"]);
+    assert_eq!(complete("busfactory --account ''", 2).len(), 3);
+    assert_eq!(complete("busfactory --account h", 2), ["home"]);
 }

@@ -31,17 +31,17 @@ fn has(msgs: &[Msg], needle: &str) -> bool {
 #[test]
 fn the_launch_command_is_dim_until_the_first_submit() {
     let mut r = rig();
-    r.ui.prompt.placeholder = "aibus --model sonnet".into();
+    r.ui.prompt.placeholder = "busfactory --model sonnet".into();
     r.settle();
-    assert!(r.text().contains("aibus --model sonnet"));
-    assert_eq!(r.cell_of("aibus --model sonnet").fg, Theme::recording().dim_text);
+    assert!(r.text().contains("busfactory --model sonnet"));
+    assert_eq!(r.cell_of("busfactory --model sonnet").fg, Theme::recording().dim_text);
     r.press('a');
-    assert!(!r.text().contains("aibus --model sonnet"));
+    assert!(!r.text().contains("busfactory --model sonnet"));
     r.key(K::Backspace);
-    assert!(r.text().contains("aibus --model sonnet"), "still nothing sent");
+    assert!(r.text().contains("busfactory --model sonnet"), "still nothing sent");
     r.type_text("go");
     r.key(K::Enter);
-    assert!(!r.text().contains("aibus --model sonnet"), "gone for good after the first submit");
+    assert!(!r.text().contains("busfactory --model sonnet"), "gone for good after the first submit");
 }
 
 #[test]

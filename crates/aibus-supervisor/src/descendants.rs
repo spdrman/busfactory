@@ -69,7 +69,7 @@ pub(crate) fn table() -> Vec<Proc> {
             // Not `eprintln!`, which panics when stderr is a closed pipe.
             let _ = std::io::Write::write_all(
                 &mut std::io::stderr(),
-                b"aibus: `ps -ax -o pid=,ppid=,lstart=` gave nothing (missing, or a busybox ps), \
+                b"busfactory: `ps -ax -o pid=,ppid=,lstart=` gave nothing (missing, or a busybox ps), \
                   so descendants that left the process group are not tracked (#338)\n",
             );
         });

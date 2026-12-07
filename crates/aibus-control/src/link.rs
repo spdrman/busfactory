@@ -1,4 +1,4 @@
-//! The client's end, for `aibus mcp`: which sessions are live, which one to use, and one
+//! The client's end, for `busfactory mcp`: which sessions are live, which one to use, and one
 //! connection to it that every call shares (one controlling client at a time, so the server keeps
 //! one).
 
@@ -23,7 +23,7 @@ struct Conn {
     next: u64,
 }
 
-/// A way into the live sessions in `dir`, for one `aibus mcp` process.
+/// A way into the live sessions in `dir`, for one `busfactory mcp` process.
 pub struct Link {
     dir: PathBuf,
     /// `--session <id>`.

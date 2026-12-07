@@ -1,4 +1,4 @@
-//! `aibus runs` (#284, spec 7.3 and 8.3): the recorded runs of an external CLI, read from the
+//! `busfactory runs` (#284, spec 7.3 and 8.3): the recorded runs of an external CLI, read from the
 //! trace store. Every command here reads files and prints what `aibus_trace::view` renders; none
 //! of them starts a provider, a process or a connection. `rerun` is refused until the scheduler
 //! (#288, #289) can start a new attempt, and says that a rerun's outcome could differ.
@@ -223,7 +223,7 @@ pub fn runs(cmd: &RunsCmd, g: &Global) -> Result<u8, AibusError> {
             return Err(AibusError::Usage(format!(
                 "runs rerun is not available yet: a rerun starts a new attempt of the CLI, which needs the scheduler (#288, #289). \
                  Its outcome may differ from run {name}: a model does not repeat itself. \
-                 `aibus runs replay {name}` shows the recorded run offline"
+                 `busfactory runs replay {name}` shows the recorded run offline"
             )));
         }
     }

@@ -1,5 +1,5 @@
 //! How a run gets its input (#246): on the child's stdin, never on its command line, where any
-//! local user could read it with `ps`. Against the stand-in for `aibus run`
+//! local user could read it with `ps`. Against the stand-in for `busfactory run`
 //! (`common::fake_aibus`), which records how the input reached it.
 #![cfg(unix)]
 

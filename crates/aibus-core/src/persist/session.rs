@@ -264,7 +264,7 @@ impl SessionWriter {
         self.msgs.flush(now)
     }
 
-    /// Writes `memory.json`, the live numbers `aibus doctor --session` prints (08 section 5).
+    /// Writes `memory.json`, the live numbers `busfactory doctor --session` prints (08 section 5).
     pub fn memory<G: Graph>(&self, app: &App<G>) -> io::Result<()> {
         write_atomic(&self.dir.join(MEMORY), crate::mem::numbers(app).to_string())
     }

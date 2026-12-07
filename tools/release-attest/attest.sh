@@ -49,7 +49,7 @@ done
 commit=$(git -C "$repo" rev-parse HEAD)
 work=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/attest.XXXXXX") || { echo "refused: could not make a temp directory; nothing ran" >&2; exit 2; }
 [ -n "$work" ] && [ -d "$work" ] || { echo "refused: the temp directory is unusable; nothing ran" >&2; exit 2; }
-job=attest-aibus-${commit:0:8}-$$
+job=attest-busfactory-${commit:0:8}-$$
 pushed=0
 cleanup() { [ $pushed = 0 ] || "$DH" clean "$host" "$job" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT

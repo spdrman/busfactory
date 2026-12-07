@@ -1,4 +1,4 @@
-//! Fixture-based conformance (`aibus extensions test <path-or-id> --fixtures`): offline, no CLI,
+//! Fixture-based conformance (`busfactory extensions test <path-or-id> --fixtures`): offline, no CLI,
 //! no network. Each fixture is a recorded stdout stream with an `.expected.json` next to it; the
 //! package's engine reads it and the result has to match the kinds, the final status and the
 //! ordering and evidence rules every extension owes the trace.
