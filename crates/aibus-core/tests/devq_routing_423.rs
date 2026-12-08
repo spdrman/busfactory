@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aibus_core::config::{Config, DevqRoute, Tools};
+use aibus_core::config::{load, Config, DevqRoute, Tools};
 use aibus_core::tools::Bash;
 use aibus_core::*;
 use aibus_testkit::xdg_temp;
@@ -390,4 +390,73 @@ fn the_config_reads_routes_and_refuses_ones_it_cannot_use() {
             "{text}: {problems:?}"
         );
     }
+}
+
+/// The user's file and a project's `settings.toml`, merged the way a start does it.
+fn merged(user: &str, project: &str) -> aibus_core::config::Loaded {
+    let dir = xdg_temp();
+    let (u, p) = (
+        dir.path().join("config.toml"),
+        dir.path().join("settings.toml"),
+    );
+    fs::write(&u, user).unwrap();
+    fs::write(&p, project).unwrap();
+    load(&u, Some(&p)).unwrap()
+}
+
+#[test]
+fn a_project_file_cannot_set_devq_local() {
+    let project = "[tools]\ndevq_local = [\"cargo *\"]\n";
+    for (user, kept) in [
+        ("", &[][..]),
+        (
+            "[tools]\ndevq_local = [\"cargo test --test docker_*\"]\n",
+            &["cargo test --test docker_*"][..],
+        ),
+    ] {
+        let got = merged(user, project);
+        assert_eq!(got.config.tools.devq_local, kept);
+        assert!(
+            got.warnings
+                .iter()
+                .any(|w| w.contains("settings.toml:2") && w.contains("devq_local is user-only")),
+            "{:?}",
+            got.warnings
+        );
+    }
+}
+
+#[test]
+fn a_project_file_adds_routes_and_removes_none() {
+    let route =
+        |m: &str, p: &str| format!("[[tools.devq_route]]\nmatch = \"{m}\"\nprofile = \"{p}\"\n");
+    let user = route("cargo test*", "unit-test");
+    let names = |project: &str| -> Vec<(String, String)> {
+        merged(&user, project)
+            .config
+            .tools
+            .devq_route
+            .into_iter()
+            .map(|r| (r.pattern, r.profile))
+            .collect()
+    };
+    let mine = ("cargo test*".to_owned(), "unit-test".to_owned());
+    // An empty list, or none, takes nothing away.
+    assert_eq!(
+        names("[tools]\ndevq_route = []\n"),
+        std::slice::from_ref(&mine)
+    );
+    assert_eq!(names("[tools]\nweb = true\n"), std::slice::from_ref(&mine));
+    // Added after the user's, so on an overlap the user's profile wins.
+    let theirs = [route("cargo *", "build"), route("npm test*", "lint")].concat();
+    assert_eq!(
+        names(&theirs),
+        [
+            mine.clone(),
+            ("cargo *".into(), "build".into()),
+            ("npm test*".into(), "lint".into())
+        ]
+    );
+    // With no routes of the user's own, the project's are the list.
+    assert_eq!(merged("", &user).config.tools.devq_route.len(), 1);
 }
