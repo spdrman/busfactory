@@ -90,7 +90,13 @@ fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/aibus-bridge/bindings");
     let mut fields = BTreeSet::new();
     for entry in fs::read_dir(dir).unwrap() {
-        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        let entry = entry.unwrap();
+        // The designer's drafts are the person's own workflow file, which the UI edits (#309): a
+        // step has a prompt and an output kind. Nothing recorded from a run uses these types.
+        if entry.file_name().to_string_lossy().starts_with("Draft") {
+            continue;
+        }
+        let text = fs::read_to_string(entry.path()).unwrap();
         let code: String = text
             .lines()
             .filter(|l| !l.trim_start().starts_with(['/', '*']))

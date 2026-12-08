@@ -5,6 +5,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "artifact_open",
             "bridge",
+            "designer",
             "fixture_start",
             "provider_overview",
             "provider_probe",

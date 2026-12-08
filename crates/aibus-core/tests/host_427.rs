@@ -49,7 +49,12 @@ impl World {
 
 #[async_trait::async_trait]
 impl StepHost for World {
-    async fn run(&self, agent: &AgentName, prompt: String) -> Result<StepOutcome, HostError> {
+    async fn run(
+        &self,
+        agent: &AgentName,
+        _model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError> {
         Ok(self.done(agent.as_str(), prompt))
     }
 

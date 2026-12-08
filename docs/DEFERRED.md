@@ -307,3 +307,11 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - **No installing or enabling extensions from the app.**
 - **A run outlives the app.** Closing the window doesn't stop it, and the next start can't cancel it.
 - **Real vendor CLIs and a live run from the window** were not tried. The tests use a stand-in `busfactory`.
+
+## B2.1 workflow designer (#309)
+
+- Subagent definitions (agent files) are picked in the designer, not written by it.
+- Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
+- Picking a project directory from inside the app: for now it is where the app was started.
+- Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
+- The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).

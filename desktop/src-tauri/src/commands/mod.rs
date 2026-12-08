@@ -3,6 +3,7 @@
 pub mod artifact;
 pub mod bridge;
 pub mod controls;
+pub mod designer;
 pub mod fixture;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -15,6 +16,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         controls::run_overview,
         controls::workflow_resume,
         controls::workflow_start,
+        designer::designer,
         fixture::fixture_start
     ]
 }
