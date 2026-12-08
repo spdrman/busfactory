@@ -72,6 +72,20 @@ Licences outside #317's list, each allowed by package name only, **for the owner
 - npm, build and test tooling only, nothing shipped: `caniuse-lite` (CC-BY-4.0, through
   `@vitejs/plugin-react`), `@csstools/color-helpers` (MIT-0)
 
+## Install tests
+
+2026-12-08, x86_64, packages built in the Rust 1.90 bookworm image, each installed in a fresh
+container, started under Xvfb until the page had received the whole replay, then removed:
+
+| Distribution | .deb | AppImage |
+|---|---|---|
+| Ubuntu 22.04 | pass | not run |
+| Ubuntu 24.04 | pass | pass (not published) |
+| Debian 12 | pass | not run |
+
+Xvfb with software rendering and WebKit's sandbox off, so this says nothing about a real desktop
+session. macOS: nothing has been built or run.
+
 ## Releasing the preview
 
 `release.yml` does not build the desktop app. To attach a preview to a release: build with

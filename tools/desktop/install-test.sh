@@ -28,7 +28,10 @@ case $kind in
     ;;
   appimage)
     # The libraries an AppImage expects from the desktop it runs on, which a bare container lacks.
-    apt-get install -y -qq --no-install-recommends libgl1 libegl1 libfontconfig1 libfribidi0 libharfbuzz0b libx11-xcb1 libgpg-error0 >/dev/null
+    apt-get install -y -qq --no-install-recommends libgl1 libegl1 libgles2 libfontconfig1 libfribidi0 libharfbuzz0b libx11-xcb1 libgpg-error0 >/dev/null
+    # ALSA's package was renamed in Ubuntu 24.04.
+    apt-get install -y -qq --no-install-recommends libasound2t64 >/dev/null 2>&1 ||
+      apt-get install -y -qq --no-install-recommends libasound2 >/dev/null
     bin=/tmp/aibus-desktop.AppImage
     cp "$out"/*.AppImage "$bin"
     chmod +x "$bin"

@@ -40,7 +40,8 @@ chmod +x ./aibus*.AppImage
 ./aibus*.AppImage                              # without FUSE: APPIMAGE_EXTRACT_AND_RUN=1 ./aibus*.AppImage
 ```
 
-Delete the file to remove it.
+It still expects the desktop's own graphics and sound libraries (OpenGL, EGL, GLES, ALSA). Delete the
+file to remove it.
 
 ## macOS
 
@@ -62,9 +63,12 @@ Linux, in a container (the packages come out for the container's architecture):
 ```sh
 docker build -f desktop/Dockerfile.linux -t aibus-desktop-linux desktop
 docker run --rm -v "$PWD":/src -w /src -e APPIMAGE_EXTRACT_AND_RUN=1 aibus-desktop-linux \
-  sh tools/desktop/package.sh deb,appimage out
+  sh -c 'git config --global safe.directory /src && sh tools/desktop/package.sh deb,appimage out'
 docker run --rm -v "$PWD":/src -w /src ubuntu:24.04 sh tools/desktop/install-test.sh deb out
 ```
+
+A git worktree's `.git` points outside the mounted folder, so use a full clone, or pass
+`SOURCE_COMMIT` and `SOURCE_TREE` with `-e`.
 
 macOS needs a native toolchain, the same one as [VERIFY-MACOS.md](VERIFY-MACOS.md):
 
