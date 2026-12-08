@@ -954,3 +954,11 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Reopen when** there is a trigger cron cannot express, the scheduler host is wired up, #352 has landed, and there is a written threat model for an unattended lead.
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
+
+## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
+
+**Context.** #317 asks for installable macOS and Linux builds with recorded provenance, no signing, and a licence rule that excludes LGPL linking. An AppImage copies WebKitGTK and GTK, both LGPL, into the file it ships.
+
+**Decision.** (1) Linux ships as a .deb, which depends on the distribution's own libraries. `tools/desktop/package.sh` can build the AppImage and `install-test.sh` covers it, but it is not published until the owner says the bundled libraries are fine. (2) Packaging settings live in `tauri.bundle.conf.json`, passed with `--config`, so a plain `cargo build` needs no generated files. (3) Provenance is a checksum list and `provenance.json` carrying the source tree id the release attestation signs; `release.yml` is not changed. (4) The licence gates allow anything outside #317's list by package name only.
+
+**Alternatives.** Publishing the AppImage with the LGPL notices and a source offer: it runs on more distributions, but it makes me the distributor of those libraries. Adding desktop jobs to `release.yml`: automatic provenance, but it ties every CLI release to a WebKitGTK build and a Mac runner for a preview.

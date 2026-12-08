@@ -259,3 +259,12 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #317 desktop security and packaging
+
+The open findings are D1 to D5 in `docs/desktop/SECURITY-317.md`. Besides those...
+
+- **macOS package.** `tools/desktop/package.sh app,dmg out` and the Gatekeeper steps have not been run on a Mac.
+- **Linux aarch64 packages.** Only x86_64 is built and install-tested.
+- **Desktop in the release workflow.** Packages are built and attached by hand.
+- **A real icon.** The only one is the 64 pixel placeholder.
