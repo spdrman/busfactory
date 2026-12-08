@@ -180,22 +180,24 @@ pub fn run(cli: DevqCli) -> u8 {
             }
         }
         Some(Action::Run { .. }) => "run",
-        Some(Action::Submit(_)) => "submit",
-        Some(Action::List { .. }) => "list",
-        Some(Action::Status { .. }) => "status",
-        Some(Action::Wait { .. }) => "wait",
+        Some(
+            action @ (Action::Submit(_)
+            | Action::List { .. }
+            | Action::Status { .. }
+            | Action::Wait { .. }
+            | Action::Cancel { .. }
+            | Action::Workers),
+        ) => return crate::commands::run(action, cli.config.as_deref(), cli.json),
         Some(Action::Logs { .. }) => "logs",
         Some(Action::Artifacts(ArtifactsAction::List { .. })) => "artifacts list",
         Some(Action::Artifacts(ArtifactsAction::Fetch { .. })) => "artifacts fetch",
-        Some(Action::Cancel { .. }) => "cancel",
         Some(Action::Retry { .. }) => "retry",
-        Some(Action::Workers) => "workers",
     })
 }
 
 /// `busfactory doctor --devq`.
-pub fn doctor(_config: Option<&Path>, _json: bool) -> u8 {
-    not_built("doctor")
+pub fn doctor(config: Option<&Path>, json: bool) -> u8 {
+    crate::doctor::run(config, json)
 }
 
 /// `busfactory mcp --devq`.

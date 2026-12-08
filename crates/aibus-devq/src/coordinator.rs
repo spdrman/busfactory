@@ -2,6 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -20,7 +21,7 @@ use aibus_devq_core::clock::Clock;
 use aibus_devq_core::config::DevqConfig;
 use aibus_devq_core::report::{LogChunk, Termination};
 use aibus_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
-use aibus_devq_core::snapshot::SnapshotManifest;
+use aibus_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use aibus_devq_core::{
     AttemptId, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState, JobStatus,
     OomEvidence, OutcomeKind, WorkerInfo,
@@ -55,6 +56,8 @@ pub struct Coordinator {
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
+    /// Attempts past their start deadline whose stop is not confirmed yet.
+    expiring: Mutex<HashSet<AttemptId>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -191,6 +194,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            expiring: Default::default(),
             _locks: locks,
         }))
     }
@@ -612,8 +616,10 @@ impl Coordinator {
         }
     }
 
-    /// Journals an uploaded snapshot: `archive` is a finished file inside the state directory,
-    /// which moves to its content address. Checking the archive's contents is #415's.
+    /// Checks an uploaded snapshot against its digest, the limits and every file's hash, then
+    /// journals it: `archive` is a finished file inside the state directory, which moves to its
+    /// content address. A refusal records nothing, so no job can name it. This reads the whole
+    /// archive; call it off the async workers.
     pub fn stage(
         &self,
         digest: &str,
@@ -621,12 +627,11 @@ impl Coordinator {
         archive: &Path,
         bytes: u64,
     ) -> Result<StageResponse, DevqError> {
-        if manifest.digest() != digest {
-            return Err(DevqError::new(
-                ErrorCode::SnapshotInvalid,
-                "the manifest does not hash to that digest",
-            ));
-        }
+        let limits = SnapshotLimits {
+            max_bytes: parse_bytes(&self.config.limits.max_snapshot)?,
+            ..SnapshotLimits::default()
+        };
+        unpack(archive, manifest, digest, None, &limits)?;
         let dir = self.config.server.state_dir.join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
@@ -813,6 +818,22 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
+    /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
+    /// is remembered until the stop is confirmed, which can take several passes.
+    async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
+        lock(&self.expiring).insert(attempt);
+        let message = "did not start within its queue timeout";
+        let outcome = ended(
+            OutcomeKind::TimedOut,
+            Some(ErrorCode::QueueTimeout),
+            message,
+        );
+        self.stop(name, attempt, JobState::TimedOut, message, outcome)
+            .await?;
+        lock(&self.expiring).remove(&attempt);
+        Ok(())
+    }
+
     /// Brings one outstanding attempt up to date with the backend.
     async fn follow(&self, record: &Record) -> Result<(), DevqError> {
         let job = &record.job;
@@ -864,6 +885,11 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
+        }
+
+        // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
+        if lock(&self.expiring).contains(&attempt) && !finished {
+            return self.give_up_starting(&name, attempt).await;
         }
 
         let Some(seen) = seen else {
@@ -927,15 +953,7 @@ impl Coordinator {
                 && !matches!(seen.task, TaskState::Running)
                 && self.queue_expired(job)
             {
-                let message = "did not start within its queue timeout";
-                let outcome = ended(
-                    OutcomeKind::TimedOut,
-                    Some(ErrorCode::QueueTimeout),
-                    message,
-                );
-                return self
-                    .stop(&name, attempt, JobState::TimedOut, message, outcome)
-                    .await;
+                return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
                 let workers = self.backend.workers().await.map_err(backend_error)?;
