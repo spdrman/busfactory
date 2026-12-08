@@ -1,4 +1,4 @@
-//! `aibus extensions` (#286, spec 6.2): search, install, verify, list, update, disable, remove and
+//! `busfactory extensions` (#286, spec 6.2): search, install, verify, list, update, disable, remove and
 //! test, plus enable, pin, unpin, rollback and publish. Everything reads and writes files: an
 //! extension is data, no package code runs here, and nothing is fetched over a network (the
 //! registry is a directory). Every string that comes from a package or a registry is cleaned for

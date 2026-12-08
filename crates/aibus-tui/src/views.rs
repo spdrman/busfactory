@@ -188,7 +188,7 @@ pub fn workflows(store: &Store, t: &mut Tracker) -> Value {
             let mut lines: Vec<Value> = body.lines().take(RECORDED_LINES).map(s).collect();
             let total = body.lines().count();
             if total > RECORDED_LINES {
-                lines.push(s(&format!("... {} more lines: `aibus runs` prints all of them", total - RECORDED_LINES)));
+                lines.push(s(&format!("... {} more lines: `busfactory runs` prints all of them", total - RECORDED_LINES)));
             }
             let sel = t.get_key(SCREEN_SEL).and_then(as_i64).unwrap_or(0).clamp(0, lines.len().saturating_sub(1) as i64);
             let title = get(&shown, "title").cloned().unwrap_or_else(|| s("runs"));

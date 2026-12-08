@@ -1,6 +1,6 @@
 # Attach a Claude Code session to aibus (spike, #322)
 
-Start aibus with `aibus --control-attach --control-present`, and add `aibus mcp --allow attach --allow present` to
+Start aibus with `busfactory --control-attach --control-present`, and add `busfactory mcp --allow attach --allow present` to
 Claude Code's MCP servers. Tell the session "attach to aibus": it calls `aibus_attach` and shows a code. Type
 `/attach accept <code>` in aibus. Queue a step with `/attach step <text>`; the session takes it with `next_step`
 and answers with `step_result`.

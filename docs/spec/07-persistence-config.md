@@ -61,7 +61,7 @@ Full tree:
 └── shared/handoffs/<topic>/<ts>_<slug>.yaml
 ```
 
-`aibus init` creates `.aibus/` with a sample agent, `settings.toml`, and adds `.aibus/agent-memory-local/` to `.gitignore`.
+`busfactory init` creates `.aibus/` with a sample agent, `settings.toml`, and adds `.aibus/agent-memory-local/` to `.gitignore`.
 
 ## 2. Formats
 
@@ -87,11 +87,11 @@ Full tree:
 {"t":"…","type":"end","status":"completed","turns":7}
 ```
 
-A user message that a client of `aibus mcp` sent into a live session (#274) carries `"via":"mcp","client":"<name>"`; one typed at the keyboard carries neither. A message to the running lead gets a user line too, tagged the same way.
+A user message that a client of `busfactory mcp` sent into a live session (#274) carries `"via":"mcp","client":"<name>"`; one typed at the keyboard carries neither. A message to the running lead gets a user line too, tagged the same way.
 
 Tool result content over `limits.transcript_result_max_bytes` (64 KiB) is stored as the first 64 KiB plus `"truncated": true, "full": "runs/<id>/results/<call>.txt"`.
 
-`aibus session export <id> --format md` renders the transcripts into one Markdown file per run.
+`busfactory session export <id> --format md` renders the transcripts into one Markdown file per run.
 
 ### 2.3 Index
 
@@ -107,9 +107,9 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(path, scope, kind, content, tokenize 
 CREATE TABLE memory_files (path TEXT PRIMARY KEY, scope TEXT, kind TEXT, mtime INTEGER, hash TEXT);
 ```
 
-`memory_fts` indexes `agent-memory/**/*.md`, `LEARNINGS.md`, `thoughts/ledgers/*.md`, `thoughts/shared/handoffs/**/*.yaml` for the current project and user scopes. `aibus memory index` rebuilds; the `session_start` and `session_end` steps re-index changed files by mtime and hash. `recall` is `bm25` ranked with a snippet.
+`memory_fts` indexes `agent-memory/**/*.md`, `LEARNINGS.md`, `thoughts/ledgers/*.md`, `thoughts/shared/handoffs/**/*.yaml` for the current project and user scopes. `busfactory memory index` rebuilds; the `session_start` and `session_end` steps re-index changed files by mtime and hash. `recall` is `bm25` ranked with a snippet.
 
-The index is a cache. Deleting it loses nothing; `aibus memory index` and `aibus session list --rebuild` recreate it from the files.
+The index is a cache. Deleting it loses nothing; `busfactory memory index` and `busfactory session list --rebuild` recreate it from the files.
 
 ### 2.4 Agent definitions, workflows, handoffs, ledgers
 
@@ -117,7 +117,7 @@ Markdown with YAML frontmatter (01 section 1), TOML (01 section 8.4), YAML (01 s
 
 ## 3. Config file
 
-TOML. User config at `~/.config/aibus/config.toml`, project overrides at `.aibus/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]` and `[[schedule]]`, which are user-only, and `[hooks]` which concatenates). `aibus config show` prints the merged result; `aibus config validate` exits 3 with the path and line of the first error.
+TOML. User config at `~/.config/aibus/config.toml`, project overrides at `.aibus/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]` and `[[schedule]]`, which are user-only, and `[hooks]` which concatenates). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
 
 ```toml
 [defaults]
@@ -192,7 +192,7 @@ read_max_lines = 2000
 session_start = [{ command = ".aibus/hooks/load-context.sh", timeout = 10 }]
 pre_tool_use = [{ matcher = "bash", command = ".aibus/hooks/guard.sh" }]
 
-[[schedule]]            # a run an outside scheduler starts; `aibus schedule print` renders it (#391)
+[[schedule]]            # a run an outside scheduler starts; `busfactory schedule print` renders it (#391)
 name = "morning-triage"
 agent = "explore"
 prompt = "summarise what changed overnight"
@@ -220,7 +220,7 @@ tick_hz = 30
 "open_palette" = ":"
 ```
 
-Unknown keys are warnings with the line number. Every field has a default; an empty file is valid. Secrets are structurally impossible: the `auth` table has no `key` field, and a `key = "..."` entry is a validation error with the message `credentials do not go in config; run: aibus account add <name> --key-stdin`.
+Unknown keys are warnings with the line number. Every field has a default; an empty file is valid. Secrets are structurally impossible: the `auth` table has no `key` field, and a `key = "..."` entry is a validation error with the message `credentials do not go in config; run: busfactory account add <name> --key-stdin`.
 
 ## 4. Retention and rotation
 
@@ -228,12 +228,12 @@ Unknown keys are warnings with the line number. Every field has a default; an em
 |---|---|
 | `aibus.log` | `tracing-appender` daily rotation, `log_files_kept` (7) files, each capped at 64 MiB by a size guard that rotates early |
 | hook logs | deleted with their session |
-| sessions | `aibus session prune` removes sessions older than `session_retention_days` (30) unless `session.json` has `"pinned": true`; also runs at startup if the last prune was over a day ago |
+| sessions | `busfactory session prune` removes sessions older than `session_retention_days` (30) unless `session.json` has `"pinned": true`; also runs at startup if the last prune was over a day ago |
 | commit logs | rotated per 50k commits inside the session dir; pruned with the session |
-| worktrees | removed at run end if clean; otherwise kept and listed by `aibus doctor` |
+| worktrees | removed at run end if clean; otherwise kept and listed by `busfactory doctor` |
 | model cache | refreshed on `account test` and when older than 7 days |
 | memory | never pruned automatically |
 
 ## 5. Concurrency between aibus processes
 
-Two `aibus` processes in the same project at once is normal (two terminals). Each has its own session directory. Shared files use advisory locks: `index.sqlite` via SQLite's own locking (busy timeout 5 s), ledgers and handoffs via `fs4` file locks held for the duration of one write. Both see the latest handoff the way Continuous-Claude's status line does: the newest file by name wins, and both status bars update on the next `session_start`-style reload, which a file watcher on `thoughts/shared/handoffs/` triggers.
+Two `busfactory` processes in the same project at once is normal (two terminals). Each has its own session directory. Shared files use advisory locks: `index.sqlite` via SQLite's own locking (busy timeout 5 s), ledgers and handoffs via `fs4` file locks held for the duration of one write. Both see the latest handoff the way Continuous-Claude's status line does: the newest file by name wins, and both status bars update on the next `session_start`-style reload, which a file watcher on `thoughts/shared/handoffs/` triggers.

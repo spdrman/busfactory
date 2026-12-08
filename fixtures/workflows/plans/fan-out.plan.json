@@ -277,8 +277,8 @@
   "kind": "aibus.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:93d684e49b1d7fc642bc4531c6aaa20b25e6e530d151d0c498afe3cb5464d085",
-  "plan_only_because": "workflow fan-out uses [[route]], [limits], [approvals], which the scheduler (#288) runs and the chain runner does not; nothing was started (aibus workflow plan fan-out --dry-run shows the plan)",
+  "plan_hash": "sha256:91365d53dec2e197b4e64bdd17c9594b4be43d02a0af8556273d92f108a3cd20",
+  "plan_only_because": "workflow fan-out uses [[route]], [limits], [approvals], which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan fan-out --dry-run shows the plan)",
   "prompts": {
     "sha256:08269f2c3d3d2a6a5b7737608ed69e126479ff271b2c0cfc4e4b8dee75a62e94": "Find the code this plan touches: {{prev.summary}}",
     "sha256:3ac4158b49a6c487f4470cdde25249d0a8c5e57dee2a7b5d215287dd790efc95": "Build it. Code: {{steps.code.summary}} Tests: {{steps.tests.summary}}",

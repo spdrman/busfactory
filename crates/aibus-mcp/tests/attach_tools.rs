@@ -1,4 +1,4 @@
-//! #322 (Phase 1 spike): the attach tools of `aibus mcp`. `--allow attach` lists `aibus_attach`,
+//! #322 (Phase 1 spike): the attach tools of `busfactory mcp`. `--allow attach` lists `aibus_attach`,
 //! `next_step` and `step_result`, `--allow present` lists `session_present`, and neither is
 //! listed without its flag. What goes down to the session is redacted, what a step carries comes
 //! back wrapped as data, and while a step is in flight the same server refuses anything that

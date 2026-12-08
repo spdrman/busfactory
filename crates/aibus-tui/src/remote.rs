@@ -1,4 +1,4 @@
-//! A client of `aibus mcp` driving this session (#274). Whatever it sends becomes the messages
+//! A client of `busfactory mcp` driving this session (#274). Whatever it sends becomes the messages
 //! the keyboard would have produced for the same line, through the same parser (`commands::send`),
 //! and is stepped through the same `step` a key's messages take, wrapped in `Msg::Via` so the log,
 //! the run's meta and the transcript say who sent it.

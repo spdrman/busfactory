@@ -126,4 +126,4 @@ files = ["fixtures/basic.jsonl", "fixtures/tool-run.jsonl", "fixtures/tool-faile
 
 [notes]
 upgrade = "Install the new version from the registry. A version that asks for more executables, environment names, flags or capabilities has to be accepted by name."
-rollback = "aibus extensions rollback org.devshell.aibus.gemini-cli returns to the previous installed version."
+rollback = "busfactory extensions rollback org.devshell.aibus.gemini-cli returns to the previous installed version."

@@ -1,7 +1,7 @@
 #!/bin/sh
-# aibus installer for macOS and Linux.
+# busfactory installer for macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/spdrman/aibus/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | sh
 #   sh install.sh --uninstall
 #
 # Options:  --uninstall  --gnu (glibc build on Linux)  --modify-path (append PATH to ~/.profile)
@@ -11,7 +11,7 @@
 #   AIBUS_INSTALL_DIR     where the binary goes (default: $HOME/.local/bin)
 #   AIBUS_NO_MODIFY_PATH  set to 1 to never touch shell startup files, even with --modify-path
 #   AIBUS_LIBC            set to gnu to install the glibc build on Linux (same as --gnu)
-#   AIBUS_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/aibus/releases)
+#   AIBUS_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/busfactory/releases)
 #
 # Everything is inside main(), which runs on the last line, so a truncated download runs nothing.
 # This script never reads, writes or sends a credential, token or key.
@@ -19,16 +19,16 @@
 main() {
   set -eu
 
-  base=${AIBUS_RELEASE_BASE:-https://github.com/spdrman/aibus/releases}
+  base=${AIBUS_RELEASE_BASE:-https://github.com/spdrman/busfactory/releases}
   dir=${AIBUS_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
   version=${AIBUS_VERSION:-}
   libc=${AIBUS_LIBC:-musl}
   action=install
   modify_path=0
 
-  say() { printf '%s\n' "aibus-install: $*"; }
+  say() { printf '%s\n' "busfactory-install: $*"; }
   fail() {
-    printf '%s\n' "aibus-install: error: $*" >&2
+    printf '%s\n' "busfactory-install: error: $*" >&2
     exit 1
   }
 
@@ -46,11 +46,11 @@ main() {
   done
 
   if [ "$action" = uninstall ]; then
-    if [ -e "$dir/aibus" ]; then
-      rm -f "$dir/aibus"
-      say "removed $dir/aibus"
+    if [ -e "$dir/busfactory" ]; then
+      rm -f "$dir/busfactory"
+      say "removed $dir/busfactory"
     else
-      say "nothing to remove, $dir/aibus does not exist"
+      say "nothing to remove, $dir/busfactory does not exist"
     fi
     say "shell startup files are not edited by default, so there is nothing else to undo"
     return 0
@@ -94,10 +94,10 @@ main() {
     url="$base/latest/download"
   fi
 
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/aibus-install.XXXXXX")
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/busfactory-install.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT INT TERM
 
-  archive="aibus-$target.tar.gz"
+  archive="busfactory-$target.tar.gz"
   say "downloading $archive (${version:-latest})"
   fetch "$url/$archive" "$tmp/$archive" || fail "could not download $url/$archive"
   fetch "$url/SHA256SUMS" "$tmp/SHA256SUMS" || fail "could not download $url/SHA256SUMS"
@@ -112,7 +112,7 @@ main() {
   if command -v cosign >/dev/null 2>&1; then
     fetch "$url/$archive.sigstore.json" "$tmp/$archive.sigstore.json" || fail "could not download the cosign bundle"
     cosign verify-blob --bundle "$tmp/$archive.sigstore.json" \
-      --certificate-identity-regexp 'https://github.com/spdrman/aibus/' \
+      --certificate-identity-regexp 'https://github.com/spdrman/busfactory/' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       "$tmp/$archive" >/dev/null 2>&1 || fail "cosign signature check failed for $archive, nothing installed"
     say "cosign signature ok"
@@ -120,14 +120,14 @@ main() {
     say "cosign not found on PATH, skipping the signature check (the sha256 check still ran)"
   fi
 
-  tar -xzf "$tmp/$archive" -C "$tmp" "aibus-$target/aibus" || fail "unexpected archive layout"
+  tar -xzf "$tmp/$archive" -C "$tmp" "busfactory-$target/busfactory" || fail "unexpected archive layout"
   mkdir -p "$dir"
   # Copy beside the target, then rename, so an upgrade never leaves a half-written binary.
-  cp "$tmp/aibus-$target/aibus" "$dir/.aibus.new.$$"
-  chmod 755 "$dir/.aibus.new.$$"
-  mv -f "$dir/.aibus.new.$$" "$dir/aibus"
-  say "installed $dir/aibus"
-  "$dir/aibus" version 2>/dev/null || true
+  cp "$tmp/busfactory-$target/busfactory" "$dir/.busfactory.new.$$"
+  chmod 755 "$dir/.busfactory.new.$$"
+  mv -f "$dir/.busfactory.new.$$" "$dir/busfactory"
+  say "installed $dir/busfactory"
+  "$dir/busfactory" version 2>/dev/null || true
 
   case ":$PATH:" in
     *":$dir:"*) ;;

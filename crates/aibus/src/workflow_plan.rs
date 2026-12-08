@@ -37,7 +37,9 @@ fn resolve(g: &Global, target: &str) -> Result<(PathBuf, Option<String>), AibusE
         .find(|f| f.name == target)
         .map(|f| (f.path, f.text))
         .ok_or_else(|| {
-            AibusError::Usage(format!("no workflow named {target} (aibus workflow list)"))
+            AibusError::Usage(format!(
+                "no workflow named {target} (busfactory workflow list)"
+            ))
         })
 }
 
@@ -331,7 +333,7 @@ pub fn plan(
         if !changes.is_empty() {
             print_changes(g, &saved, &plan, &changes);
             eprintln!(
-                "aibus: the plan of {} differs from {}",
+                "busfactory: the plan of {} differs from {}",
                 path.display(),
                 lock.display()
             );
@@ -358,12 +360,12 @@ fn saved_plan(path: &Path) -> Result<Value, AibusError> {
         .map_err(|e| AibusError::Usage(format!("{}: not a saved plan: {e}", path.display())))?;
     if plan["kind"] != "aibus.workflow.plan" {
         return Err(AibusError::Usage(format!(
-            "{}: not a saved plan (aibus workflow plan --dry-run --json)",
+            "{}: not a saved plan (busfactory workflow plan --dry-run --json)",
             path.display()
         )));
     }
     if plan["plan_hash"].as_str() != Some(plan_hash(&plan).as_str()) {
-        eprintln!("aibus: warning: {} was edited after it was planned: its plan_hash does not match its content", path.display());
+        eprintln!("busfactory: warning: {} was edited after it was planned: its plan_hash does not match its content", path.display());
     }
     Ok(plan)
 }
@@ -540,7 +542,10 @@ pub fn export(
             "\nnothing was written. To write these files into {}:",
             preview.dir.display()
         );
-        println!("  aibus workflow export {target} --apply {}", preview.hash);
+        println!(
+            "  busfactory workflow export {target} --apply {}",
+            preview.hash
+        );
     }
     Ok(0)
 }

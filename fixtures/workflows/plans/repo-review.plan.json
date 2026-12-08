@@ -209,8 +209,8 @@
   "kind": "aibus.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:77c8793ae658d724a8ed071fb6083ee25dad8e25feb4865ef7c652fd9a54654b",
-  "plan_only_because": "workflow repo-review uses [[route]], [limits], [approvals], a runtime other than aibus, mode or parent, isolation, which the scheduler (#288) runs and the chain runner does not; nothing was started (aibus workflow plan repo-review --dry-run shows the plan)",
+  "plan_hash": "sha256:730ef130a6c31342ee2a838bb224fd8305022647aa6fc6a3e9b048ce9de33e20",
+  "plan_only_because": "workflow repo-review uses [[route]], [limits], [approvals], a runtime other than aibus, mode or parent, isolation, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan repo-review --dry-run shows the plan)",
   "prompts": {
     "sha256:2bc4a1ec34bfe242b4deef1a6dd6853bf5036f41971b96c02f1b8c64d3635a7a": "Lead the review of a pull request. Ask the search subagent for the code the change touches, wait for it in the foreground, and hand back what changed and where.\nPull request: {{input}}",
     "sha256:7114af13b91b532068a8cea939c8393a0e17c44ce4f22af9c420e8c2e0233f2b": "Find the code the change touches, its callers and its tests. Quote paths and lines.",

@@ -53,7 +53,7 @@ impl Default for Prompt {
         Self {
             cwd: "~/app".into(),
             text: String::new(),
-            placeholder: "aibus --model sonnet --advisor opus".into(),
+            placeholder: "busfactory --model sonnet --advisor opus".into(),
             cursor: 0,
             anchor: None,
             history: Vec::new(),

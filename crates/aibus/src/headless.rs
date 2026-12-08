@@ -1,4 +1,4 @@
-//! `aibus run`: the startup steps, then the headless loop (02 section 7 step 8). Each `Msg` the
+//! `busfactory run`: the startup steps, then the headless loop (02 section 7 step 8). Each `Msg` the
 //! lead run sends goes through the Elm loop and out as one NDJSON line with `--json` (06 section
 //! 2), the last being `SessionEnd` with the exit code, or as plain text without it.
 
@@ -310,18 +310,18 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
                         let run = pump.pending.get(&id).copied().unwrap_or(handle.id);
                         let sent = mailbox_of(run).try_send(RunMail::Permission { id, decision });
                         if sent.is_err() {
-                            eprintln!("aibus: control: the run is not taking messages");
+                            eprintln!("busfactory: control: the run is not taking messages");
                         }
                     }
                     Some(Line::Ok(Control::SendMessage { run, text })) => {
                         let known = run == handle.id || orch.is_some_and(|o| o.mailbox(run).is_some());
                         if !known {
-                            eprintln!("aibus: control: no run {run} (the lead is {})", handle.id);
+                            eprintln!("busfactory: control: no run {run} (the lead is {})", handle.id);
                         } else if mailbox_of(run).try_send(RunMail::UserMessage(text)).is_err() {
-                            eprintln!("aibus: control: the run is not taking messages");
+                            eprintln!("busfactory: control: the run is not taking messages");
                         }
                     }
-                    Some(Line::Bad(why)) => eprintln!("aibus: control: {why}"),
+                    Some(Line::Bad(why)) => eprintln!("busfactory: control: {why}"),
                     Some(Line::Eof) | None => {
                         control_open = false;
                         for (id, run) in pump.pending.iter().map(|(i, r)| (*i, *r)).collect::<Vec<_>>() {

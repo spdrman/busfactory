@@ -1,4 +1,4 @@
-//! B2.3 headless: `aibus run --json` shows the advisor and the router at work (the M4 exit,
+//! B2.3 headless: `busfactory run --json` shows the advisor and the router at work (the M4 exit,
 //! headless half). The built-in fake serves the lead, the advisor and the router from one script,
 //! in the order they ask.
 

@@ -1,4 +1,4 @@
-//! `aibus sessions` (#355, phase 1 of #348): list the Claude Code sessions open in other
+//! `busfactory sessions` (#355, phase 1 of #348): list the Claude Code sessions open in other
 //! terminals and tap in to one, read-only. The texts come from `aibus_tap::show`, which builds on
 //! `aibus_trace::view`, so this prints what `/sessions` and `/tap` show and what `aibus runs
 //! inspect` prints for the graph and timeline. `send` (#373) is the one way to reach a session:
@@ -159,7 +159,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             match hooks::apply(&path, command.as_deref(), &mut confirm).map_err(usage)? {
                 hooks::Outcome::Changed if cmd => writeln!(
                     out,
-                    "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your settings). Claude Code reloads hook edits into sessions that are already open, so they start posting to aibus; if aibus is not listening, the script gives up at once (one second at most) and prints nothing. `aibus sessions hooks uninstall --client claude` takes them out."
+                    "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your settings). Claude Code reloads hook edits into sessions that are already open, so they start posting to aibus; if aibus is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client claude` takes them out."
                 )?,
                 hooks::Outcome::Changed => {
                     // Whoever still holds the old token can post nothing more.
@@ -179,7 +179,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             } else {
                 writeln!(
                     out,
-                    "transcripts: on for claude. `aibus sessions tap` may read the end of a session's transcript: read-only, redacted before it is shown, never copied into the store, never sent anywhere. Revoke with --revoke."
+                    "transcripts: on for claude. `busfactory sessions tap` may read the end of a session's transcript: read-only, redacted before it is shown, never copied into the store, never sent anywhere. Revoke with --revoke."
                 )?;
             }
         }

@@ -276,7 +276,7 @@ pub trait Provider: Send + Sync + 'static {
         req: &ChatRequest,
     ) -> Option<Result<u64, ProviderError>>;
 
-    /// A cheap authenticated call. Used by `aibus account test`.
+    /// A cheap authenticated call. Used by `busfactory account test`.
     async fn verify(&self, creds: &Credential) -> Result<AccountInfo, ProviderError>;
 
     /// Pricing per model, for cost estimates. Static table; `None` when unknown.

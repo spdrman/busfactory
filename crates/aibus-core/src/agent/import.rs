@@ -1,4 +1,4 @@
-//! `aibus agent import <dir>` (09 section 6, Q1): copies definitions from another tool's directory
+//! `busfactory agent import <dir>` (09 section 6, Q1): copies definitions from another tool's directory
 //! (`.claude/agents`) into `.aibus/agents/`, and turns every hook in them off. The `hooks` key is
 //! renamed `disabled_hooks`, which aibus ignores, and so is `done_when` (a shell command run at
 //! every stop, so a hook in all but name). Each one is reported with its command text

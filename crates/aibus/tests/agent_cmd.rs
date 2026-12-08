@@ -1,4 +1,4 @@
-//! `aibus agent list|show|new|validate|where` (06 sections 1 and 4).
+//! `busfactory agent list|show|new|validate|where` (06 sections 1 and 4).
 
 mod common;
 

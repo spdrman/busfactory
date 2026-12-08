@@ -41,6 +41,6 @@
 │ 22:13:20  opus 5.5   before done · reading full session                                        █
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 
- ~/app $ aibus --model sonnet --advisor opus ▌
+ ~/app $ busfactory --model sonnet --advisor opus ▌
 
   haiku [idle]      subagents [0/3]      opus [reading]      router [ 1,314 forks]

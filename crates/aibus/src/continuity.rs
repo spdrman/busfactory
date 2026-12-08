@@ -36,7 +36,7 @@ pub struct Continuity {
 }
 
 fn warn(what: &str, why: impl Display) {
-    eprintln!("aibus: warning: {what}: {why}");
+    eprintln!("busfactory: warning: {what}: {why}");
 }
 
 fn ledger_hash(layout: &Layout) -> Option<String> {

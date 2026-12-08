@@ -79,7 +79,7 @@ fn four_is_a_missing_credential_and_a_rejected_one() {
     assert_eq!(code(&out), 4, "{}", stderr(&out));
     let lines = ndjson(&out);
     assert_eq!(lines.last().unwrap()["exit_code"], 4);
-    assert!(stderr(&out).contains("run aibus account test fake"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("run busfactory account test fake"), "{}", stderr(&out));
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn workflow_validate_exits_twelve_on_errors_and_zero_on_warnings() {
 fn mcp_run_status_exit_codes_follow_06_section_3() {
     use common::mcp_client::{McpClient, Protocol};
     use serde_json::json;
-    // A chain that completes is 0, as `aibus run` would exit; the budget (8) and interrupt (7)
+    // A chain that completes is 0, as `busfactory run` would exit; the budget (8) and interrupt (7)
     // mappings are the child's own exit codes, carried through by `run_status`, and
     // `aibus-mcp/tests/run_tools.rs` plays them.
     let home = xdg_temp();

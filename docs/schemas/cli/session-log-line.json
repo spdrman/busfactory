@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus session log --json (one line)",
+  "title": "busfactory session log --json (one line)",
   "type": "object",
   "required": [
     "time",

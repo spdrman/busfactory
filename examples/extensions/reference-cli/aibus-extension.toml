@@ -114,4 +114,4 @@ files = ["fixtures/basic.jsonl", "fixtures/native-subagent.jsonl"]
 
 [notes]
 upgrade = "Install the new version from the registry. A version that asks for more executables, environment names, flags or capabilities has to be accepted by name."
-rollback = "aibus extensions rollback org.devshell.aibus.reference-cli returns to the previous installed version."
+rollback = "busfactory extensions rollback org.devshell.aibus.reference-cli returns to the previous installed version."

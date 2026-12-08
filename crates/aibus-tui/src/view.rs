@@ -494,7 +494,7 @@ fn session_log(store: &Store, t: &mut Tracker) -> Value {
                 ("verdict", get(&r, "verdict").cloned().unwrap_or(Value::Null)),
                 ("run", get(&r, "run").cloned().unwrap_or(Value::Null)),
             ]);
-            // A row a client of `aibus mcp` caused (#274) carries its badge; the rest keep their shape.
+            // A row a client of `busfactory mcp` caused (#274) carries its badge; the rest keep their shape.
             Some(match get(&r, "via") {
                 Some(via) => with(&row, "via", via.clone()),
                 None => row,

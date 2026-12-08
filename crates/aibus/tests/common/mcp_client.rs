@@ -1,4 +1,4 @@
-//! A scripted MCP client for the conformance tests (#96): it starts `aibus mcp` (or any other
+//! A scripted MCP client for the conformance tests (#96): it starts `busfactory mcp` (or any other
 //! stdio server) and speaks newline-delimited JSON-RPC to it, in one of the two protocols the
 //! server has to answer.
 //!
@@ -8,7 +8,7 @@
 //!
 //! The client keeps every line the server wrote to stdout, so a test can check afterwards that
 //! nothing but JSON-RPC came out (`stdout`, and `finish`). When the server cannot be started, or
-//! closes its stdout before it answers (`aibus mcp` on a binary that has no such subcommand
+//! closes its stdout before it answers (`busfactory mcp` on a binary that has no such subcommand
 //! does exactly that), the panic says so, with the exit status and what the server wrote to
 //! stderr, rather than failing on a missing field somewhere downstream.
 
@@ -89,7 +89,7 @@ pub struct McpClient {
 /// What answers a server-to-client `elicitation/create`: the `params` in, the `result` out.
 pub type Answer = Box<dyn FnMut(&Value) -> Value>;
 
-/// `aibus mcp <args>` in the throwaway home, the way every other integration test starts it.
+/// `busfactory mcp <args>` in the throwaway home, the way every other integration test starts it.
 pub fn mcp_command(home: &Path, args: &[&str]) -> Command {
     let mut c = super::command(home);
     c.arg("mcp").args(args);
@@ -197,7 +197,7 @@ impl McpClient {
         // The reader threads end when the pipes close; give them a moment to drain.
         thread::sleep(Duration::from_millis(100));
         let stderr = self.stderr.lock().unwrap().clone();
-        panic!("aibus mcp {what} (exit status {status:?}); stderr:\n{stderr}");
+        panic!("busfactory mcp {what} (exit status {status:?}); stderr:\n{stderr}");
     }
 
     /// Sends a request and waits for the answer with its id; notifications and requests the

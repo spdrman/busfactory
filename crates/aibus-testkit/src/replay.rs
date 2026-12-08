@@ -1,7 +1,7 @@
 //! The replay harness of 10 section 5, generic over the graph backend.
 //!
 //! A fixture is a directory under `tests/replay/` with `msgs.jsonl`, `script.ron`,
-//! `snapshot.hash` and `views.json`, all written by `aibus run --record`. A second backend is
+//! `snapshot.hash` and `views.json`, all written by `busfactory run --record`. A second backend is
 //! tested by calling the same functions with its constructor; see `docs/TESTING.md`.
 
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-//! `aibus ledger`, `aibus handoff` and `aibus memory` (06 section 1): the continuity files
+//! `busfactory ledger`, `busfactory handoff` and `busfactory memory` (06 section 1): the continuity files
 //! (01 section 8) from the command line. None of them starts a session or needs an account.
 
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ fn open(g: &Global) -> Result<(Layout, Config), AibusError> {
     let cwd = g.project_dir()?;
     let loaded = config::load(&paths.config_file(), Some(&project_dir(&cwd).join("settings.toml")))?;
     for w in &loaded.warnings {
-        eprintln!("aibus: warning: {w}");
+        eprintln!("busfactory: warning: {w}");
     }
     let layout = Layout::new(&cwd, &loaded.config, &paths.data, g.topic.as_deref()).map_err(usage)?;
     Ok((layout, loaded.config))
@@ -54,7 +54,7 @@ pub fn ledger(cmd: &LedgerCmd, g: &Global) -> Result<u8, AibusError> {
         LedgerCmd::Show => {
             let l = ledger::read(&layout)?.ok_or_else(|| {
                 usage(format!(
-                    "no ledger for the topic {}; `aibus ledger new {}` starts one",
+                    "no ledger for the topic {}; `busfactory ledger new {}` starts one",
                     layout.topic, layout.topic
                 ))
             })?;
@@ -120,7 +120,7 @@ pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, AibusError> {
                 body.insert("goal".into(), g.clone().into());
             } else if ledger.as_ref().is_none_or(|l| l.goal().trim().is_empty()) {
                 return Err(usage(format!(
-                    "no goal: the ledger for {} has none, so pass --goal or `aibus ledger update goal <text>`",
+                    "no goal: the ledger for {} has none, so pass --goal or `busfactory ledger update goal <text>`",
                     layout.topic
                 )));
             }
@@ -163,7 +163,7 @@ pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, AibusError> {
             let path: PathBuf = match path {
                 Some(p) => p.clone(),
                 None => handoff::latest(&layout.handoffs(), topic)
-                    .ok_or_else(|| usage("no handoff yet; `aibus handoff create` writes one"))?,
+                    .ok_or_else(|| usage("no handoff yet; `busfactory handoff create` writes one"))?,
             };
             let text = std::fs::read_to_string(&path).map_err(|e| usage(format!("{}: {e}", path.display())))?;
             let h = Handoff::parse(&text).map_err(|e| usage(format!("{}: {e}", path.display())))?;

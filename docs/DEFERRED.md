@@ -71,7 +71,7 @@ section per issue.
 I landed the scheduler as a pure state machine (`workflow::sched`), the approval gates on it and the
 dry run. These parts are not in it:
 
-- **No run path uses the scheduler yet.** `aibus workflow run`, the `workflow` tool and the TUI still
+- **No run path uses the scheduler yet.** `busfactory workflow run`, the `workflow` tool and the TUI still
   walk the chain runner (`workflow::execute`). Wiring one host onto `Scheduler::advance` / `report` is the
   next step, and the "the scheduler (#288) runs it" refusals stay until a host exists.
 - **The chain runner's OpenRouter-account steps.** An `aibus` step whose account (or per-account
@@ -94,9 +94,9 @@ dry run. These parts are not in it:
 
 I landed durable journaled transitions, `requires_reconciliation`, a new attempt id per retry with the old trace kept read-only, and the persisted handoff spent set (`workflow::durable`, D-289). These parts are not in it:
 
-- **No host uses `Run` yet.** Like the scheduler (#288), nothing in `aibus workflow run`, the TUI or the MCP tool drives it, and nothing chooses where `<root>` lives. That comes with the host wiring.
+- **No host uses `Run` yet.** Like the scheduler (#288), nothing in `busfactory workflow run`, the TUI or the MCP tool drives it, and nothing chooses where `<root>` lives. That comes with the host wiring.
 - **Queue position and checkpoint references.** There is no queue across runs to have a position in yet, and no step writes a checkpoint the journal could point to.
-- **Recorded-trace replay across attempts, `rerun --isolated`, and the manifest and environment-difference reports.** `trace` reads any attempt's records, but there is no command, no rendering and no environment manifest to diff. The command spelling question (`aibus rerun` or `aibus runs rerun`) stays open with it.
+- **Recorded-trace replay across attempts, `rerun --isolated`, and the manifest and environment-difference reports.** `trace` reads any attempt's records, but there is no command, no rendering and no environment manifest to diff. The command spelling question (`aibus rerun` or `busfactory runs rerun`) stays open with it.
 - **Vendor-session resume capability gates.** A vendor step is never resumed: it starts over in a new session after a yes. A documented resume API per vendor, and how `/resume` (#124) maps onto `vendor_resume`, are not done.
 - **Detecting live or orphaned CLI processes.** The run lock tells a live aibus from a dead one; a child process that outlived its aibus is not looked for.
 - **Causl.** Spec 7.4 asks for its event persistence and snapshot durability to be validated before crash recovery depends on it; nobody has, so the journal is plain JSONL.
@@ -109,7 +109,7 @@ I landed durable journaled transitions, `requires_reconciliation`, a new attempt
 I cut this to the library layer in `aibus_core::worktree`: a worktree per write attempt with its base commit pinned under `refs/aibus/base/<id>`, one repository lock around every change to the repository, cleanup that keeps uncommitted work, and `review` / `approve` / `reject` with no automatic merge. These parts are not in it:
 
 - **No host calls approve or reject yet.** There is no `aibus attempts` command, TUI screen or MCP tool, so an operator cannot reach `review`, `approve` or `reject` from the product. That needs a decision on where the prompt lives, and it comes with the scheduler host wiring in #288's deferred list.
-- **The fleet view is `/runs` as it is (#284).** It does not list worktree attempts, and the issue's "pause" is not built: no documented CLI control capability pauses a run, so there is nothing honest to call. Stop and inspect are the ones `/runs` and `aibus runs` already have; routing the fleet's stop through #274's `session_cancel` stays open.
+- **The fleet view is `/runs` as it is (#284).** It does not list worktree attempts, and the issue's "pause" is not built: no documented CLI control capability pauses a run, so there is nothing honest to call. Stop and inspect are the ones `/runs` and `busfactory runs` already have; routing the fleet's stop through #274's `session_cancel` stays open.
 - **Test reports and artifact hashes beyond the patch.** `review` hashes the patch (SHA-256). Running the project's tests in the attempt, storing their report, hashing other artifacts, and writing the task-run association and git status before and after into the run manifest (spec 4.3) are not done.
 - **Resuming a path is not exclusive.** `create` on a worktree that is already there hands it back, so two runs given the same run id share one tree. Distinct run ids never do. A claim on the attempt (a lock file that dies with its process) would close this.
 - **A second `approve` after a conflict.** The conflict is aborted and the attempt kept on `aibus/<id>`, but calling `approve` again fails on the existing branch. Resolving the conflict, by rebasing the attempt or merging by hand, is the operator's job for now.
@@ -191,7 +191,7 @@ imports them by package name. What I left for later...
 
 I built the library part in `aibus-trace` (`eval`, `experiment`, `suggest`): the case and suite schema, `evaluate` into a versioned `EvaluationResult` with assessor provenance, `plan` and `compare` for A/B experiments over recorded traces, `Comparison::judge`, and four kinds of suggestion. This is what I cut...
 
-- **`aibus eval run <suite> --variants A,B` and `aibus runs compare`.** There is no CLI yet. The functions take recorded runs and the outcomes of the deterministic commands, so nothing drives a provider or runs a test command from them. A runner that launches the variants, runs each case's commands in its fixture checkout and records the outcomes is the next piece.
+- **`aibus eval run <suite> --variants A,B` and `busfactory runs compare`.** There is no CLI yet. The functions take recorded runs and the outcomes of the deterministic commands, so nothing drives a provider or runs a test command from them. A runner that launches the variants, runs each case's commands in its fixture checkout and records the outcomes is the next piece.
 - **Real timed A/B runs.** The ten cases in `fixtures/eval-293/suite.json` are a schema fixture and the traces in the tests are synthetic, so no number in this PR describes a real provider. Timed runs belong on Mercury through `bench-queue.sh`, once the runner exists.
 - **Reusing the A1.5 corpus (#285).** The ten cases are new; mapping the reference corpus onto the schema is not done.
 - **Suggestions that need events nothing emits yet.** Routing inefficiency, unnecessary model-based routing, overqualified model assignment, unsuitable capability selection and excess approval waiting. `RouteDecided` has no producer, the trace carries a model name only on the lead, and approval requests and resolutions have no shared key to pair on. Not guessed at.
@@ -225,11 +225,11 @@ Cut from the reduced scope, still wanted:
 - **Cases only judge by exit codes.** A case passes when the run exits 0 and its `done_when` exits 0. Output matching, scoring and cost or turn budgets per case are not there. Cases run in the project directory, not a scratch copy, so a case whose agent writes files leaves them there.
 - **Learning extraction uses the lead's model** for workers too, one call per finished worker run (at most four a session). A per-agent extraction model is not wired.
 - **Roster suffix is read once at session start.** An agent reload (`reload_on_change`, TUI) rebuilds the roster without it until the next session.
-- **`agent stats` reads the session index**, so runs of a session that was killed before it ended are not counted until `aibus session list --rebuild` or the next start rebuilds the index.
+- **`agent stats` reads the session index**, so runs of a session that was killed before it ended are not counted until `busfactory session list --rebuild` or the next start rebuilds the index.
 
 ## A3.4 Visual workflow comparison, causal inspector and reproducibility UX (#294)
 
-I built the library and CLI/TUI side that exists without the desktop UI: `aibus_trace::compare` (two runs side by side), `aibus_trace::causal` (the typed inspector and the reproducibility report), `aibus runs compare`, `aibus runs repro`, `runs inspect --node --json` and `/runs compare` and `/runs repro`. These parts of the issue are not in it:
+I built the library and CLI/TUI side that exists without the desktop UI: `aibus_trace::compare` (two runs side by side), `aibus_trace::causal` (the typed inspector and the reproducibility report), `busfactory runs compare`, `busfactory runs repro`, `runs inspect --node --json` and `/runs compare` and `/runs repro`. These parts of the issue are not in it:
 
 - **The graphical client.** Click-through causal evidence, trace-gap overlays, a planned-versus-actual graph overlay and the comparison view are desktop work (EPIC B Phase 2), which waits on the #303 conditions. The typed `InspectorView` and `Comparison` are the view models it would read; both serialise to JSON.
 - **Planned versus actual graph comparison.** The comparison does not diff a run's `plan.json` against its execution graph, and says nothing about the critical path or retry paths. `inspect` already prints the plan next to what ran; a structured diff is not built.
@@ -256,6 +256,6 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A CHANGELOG entry** for everything after 0.2.1. The release workflow reads the entry for the version it cuts, so the version number has to be chosen first, and that is the owner's.
 * **A re-read of the vendor terms** before any release, as the terms gate asks (docs/spikes/A1.1-claude-code/terms-gate.md), and a dated terms record for Codex, Gemini and OpenRouter. I did not fetch any of them for this PR.
 * **The end-to-end demo** of Claude Code, one more official CLI and OpenRouter through aibus. It needs the scheduler host (#288 and #289 wiring) first.
-* **A reproducibility manifest file.** `aibus runs repro` prints what a rerun would need; there is no manifest format to publish.
+* **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).

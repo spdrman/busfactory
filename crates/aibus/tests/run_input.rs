@@ -1,5 +1,5 @@
-//! `aibus run --workflow` takes its input from the argument (what a person types) or from stdin
-//! (`-`, what `aibus mcp` uses so the input is not on a command line, #246). Both reach the
+//! `busfactory run --workflow` takes its input from the argument (what a person types) or from stdin
+//! (`-`, what `busfactory mcp` uses so the input is not on a command line, #246). Both reach the
 //! workflow as the same text, and a large input only works on stdin: one argument is capped.
 
 mod common;
@@ -22,7 +22,7 @@ const CHAIN: &str = r#"[
     Text("spare"), Stop(EndTurn), Text("spare"), Stop(EndTurn), Text("spare"), Stop(EndTurn),
 ]"#;
 
-/// `aibus run --json --workflow fix`, the input as `arg` or, when `stdin` is given, on stdin
+/// `busfactory run --json --workflow fix`, the input as `arg` or, when `stdin` is given, on stdin
 /// after `-`.
 fn run_fix(arg: Option<&str>, stdin: Option<&[u8]>) -> Output {
     let home = xdg_temp();

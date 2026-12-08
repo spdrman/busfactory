@@ -17,7 +17,7 @@ use crate::run::RunStatus;
 
 pub mod bundle;
 
-/// The four chains shipped as examples (`examples/workflows/`), installed by `aibus init`.
+/// The four chains shipped as examples (`examples/workflows/`), installed by `busfactory init`.
 pub const EXAMPLES: [(&str, &str); 4] = [
     ("fix", include_str!("../../../examples/workflows/fix.toml")),
     ("build", include_str!("../../../examples/workflows/build.toml")),
@@ -486,7 +486,7 @@ impl Workflow {
         (!uses.is_empty()).then(|| {
             format!(
                 "workflow {} uses {}, which the scheduler (#288) runs and the chain runner does not; \
-                 nothing was started (aibus workflow plan {} --dry-run shows the plan)",
+                 nothing was started (busfactory workflow plan {} --dry-run shows the plan)",
                 self.name,
                 uses.join(", "),
                 self.name
@@ -526,7 +526,7 @@ const MARKERS: [&str; 6] = ["[hint]", "[run ", "[mcp ", "[hook ", "[web ", "[adv
 /// Everything `parse` rejects, plus the agents that `roster` does not have, and the warnings:
 /// a gate (it runs a shell command, so the text is quoted), a summary no later step reads, a
 /// prompt with the shape of an aibus marker, and an `on_fail` that will not do what it looks like.
-/// The same function backs `aibus workflow validate` and the MCP tools.
+/// The same function backs `busfactory workflow validate` and the MCP tools.
 pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
     let mut out = Validation::default();
     let mut error = |step: Option<usize>, field: Option<&str>, message: String| {
@@ -579,7 +579,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                 Some("runtime"),
                 format!(
                     "runtime {} is {}: the #281 spike proved it and #285 decides on it, so this step plans \
-                     (aibus workflow plan --dry-run) and does not run yet",
+                     (busfactory workflow plan --dry-run) and does not run yet",
                     info.id, info.status
                 ),
             );
@@ -715,7 +715,7 @@ impl Found {
             if let Some(i) = w.steps.iter().position(|s| s.gate.is_some()) {
                 return Err(format!(
                     "{} comes from the bundle {b} and step {} has a gate, a shell command that runs as you; \
-                     it does not run from a bundle until you trust it: aibus workflow install {} --allow gates",
+                     it does not run from a bundle until you trust it: busfactory workflow install {} --allow gates",
                     self.name,
                     i + 1,
                     self.path.display()
@@ -860,13 +860,15 @@ pub fn list(dirs: &[PathBuf]) -> Vec<Found> {
 /// The workflow called `name`, if it may run (`Found::runnable`). `Err` is what to tell the user.
 pub fn load(dirs: &[PathBuf], name: &str) -> Result<Workflow, String> {
     match list(dirs).into_iter().find(|f| f.name == name) {
-        None => Err(format!("no workflow named {name} (aibus workflow list)")),
+        None => Err(format!(
+            "no workflow named {name} (busfactory workflow list)"
+        )),
         Some(found) => found.runnable().cloned(),
     }
 }
 
 /// `^[a-z0-9][a-z0-9_-]{0,63}$`. A name is the file stem, so this is also what keeps a path
-/// separator, a dot, `~` and a leading dash out of a path (and out of the `aibus run` command
+/// separator, a dot, `~` and a leading dash out of a path (and out of the `busfactory run` command
 /// line). `save` and the MCP write tools both check it.
 pub fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();

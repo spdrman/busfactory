@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 const MARKER: &str = "--aibus-internal-subreaper";
 
 fn aibus() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_aibus"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_busfactory"));
     c.stdin(Stdio::null());
     c
 }
@@ -55,7 +55,7 @@ fn issue_352_the_mode_refuses_a_terminal_on_stdin() {
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let mark = dir.path().join("ran");
-    let status = Command::new(env!("CARGO_BIN_EXE_aibus"))
+    let status = Command::new(env!("CARGO_BIN_EXE_busfactory"))
         .args([MARKER, &std::process::id().to_string(), "/usr/bin/touch"])
         .arg(&mark)
         .stdin(Stdio::from(slave))

@@ -59,7 +59,7 @@ pub trait Provider: Send + Sync + 'static {
     /// core should use the heuristic.
     async fn count_tokens(&self, creds: &Credential, req: &ChatRequest) -> Option<Result<u64, ProviderError>>;
 
-    /// A cheap authenticated call. Used by `aibus account test`.
+    /// A cheap authenticated call. Used by `busfactory account test`.
     async fn verify(&self, creds: &Credential) -> Result<AccountInfo, ProviderError>;
 
     /// Pricing per model, for cost estimates. Static table; `None` when unknown.
@@ -228,7 +228,7 @@ fallback = ["anthropic-personal", "bedrock"]    # in order
 * **Budgets.** The retry budget is per account: a retryable error (`Overloaded`, and `RateLimit` when it is in `fallback_on`) retries five times on the account, and only then moves. `Quota` and `Auth` are not retried and move at once. A kind that is not in `fallback_on` retries or ends as before.
 * **Model.** The model is resolved again on the new account. An account where it does not resolve, or whose credential is missing, is left out of the chain with a log line.
 * **Where it shows.** The run's header reads `↷ <account>` after a switch, `model:run:<id>:meta` carries the final account (and `fallback_from`), and the transcript records a `switch` line after the `start` line that names the first account.
-* **Cooldown.** An account that triggered a switch is skipped by the selection chain for a while, in memory only: after a `Quota` until the `resets_in` the response's headers gave (`RateLimitInfo`), or 30 minutes; after an `Overloaded` for 60 seconds; after a `RateLimit` for its `retry_after`; after an `Auth` until `aibus account test` passes (a reload of the accounts, which a login or logout causes, clears it). An explicit `--account` is a demand and ignores it, and an account that is the only one able to serve a model is used anyway.
+* **Cooldown.** An account that triggered a switch is skipped by the selection chain for a while, in memory only: after a `Quota` until the `resets_in` the response's headers gave (`RateLimitInfo`), or 30 minutes; after an `Overloaded` for 60 seconds; after a `RateLimit` for its `retry_after`; after an `Auth` until `busfactory account test` passes (a reload of the accounts, which a login or logout causes, clears it). An explicit `--account` is a demand and ignores it, and an account that is the only one able to serve a model is used anyway.
 * **Header-driven limits.** The account's limiter already reads `requests_remaining`, `tokens_remaining` and the reset on every response, so an account at zero waits for its window, and a `Quota` on it goes straight to the fallback.
 * **Seats.** The advisor and the router get the same behaviour through their `Seat`: a failed consultation is asked again on the next account, and a seat that cannot be answered still never blocks the lead.
 
@@ -236,7 +236,7 @@ fallback = ["anthropic-personal", "bedrock"]    # in order
 
 Security expert's section.
 
-- **Primary**: the OS keychain through the `keyring` crate: macOS Keychain, Linux Secret Service (and `keyutils` fallback), Windows Credential Manager. Service name `aibus`, user `account:<name>`. `aibus account add <name> --provider anthropic` prompts for the key with echo off (or reads `--key-stdin`), verifies it with `provider.verify`, and stores it. The config file gets `auth = { keyring = true }` and never the key.
+- **Primary**: the OS keychain through the `keyring` crate: macOS Keychain, Linux Secret Service (and `keyutils` fallback), Windows Credential Manager. Service name `aibus`, user `account:<name>`. `busfactory account add <name> --provider anthropic` prompts for the key with echo off (or reads `--key-stdin`), verifies it with `provider.verify`, and stores it. The config file gets `auth = { keyring = true }` and never the key.
 - **Env**: `auth = { env = "ANTHROPIC_API_KEY_WORK" }` reads the variable at request time. Useful for CI. The value is never written anywhere.
 - **File**: `auth = { file = "/run/secrets/anthropic" }` for container secrets. aibus refuses the file unless its mode is `0600` or stricter and it is owned by the current user; it prints the fix (`chmod 600`) and exits 4 otherwise.
 - **Never**: a key literal in `config.toml`, in an agent definition, on the command line (`--key` does not exist; `--key-stdin` does), in logs, in transcripts, in the graph, in snapshots, in error messages.
@@ -256,7 +256,7 @@ pub trait CredentialStore: Send + Sync {
 
 Credentials are resolved per request and dropped after; the cache is at most 60 s in memory, so a key rotated in the keychain takes effect within a minute.
 
-Where no keychain exists (a headless Linux box without Secret Service), `aibus account add` says so, offers `--env` or `--file`, and never silently falls back to a plaintext file. `aibus doctor` reports `credential store: keyring (Secret Service)` or `credential store: unavailable, env/file only`.
+Where no keychain exists (a headless Linux box without Secret Service), `busfactory account add` says so, offers `--env` or `--file`, and never silently falls back to a plaintext file. `busfactory doctor` reports `credential store: keyring (Secret Service)` or `credential store: unavailable, env/file only`.
 
 ## 6. Config
 
@@ -309,7 +309,7 @@ base_url = "http://127.0.0.1:11434/v1"
 auth = { none = true }
 ```
 
-`aibus account list` prints name, provider, label, auth kind, default model, and `ok | missing credential | disabled`. `--json` gives the same without secrets (there are none to give).
+`busfactory account list` prints name, provider, label, auth kind, default model, and `ok | missing credential | disabled`. `--json` gives the same without secrets (there are none to give).
 
 ## 7. Security sign-off
 

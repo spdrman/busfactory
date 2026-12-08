@@ -616,7 +616,7 @@ fn a_workflow_that_only_the_scheduler_can_run_is_refused_by_load_before_any_step
         "{err}"
     );
     assert!(
-        err.contains("aibus workflow plan fan-out --dry-run"),
+        err.contains("busfactory workflow plan fan-out --dry-run"),
         "{err}"
     );
     // A chain that only adds ids, a revision and requires runs as a chain always did.

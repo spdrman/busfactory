@@ -1,6 +1,6 @@
 //! Both ends against each other: an `Endpoint` served on a runtime of its own, a stand-in for the
 //! terminal loop that answers what reaches it, and a `Link` called from the test thread the way
-//! `aibus mcp` calls it.
+//! `busfactory mcp` calls it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;

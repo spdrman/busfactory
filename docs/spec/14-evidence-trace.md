@@ -60,7 +60,7 @@ The table is at the top of `crates/aibus-supervisor/src/claude.rs`. The points t
 - Payloads are off by default (`PayloadPolicy::MetadataOnly`, spec 10.3). With `Retain { max_bytes }` each line's parsed payload is redacted and written once by hash, and every event of that line points at it (`payload_ref: local://objects/<sha256>.json`); past the budget the payload is dropped with one `gap_detected` (`payload_budget_exhausted`). The raw line of an unknown event is kept this way, which is the spec's "bounded, optional raw archive".
 - Limits: an event line over `max_event_bytes` keeps its envelope and loses its `data` (marked `truncated`); past `soft_max_bytes` the store stops writing `message_chunk`, `usage_reported` and `trace_warning` and says so once with a `gap_detected` (`storage_limit`), and every lifecycle event still lands.
 
-The default location is the caller's to choose; `aibus runs` and `/runs` (#284) read runs from `<state>/traces/<run>/`, next to the session store (`15-recorded-runs.md`).
+The default location is the caller's to choose; `busfactory runs` and `/runs` (#284) read runs from `<state>/traces/<run>/`, next to the session store (`15-recorded-runs.md`).
 
 ## The projection (offline replay)
 
@@ -77,10 +77,10 @@ The default location is the caller's to choose; `aibus runs` and `/runs` (#284) 
 
 ## How it sits next to the rest of aibus
 
-- **`aibus run --json` events** (`crates/aibus/src/events.rs`) are the NDJSON view of aibus's own provider runs and stay as they are. The trace is the record for runs of an external CLI. Both go through the same redactor type. Projecting aibus's own runs into trace events (origin `aibus_scheduler`) is for the scheduler work in #288 and #289.
+- **`busfactory run --json` events** (`crates/aibus/src/events.rs`) are the NDJSON view of aibus's own provider runs and stay as they are. The trace is the record for runs of an external CLI. Both go through the same redactor type. Projecting aibus's own runs into trace events (origin `aibus_scheduler`) is for the scheduler work in #288 and #289.
 - **The live-session control of #274** (`aibus-control`, PR #276) drives a TUI session over a Unix socket. The supervisor does not depend on it; a fleet stop (#290) or a control client can end an attempt through the `CancellationToken` that `supervise` takes.
 - **Causl.** The trace is a plain file aibus owns, not graph state. The spec 7.4 durability check belongs with #289, which is where Causl snapshots would carry aibus-owned attempt state.
 
 ## Not here
 
-The `aibus runs list|inspect|replay|rerun` commands, the `/runs` screen and the views are #284 (`15-recorded-runs.md`). Turning hooks on for a live run, the extension manifest and the final extension id are #286. Retrying and resuming attempts are #289.
+The `busfactory runs list|inspect|replay|rerun` commands, the `/runs` screen and the views are #284 (`15-recorded-runs.md`). Turning hooks on for a live run, the extension manifest and the final extension id are #286. Retrying and resuming attempts are #289.

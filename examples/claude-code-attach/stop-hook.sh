@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude Code Stop hook for an attached aibus session (#322, Phase 1 spike). Example only: aibus
+# Claude Code Stop hook for an attached busfactory session (#322, Phase 1 spike). Example only: aibus
 # never installs it, you do, in your own settings (see README.md next to this file).
 #
 # When a turn ends and you have switched attaching on (the marker file exists), it asks Claude

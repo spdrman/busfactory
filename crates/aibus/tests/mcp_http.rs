@@ -1,4 +1,4 @@
-//! `aibus mcp --http` (E11, #106): loopback only, a bearer token on every request, the `Origin`
+//! `busfactory mcp --http` (E11, #106): loopback only, a bearer token on every request, the `Origin`
 //! check and the protocol-version check, driven with a hand-written HTTP/1.1 client so the test
 //! crate needs no HTTP dependency.
 
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 const TOKEN: &str = "test-token-0123456789abcdef";
 
-/// `aibus mcp --http 127.0.0.1:0` in the throwaway home, and the address it printed.
+/// `busfactory mcp --http 127.0.0.1:0` in the throwaway home, and the address it printed.
 struct Http {
     child: Child,
     addr: String,
@@ -34,7 +34,7 @@ impl Http {
             Some(t) => cmd.env("AIBUS_MCP_TOKEN", t),
             None => cmd.env_remove("AIBUS_MCP_TOKEN"),
         };
-        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start aibus mcp");
+        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("start busfactory mcp");
         let out = child.stdout.take().unwrap();
         let (tx, rx) = channel();
         thread::spawn(move || {
@@ -55,7 +55,7 @@ impl Http {
             panic!("no listening line ({e}); stderr:\n{}", stderr.lock().unwrap());
         });
         let addr = first
-            .strip_prefix("aibus mcp listening on http://")
+            .strip_prefix("busfactory mcp listening on http://")
             .and_then(|r| r.strip_suffix("/mcp"))
             .unwrap_or_else(|| panic!("unexpected first stdout line {first:?}"))
             .to_owned();
@@ -311,7 +311,7 @@ fn the_http_token_is_never_on_disk_or_in_any_output() {
     let log: String = fs::read_dir(&dir).unwrap().flatten().map(|f| fs::read_to_string(f.path()).unwrap()).collect();
     assert!(!log.contains(&token));
     assert!(log.contains("\"addr\":\"127.0.0.1:"), "the audit line lacks the client address:\n{log}");
-    // `aibus doctor` with the token in the environment does not print it either.
+    // `busfactory doctor` with the token in the environment does not print it either.
     let doctor = common::command(home.path()).env("AIBUS_MCP_TOKEN", &token).arg("doctor").output().unwrap();
     assert!(!String::from_utf8_lossy(&doctor.stdout).contains(&token));
     assert!(!common::stderr(&doctor).contains(&token));

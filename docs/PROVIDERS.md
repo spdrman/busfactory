@@ -83,7 +83,7 @@ Rules:
 * `[[provider]]` is read from the user file only, like `[[account]]`: a project file cannot point a key at another server. It is ignored there with a warning.
 * `base_url` must start with `http://` or `https://`, and `api` must be one of the four.
 
-`aibus doctor` lists every configured provider with its wire, its URL and where the definition came from (a preset, a `[[provider]]`, or both). `aibus account add NAME --provider groq` asks for the key and names `GROQ_API_KEY` as the environment alternative (`--env GROQ_API_KEY`).
+`busfactory doctor` lists every configured provider with its wire, its URL and where the definition came from (a preset, a `[[provider]]`, or both). `busfactory account add NAME --provider groq` asks for the key and names `GROQ_API_KEY` as the environment alternative (`--env GROQ_API_KEY`).
 
 ### Old configs
 
@@ -174,7 +174,7 @@ project = "my-project"
 region = "us-east5"            # "global" for the global endpoint
 ```
 
-`region` and `project` can also sit on a `[[provider]]` with the same id; the account's own wins. The loader refuses `sigv4`, `aws_env` and `aws_profile` on a provider whose api is not `anthropic-bedrock`, and `gcloud` on one that is not `anthropic-vertex`, with the line. `aibus account add NAME --provider bedrock --region us-east-1 --key-stdin` writes the table for a keychain key (`project` has a flag too); the `aws_*` and `gcloud` forms go in the config by hand.
+`region` and `project` can also sit on a `[[provider]]` with the same id; the account's own wins. The loader refuses `sigv4`, `aws_env` and `aws_profile` on a provider whose api is not `anthropic-bedrock`, and `gcloud` on one that is not `anthropic-vertex`, with the line. `busfactory account add NAME --provider bedrock --region us-east-1 --key-stdin` writes the table for a keychain key (`project` has a flag too); the `aws_*` and `gcloud` forms go in the config by hand.
 
 | | Bedrock | Vertex |
 |---|---|---|
@@ -193,7 +193,7 @@ Credentials for Bedrock, one source per account:
 
 For Vertex, the token is `GOOGLE_OAUTH_ACCESS_TOKEN` when that is set, else the output of `gcloud auth print-access-token`. `gcloud` is found on `PATH` and run with no shell, killed after 10 seconds, with its stderr dropped; its output is treated as a secret, kept 50 minutes in memory under the account's name, and never written to disk or to a log.
 
-The signer is about sixty lines on `hmac` and `sha2` (already in the lock file) instead of the AWS SDK, which would add dozens of crates and a second HTTP stack to `cargo deny`. Neither transport has a token counting endpoint (the estimate is used) or a model list, so `aibus account test` makes one real request instead: one output token on the smallest model, and it shows the cost. `aibus doctor` shows each provider's region and project.
+The signer is about sixty lines on `hmac` and `sha2` (already in the lock file) instead of the AWS SDK, which would add dozens of crates and a second HTTP stack to `cargo deny`. Neither transport has a token counting endpoint (the estimate is used) or a model list, so `busfactory account test` makes one real request instead: one output token on the smallest model, and it shows the cost. `busfactory doctor` shows each provider's region and project.
 
 Prices come from the plain Claude rows through `price_of`: `catalog/bedrock.json` lists the Bedrock ids and inference profiles (`anthropic.`, `us.`, `global.`), and `catalog/vertex.json` the `name@date` ids, each pointing at the plain `claude-` row it costs the same as. A model you add to your own `models.json` can say `"price_of": "claude-sonnet-4-5"` too, or carry a `price` of its own, which wins.
 
@@ -203,7 +203,7 @@ One source per account. The credential never goes in the config file: `auth` nam
 
 | Kind | Where the credential is | Notes |
 |---|---|---|
-| `keyring` | The OS keychain entry `aibus` / `account:NAME`, written by `aibus account add` or `/login`. | The default for an interactive account. |
+| `keyring` | The OS keychain entry `aibus` / `account:NAME`, written by `busfactory account add` or `/login`. | The default for an interactive account. |
 | `env` | The environment variable the account names, read when a request is made and never stored. | `AIBUS_ACCOUNT_<NAME>_KEY` when the account names none. |
 | `file` | A `0600` file that holds the key. | A file readable by anyone else is refused. |
 | `none` | No credential. | Local servers. |
@@ -219,17 +219,17 @@ The loader refuses a cloud form on an api it does not belong to, with the line, 
 
 Off by default: accounts use API keys unless the provider publishes a login for third-party applications (the rule is in `docs/SECURITY.md`, "Identity and logins"). Two generic flows exist in `crates/aibus/src/oauth/`, driven by a definition (kind, authorize and token URLs, optional client id, scopes, callback port, whether the server echoes `state`, and whether the result is tokens or a key): `pkce_loopback` (RFC 7636 with S256 and a one-request listener on 127.0.0.1, five minute timeout, the address is printed and, with a terminal, opened with the platform opener; pasting the redirect address also works) and `device_code` (RFC 8628, 5 s interval, `slow_down` adds 5 s).
 
-For an account that has it, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `aibus account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login (device code or loopback) sits behind the `OAuthFlow` trait in `aibus-core`; tests use `FakeOAuth`.
+For an account that has it, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login (device code or loopback) sits behind the `OAuthFlow` trait in `aibus-core`; tests use `FakeOAuth`.
 
 ### OpenRouter
 
-`aibus account add NAME --provider openrouter --oauth` (the `openrouter` preset). It needs no client registration. The login returns a durable API key, which is stored like any key, so the account ends up as `auth = { keyring = true }` and there is nothing to refresh. The callback tries port 3000 first and falls back to a free one.
+`busfactory account add NAME --provider openrouter --oauth` (the `openrouter` preset). It needs no client registration. The login returns a durable API key, which is stored like any key, so the account ends up as `auth = { keyring = true }` and there is nothing to refresh. The callback tries port 3000 first and falls back to a free one.
 
-**Revoking, and what is different about it (#359).** `aibus account revoke NAME` takes the key out of the keychain and disables the account; the account stays, so `aibus account add NAME --provider openrouter --oauth` signs in again. It only forgets the key, and only where aibus keeps it: a key in the keychain is removed; one in an environment variable or file is not (the output names it, you remove it there), and with no keychain the command fails and changes nothing. Either way the key is still valid at OpenRouter until you delete it at https://openrouter.ai/settings/keys, and the command says so. (Deleting a key through OpenRouter's API needs a management key, which aibus does not hold, so no remote call is made. This is unverified against a live account.) It refuses any other provider's account. `aibus account show NAME --json` gives an OpenRouter account a `runtime` block: billing is separate OpenRouter credits (never a Claude, ChatGPT or Gemini subscription allowance), models are downstream and chosen per request, prompts go to OpenRouter and to the model provider it routes to, and it is a fallback only after you approve it for a run.
+**Revoking, and what is different about it (#359).** `busfactory account revoke NAME` takes the key out of the keychain and disables the account; the account stays, so `busfactory account add NAME --provider openrouter --oauth` signs in again. It only forgets the key, and only where aibus keeps it: a key in the keychain is removed; one in an environment variable or file is not (the output names it, you remove it there), and with no keychain the command fails and changes nothing. Either way the key is still valid at OpenRouter until you delete it at https://openrouter.ai/settings/keys, and the command says so. (Deleting a key through OpenRouter's API needs a management key, which aibus does not hold, so no remote call is made. This is unverified against a live account.) It refuses any other provider's account. `busfactory account show NAME --json` gives an OpenRouter account a `runtime` block: billing is separate OpenRouter credits (never a Claude, ChatGPT or Gemini subscription allowance), models are downstream and chosen per request, prompts go to OpenRouter and to the model provider it routes to, and it is a fallback only after you approve it for a run.
 
 ### Token logins
 
-For a provider whose login returns tokens, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `aibus account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login sits behind the async `OAuthFlow` trait in `aibus-core` (every call takes a cancel token); tests use `FakeOAuth` and `aibus_testkit::oauth::FakeAuthServer`. Two requests that find an expired token share one refresh: a lock per account, and the second reads what the first stored. No provider uses token logins yet, so only `account add` has a flow wired in.
+For a provider whose login returns tokens, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login sits behind the async `OAuthFlow` trait in `aibus-core` (every call takes a cancel token); tests use `FakeOAuth` and `aibus_testkit::oauth::FakeAuthServer`. Two requests that find an expired token share one refresh: a lock per account, and the second reads what the first stored. No provider uses token logins yet, so only `account add` has a flow wired in.
 
 ## Model tables and the catalog
 
@@ -237,7 +237,7 @@ For a provider whose login returns tokens, the config line is `auth = { oauth = 
 Each provider starts from a built-in table (`context_window`, `max_output`, `family`, `deprecated`, and a `price` where I know one). Three layers, later ones winning:
 
 1. the built-in table;
-2. `~/.cache/aibus/models/<provider>.json`, the list the API last returned, refreshed by `aibus account test` and, in the background, when it is older than 7 days (the first frame never waits for it);
+2. `~/.cache/aibus/models/<provider>.json`, the list the API last returned, refreshed by `busfactory account test` and, in the background, when it is older than 7 days (the first frame never waits for it);
 3. `~/.config/aibus/providers/<provider>/models.json`, yours.
 
 The files share one shape:
@@ -285,7 +285,7 @@ provider = "anthropic"
 fallback = ["anthropic-personal", "bedrock"]
 ```
 
-The run asks the next account the same thing, with the model resolved again there (an account that cannot serve it, or has no key, is skipped with a log line). It never switches after the first `TextDelta`, `ThinkingDelta` or `ToolUseStart`, because the user has already seen output from the first account. The five retries of a retryable error are per account. The account that gave way sits out of selection for a while (a quota until its window resets or 30 minutes, an overload 60 seconds, a failed login until `aibus account test` passes), and that is kept in memory only. The run's header shows `↷ anthropic-personal`. An agent definition can set `fallback: []` to stay put. The advisor and the router fall back the same way. The full rules are in 04 section 4.3.
+The run asks the next account the same thing, with the model resolved again there (an account that cannot serve it, or has no key, is skipped with a log line). It never switches after the first `TextDelta`, `ThinkingDelta` or `ToolUseStart`, because the user has already seen output from the first account. The five retries of a retryable error are per account. The account that gave way sits out of selection for a while (a quota until its window resets or 30 minutes, an overload 60 seconds, a failed login until `busfactory account test` passes), and that is kept in memory only. The run's header shows `↷ anthropic-personal`. An agent definition can set `fallback: []` to stay put. The advisor and the router fall back the same way. The full rules are in 04 section 4.3.
 
 ## Tests
 

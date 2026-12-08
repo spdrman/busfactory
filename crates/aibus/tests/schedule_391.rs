@@ -1,4 +1,4 @@
-//! `aibus schedule print` (#391, H1.4): the `[[schedule]]` table rendered as a crontab line, a
+//! `busfactory schedule print` (#391, H1.4): the `[[schedule]]` table rendered as a crontab line, a
 //! launchd plist and a systemd service and timer. It prints; it never installs.
 //!
 //! The three forms are compared with the files in `schedule_391/`. The same command each form
@@ -13,7 +13,7 @@ use aibus_testkit::xdg_temp;
 use common::{aibus, command, stderr};
 use serde_json::Value;
 
-const BIN: &str = "/usr/local/bin/aibus";
+const BIN: &str = "/usr/local/bin/busfactory";
 
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -90,7 +90,7 @@ fn the_command_of_every_form_runs_on_the_fake_provider_and_exits_zero() {
             p = proj.to_str().unwrap()
         ),
     );
-    let exe = env!("CARGO_BIN_EXE_aibus");
+    let exe = env!("CARGO_BIN_EXE_busfactory");
     let out = aibus(
         home.path(),
         &[

@@ -33,7 +33,7 @@ critical, warning, suggestion. Never edit files.
 
 ### 1.1 Frontmatter fields
 
-Names are `snake_case` in aibus. The loader also accepts the Claude Code `camelCase` spellings (`permissionMode`, `maxTurns`, `disallowedTools`, `omitClaudeMd`) so an existing `.claude/agents/*.md` file parses unchanged; the canonical form in `aibus agent show` is snake_case.
+Names are `snake_case` in aibus. The loader also accepts the Claude Code `camelCase` spellings (`permissionMode`, `maxTurns`, `disallowedTools`, `omitClaudeMd`) so an existing `.claude/agents/*.md` file parses unchanged; the canonical form in `busfactory agent show` is snake_case.
 
 | Field | Required | Type | Default | Meaning |
 |---|---|---|---|---|
@@ -58,7 +58,7 @@ Names are `snake_case` in aibus. The loader also accepts the Claude Code `camelC
 | `color` | no | `red blue green yellow purple orange pink cyan` | by role | Card and log colour. |
 | `checkpoints` | advisor only | list | `[before_plan, same_error_x2, before_done]` | When the advisor is consulted (section 7). |
 | `router` | router only | map | | `threshold` (f32, 0.85), `questions` (list), see section 7.2. |
-| `initial_prompt` | no | string | | Auto-submitted first turn when run as the session's lead (`aibus --agent name`). |
+| `initial_prompt` | no | string | | Auto-submitted first turn when run as the session's lead (`busfactory --agent name`). |
 | `auto_compact_at` | no | u32 tokens | from model's context size | Compact this run's context when input tokens pass this value. |
 | `goal` | no | string | | What the run is for, in a sentence. Sent back with the reason when a done check fails (section 1.6). |
 | `done_when` | no | shell command | | Run at each stop, in the run's own tree (section 1.6): exit 0 is done, anything else sends the run round again. |
@@ -66,7 +66,7 @@ Names are `snake_case` in aibus. The loader also accepts the Claude Code `camelC
 | `output_schema` | no | JSON Schema map | | The final message has to be JSON that satisfies it (section 1.6). |
 | `fallback` | no | list of account names | the account's `fallback` | Accounts to try, in order, when the run's account fails before the first token (04 section 4.3). `[]` keeps the run on its account. |
 
-Unknown keys are a validation warning, not an error (`aibus agent validate` prints them). A missing `name` or `description` is an error.
+Unknown keys are a validation warning, not an error (`busfactory agent validate` prints them). A missing `name` or `description` is an error.
 
 ### 1.6 Done: goal, done_when and output_schema
 
@@ -85,11 +85,11 @@ output_schema:
 ```
 
 - `done_when` is checked when the model would end the run (event `subagent_stop`, or `stop` for a lead that talks to the user). It runs the way a hook command does, with the usual hook input on stdin (`last_assistant_message`, `goal`, and the run's own `permission_mode`), after the agent's other stop hooks have let the run go, and not as a copy of `[hooks]`, so those never run twice. It runs in the working directory of the run, which is its worktree when it has one, not the project root. Only exit 0 is done. Exit 2 keeps the run going with stderr as the reason (the `subagent_stop` contract), and every other end is a failed check too, with the exit code as the reason: exit 1, 101 (a red `cargo test`), 127 (a command that is not found), a signal, a command that cannot start, or one that runs past the hook timeout (60 s). A failed check sends the run round again with the reason in a `[done check]` message that repeats the `goal`, and counts against `done_retries`. A cancel during the command is not a pass either, and the run ends cancelled. It has the permission mode of the agent and no wider one: it is a hook command, never a tool call with its own grant.
-- `done_when` goes through the same trust gates as `hooks`: an agent file from an `agents.extra_dirs` directory that is not in `agents.trusted_dirs` loses it (with a warning), `aibus workflow install` refuses a bundled agent that has it unless `--allow gates` is given, and `aibus agent import` renames it to `disabled_done_when` and reports the command, as it does for hooks.
+- `done_when` goes through the same trust gates as `hooks`: an agent file from an `agents.extra_dirs` directory that is not in `agents.trusted_dirs` loses it (with a warning), `busfactory workflow install` refuses a bundled agent that has it unless `--allow gates` is given, and `busfactory agent import` renames it to `disabled_done_when` and reports the command, as it does for hooks.
 - `output_schema` is checked first, on the final assistant text (bare or in a ```json fence). The checked subset is `type`, `enum`, `required`, `properties`, `additionalProperties: false`, `items`, `minimum` and `maximum`. A message that does not fit is sent back with the path of the first mismatch, like a failed `done_when`.
 - Both checks share one retry count, `done_retries` (3 when unset). When the count is spent the run ends `Partial`, and the last failing reason is appended to `summary`: `[not done after N retries] <reason>`.
 - `RunResult.verified` is `true` only when the run ended `Completed` and every configured check ran and passed at its last stop: `done_when` exited 0, and the final message fit `output_schema`. It is `false` when no keys are set, when the run did not complete, and when a configured check did not run. With hooks off (`--no-hooks`) `done_when` never runs, so a run that sets it is not verified even if `output_schema` passed. It is in the NDJSON `RunFinished` event, in the `end` line of `transcript.jsonl` and in the MCP `run_status` result.
-- `aibus agent validate` rejects `done_when` or `output_schema` on an advisor or router, an empty `done_when`, `done_retries` without a check, and a schema with a `type` it does not know or a keyword it would not check. A Claude Code file without these keys parses unchanged.
+- `busfactory agent validate` rejects `done_when` or `output_schema` on an advisor or router, an empty `done_when`, `done_retries` without a check, and a schema with a `type` it does not know or a keyword it would not check. A Claude Code file without these keys parses unchanged.
 
 ### 1.2 Scope and precedence
 
@@ -106,7 +106,7 @@ Definitions are discovered in this order; the first match by `name` wins.
 The CLI JSON form mirrors the frontmatter with `prompt` for the body:
 
 ```bash
-aibus --agents '{"reviewer":{"description":"...","prompt":"...","tools":["read","grep"],"model":"sonnet"}}'
+busfactory --agents '{"reviewer":{"description":"...","prompt":"...","tools":["read","grep"],"model":"sonnet"}}'
 ```
 
 ### 1.3 Built-in agents
@@ -122,13 +122,13 @@ aibus --agents '{"reviewer":{"description":"...","prompt":"...","tools":["read",
 | `search` | worker | `inherit` or `defaults.swarm_model` | `read, grep, glob, ls` | Maps the repo (the first card in the recording). |
 | `grep` | worker | same | `grep, read` | Finds call sites (second card). |
 | `audit` | worker | same, `isolation: worktree` | `read, grep, glob, bash(git *), bash(cargo *), bash(npm *)` | Runs checks in a worktree (third card). |
-| `workflow-author` | worker | `inherit` | `read, glob, grep, mcp:aibus:*` | Drafts a workflow for a goal over `aibus mcp` on stdio (read-only: validate and dry run, never a write), for `/workflow new`. Its `max_cost_usd` is a quarter of `limits.max_cost_usd`. |
+| `workflow-author` | worker | `inherit` | `read, glob, grep, mcp:aibus:*` | Drafts a workflow for a goal over `busfactory mcp` on stdio (read-only: validate and dry run, never a write), for `/workflow new`. Its `max_cost_usd` is a quarter of `limits.max_cost_usd`. |
 
-Built-ins can be overridden by a project or user definition with the same name, and the override is total: every session that reads that directory gets the file's definition for that name, as the lead, as a worker and in every workflow step. `aibus workflow install` refuses a bundle whose agent has a built-in's name unless `--force` is given, and says which built-in it replaces. `aibus agent show explore` prints the built-in's effective definition so you can copy it.
+Built-ins can be overridden by a project or user definition with the same name, and the override is total: every session that reads that directory gets the file's definition for that name, as the lead, as a worker and in every workflow step. `busfactory workflow install` refuses a bundle whose agent has a built-in's name unless `--force` is given, and says which built-in it replaces. `busfactory agent show explore` prints the built-in's effective definition so you can copy it.
 
 ### 1.4 Validation
 
-`aibus agent validate [path]` checks: frontmatter parses, required fields present, `name` matches the regex and is unique within scope, every tool in `tools` is a known tool or `mcp:*` pattern (an unknown name is a warning), `model` resolves on some account, `account` exists, hook commands exist and are executable, `checkpoints` only on advisors, `router` only on routers. Exit code 3 on error.
+`busfactory agent validate [path]` checks: frontmatter parses, required fields present, `name` matches the regex and is unique within scope, every tool in `tools` is a known tool or `mcp:*` pattern (an unknown name is a warning), `model` resolves on some account, `account` exists, hook commands exist and are executable, `checkpoints` only on advisors, `router` only on routers. Exit code 3 on error.
 
 ### 1.5 The roster budget
 
@@ -136,7 +136,7 @@ The lead's `delegate` tool description embeds the roster: every non-built-in def
 
 ### 1.6 Skills
 
-A skill is `<dir>/<name>/SKILL.md` with `name` (equal to the directory) and `description` in the frontmatter. Directories, first match by name wins: `.aibus/skills`, `~/.config/aibus/skills`, then `skills.extra_dirs`. Leads and workers get a read-only `skill(name)` tool when any skill exists; its description lists `- name: description` lines under a 1,500 token budget and says how many were left out (the tool still loads any discovered skill by name). `skills:` on an agent still preloads bodies. `aibus skill list|show|validate|import` manage them; `agent validate` fails on a `skills:` name that does not resolve and on a name defined in two scopes. Skills that carry scripts or tools are out of scope: only `SKILL.md` is read, and `skill import` copies nothing else.
+A skill is `<dir>/<name>/SKILL.md` with `name` (equal to the directory) and `description` in the frontmatter. Directories, first match by name wins: `.aibus/skills`, `~/.config/aibus/skills`, then `skills.extra_dirs`. Leads and workers get a read-only `skill(name)` tool when any skill exists; its description lists `- name: description` lines under a 1,500 token budget and says how many were left out (the tool still loads any discovered skill by name). `skills:` on an agent still preloads bodies. `busfactory skill list|show|validate|import` manage them; `agent validate` fails on a `skills:` name that does not resolve and on a name defined in two scopes. Skills that carry scripts or tools are out of scope: only `SKILL.md` is read, and `skill import` copies nothing else.
 
 ## 2. Roles
 
@@ -204,9 +204,9 @@ The model chooses based on the roster descriptions and the task. aibus does not 
 ### 4.2 Explicit
 
 - In the prompt: `@agent-code-reviewer look at src/auth.rs`. The `@agent-<name>` token is parsed by aibus and becomes a forced `delegate` call with the rest of the prompt; the lead still receives the result. With two or more mentions anywhere in the prompt (`Use @agent-docs and @agent-review on this`), each named agent gets one forced `delegate` with the whole prompt, and the lead receives every result.
-- Whole session as one agent: `aibus --agent code-reviewer`. The named definition becomes the lead; its `initial_prompt` is auto-submitted.
+- Whole session as one agent: `busfactory --agent code-reviewer`. The named definition becomes the lead; its `initial_prompt` is auto-submitted.
 - From the TUI: the command palette (`:`) offers `delegate <name>`.
-- From the CLI: `aibus run --agent <name> "<prompt>"` runs it as the lead of a headless session.
+- From the CLI: `busfactory run --agent <name> "<prompt>"` runs it as the lead of a headless session.
 
 ### 4.3 Foreground and background
 
@@ -276,7 +276,7 @@ pub struct RunResult {
 
 ### 5.4 Resume
 
-Every run keeps its full transcript. `resume_run(run_id | name, message)` (a lead tool) or `aibus session resume <session> --run <id> "<message>"` appends the message to that run's conversation and continues it with its original definition, tools and account. Names resolve to the most recent run with that agent name in the session; ids always work. `Partial` runs (hit `max_turns` or `max_tokens_total`) are the typical resume target.
+Every run keeps its full transcript. `resume_run(run_id | name, message)` (a lead tool) or `busfactory session resume <session> --run <id> "<message>"` appends the message to that run's conversation and continues it with its original definition, tools and account. Names resolve to the most recent run with that agent name in the session; ids always work. `Partial` runs (hit `max_turns` or `max_tokens_total`) are the typical resume target.
 
 `send_message(run_id, text)` is the non-blocking variant for a run that is still going: the text is queued and delivered as a user message at the start of its next turn.
 
@@ -424,7 +424,7 @@ session_start ──► load latest handoff + ledger + memory recall
 
 ### 8.1 Ledger
 
-`thoughts/ledgers/CONTINUITY_<topic>.md` in the project. Markdown, sections `Goal`, `Completed`, `In Progress`, `Blockers`, `Decisions`, `Updated: <date>`. The lead has a `ledger_update(section, text)` tool. `aibus ledger show|edit|new <topic>`. The most recently modified ledger is the session's topic unless `--topic` is given. The TUI shows the ledger's `Goal` and the first `In Progress` item in the status bar's middle segment.
+`thoughts/ledgers/CONTINUITY_<topic>.md` in the project. Markdown, sections `Goal`, `Completed`, `In Progress`, `Blockers`, `Decisions`, `Updated: <date>`. The lead has a `ledger_update(section, text)` tool. `busfactory ledger show|edit|new <topic>`. The most recently modified ledger is the session's topic unless `--topic` is given. The TUI shows the ledger's `Goal` and the first `In Progress` item in the status bar's middle segment.
 
 ### 8.2 Handoffs
 
@@ -459,7 +459,7 @@ files:
   modified: [src/main.rs, Cargo.toml]
 ```
 
-`goal` and `now` are required; the status bar shows them. Handoffs are written by the lead's `create_handoff` tool, by `aibus handoff create`, automatically at `pre_compact` (named `auto-handoff-<ts>.yaml`) and at `session_end` when the ledger changed. On `session_start` the newest handoff for the topic is loaded into the lead's context as a system message (`[handoff] goal: ... now: ...` plus the full YAML).
+`goal` and `now` are required; the status bar shows them. Handoffs are written by the lead's `create_handoff` tool, by `busfactory handoff create`, automatically at `pre_compact` (named `auto-handoff-<ts>.yaml`) and at `session_end` when the ledger changed. On `session_start` the newest handoff for the topic is loaded into the lead's context as a system message (`[handoff] goal: ... now: ...` plus the full YAML).
 
 At session end the TUI asks `How did this session go?` with the four outcomes; `--outcome` on the CLI, or `AIBUS_OUTCOME`, answers it headlessly. The outcome is written into the handoff's frontmatter.
 
@@ -471,11 +471,11 @@ Per-agent persistent directories, same scopes as Claude Code:
 |---|---|
 | `user` | `$XDG_DATA_HOME/aibus/agent-memory/<agent>/` |
 | `project` | `<project>/.aibus/agent-memory/<agent>/` |
-| `local` | `<project>/.aibus/agent-memory-local/<agent>/` (gitignored by `aibus init`) |
+| `local` | `<project>/.aibus/agent-memory-local/<agent>/` (gitignored by `busfactory init`) |
 
 An agent with `memory` gets `memory_read(path)`, `memory_write(path, text)` and `memory_append(path, text)` tools rooted at that directory. `MEMORY.md` is loaded at start (5.1). Files are plain Markdown.
 
-**Recall**: `aibus memory recall "<query>"` and the lead's `recall(query, k)` tool search a SQLite FTS5 index over all memory files, handoffs and ledgers in scope (07 section 2.3). Results come back as `(path, score, snippet)`. There is no vector search in v1; `MemoryIndex` is a trait so an embedding backend can be added (10 section 3).
+**Recall**: `busfactory memory recall "<query>"` and the lead's `recall(query, k)` tool search a SQLite FTS5 index over all memory files, handoffs and ledgers in scope (07 section 2.3). Results come back as `(path, score, snippet)`. There is no vector search in v1; `MemoryIndex` is a trait so an embedding backend can be added (10 section 3).
 
 **Learning extraction**: at `session_end`, if the session had at least one completed run, the lead's model is asked once, in a fresh context, to extract up to ten learnings (`type: working_solution | failed_approach | decision | fact`, `confidence: low | medium | high`, `content`) from the compacted transcript. They are appended to `$XDG_DATA_HOME/aibus/agent-memory/lead/LEARNINGS.md` and indexed. `memory.extract_on_end = false` disables it. The Continuous-Claude daemon that analyses thinking blocks of stale sessions is replaced by this one inline step; a detached daemon is out of scope (10 section 3).
 
@@ -506,11 +506,11 @@ prompt = "Verify the fix with tests."
 on_fail = "retry:2"          # re-run kraken then arbiter, twice max
 ```
 
-`/fix <text>` in the TUI or `aibus run --workflow fix "<text>"` executes the chain under the lead. Each step is an ordinary run; the lead sees each result and can stop the chain. The built-in workflows shipped as examples are `fix`, `build`, `review`, `explore`, copied from the Continuous-Claude chains with the agents renamed to aibus built-ins where no definition exists.
+`/fix <text>` in the TUI or `busfactory run --workflow fix "<text>"` executes the chain under the lead. Each step is an ordinary run; the lead sees each result and can stop the chain. The built-in workflows shipped as examples are `fix`, `build`, `review`, `explore`, copied from the Continuous-Claude chains with the agents renamed to aibus built-ins where no definition exists.
 
 A workflow becomes a file and comes back later through the `/workflow` subcommands in the TUI. `/workflow list` and `/workflow show <name>` open a modal (the rows, or the file as text with the validator's summary under it). `/workflow save <name> [--user] [--force]` takes the latest drafted workflow (`model:workflow:draft`), runs the validator over it against the real roster, refuses on errors (and shows them), and writes `.aibus/workflows/<name>.toml` (or `~/.config/aibus/workflows/` with `--user`, mode 0600) atomically. The file starts with two comment lines, `# schema: aibus://schema/workflow v1` and `# written through aibus, <RFC 3339 time>`, which `Workflow::parse` ignores like any TOML comment. The name has to match `^[a-z0-9][a-z0-9_-]{0,63}$` and is checked before the disk is touched; the path is the directory plus that name, never the argument. An existing file is refused unless `--force`. `/workflow run <name> <input>` is `/workflow <name> <input>` under a second name.
 
-`/workflow new <goal>` is how a draft comes to exist: the lead delegates the goal to the built-in `workflow-author` agent in the foreground, and the author works through this program's own `aibus mcp` (read-only: it lists the agents, validates a draft and dry-runs a saved workflow). Its report comes back as data like any child's, and the last fenced `toml` block in it that validates against the agents in the session becomes `model:workflow:draft`, which `/workflow save` writes. The author saves by itself only when the owner says so for that one command: `/workflow new --write <goal>` and `/workflow edit <name> <change>` start a second `aibus mcp --allow write` child (never `gates`, never `run`) and offer `workflow_create` and `workflow_update` to that author run. Each call asks in the permission modal with a one-line summary and has no "always". `edit` reads the file with `workflow_get` and updates with the revision it got, so a file changed in between is a conflict. A file the author writes starts with the marker line `# written through aibus mcp, <RFC 3339 time>` (an update keeps the line the file had), where a file `/workflow save` writes starts with `# schema: aibus://schema/workflow v1` and `# written through aibus, <RFC 3339 time>`.
+`/workflow new <goal>` is how a draft comes to exist: the lead delegates the goal to the built-in `workflow-author` agent in the foreground, and the author works through this program's own `busfactory mcp` (read-only: it lists the agents, validates a draft and dry-runs a saved workflow). Its report comes back as data like any child's, and the last fenced `toml` block in it that validates against the agents in the session becomes `model:workflow:draft`, which `/workflow save` writes. The author saves by itself only when the owner says so for that one command: `/workflow new --write <goal>` and `/workflow edit <name> <change>` start a second `busfactory mcp --allow write` child (never `gates`, never `run`) and offer `workflow_create` and `workflow_update` to that author run. Each call asks in the permission modal with a one-line summary and has no "always". `edit` reads the file with `workflow_get` and updates with the revision it got, so a file changed in between is a conflict. A file the author writes starts with the marker line `# written through aibus mcp, <RFC 3339 time>` (an update keeps the line the file had), where a file `/workflow save` writes starts with `# schema: aibus://schema/workflow v1` and `# written through aibus, <RFC 3339 time>`.
 
 #### Routes, runtimes and the compiler (#283)
 
@@ -531,7 +531,7 @@ The format is still v1. Every field below is optional, and a file that uses none
 | `[limits] max_agent_runs, max_parallel, max_wall_seconds` | top | the envelope; a workflow whose worst case can start more runs than `max_agent_runs` is refused |
 | `[approvals] required_for` | top | capabilities held for a person's yes; the plan lists which steps can reach each |
 
-With any route the file order is no longer the run order: the first step starts, forward routes must make a DAG that reaches every scheduled step, a template or condition may only read a step that runs before it, and `{{prev.summary}}` needs exactly one route into the step. A native subagent has no gate, retry, template, worktree or route, and nothing reads its summary: it reports to its parent. All of this is checked when the file is read, so `workflow validate`, the MCP tools and a run all refuse the same files. The chain runner runs a workflow that adds only `id`, `revision`, `requires` or `output` (the chain runner does not check a `json` artifact; only a route reads `artifact_valid`); anything else (routes, limits, approvals, another runtime, a mode or parent, a worktree) plans with `aibus workflow plan --dry-run` and is refused before any step starts, until the scheduler (#288) runs it. A `gate` keeps its trust path whatever else the file says: a bundled or MCP-written workflow with one still needs the existing `--allow gates` or install trust.
+With any route the file order is no longer the run order: the first step starts, forward routes must make a DAG that reaches every scheduled step, a template or condition may only read a step that runs before it, and `{{prev.summary}}` needs exactly one route into the step. A native subagent has no gate, retry, template, worktree or route, and nothing reads its summary: it reports to its parent. All of this is checked when the file is read, so `workflow validate`, the MCP tools and a run all refuse the same files. The chain runner runs a workflow that adds only `id`, `revision`, `requires` or `output` (the chain runner does not check a `json` artifact; only a route reads `artifact_valid`); anything else (routes, limits, approvals, another runtime, a mode or parent, a worktree) plans with `busfactory workflow plan --dry-run` and is refused before any step starts, until the scheduler (#288) runs it. A `gate` keeps its trust path whatever else the file says: a bundled or MCP-written workflow with one still needs the existing `--allow gates` or install trust.
 
 
 ## 9. Tools

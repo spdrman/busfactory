@@ -31,7 +31,14 @@ pub(crate) fn filter(g: &Global, directives: Option<&str>) -> (Targets, Vec<Stri
     for d in directives.unwrap_or_default().split(',').map(str::trim).filter(|d| !d.is_empty()) {
         match d.split_once('=') {
             Some((target, level)) => match level.trim().parse::<LevelFilter>() {
-                Ok(l) => targets = targets.with_target(target.trim(), l),
+                Ok(l) => {
+                    targets = targets.with_target(target.trim(), l);
+                    // The binary's own module path follows the command name (#425), so
+                    // `aibus=debug` keeps covering it along with the `aibus_*` crates.
+                    if target.trim() == "aibus" {
+                        targets = targets.with_target("busfactory", l);
+                    }
+                }
                 Err(_) => bad.push(d.to_owned()),
             },
             None => match d.parse::<LevelFilter>() {
@@ -60,7 +67,7 @@ pub fn init(
     let log = match file {
         Ok(w) => Some(aibus_core::redact::layer(redactor.clone(), w).with_filter(targets)),
         Err(e) => {
-            eprintln!("aibus: warning: no log file in {}: {e}", dir.display());
+            eprintln!("busfactory: warning: no log file in {}: {e}", dir.display());
             None
         }
     };
@@ -70,7 +77,7 @@ pub fn init(
             Some(guard),
         ),
         Some(Err(e)) => {
-            eprintln!("aibus: warning: --trace: {e}");
+            eprintln!("busfactory: warning: --trace: {e}");
             (None, None)
         }
         None => (None, None),
@@ -118,6 +125,9 @@ mod tests {
         assert!(!t.would_enable("aibus", &Level::INFO));
         assert!(!t.would_enable("hyper", &Level::ERROR));
         assert_eq!(bad, ["loud", "x=nope"]);
+        // `aibus=...` still reaches the binary's own modules (#425).
+        let (t, _) = filter(&global(0, false), Some("aibus=debug"));
+        assert!(t.would_enable("busfactory::startup", &Level::DEBUG));
         // A bare level moves the default.
         let (t, bad) = filter(&global(0, false), Some("trace"));
         assert!(bad.is_empty());

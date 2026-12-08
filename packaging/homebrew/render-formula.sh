@@ -1,9 +1,9 @@
 #!/bin/sh
-# Render Formula/aibus.rb from the template and a release's SHA256SUMS.
+# Render Formula/busfactory.rb from the template and a release's SHA256SUMS.
 #
 #   packaging/homebrew/render-formula.sh <version> <path-to-SHA256SUMS> [output]
 #
-# The output defaults to Formula/aibus.rb at the repo root. If every checksum is all zeros the
+# The output defaults to Formula/busfactory.rb at the repo root. If every checksum is all zeros the
 # formula is written with a loud PLACEHOLDER header, which is how the committed copy is made.
 set -eu
 
@@ -14,7 +14,7 @@ fi
 version=${1#v}
 sums=$2
 here=$(cd "$(dirname "$0")" && pwd)
-out=${3:-$here/../../Formula/aibus.rb}
+out=${3:-$here/../../Formula/busfactory.rb}
 
 case $version in
   [0-9]*.[0-9]*.[0-9]*) ;;
@@ -26,9 +26,9 @@ sed_args=$(mktemp)
 trap 'rm -f "$sed_args"' EXIT
 zeros=0
 for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-musl; do
-  sum=$(awk -v f="aibus-$target.tar.gz" '{n=$2; sub(/^\*/, "", n)} n == f {print $1; exit}' "$sums")
+  sum=$(awk -v f="busfactory-$target.tar.gz" '{n=$2; sub(/^\*/, "", n)} n == f {print $1; exit}' "$sums")
   case $sum in
-    *[!0-9a-f]* | "") echo "render-formula: no valid sha256 for aibus-$target.tar.gz in $sums" >&2; exit 1 ;;
+    *[!0-9a-f]* | "") echo "render-formula: no valid sha256 for busfactory-$target.tar.gz in $sums" >&2; exit 1 ;;
   esac
   [ ${#sum} -eq 64 ] || { echo "render-formula: sha256 for $target is not 64 hex characters" >&2; exit 1; }
   case $sum in *[1-9a-f]*) ;; *) zeros=$((zeros + 1)) ;; esac
@@ -45,5 +45,5 @@ fi
 
 mkdir -p "$(dirname "$out")"
 printf 's/@VERSION@/%s/\n' "$version" >>"$sed_args"
-sed -f "$sed_args" "$here/aibus.rb.in" | sed -e '/^@NOTICE@$/{r '"$notice" -e 'd;}' >"$out"
+sed -f "$sed_args" "$here/busfactory.rb.in" | sed -e '/^@NOTICE@$/{r '"$notice" -e 'd;}' >"$out"
 echo "rendered $out for $version"

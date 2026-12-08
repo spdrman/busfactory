@@ -25,7 +25,7 @@ fn plain_mode_streams_the_text_and_keeps_tool_notices_on_stderr() {
     assert!(!text.contains("RunStarted") && !text.starts_with('{'), "{text}");
     assert!(text.ends_with('\n'));
     let err = stderr(&out);
-    assert!(err.contains("aibus: tool ls ."), "{err}");
+    assert!(err.contains("busfactory: tool ls ."), "{err}");
     assert!(err.contains("completed, 2 turns, 400 in"), "{err}");
     assert!(!text.contains('\u{1b}') && !err.contains('\u{1b}'));
 }
@@ -61,7 +61,7 @@ fn no_subcommand_with_stdout_piped_behaves_as_run_and_says_so() {
     child.stdin.take().unwrap().write_all(b"map this repo\n").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stderr(&out).contains("stdout is not a terminal, running as `aibus run`"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("stdout is not a terminal, running as `busfactory run`"), "{}", stderr(&out));
     assert!(stdout(&out).contains("Rust workspace"));
 
     // A prompt on the command line works the same, and --json still gives events.
@@ -178,7 +178,7 @@ fn term_dumb_refuses_the_tui_with_exit_2() {
         return;
     }
     let home = xdg_temp();
-    let bin = env!("CARGO_BIN_EXE_aibus");
+    let bin = env!("CARGO_BIN_EXE_busfactory");
     let mut child = std::process::Command::new("script")
         .env("TERM", "dumb")
         .env("HOME", home.path())

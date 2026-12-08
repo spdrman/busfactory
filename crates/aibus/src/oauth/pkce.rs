@@ -63,7 +63,7 @@ padding:2px 6px;border-radius:6px}\
         .replace('\'', "&#39;");
     let (title, class, glyph, headline, body, step, note) = if connected {
         (
-            "aibus: connected",
+            "busfactory: connected",
             "ok",
             "M5 12.5l4.5 4.5L19 7.5",
             format!("You're connected to {name}"),
@@ -73,7 +73,7 @@ padding:2px 6px;border-radius:6px}\
         )
     } else {
         (
-            "aibus: login refused",
+            "busfactory: login refused",
             "no",
             "M7 7l10 10M17 7L7 17",
             "The login was refused".to_owned(),

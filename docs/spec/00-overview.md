@@ -2,7 +2,7 @@
 
 ## What aibus is
 
-`aibus` is a terminal app (Rust, ratatui, crossterm) that runs a lead AI agent, lets it delegate to sub-agents, keeps an advisor watching the whole session, and carries state across sessions through ledgers, handoffs and memory. It is one binary, one crate name, `aibus`.
+`busfactory` is a terminal app (Rust, ratatui, crossterm) that runs a lead AI agent, lets it delegate to sub-agents, keeps an advisor watching the whole session, and carries state across sessions through ledgers, handoffs and memory. It is one binary, one crate name, `aibus`.
 
 It recreates three things and welds them into one program:
 
@@ -30,7 +30,7 @@ I use these words consistently across the spec.
 | **agent definition** | A Markdown file with YAML frontmatter that names an agent, says when to use it, and restricts its tools and model. |
 | **role** | One of `lead`, `worker`, `advisor`, `router`. The lead talks to the user and delegates. Workers are the sub-agents. The advisor reads everything and only speaks at checkpoints. The router is the fork layer: a cheap model that answers small routing questions. |
 | **run** | One execution of an agent definition with one prompt: its own conversation, its own tool loop, its own result. A sub-agent invocation is a run whose parent is another run. |
-| **session** | The top-level unit: a lead run plus every run it spawned, plus the session log, ledger and handoffs. One session per `aibus` launch unless resumed. |
+| **session** | The top-level unit: a lead run plus every run it spawned, plus the session log, ledger and handoffs. One session per `busfactory` launch unless resumed. |
 | **checkpoint** | A named moment where the advisor is consulted: `before_plan`, `same_error_x2`, `before_done`, plus user-defined ones. |
 | **fork** | A router decision. The recording calls these "forks" and counts them; aibus keeps the word. A fork is `sharp` (confidence at or above threshold, acted on in code) or `split` (escalated to the lead model). |
 | **ledger** | `thoughts/ledgers/CONTINUITY_<topic>.md`, the within-session state file. |
@@ -41,7 +41,7 @@ I use these words consistently across the spec.
 
 ## Design stance
 
-- **The engine does not know about the terminal.** `aibus-core` compiles without ratatui. Every UI is a consumer of `Msg`s committed into the graph and a producer of `Command`s. This is what makes `aibus run --json` and the TUI the same program.
+- **The engine does not know about the terminal.** `aibus-core` compiles without ratatui. Every UI is a consumer of `Msg`s committed into the graph and a producer of `Command`s. This is what makes `busfactory run --json` and the TUI the same program.
 - **All state is one Causl graph.** One event, one atomic commit. Widgets are pure functions of derived nodes. The commit log is the audit trail, the snapshot is the save file, and a recorded `Msg` stream replays deterministically. Section 03 has the contract, what I verified about the Rust engine, and the two-backend decision.
 - **The model decides delegation, the runtime enforces it.** Tool allow-lists are enforced by the executor, not by prompt text. The model never sees a tool it cannot call.
 - **Nothing secret touches disk in plaintext under aibus's control.** Credentials live in the OS keychain. Logs and transcripts go through a redaction layer.

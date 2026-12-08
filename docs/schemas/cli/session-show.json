@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus session show --json",
+  "title": "busfactory session show --json",
   "type": "object",
   "required": [
     "session",

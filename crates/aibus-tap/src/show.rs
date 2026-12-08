@@ -47,7 +47,7 @@ pub fn list(
     Ok(agents::render_list(&sessions, &tapped, now_ms()))
 }
 
-/// One session: header, what each source gives, the graph and timeline `aibus runs inspect`
+/// One session: header, what each source gives, the graph and timeline `busfactory runs inspect`
 /// prints, intent, transcript tail, and what control exists.
 pub fn tap(
     env: &Env,
@@ -102,7 +102,7 @@ pub fn tap(
             r.events.len()
         )),
         None => out.push_str(
-            "  hooks: unavailable (no hook event received for this session; `aibus sessions hooks install --client claude`, then keep `aibus sessions tap <id> --follow` running)\n",
+            "  hooks: unavailable (no hook event received for this session; `busfactory sessions hooks install --client claude`, then keep `busfactory sessions tap <id> --follow` running)\n",
         ),
     }
     let tail = tap::transcript_path(&dir)
@@ -110,7 +110,7 @@ pub fn tap(
     let on = transcript::allowed(&env.state);
     match (&tail, on) {
         (_, false) => out.push_str(
-            "  transcripts: off (opt in with `aibus sessions allow-transcripts claude`; the format is internal to Claude Code)\n",
+            "  transcripts: off (opt in with `busfactory sessions allow-transcripts claude`; the format is internal to Claude Code)\n",
         ),
         (None, true) => out.push_str(
             "  transcripts: on, no transcript path known yet (the first hook event brings it)\n",

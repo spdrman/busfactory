@@ -1,7 +1,7 @@
-//! G6: the built-in `workflow-author` agent on this program's own `aibus mcp`, over stdio. The
+//! G6: the built-in `workflow-author` agent on this program's own `busfactory mcp`, over stdio. The
 //! TUI's `/workflow new <goal>` is the lead delegating the goal to the author; what is testable
 //! without a terminal is the author itself, so these run it as the session's agent on the scripted
-//! fake (`aibus run --agent workflow-author`), with the MCP calls pre-approved for the run.
+//! fake (`busfactory run --agent workflow-author`), with the MCP calls pre-approved for the run.
 
 mod common;
 
@@ -26,7 +26,7 @@ fn tool(name: &str, input: Value) -> String {
     format!("ToolCall(name: {}, input: {}), Stop(ToolUse),", ron(name), input)
 }
 
-/// `aibus run --agent workflow-author` with `script`, the aibus tools pre-approved.
+/// `busfactory run --agent workflow-author` with `script`, the aibus tools pre-approved.
 fn author(home: &Path, script: &str) -> Output {
     let file = home.join("s.ron");
     fs::write(&file, script).unwrap();
@@ -38,11 +38,11 @@ fn author(home: &Path, script: &str) -> Output {
         .unwrap()
 }
 
-/// Every line of the one audit file the `aibus mcp` child wrote, `server/start` included.
+/// Every line of the one audit file the `busfactory mcp` child wrote, `server/start` included.
 fn audit_lines_all(home: &Path) -> Vec<Value> {
     let dir = home.join(".local/state/aibus/logs/mcp");
     let files: Vec<_> = fs::read_dir(&dir).unwrap().flatten().collect();
-    assert_eq!(files.len(), 1, "one `aibus mcp` child");
+    assert_eq!(files.len(), 1, "one `busfactory mcp` child");
     fs::read_to_string(files[0].path()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
 }
 
@@ -123,12 +123,12 @@ fn a_user_mcp_aibus_entry_wins() {
         assert_eq!(row["ok"], true, "{row}");
         row["detail"].as_str().unwrap().to_owned()
     };
-    // Without an entry the binary's own `aibus mcp` is the server, read-only.
+    // Without an entry the binary's own `busfactory mcp` is the server, read-only.
     let own = doctor(home.path());
     assert!(own.ends_with(" mcp (read-only, over stdio)"), "{own}");
     // With one, theirs is kept and the binary adds nothing.
     let config = home.path().join(".config/aibus/config.toml");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, "[mcp.aibus]\ncommand = \"/opt/aibus\"\nargs = [\"mcp\", \"--cwd\", \"/srv/app\"]\n").unwrap();
-    assert_eq!(doctor(home.path()), "your [mcp.aibus]: /opt/aibus mcp --cwd /srv/app");
+    fs::write(&config, "[mcp.aibus]\ncommand = \"/opt/busfactory\"\nargs = [\"mcp\", \"--cwd\", \"/srv/app\"]\n").unwrap();
+    assert_eq!(doctor(home.path()), "your [mcp.aibus]: /opt/busfactory mcp --cwd /srv/app");
 }

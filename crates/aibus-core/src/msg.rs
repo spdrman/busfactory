@@ -605,7 +605,7 @@ pub enum Command {
     Runs(RunsQuery),
     /// `/sessions` and `/tap <session>`: look at the Claude Code sessions open in other terminals
     /// (#355). Read-only. The reducer does nothing with it; the terminal loop answers with
-    /// `Msg::RunsLoaded` and opens the runs screen, which shows the same text `aibus sessions`
+    /// `Msg::RunsLoaded` and opens the runs screen, which shows the same text `busfactory sessions`
     /// prints.
     Sessions(SessionsQuery),
 }
@@ -802,7 +802,7 @@ pub enum Msg {
     /// The persist effect finished a snapshot. Not in 02 section 3.1: something has to reset
     /// `model:persist:due`, and only a commit can do it.
     Persisted,
-    /// A message a client of `aibus mcp` sent through the session's control socket (#274). `msg`
+    /// A message a client of `busfactory mcp` sent through the session's control socket (#274). `msg`
     /// is exactly what the keyboard would have produced for the same line, and the reducer runs
     /// it through the same arm; `client` is the name the client gave (control characters taken
     /// out), and everything `msg` writes to the log or a run's meta carries `via: "mcp"` with it.

@@ -1,4 +1,4 @@
-//! The `session` subcommands (06 section 1): they read what `aibus run` left in the state
+//! The `session` subcommands (06 section 1): they read what `busfactory run` left in the state
 //! directory, and the index that summarises it.
 
 use std::fs;
@@ -194,7 +194,7 @@ pub fn session(cmd: &SessionCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
                 writeln!(out, "resumed {id}: {runs} runs, snapshot at {at}, {} commits replayed", tail.len())?;
             }
             if run.is_some() || message.is_some() {
-                eprintln!("aibus: session resume: continuing a run needs the interactive loop: not yet");
+                eprintln!("busfactory: session resume: continuing a run needs the interactive loop: not yet");
                 return Ok(2);
             }
         }
@@ -223,7 +223,7 @@ fn markdown(run: &str, agent: &str, lines: &[Json]) -> String {
         let when = l["t"].as_str().unwrap_or("");
         match l["type"].as_str().unwrap_or("") {
             "message" => {
-                // A line a client of `aibus mcp` sent into a live session says so (#274).
+                // A line a client of `busfactory mcp` sent into a live session says so (#274).
                 let via = match (l["via"].as_str(), l["client"].as_str()) {
                     (Some(via), Some(client)) => format!(", via {via} ({client})"),
                     (Some(via), None) => format!(", via {via}"),

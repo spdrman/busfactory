@@ -1,6 +1,6 @@
 //! A prompt typed into a session with no runs is the lead's first prompt: the reducer queues it,
 //! the orchestrated effects hand it to the launcher, and nothing else is needed to start it. This
-//! is the seam the TUI uses (C1.2), without the lead plan `aibus run` builds up front.
+//! is the seam the TUI uses (C1.2), without the lead plan `busfactory run` builds up front.
 
 use std::sync::{Arc, Mutex};
 

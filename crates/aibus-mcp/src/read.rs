@@ -463,7 +463,7 @@ impl Server {
 
     /// The `agent_list` answer: the agents, and the skills when there are any. The skills are
     /// those of this project and user (the server does not read `skills.extra_dirs`), the winner
-    /// of each name, as `aibus skill list --json` shows them.
+    /// of each name, as `busfactory skill list --json` shows them.
     fn agents_and_skills(&self) -> Value {
         let set =
             aibus_core::skill::discover(&self.project, Some(&self.config.join("skills")), &[]);

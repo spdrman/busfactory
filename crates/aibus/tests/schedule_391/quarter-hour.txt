@@ -1,5 +1,5 @@
 ==> crontab line <==
-*/30 0,12 1 * * /usr/local/bin/aibus run --agent general --permission-mode dont-ask --cwd '/srv/my proj' -- 'it'\''s 100\% done & <ok> $HOME'
+*/30 0,12 1 * * /usr/local/bin/busfactory run --agent general --permission-mode dont-ask --cwd '/srv/my proj' -- 'it'\''s 100\% done & <ok> $HOME'
 
 ==> ~/Library/LaunchAgents/aibus.quarter-hour.plist <==
 <?xml version="1.0" encoding="UTF-8"?>
@@ -10,7 +10,7 @@
   <string>aibus.quarter-hour</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/aibus</string>
+    <string>/usr/local/bin/busfactory</string>
     <string>run</string>
     <string>--agent</string>
     <string>general</string>
@@ -65,11 +65,11 @@ Description=aibus scheduled run quarter-hour
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/aibus run --agent general --permission-mode dont-ask --cwd "/srv/my proj" -- "it's 100%% done & <ok> $$HOME"
+ExecStart=/usr/local/bin/busfactory run --agent general --permission-mode dont-ask --cwd "/srv/my proj" -- "it's 100%% done & <ok> $$HOME"
 
 ==> ~/.config/systemd/user/aibus-quarter-hour.timer <==
 [Unit]
-Description=aibus schedule quarter-hour
+Description=busfactory schedule quarter-hour
 
 [Timer]
 OnCalendar=*-*-01 00,12:00,30:00

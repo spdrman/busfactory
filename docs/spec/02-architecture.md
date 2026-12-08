@@ -451,7 +451,7 @@ pub enum ProviderErrorKind {
 }
 ```
 
-The run loop retries `retryable` errors with exponential backoff (500 ms base, 2x, 30 s cap, 5 attempts, honouring `retry_after`), then fails the run. The card shows `✗ failed · rate limit` and the transcript view offers `r` to retry when `retryable`. `ContextTooLong` triggers compaction once before counting as a failure. `Auth` never retries and surfaces an account-level banner (`account anthropic-work: 401, run aibus account test anthropic-work`).
+The run loop retries `retryable` errors with exponential backoff (500 ms base, 2x, 30 s cap, 5 attempts, honouring `retry_after`), then fails the run. The card shows `✗ failed · rate limit` and the transcript view offers `r` to retry when `retryable`. `ContextTooLong` triggers compaction once before counting as a failure. `Auth` never retries and surfaces an account-level banner (`account anthropic-work: 401, run busfactory account test anthropic-work`).
 
 ## 7. Startup sequence
 

@@ -1,7 +1,7 @@
 //! The file side of `/runs` (#284). The reducer cannot read the trace store, so a `Command::Runs`
 //! reaches the terminal loop, which calls `apply` and steps what comes back: the text of the
 //! fleet, a run's graph and timeline, an inspector or a replay (`Msg::RunsLoaded`), and the screen
-//! to open. The text is `aibus_trace::view`'s, the same the `aibus runs` commands print, cleaned
+//! to open. The text is `aibus_trace::view`'s, the same the `busfactory runs` commands print, cleaned
 //! of anything a terminal would act on. Nothing here starts a process or reaches a provider.
 
 use std::path::Path;

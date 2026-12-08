@@ -112,7 +112,7 @@ impl Transcript {
     }
 
     /// The user's message: the prompt that started the run, or one mailed to it. `via` is the
-    /// client of `aibus mcp` that sent it (#274); a typed one has none.
+    /// client of `busfactory mcp` that sent it (#274); a typed one has none.
     pub fn user(&mut self, at: SystemTime, text: &str, via: Option<&str>) -> io::Result<()> {
         let mut line = json!({"type": "message", "role": "user", "blocks": [{"type": "text", "text": text}]});
         if let Some(client) = via {

@@ -2,8 +2,8 @@
 # Rebuilds the README demo: docs/media/demo/msgs.jsonl and docs/media/aibus-ui.gif.
 #
 #   tools/record-demo.sh msgs    run docs/media/demo/script.ron on the fake provider with the real
-#                                engine (`aibus run --record`) and keep the message stream
-#   tools/record-demo.sh gif     play that stream into the dashboard (`aibus demo`) inside a
+#                                engine (`busfactory run --record`) and keep the message stream
+#   tools/record-demo.sh gif     play that stream into the dashboard (`busfactory demo`) inside a
 #                                pseudo-terminal, write a cast, render the GIF, check it
 #   tools/record-demo.sh all     build, msgs, build again (the stream is compiled in), gif
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 STAGE=${1:-all}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-/tmp/target}
-AIBUS=$TARGET/debug/aibus
+AIBUS=$TARGET/debug/busfactory
 DEMO=$ROOT/docs/media/demo
 OUT=$ROOT/docs/media/aibus-ui.gif
 WORK=${WORK:-/tmp/aibus-demo}

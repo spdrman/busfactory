@@ -503,7 +503,7 @@ async fn a_non_retryable_error_fails_at_once() {
 #[tokio::test]
 async fn auth_never_retries_and_commits_the_account_banner() {
     let clock = FakeClock::new();
-    let banner = "account fake: 401, run aibus account test fake";
+    let banner = "account fake: 401, run busfactory account test fake";
     let done = run(
         script([err(ProviderErrorKind::Auth, "401"), Step::Text("never".into())]),
         def("explore", &[]),
@@ -538,7 +538,7 @@ async fn quota_never_retries_and_ends_with_a_banner_that_names_the_account() {
     assert_eq!(e.kind, RunErrorKind::Quota);
     assert!(!e.retryable);
     assert!(e.message.starts_with("account fake: quota or billing cap reached"), "{}", e.message);
-    assert!(e.message.contains("aibus account test fake"), "{}", e.message);
+    assert!(e.message.contains("busfactory account test fake"), "{}", e.message);
     assert_eq!(done.count("RunFailed"), 1);
 }
 

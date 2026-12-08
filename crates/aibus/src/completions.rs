@@ -1,6 +1,6 @@
-//! `aibus completions <shell>` (06 section 6): clap's static script, plus names that complete
+//! `busfactory completions <shell>` (06 section 6): clap's static script, plus names that complete
 //! dynamically. Agent, account, session, workflow and run names come from the hidden
-//! `aibus <kind> list --names` helpers, which the scripts call each time.
+//! `busfactory <kind> list --names` helpers, which the scripts call each time.
 
 use clap::CommandFactory;
 use clap_complete::Shell as Target;
@@ -22,7 +22,7 @@ const FLAGS: [(&str, &str); 2] = [("agent", "agent"), ("account", "account")];
 
 fn generated(shell: Target) -> String {
     let mut buf = Vec::new();
-    clap_complete::generate(shell, &mut Cli::command(), "aibus", &mut buf);
+    clap_complete::generate(shell, &mut Cli::command(), "busfactory", &mut buf);
     String::from_utf8_lossy(&buf).into_owned()
 }
 
@@ -39,8 +39,8 @@ fn bash() -> String {
     }
     format!(
         r#"{}
-# Names come from the hidden `aibus <kind> list --names` helpers.
-_aibus_dynamic() {{
+# Names come from the hidden `busfactory <kind> list --names` helpers.
+_busfactory_dynamic() {{
     local cur="${{COMP_WORDS[COMP_CWORD]}}" prev="" kind="" i
     local -a words=()
     (( COMP_CWORD > 0 )) && prev="${{COMP_WORDS[COMP_CWORD-1]}}"
@@ -54,44 +54,44 @@ _aibus_dynamic() {{
 {pairs}        esac
     fi
     if [ -n "$kind" ]; then
-        COMPREPLY=( $(compgen -W "$(command aibus "$kind" list --names 2>/dev/null)" -- "$cur") )
+        COMPREPLY=( $(compgen -W "$(command busfactory "$kind" list --names 2>/dev/null)" -- "$cur") )
         return 0
     fi
-    _aibus "$@"
+    _busfactory "$@"
 }}
-complete -F _aibus_dynamic -o bashdefault -o default aibus
+complete -F _busfactory_dynamic -o bashdefault -o default busfactory
 "#,
         generated(Target::Bash)
     )
 }
 
-/// clap's function is renamed `_aibus_static` and a wrapper takes the name `_aibus`.
+/// clap's function is renamed `_busfactory_static` and a wrapper takes the name `_busfactory`.
 fn zsh() -> String {
     let text = generated(Target::Zsh);
     let body = text
-        .split("if [ \"$funcstack[1]\" = \"_aibus\" ]")
+        .split("if [ \"$funcstack[1]\" = \"_busfactory\" ]")
         .next()
         .unwrap_or_default()
-        .replace("_aibus", "_aibus_static");
+        .replace("_busfactory", "_busfactory_static");
     let mut flags = String::new();
     for (flag, kind) in FLAGS {
-        flags.push_str(&format!("        --{flag}) _aibus_names {kind}; return ;;\n"));
+        flags.push_str(&format!("        --{flag}) _busfactory_names {kind}; return ;;\n"));
     }
     let mut pairs = String::new();
     for (sub, verbs, kind) in POSITIONAL {
         for v in verbs {
-            pairs.push_str(&format!("            \"{sub} {v}\") _aibus_names {kind}; return ;;\n"));
+            pairs.push_str(&format!("            \"{sub} {v}\") _busfactory_names {kind}; return ;;\n"));
         }
     }
     format!(
         r#"{body}
-# Names come from the hidden `aibus <kind> list --names` helpers.
-_aibus_names() {{
+# Names come from the hidden `busfactory <kind> list --names` helpers.
+_busfactory_names() {{
     local -a names
-    names=(${{(f)"$(command aibus "$1" list --names 2>/dev/null)"}})
+    names=(${{(f)"$(command busfactory "$1" list --names 2>/dev/null)"}})
     compadd -a names
 }}
-_aibus() {{
+_busfactory() {{
     local -a plain=(${{words[2,CURRENT-1]:#-*}})
     case "$words[CURRENT-1]" in
 {flags}    esac
@@ -99,38 +99,38 @@ _aibus() {{
         case "$plain[1] $plain[2]" in
 {pairs}        esac
     fi
-    _aibus_static "$@"
+    _busfactory_static "$@"
 }}
-if [ "$funcstack[1]" = "_aibus" ]; then
-    _aibus "$@"
+if [ "$funcstack[1]" = "_busfactory" ]; then
+    _busfactory "$@"
 else
-    compdef _aibus aibus
+    compdef _busfactory busfactory
 fi
 "#
     )
 }
 
 fn fish() -> String {
-    let mut extra = String::from("\n# Names come from the hidden `aibus <kind> list --names` helpers.\n");
+    let mut extra = String::from("\n# Names come from the hidden `busfactory <kind> list --names` helpers.\n");
     for (flag, kind) in FLAGS {
         extra.push_str(&format!(
-            "complete -c aibus -l {flag} -x -a '(aibus {kind} list --names 2>/dev/null)'\n"
+            "complete -c busfactory -l {flag} -x -a '(busfactory {kind} list --names 2>/dev/null)'\n"
         ));
     }
     for (sub, verbs, kind) in POSITIONAL {
         extra.push_str(&format!(
-            "complete -c aibus -n '__fish_seen_subcommand_from {sub}; and __fish_seen_subcommand_from {}' -f -a '(aibus {kind} list --names 2>/dev/null)'\n",
+            "complete -c busfactory -n '__fish_seen_subcommand_from {sub}; and __fish_seen_subcommand_from {}' -f -a '(busfactory {kind} list --names 2>/dev/null)'\n",
             verbs.join(" ")
         ));
     }
     generated(Target::Fish) + &extra
 }
 
-/// clap's completer becomes `$aibusStatic` and a second one tries names first.
+/// clap's completer becomes `$busfactoryStatic` and a second one tries names first.
 fn powershell() -> String {
     let text = generated(Target::PowerShell).replace(
-        "Register-ArgumentCompleter -Native -CommandName 'aibus' -ScriptBlock {",
-        "$aibusStatic = {",
+        "Register-ArgumentCompleter -Native -CommandName 'busfactory' -ScriptBlock {",
+        "$busfactoryStatic = {",
     );
     let mut flags = String::new();
     for (flag, kind) in FLAGS {
@@ -144,8 +144,8 @@ fn powershell() -> String {
     }
     format!(
         r#"{text}
-# Names come from the hidden `aibus <kind> list --names` helpers.
-Register-ArgumentCompleter -Native -CommandName 'aibus' -ScriptBlock {{
+# Names come from the hidden `busfactory <kind> list --names` helpers.
+Register-ArgumentCompleter -Native -CommandName 'busfactory' -ScriptBlock {{
     param($wordToComplete, $commandAst, $cursorPosition)
     $words = @($commandAst.CommandElements | ForEach-Object {{ $_.ToString() }})
     $done = if ($wordToComplete -eq '') {{ $words }} else {{ $words[0..($words.Count - 2)] }}
@@ -158,11 +158,11 @@ Register-ArgumentCompleter -Native -CommandName 'aibus' -ScriptBlock {{
 {pairs}        }}
     }}
     if ($kind) {{
-        & aibus $kind list --names 2>$null | Where-Object {{ $_ -like "$wordToComplete*" }} |
+        & busfactory $kind list --names 2>$null | Where-Object {{ $_ -like "$wordToComplete*" }} |
             ForEach-Object {{ [CompletionResult]::new($_, $_, 'ParameterValue', $_) }}
         return
     }}
-    & $aibusStatic $wordToComplete $commandAst $cursorPosition
+    & $busfactoryStatic $wordToComplete $commandAst $cursorPosition
 }}
 "#
     )
@@ -201,10 +201,10 @@ mod tests {
 
     #[test]
     fn the_static_part_is_still_there() {
-        assert!(script(Shell::Bash).contains("_aibus()"));
-        assert!(script(Shell::Zsh).contains("_aibus_static"));
-        assert!(script(Shell::Fish).contains("complete -c aibus"));
-        assert!(script(Shell::Powershell).contains("$aibusStatic"));
+        assert!(script(Shell::Bash).contains("_busfactory()"));
+        assert!(script(Shell::Zsh).contains("_busfactory_static"));
+        assert!(script(Shell::Fish).contains("complete -c busfactory"));
+        assert!(script(Shell::Powershell).contains("$busfactoryStatic"));
     }
 
     #[test]

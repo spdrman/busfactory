@@ -230,7 +230,7 @@ impl Tool for RunWorkflow {
             .find(|s| !roster.agents.iter().any(|(a, _)| *a == s.agent))
         {
             return Err(ToolError::Invalid(format!(
-                "workflow {} names the agent {}, which is not defined (aibus agent list)",
+                "workflow {} names the agent {}, which is not defined (busfactory agent list)",
                 wf.name, step.agent
             )));
         }

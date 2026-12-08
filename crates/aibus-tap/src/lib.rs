@@ -5,7 +5,7 @@
 //! * `tap`: those events through the supervisor's `Normalizer` into a tap run directory.
 //! * `intent`: plan and task files, shown as intent.
 //! * `transcript`: the opt-in, version-gated transcript tail.
-//! * `show`: one text for `aibus sessions tap` and `/tap`, built on `aibus_trace::view`.
+//! * `show`: one text for `busfactory sessions tap` and `/tap`, built on `aibus_trace::view`.
 //!
 //! * `control`: guidance to a session (#373), over the documented inbox socket only, with consent
 //!   at both ends. Nothing here types a key, answers a permission prompt or changes a setting.

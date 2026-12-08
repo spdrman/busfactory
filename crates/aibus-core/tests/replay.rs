@@ -1,4 +1,4 @@
-//! The first replay fixture (10 section 5): `aibus run --agent explore "map this repo"` on the
+//! The first replay fixture (10 section 5): `busfactory run --agent explore "map this repo"` on the
 //! fake, recorded with `--record`. Replaying `msgs.jsonl` through `reduce` on the mini engine
 //! must reproduce `snapshot.hash`.
 

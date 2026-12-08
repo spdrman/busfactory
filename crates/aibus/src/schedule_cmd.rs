@@ -1,4 +1,4 @@
-//! `aibus schedule print` (#391, H1.4): renders each `[[schedule]]` of the config as a crontab
+//! `busfactory schedule print` (#391, H1.4): renders each `[[schedule]]` of the config as a crontab
 //! line, a launchd plist and a systemd service with its timer. It prints and installs nothing, and
 //! never starts a run: the scheduler is the user's.
 
@@ -159,7 +159,7 @@ fn systemd(s: &Schedule, argv: &[String], cron: &Cron) -> (String, String) {
         list(&cron.minute)
     );
     let timer = format!(
-        "[Unit]\nDescription=aibus schedule {}\n\n[Timer]\nOnCalendar={on}\n\n[Install]\nWantedBy=timers.target\n",
+        "[Unit]\nDescription=busfactory schedule {}\n\n[Timer]\nOnCalendar={on}\n\n[Install]\nWantedBy=timers.target\n",
         s.name
     );
     (service, timer)
@@ -171,7 +171,7 @@ pub fn schedule(cmd: &ScheduleCmd, g: &Global) -> Result<u8, AibusError> {
     let project = project_dir(&g.project_dir()?).join("settings.toml");
     let loaded = config::load(&paths.config_file(), Some(&project))?;
     for w in &loaded.warnings {
-        eprintln!("aibus: warning: {w}");
+        eprintln!("busfactory: warning: {w}");
     }
     let bin: PathBuf = match bin {
         Some(b) => b.clone(),
@@ -194,7 +194,7 @@ pub fn schedule(cmd: &ScheduleCmd, g: &Global) -> Result<u8, AibusError> {
         return Err(AibusError::Usage(format!("no [[schedule]] named {n}")));
     }
     if picked.is_empty() {
-        eprintln!("aibus: no [[schedule]] in the config (docs/MCP.md, \"Scheduled runs\")");
+        eprintln!("busfactory: no [[schedule]] in the config (docs/MCP.md, \"Scheduled runs\")");
         return Ok(0);
     }
     let mut rows = Vec::new();
@@ -243,6 +243,6 @@ pub fn schedule(cmd: &ScheduleCmd, g: &Global) -> Result<u8, AibusError> {
     } else {
         print!("{}", text.join("\n"));
     }
-    eprintln!("aibus: schedule print only prints, nothing is installed");
+    eprintln!("busfactory: schedule print only prints, nothing is installed");
     Ok(0)
 }

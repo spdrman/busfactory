@@ -1,6 +1,6 @@
 # 16. Extensions: the SDK, the sandbox host and the registry (EPIC A, #286)
 
-This is what #286 built for spec A2.1 (`epic_a_aibus_workflow_engineering_v3.md`, sections 3, 6.1 to 6.3 and 10.2) on top of the supervisor and the trace (`14-evidence-trace.md`). It covers what an extension is, the manifest and its schema, how the host negotiates with the real CLI, what the sandbox lets an extension do, the registry and the installed store, the `aibus extensions` commands and how to write one. The decisions behind it are D-286 in `docs/DECISIONS.md`; the threats and their tests are in `docs/SECURITY.md`. The Phase 1 gate it starts from is `docs/spikes/A1.5-reference-pilot/`.
+This is what #286 built for spec A2.1 (`epic_a_aibus_workflow_engineering_v3.md`, sections 3, 6.1 to 6.3 and 10.2) on top of the supervisor and the trace (`14-evidence-trace.md`). It covers what an extension is, the manifest and its schema, how the host negotiates with the real CLI, what the sandbox lets an extension do, the registry and the installed store, the `busfactory extensions` commands and how to write one. The decisions behind it are D-286 in `docs/DECISIONS.md`; the threats and their tests are in `docs/SECURITY.md`. The Phase 1 gate it starts from is `docs/spikes/A1.5-reference-pilot/`.
 
 ## What an extension is
 
@@ -64,7 +64,7 @@ An engine hands the host events in the trace envelope (`aibus-trace`, schema 2; 
 - A line the engine cannot map is a `trace_warning`, a line that is not an object is a `gap_detected`, and nothing is dropped. A tool use that never reported back ends the attempt with a `tool_outcome_unknown` gap.
 - The attempt ends once, last, with `attempt_completed` or `attempt_failed`, when the process ends.
 
-`aibus extensions test` checks each of these on every fixture and names the check (`basic: event ids ascend (uuid v7)`).
+`busfactory extensions test` checks each of these on every fixture and names the check (`basic: event ids ascend (uuid v7)`).
 
 ## Negotiation and probes
 
@@ -80,7 +80,7 @@ The host keeps a short allowlist of official CLI program names: **claude, codex,
 - Refused outright, in a manifest and in `extra_official_clis`: shells, interpreters, package managers and fetchers (`sh`, `bash`, `zsh`, `python`, `perl`, `ruby`, `node`, `deno`, `bun`, `npx`, `npm`, `pnpm`, `yarn`, `pip`, `pipx`, `uv`, `gem`, `cargo`, `go`, `brew`, `curl`, `wget`, `env`, `sudo`, `doas`, `su`, `ssh`, `nc`, `socat`, `busybox`, `xargs`, `osascript`, `pwsh` and the rest of the list in `manifest::forbidden_program`, with a trailing version ignored). For a program that is not one of the host's four, argv with the shape of an install or an eval (`install`, `add`, `exec`, `eval`, `-c`, `-e`, `-m`) is refused too; an official CLI's own subcommands are its own (`codex exec --json` is fine). `@` is not a token character.
 - **The resolved-name check is best effort.** After the search, if the file an allowlisted name resolves to is itself called a shell, interpreter or package manager (`claude` symlinked to `python3`), it is refused. That is all it does: a link to `nodejs`, `rbash`, `mksh`, `awk`, `bash-5.2`, `mise`, an npm `cli.js` or a wrapper script still launches, because the name says nothing about what the file is. The allowlist is only as trustworthy as the user's own search directories and policy file: a directory or a policy an attacker can write defeats it, and the host does not defend against that.
 - A manifest has no setup step. There is no `prepare` table (an unknown key is a refusal), nothing a package says runs to get it ready, and if a later schema adds setup steps they will be declared, shown to the user and run only after a confirmation that names the exact command.
-- `aibus extensions install` and `update` print each program, whether it is on the allowlist (an extension for an off-list program installs but will not run until the user adds it) and the whole argv.
+- `busfactory extensions install` and `update` print each program, whether it is on the allowlist (an extension for an off-list program installs but will not run until the user adds it) and the whole argv.
 - The flags a manifest may pass are an allowlist of flags per CLI (`aibus-extension/src/flags.rs`). The host owns one list for each of claude, codex, gemini and kimi: every flag in `execution.argv`, in the two auth argv and in every optional flag has to be on the list of each official CLI the manifest names, with a value the list allows (`--setting-sources` takes `user` only, `--sandbox` takes `read-only` or `workspace-write`, `--config` takes `model=`, `model_reasoning_effort=` and a few other keys, `--output-format` takes the formats the CLI has). The words that are not flags are on a list too (`claude auth`, `login`, `status`; `codex exec`, `login`, `status`), so `claude mcp add` and `codex apply` are refused, and a short switch takes nothing attached, so `-dy` and `-pc` are not read as two switches. A flag that is not on the list is refused, whatever its spelling: `--setting-sources=project`, `--plugin-dir`, `--mcp-config-file`, `--settings-file`, `-c sandbox_workspace_write.network_access=true` and a custom `--profile` all fail for that reason, and so does every flag nobody has read yet. A manifest that names an official CLI and another name has to pass every official list. A program the user added with `extra_official_clis` has no list, so only the denylist applies to it, and `check_launch` applies the same list again to what is really about to run.
 - The lists are maintained per CLI version. Each is written against the flags the CLI documents in the release an extension targets (`compat.cli_versions`); a flag a newer CLI adds stays refused until someone reads what it does and adds it to the list, and a flag that changes meaning is taken off. The lists are in code, not in a manifest or a policy file, so an extension cannot widen its own.
 - The "run without asking" denylist (`--full-auto`, `-y`, `--yes`, `--allowedTools=Bash`, `--permission-mode=acceptEdits` and the separate-value form, `--sandbox=danger-full-access`, `--ask-for-approval=never`, `--dangerously-*`, `--config key=value` settings of an approval policy or a sandbox mode, `--settings`, `--mcp-config`, `--add-dir`, `--permission-prompt-tool`, ...) stays as a second check over the same tokens, and it is the only flag check for a name the host has no list for. It is still a list of spellings known today, not a proof, so the argv is printed at install; the boundary is the two allowlists (programs and flags) and what the user accepts.
@@ -106,7 +106,7 @@ A registry is a directory with `aibus-registry.json` (`registry-v1.json`): entri
 
 Every fetch re-reads the package (`package::read`, walking by descriptor with `O_NOFOLLOW` at every step: no symbolic link and no hard link anywhere, empty directories counted, no special file, at most 256 files, 4 MiB a file, 16 MiB in all, six directories deep, plain ASCII names, no two names that differ only by case) and checks, in order: the manifest names the entry's id and version, the hash is the entry's, the registry's and the user's revocations, the signature, the publisher allowlist, and compatibility. A failure is filed as `revoked`, `provenance_invalid`, `incompatible` or `malformed`, and `install` records it as a quarantine and activates nothing.
 
-The user's policy is `<config>/extension-policy.toml` (`require_signature`, `extra_official_clis`, `[trusted_keys.<name>]` tables (an ed25519 public key `key` in hex, `ids` and `prefixes` it may sign, an optional `revoked` reason; an old file with a bare hex string per key is refused and the error shows the table to write), `allow_publishers`, `[[revoke]]`). With no file, nothing is required; a file another user can write, or that is owned by someone else, is refused. A signature covers `aibus-extension-v1`, the id, the version and the hash, and a key may only sign the ids in its scope: an exact id, or a prefix that matches at a label boundary (`org.devshell.aibus` covers `org.devshell.aibus.x`, not `org.devshell.aibusx.x`). Only this file sets a scope; a registry entry or a package that carries one is refused. A revoked key quarantines the versions it signed and nothing else (D-335). Signing a package is the publisher's own step (`ring`, `ssh-keygen` or anything that makes ed25519); `aibus extensions publish` records a hash and leaves the signature field to the publisher.
+The user's policy is `<config>/extension-policy.toml` (`require_signature`, `extra_official_clis`, `[trusted_keys.<name>]` tables (an ed25519 public key `key` in hex, `ids` and `prefixes` it may sign, an optional `revoked` reason; an old file with a bare hex string per key is refused and the error shows the table to write), `allow_publishers`, `[[revoke]]`). With no file, nothing is required; a file another user can write, or that is owned by someone else, is refused. A signature covers `aibus-extension-v1`, the id, the version and the hash, and a key may only sign the ids in its scope: an exact id, or a prefix that matches at a label boundary (`org.devshell.aibus` covers `org.devshell.aibus.x`, not `org.devshell.aibusx.x`). Only this file sets a scope; a registry entry or a package that carries one is refused. A revoked key quarantines the versions it signed and nothing else (D-335). Signing a package is the publisher's own step (`ring`, `ssh-keygen` or anything that makes ed25519); `busfactory extensions publish` records a hash and leaves the signature field to the publisher.
 
 The store is `<data>/extensions/` (`state.json` under a lock, and `packages/<id>/<version>/`, all `0700` and `0600`). It keeps every installed version, the active one, the previous one for `rollback`, a pin and a disabled flag per id. Resolving an extension for use re-hashes it every time, so a file changed after the install quarantines it (`tampered`) instead of running.
 
@@ -117,14 +117,14 @@ An update never goes down: a version below the active one is a downgrade, refuse
 ## Commands
 
 ```
-aibus extensions [--registry DIR] search <query>
-aibus extensions install <id>[@<version>] [--accept <item>]...
-aibus extensions verify <id>
-aibus extensions list
-aibus extensions update <id> [--accept <item>]...
-aibus extensions disable <id> | enable <id> | pin <id> | unpin <id> | rollback <id> | remove <id>
-aibus extensions test <path-or-id> --fixtures
-aibus extensions publish <dir>
+busfactory extensions [--registry DIR] search <query>
+busfactory extensions install <id>[@<version>] [--accept <item>]...
+busfactory extensions verify <id>
+busfactory extensions list
+busfactory extensions update <id> [--accept <item>]...
+busfactory extensions disable <id> | enable <id> | pin <id> | unpin <id> | rollback <id> | remove <id>
+busfactory extensions test <path-or-id> --fixtures
+busfactory extensions publish <dir>
 ```
 
 The registry is `--registry`, else `$AIBUS_EXTENSION_REGISTRY`, else `<config>/extension-registry`. Spec 6.2 writes `<publisher/name>@<version>`; the id is a reverse-DNS name, so it is `<id>@<version>` here. Exit codes: 2 for a name that does not exist, a bad version or a registry that cannot be read; 6 for a refusal the user has to act on (a quarantine, an escalation, a pin, a downgrade, a disabled or quarantined extension); 1 when a conformance check fails. `--json` prints one object for `list` and `test`.
@@ -133,8 +133,8 @@ The registry is `--registry`, else `$AIBUS_EXTENSION_REGISTRY`, else `<config>/e
 
 1. Copy `examples/extensions/template/`. Change the id (a domain you own), the executable name, the argv, the rules and the fixtures.
 2. Record a real stream of your CLI into `fixtures/<name>.jsonl`, then write `fixtures/<name>.expected.json` (`fixture-expected-v1.json`): the ending, the attempt status and the event kinds in order. `AIBUS_BLESS=1 cargo test -p aibus-extension --test reference bless` writes them from what the engine makes now, for you to read before you keep them.
-3. `aibus extensions test ./my-extension --fixtures` runs them offline.
-4. `aibus extensions publish ./my-extension --registry ./my-registry`, share the directory, and anyone can `aibus extensions install <id> --registry ./my-registry`.
+3. `busfactory extensions test ./my-extension --fixtures` runs them offline.
+4. `busfactory extensions publish ./my-extension --registry ./my-registry`, share the directory, and anyone can `busfactory extensions install <id> --registry ./my-registry`.
 
 Nothing in the core source changes for any of it; `crates/aibus/tests/extensions_cli.rs::a_third_party_extension_round_trips_without_a_core_change` is that, end to end.
 
@@ -182,7 +182,7 @@ The module exports `memory` (32-bit, not shared, at most 16 MiB at the start), `
 
 **What it does not do.** It is not a defence against a guest that is merely wrong: a guest can describe a stream falsely within its clamps (a `tool_completed` for a tool that failed), and the evidence trail is its raw-line hash, so the conformance fixtures and the user's reading of the first run are the check. A guest that busy-loops costs up to the deadline per line. Wasmtime is a large dependency with its own security advisories; the pin is reviewed, and `cargo deny check advisories` runs on it like the rest of the tree.
 
-**Writing one.** Compile any language to `wasm32-unknown-unknown` with the three imports above. `crates/aibus-extension/tests/wasm-guest/` is a guest in Rust that does what the template's rules do and keeps the tool uses still open, so at the end of the stream it reports their outcome as unknown (a stateful thing a declarative manifest cannot say). Its source, `Cargo.lock` and `build.sh` are checked in, and so is the built `parser.wasm` with its sha256, so the tests need no wasm target; `build.sh` builds it in a container (always the x86_64 image: the compiler's output differs by architecture) and the result is the same on every docker host. `aibus extensions test <dir>` runs the conformance runner over a guest like any other extension, and a test shows the guest's events equal the declarative engine's for the reference streams.
+**Writing one.** Compile any language to `wasm32-unknown-unknown` with the three imports above. `crates/aibus-extension/tests/wasm-guest/` is a guest in Rust that does what the template's rules do and keeps the tool uses still open, so at the end of the stream it reports their outcome as unknown (a stateful thing a declarative manifest cannot say). Its source, `Cargo.lock` and `build.sh` are checked in, and so is the built `parser.wasm` with its sha256, so the tests need no wasm target; `build.sh` builds it in a container (always the x86_64 image: the compiler's output differs by architecture) and the result is the same on every docker host. `busfactory extensions test <dir>` runs the conformance runner over a guest like any other extension, and a test shows the guest's events equal the declarative engine's for the reference streams.
 
 **What it costs.** Measured on the MacBook (aarch64, release profile, a clean target directory each time): `cargo build --release -p aibus-extension` takes 35 s wall and 215 s of CPU without the feature, and 49 s wall and 384 s of CPU with it, about 170 s of CPU more, from some 200 extra crates (wasmtime and cranelift). The whole `aibus` release binary goes from 31.4 MB to 40.2 MB, 8.9 MB (28%) more, the compiler in it. That is why the feature is off by default, in the release build too, until the owner decides. The checked-in guest is 79 KB.
 

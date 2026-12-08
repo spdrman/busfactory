@@ -1,6 +1,6 @@
 //! The transcript tail, behind an explicit per-client opt-in (D-355).
 //!
-//! Off unless the user ran `aibus sessions allow-transcripts claude`. Then: read-only, the last
+//! Off unless the user ran `busfactory sessions allow-transcripts claude`. Then: read-only, the last
 //! megabyte of one file under `<config>/projects/` at most, never copied (the store never sees
 //! it, the text lives in memory for the screen and is redacted and cleaned first), never sent
 //! anywhere. Claude Code says the entry format is internal and changes between versions, so the
@@ -27,7 +27,7 @@ const FLAG: &str = "allow-transcripts-claude";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The user has not run `aibus sessions allow-transcripts claude`.
+    /// The user has not run `busfactory sessions allow-transcripts claude`.
     Off,
     /// On, and the version is one the parser was tested on.
     Tested,

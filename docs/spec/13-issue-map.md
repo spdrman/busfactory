@@ -42,13 +42,13 @@ The panel (agentic AI, API design, Rust, architecture, performance, CLI, UI, sec
 | A2.1 | #8 | Agent definitions, minimal | M0 | A1.3 |
 | A2.2 | #9 | Tool executor, policy boundary and the read-only tools | M1 | A1.3 |
 | A2.3 | #10 | Run loop on the fake provider | M1 | A1.3, A1.4, A2.1, A2.2 |
-| A2.4 | #11 | Config, paths, redactor and headless aibus run | M0, M1 | A1.3, A2.3 |
+| A2.4 | #11 | Config, paths, redactor and headless busfactory run | M0, M1 | A1.3, A2.3 |
 | A2.5 | #12 | Dashboard frame from view nodes | M3 (early) | A1.3 |
 | **EPIC B** | #34 | Build the engine, providers and runtime | M1, M2, M4 engine, M3 persistence | EPIC A |
-| B1.1 | #13 | Agent definitions, discovery, built-ins and aibus agent | M0 | A2.1 |
+| B1.1 | #13 | Agent definitions, discovery, built-ins and busfactory agent | M0 | A2.1 |
 | B1.2 | #14 | Tools, policy, permission modes and bash | M1 | A2.2 |
 | B1.3 | #15 | Run loop, command hooks, results, retries and budgets | M1 | A2.3, B1.2 |
-| B1.4 | #16 | Accounts, selection chain, credentials and aibus account | M0 | A1.4, A2.4 |
+| B1.4 | #16 | Accounts, selection chain, credentials and busfactory account | M0 | A1.4, A2.4 |
 | B1.5 | #17 | Anthropic, OpenAI, Kimi and compatible providers | M1, M2 | A1.4, B1.4 |
 | B2.1 | #18 | Delegation, orchestrator limits, background and foreground | M2 | B1.1, B1.3 |
 | B2.2 | #19 | Fork, resume, send_message, compaction and worktrees | M2, M4 | B2.1 |
@@ -93,7 +93,7 @@ The decisions of each task are in `DECISIONS.md` under its id (G2, G3, G4, G4b, 
 | Milestone | Exit criterion from 11 | Tasks |
 |---|---|---|
 | M0 skeleton and contracts | workspace, graph and conformance, provider trait and fake, definitions and config and redactor, the first subcommands, no secret in temp dirs | A1.1, A1.2, A1.3, A1.4, A2.1, A2.4, B1.1, B1.4 |
-| M1 one run, headless | `aibus run --agent explore` on a real account and on the fake, replay fixture green | A2.2, A2.3, A2.4, B1.2, B1.3, B1.5, B2.4, B2.5 |
+| M1 one run, headless | `busfactory run --agent explore` on a real account and on the fake, replay fixture green | A2.2, A2.3, A2.4, B1.2, B1.3, B1.5, B2.4, B2.5 |
 | M2 sub-agents | lead on Anthropic, three Kimi workers, one in a worktree, both graph backends replay identically | B2.1, B2.2, B1.5, A1.5, C2.4 |
 | M3 the dashboard | f01 to f21 snapshots, 100k-line replay under budget, resume mid-session | A2.5, C1.1, C1.2, C1.3, B2.4, C2.3, C2.2 |
 | M4 advisor and router | rail highlight and purple card in the snapshot, split row, both events in `--json` | B2.3, C1.2 |
@@ -221,6 +221,6 @@ The out-of-scope list in 11 section 2 stays out; no task touches it. Beyond that
 
 - **Advisor delta mode** (Q5): the spec says "a config option in M4 if cost bites". B2.3 records the packet size per call so the cost can be measured; nobody builds the option until a session shows it is needed.
 - **Per-session "trust this agent for `bash(cargo *)`" suggestion** (Q17): the spec calls it an M3 UX review item. C1.3 ships the queue and the `a` key; the suggestion waits for a real session's noise.
-- **A launcher screen** on `aibus` with no arguments (Q19): the spec picks "start immediately" and calls the launcher a later UX item. C1.1 implements the pick.
+- **A launcher screen** on `busfactory` with no arguments (Q19): the spec picks "start immediately" and calls the launcher a later UX item. C1.1 implements the pick.
 
 Nothing else is deferred. If a reader finds a spec sentence with no task behind it, that is a bug in this map, and the fix is a line in the right task's acceptance list.

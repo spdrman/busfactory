@@ -1,4 +1,4 @@
-//! The conformance suite for `aibus mcp` (#96, epic #95), written before the server so that the
+//! The conformance suite for `busfactory mcp` (#96, epic #95), written before the server so that the
 //! server's PR turns these green instead of shipping tests written to match it. Each test runs
 //! against both protocols the server has to answer, `2026-07-28` and `2025-11-25`.
 //!
@@ -419,7 +419,7 @@ fn the_run_resources_scenario_matches_its_golden_transcript() {
 /// #183: the write round trip against the binary. What `workflow_create` wrote is what
 /// `workflow_get` returns (byte for byte, with the provenance line on top), it parses, the
 /// revision `create` gave is the one `get` gives and the one `update` insists on, and
-/// `aibus workflow list --json` shows the file.
+/// `busfactory workflow list --json` shows the file.
 #[test]
 fn the_write_round_trip_matches_what_get_returns_and_the_cli_lists_it() {
     const PROVENANCE: &str = "# written through aibus mcp, ";

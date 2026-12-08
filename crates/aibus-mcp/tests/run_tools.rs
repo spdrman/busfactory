@@ -1,4 +1,4 @@
-//! `workflow_run`, `run_status` and `run_cancel` (#104), against a stand-in for `aibus run` that
+//! `workflow_run`, `run_status` and `run_cancel` (#104), against a stand-in for `busfactory run` that
 //! plays a scripted chain (`common::fake_aibus`). The real binary is exercised in
 //! `crates/aibus/tests/mcp_server.rs`.
 #![cfg(unix)]

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "aibus run --json event",
-  "description": "One line of `aibus run --json` (06 section 2). `type` is the Msg name; messages the spec does not list carry `type` and `t` plus their redacted summary.",
+  "title": "busfactory run --json event",
+  "description": "One line of `busfactory run --json` (06 section 2). `type` is the Msg name; messages the spec does not list carry `type` and `t` plus their redacted summary.",
   "type": "object",
   "required": [
     "type",

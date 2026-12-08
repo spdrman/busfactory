@@ -25,41 +25,41 @@ All of them live in `aibus_trace::view`, read files and nothing else, and are th
 ## Commands
 
 ```text
-aibus runs list [--root DIR]                       the fleet; --json for the rows
-aibus runs inspect <run> [--root DIR]              header, plan, execution, gaps, timeline
+busfactory runs list [--root DIR]                       the fleet; --json for the rows
+busfactory runs inspect <run> [--root DIR]              header, plan, execution, gaps, timeline
                    [--agent-id ID] [--tool-use ID] [--kind KIND] [--level LEVEL]   timeline filters
                    [--node ID]                     the inspector of one agent, tool use or attempt
                    [--event SEQUENCE]              one event in full
-aibus runs replay <run> [--offline] [--events] [--root DIR]
-aibus runs compare <a> <b> [--root DIR]            two runs side by side (#294)
+busfactory runs replay <run> [--offline] [--events] [--root DIR]
+busfactory runs compare <a> <b> [--root DIR]            two runs side by side (#294)
                    [--result-a FILE] [--result-b FILE]   an EvaluationResult JSON for a run: its tests and revision
-aibus runs repro <run> [--root DIR]                what a replay and what a rerun would need (#294)
-aibus runs rerun <run> [--isolated] [--root DIR]   refused for now (exit 2)
+busfactory runs repro <run> [--root DIR]                what a replay and what a rerun would need (#294)
+busfactory runs rerun <run> [--isolated] [--root DIR]   refused for now (exit 2)
 ```
 
 A missing run, an ambiguous prefix, a run id that is not a plain name, an unknown node, event, kind or level is a usage error (exit 2). The `--agent-id` and `--tool-use` filters are not called `--agent`, because `--agent` is a global flag.
 
 ## Replay is the recording, never a rerun
 
-`aibus runs replay` (spec 7.3, spelled the way #280 decided) reads the trace and prints every recorded state transition in `event_id` order (`attempt started`, `agent a1d3... started, child of 66c1... via toolu_...`, `tool ... completed`, `#29 confirms #3; no change`, ...), then the graph they add up to, which is byte for byte the `inspect` graph. It makes no model call, starts no process and opens no connection: it reproduces the recorded topology and transitions, not anything the model kept to itself. `--offline` is accepted for the spec's spelling; replay is always offline. `--events` prints the stored event lines exactly as they are in `events.jsonl` (byte for byte into a pipe or a file); on a terminal, a character the terminal would act on is written as its JSON `\uXXXX` escape, which reads as the same JSON.
+`busfactory runs replay` (spec 7.3, spelled the way #280 decided) reads the trace and prints every recorded state transition in `event_id` order (`attempt started`, `agent a1d3... started, child of 66c1... via toolu_...`, `tool ... completed`, `#29 confirms #3; no change`, ...), then the graph they add up to, which is byte for byte the `inspect` graph. It makes no model call, starts no process and opens no connection: it reproduces the recorded topology and transitions, not anything the model kept to itself. `--offline` is accepted for the spec's spelling; replay is always offline. `--events` prints the stored event lines exactly as they are in `events.jsonl` (byte for byte into a pipe or a file); on a terminal, a character the terminal would act on is written as its JSON `\uXXXX` escape, which reads as the same JSON.
 
-`aibus runs rerun` would start a new attempt of the CLI, and that needs the scheduler (#288, #289). Until then it is refused, and the refusal says that a rerun's outcome may differ from the recording and points at `replay`. It never claims a rerun would come out the same.
+`busfactory runs rerun` would start a new attempt of the CLI, and that needs the scheduler (#288, #289). Until then it is refused, and the refusal says that a rerun's outcome may differ from the recording and points at `replay`. It never claims a rerun would come out the same.
 
 ## Comparing two runs, the typed inspector and reproducibility (#294)
 
-`aibus runs compare <a> <b>` (`aibus_trace::compare`) reads two run directories and answers the five reviewer questions from one text: **what ran** (state, provider, counts, edges by level, gaps), **routing** (the `route_decided` events as recorded), **outputs** (message chunks and bytes, retained payloads, artifacts), **quality** (the checks of an `EvaluationResult` handed in with `--result-a` and `--result-b`: passed, failed and not run, where a check nobody ran never counts as a pass) and **git and worktree**. After those come latency, tokens and cost with `b - a`, the tool counts by name and outcome, and the environment.
+`busfactory runs compare <a> <b>` (`aibus_trace::compare`) reads two run directories and answers the five reviewer questions from one text: **what ran** (state, provider, counts, edges by level, gaps), **routing** (the `route_decided` events as recorded), **outputs** (message chunks and bytes, retained payloads, artifacts), **quality** (the checks of an `EvaluationResult` handed in with `--result-a` and `--result-b`: passed, failed and not run, where a check nobody ran never counts as a pass) and **git and worktree**. After those come latency, tokens and cost with `b - a`, the tool counts by name and outcome, and the environment.
 
 Everything the trace does not carry is a line that says `gap:` and why. A cost nobody reported stays `unknown`, and a change is computed only when both numbers are known and in the same unit. A trace carries no git revision and no diff: the revision comes only from an evaluation result, and the worktree diff is always a gap.
 
 The environment rows are the provider extension, the parsers, the CLI version, the model, the permission mode, the workflow plan (its `plan_hash`, or a hash of `plan.json`), the repository revision and the extension version. Two runs are `comparable` only when every row is known and equal; any row that differs makes the text say `not comparable as like for like` and name the rows, and a row one side does not know makes it say `comparability unknown`. Plain recordings never reach `comparable`, because none of them has a `plan.json` (the workflow plan is a gap), and the revision comes only from an evaluation result. Values are compared as the trace has them, never as they are cut or escaped for display, and a field with several values (a run that spans two providers) compares as the whole set.
 
-An evaluation result counts only for the run it belongs to: its `result_version` must be the one this build reads and its `workflow_run_ids` must name the run. `aibus runs compare` refuses a result that does not (usage error, exit 2); the library shows the quality of such a run as a gap and takes nothing from it. Results of different suites, suite versions or cases make the runs `not comparable`. A trace read with skipped lines, a torn tail or lines of another schema says so per side, and its runs are never `comparable`.
+An evaluation result counts only for the run it belongs to: its `result_version` must be the one this build reads and its `workflow_run_ids` must name the run. `busfactory runs compare` refuses a result that does not (usage error, exit 2); the library shows the quality of such a run as a gap and takes nothing from it. Results of different suites, suite versions or cases make the runs `not comparable`. A trace read with skipped lines, a torn tail or lines of another schema says so per side, and its runs are never `comparable`.
 
 Usage is summed over the attempts of a run only when every attempt reports the number once, in one unit. When some attempts report nothing, the total is `unknown` and says how many of the attempts did report; a sum that is not finite is unknown too, and message sizes that add up past 2^64 are a gap.
 
-`aibus_trace::causal::inspector` is the inspector of one agent, tool use or attempt as typed fields (`aibus runs inspect <run> --node <id> --json`): prompt and output as `Retained` text when the run kept the payload (the prompt is the payload of the delegating tool use), otherwise a gap that says why; native ids; the delegation link with its evidence level; every source event with its parser, raw hash and payload reference; the trace gaps; elapsed time (derived); reported usage; linked artifacts; and the worktree diff (a gap). Without `--json` the text inspector is unchanged.
+`aibus_trace::causal::inspector` is the inspector of one agent, tool use or attempt as typed fields (`busfactory runs inspect <run> --node <id> --json`): prompt and output as `Retained` text when the run kept the payload (the prompt is the payload of the delegating tool use), otherwise a gap that says why; native ids; the delegation link with its evidence level; every source event with its parser, raw hash and payload reference; the trace gaps; elapsed time (derived); reported usage; linked artifacts; and the worktree diff (a gap). Without `--json` the text inspector is unchanged.
 
-`aibus runs repro <run>` keeps recorded replay and re-execution apart. The replay section says it is offline and lists what makes it incomplete (skipped lines, a torn tail, payloads not kept). The rerun section is labelled `rerun`, says it is not a replay and that its outcome may differ, says it is not available yet (#288, #289), and lists what a fresh run would need with each input as a value from the trace or a gap: CLI version, model, permission mode, plan, prompts, repository revision and the environment.
+`busfactory runs repro <run>` keeps recorded replay and re-execution apart. The replay section says it is offline and lists what makes it incomplete (skipped lines, a torn tail, payloads not kept). The rerun section is labelled `rerun`, says it is not a replay and that its outcome may differ, says it is not available yet (#288, #289), and lists what a fresh run would need with each input as a value from the trace or a gap: CLI version, model, permission mode, plan, prompts, repository revision and the environment.
 
 ## The `/runs` screen
 

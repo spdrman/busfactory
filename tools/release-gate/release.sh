@@ -12,7 +12,7 @@
 #   2. branch release-prep/v<version>, cut from origin/main (or the existing one, which must contain it)
 #   3. ONE commit "Release v<version>": [workspace.package] version in Cargo.toml and the path crates in
 #      Cargo.lock (what lane/version-0.2.0 did). Skipped when the manifest already has the version.
-#      Formula/aibus.rb stays: the release renders it from the published checksums.
+#      Formula/busfactory.rb stays: the release renders it from the published checksums.
 #   4. full e2e through tools/release-gate/e2e.sh (fenced docker); reuses a stamp for the same tree unless --rerun
 #   5. signed attestation (tools/release-attest/attest.sh) for the same tree
 #   6. commit it, verify.sh --expect-version (the check `prepare` in release.yml makes), ask once (--yes skips),

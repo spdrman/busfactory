@@ -57,11 +57,11 @@ fn the_readme_config_snippet_parses_and_names_the_binary() {
     let section = readme.split("### Author workflows from an MCP client").nth(1).expect("the MCP section");
     let fenced = section.split("```json").nth(1).and_then(|s| s.split("```").next()).expect("a json block");
     let config: Value = serde_json::from_str(fenced.trim()).expect("the snippet is JSON");
-    assert_eq!(config["command"], "aibus");
+    assert_eq!(config["command"], "busfactory");
     assert_eq!(config["args"], serde_json::json!(["mcp"]));
 }
 
-/// #182: every long flag `aibus mcp --help` lists is in docs/MCP.md, the confirmation has its own
+/// #182: every long flag `busfactory mcp --help` lists is in docs/MCP.md, the confirmation has its own
 /// section, and the README and both help texts no longer read as stdio only.
 #[test]
 fn mcp_md_names_every_flag_and_describes_the_confirmation() {

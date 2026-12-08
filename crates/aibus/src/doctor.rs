@@ -1,4 +1,4 @@
-//! `aibus doctor` (06 section 1, 07 section 4): the config, the credential store, the shell
+//! `busfactory doctor` (06 section 1, 07 section 4): the config, the credential store, the shell
 //! sandbox, worktrees that were kept, the index and the XDG directories. Exit 11 if any check
 //! failed. `--session <id>` adds the live memory numbers of that session.
 
@@ -75,7 +75,7 @@ fn sandbox_check(cfg: Option<&Config>) -> Check {
     check("shell sandbox", true, format!("{name}{net}"))
 }
 
-/// The workflow author's connection to this program's own `aibus mcp`: the user's `[mcp.aibus]`
+/// The workflow author's connection to this program's own `busfactory mcp`: the user's `[mcp.aibus]`
 /// when there is one, else `<this program> mcp` (no `--allow`, so read-only). It fails when the
 /// program's own path does not resolve, since the author could not start it.
 fn author_check(cfg: Option<&Config>) -> Check {
@@ -147,7 +147,7 @@ fn worktree_check(paths: &Paths) -> Check {
 fn index_check(paths: &Paths) -> Check {
     match std::fs::metadata(paths.data.join("index.sqlite")) {
         Ok(m) => check("index", true, format!("{} bytes", m.len())),
-        Err(_) => check("index", true, "not built yet (aibus memory index creates it)"),
+        Err(_) => check("index", true, "not built yet (busfactory memory index creates it)"),
     }
 }
 
@@ -181,7 +181,7 @@ fn dirs_check(paths: &Paths) -> Check {
             }
         }
     }
-    // The MCP server's audit files (`aibus mcp`), one per process.
+    // The MCP server's audit files (`busfactory mcp`), one per process.
     let mcp = paths.state.join("logs").join("mcp");
     let audits = std::fs::read_dir(&mcp).map_or(0, |d| d.flatten().count());
     let list = format!(

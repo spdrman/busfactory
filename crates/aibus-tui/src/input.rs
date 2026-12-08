@@ -344,7 +344,7 @@ pub enum Job {
 pub enum AccountOp {
     Test(String),
     /// The key was typed into a masked field and stays a `Secret` until the worker thread feeds
-    /// it to the same code as `aibus account add`.
+    /// it to the same code as `busfactory account add`.
     Add { name: String, provider: String, key: Secret<String> },
     Disable(String),
     /// `/logout`: deletes the keychain entry when it is ours and the account from the config.

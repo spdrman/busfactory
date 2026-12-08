@@ -1,5 +1,5 @@
 //! C1.5: workflows and trigger hints end to end on the fake provider. A real lead run opens with
-//! a `workflow` call (what `/fix <text>` and `aibus run --workflow fix` do), the orchestrator
+//! a `workflow` call (what `/fix <text>` and `busfactory run --workflow fix` do), the orchestrator
 //! starts every step as a foreground run under the lead, and the gates are real `sh -c` commands
 //! in a temp project.
 

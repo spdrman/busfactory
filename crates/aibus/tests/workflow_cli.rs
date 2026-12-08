@@ -30,7 +30,7 @@ fn started(lines: &[Value]) -> Vec<&str> {
     lines.iter().filter(|l| l["type"] == "RunStarted").map(|l| l["agent"].as_str().unwrap()).collect()
 }
 
-/// `aibus run --json` with a script shared by every run, in the order they ask.
+/// `busfactory run --json` with a script shared by every run, in the order they ask.
 fn run(home: &Path, script: &str, args: &[&str]) -> Output {
     let file = home.join("s.ron");
     fs::write(&file, script).unwrap();

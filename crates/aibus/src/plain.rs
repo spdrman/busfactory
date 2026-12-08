@@ -1,4 +1,4 @@
-//! `aibus run` without `--json` (06 section 2): the lead's text on stdout as it streams, the
+//! `busfactory run` without `--json` (06 section 2): the lead's text on stdout as it streams, the
 //! final summary, and one-line notices for tool calls and problems on stderr. No ANSI reaches a
 //! stream that is not a colour terminal, and none of the model's own escape sequences reach a
 //! terminal at all.
@@ -52,7 +52,7 @@ impl<'a> Plain<'a> {
         let text = self.redactor.redact(text);
         let text = term::strip_ansi(&text);
         let (on, off) = if self.color { ("\u{1b}[2m", "\u{1b}[0m") } else { ("", "") };
-        let _ = writeln!(std::io::stderr().lock(), "{on}aibus: {text}{off}");
+        let _ = writeln!(std::io::stderr().lock(), "{on}busfactory: {text}{off}");
     }
 
     /// Prints what `msg` has for a person. `out_color` says whether stdout may carry ANSI; the

@@ -1,4 +1,4 @@
-//! #355 (phase 1 of #348): `aibus sessions`. A stand-in `claude` on PATH prints the synthetic
+//! #355 (phase 1 of #348): `busfactory sessions`. A stand-in `claude` on PATH prints the synthetic
 //! `agents.json` and records its arguments, so a test sees the one call aibus makes and never
 //! needs the real CLI. Every settings file here is in a throwaway directory.
 

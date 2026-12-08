@@ -33,7 +33,7 @@ pub fn apply_limits(
         }
         cfg.limits.max_concurrent_runs = n;
     }
-    // The most one run may cost, in dollars: how `aibus mcp --allow run` passes the budget that is
+    // The most one run may cost, in dollars: how `busfactory mcp --allow run` passes the budget that is
     // left to the run it starts.
     if let Some(v) = get("AIBUS_MAX_COST_USD").filter(|v| !v.trim().is_empty()) {
         cfg.limits.max_cost_usd = v

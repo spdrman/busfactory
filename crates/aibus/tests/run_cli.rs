@@ -1,4 +1,4 @@
-//! `aibus run` end to end on the fake provider.
+//! `busfactory run` end to end on the fake provider.
 
 mod common;
 

@@ -562,7 +562,7 @@ fn add_writes_the_region_and_project_it_was_given() {
     assert_eq!((acct.region.as_deref(), acct.project.as_deref()), (Some("us-east5"), Some("my-project")));
 }
 
-/// #186: `aibus account add NAME --provider openrouter --oauth` with the real OpenRouter login
+/// #186: `busfactory account add NAME --provider openrouter --oauth` with the real OpenRouter login
 /// definition (only its hosts and port are swapped for a fake authorization server's), a browser
 /// played by the test, and the command's own verify, store and config steps.
 #[tokio::test]

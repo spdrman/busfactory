@@ -10,11 +10,11 @@ pub fn use_color(is_tty: bool, no_color: Option<&str>, term: Option<&str>) -> bo
     is_tty && no_color.is_none_or(str::is_empty) && term != Some("dumb")
 }
 
-/// `TERM=dumb` can run `aibus run` but not the dashboard: refuse it with a usage error (exit 2).
+/// `TERM=dumb` can run `busfactory run` but not the dashboard: refuse it with a usage error (exit 2).
 pub fn check_tui(term: Option<&str>) -> Result<(), AibusError> {
     if term == Some("dumb") {
         return Err(AibusError::Usage(
-            "the dashboard needs a terminal that can draw, and TERM=dumb cannot; use `aibus run`"
+            "the dashboard needs a terminal that can draw, and TERM=dumb cannot; use `busfactory run`"
                 .into(),
         ));
     }

@@ -1,4 +1,4 @@
-//! #284: `aibus runs list | inspect | replay | rerun` over the recorded spike traces. The binary
+//! #284: `busfactory runs list | inspect | replay | rerun` over the recorded spike traces. The binary
 //! prints exactly what `aibus_trace::view` renders, replays the stored events byte for byte, never
 //! needs a provider, a network or a CLI on PATH, and refuses a rerun without claiming it would
 //! come out the same.
@@ -186,7 +186,7 @@ fn runs_rerun_refuses_and_never_claims_the_outcome_would_be_the_same() {
         e.contains("not available yet") && e.contains("may differ"),
         "{e}"
     );
-    assert!(e.contains("aibus runs replay 07-deleg"), "{e}");
+    assert!(e.contains("busfactory runs replay 07-deleg"), "{e}");
     for claim in [
         "deterministic",
         "identical",
@@ -256,7 +256,7 @@ fn a_hostile_trace_reaches_the_terminal_without_a_single_escape_sequence() {
     }
 }
 
-/// `aibus runs replay run1 --events` with stdout on `tty` (a pseudo terminal) or on a pipe.
+/// `busfactory runs replay run1 --events` with stdout on `tty` (a pseudo terminal) or on a pipe.
 #[cfg(unix)]
 fn replay_events_bytes(tty: bool) -> Vec<u8> {
     use std::io::Read;

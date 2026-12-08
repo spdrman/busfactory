@@ -41,6 +41,6 @@
 | 22:13:20  opus 5.5   before plan . advice sent                                                 =
 +------------------------------------------------------------------------------------------------+
 
- ~/app $ aibus --model sonnet --advisor opus _
+ ~/app $ busfactory --model sonnet --advisor opus _
 
   haiku [swarming]      subagents [2/3]      opus [on call]      router [ 1,314 forks]

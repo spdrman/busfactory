@@ -30,7 +30,7 @@ pub struct Config {
     pub providers: Vec<aibus_provider::ProviderDef>,
     pub agents: Agents,
     pub skills: Skills,
-    /// `[[schedule]]`: runs an outside scheduler starts; `aibus schedule print` renders them (#391).
+    /// `[[schedule]]`: runs an outside scheduler starts; `busfactory schedule print` renders them (#391).
     #[serde(rename = "schedule")]
     pub schedules: Vec<Schedule>,
     pub limits: Limits,

@@ -101,7 +101,7 @@ fn no_account_says_to_add_one_and_starts_nothing() {
 fn no_account(mut r: Rig) {
     let sent = line(&mut r, "/workflow run review the diff");
     let notice = r.ui.prompt.notice.clone().unwrap_or_default();
-    assert!(notice.contains("aibus account add"), "{notice:?}");
+    assert!(notice.contains("busfactory account add"), "{notice:?}");
     assert!(!notice.contains("no lead is running"), "{notice:?}");
     assert!(
         sent.iter().all(|m| !matches!(m, Msg::SubmitPrompt { .. })),

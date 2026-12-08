@@ -1,4 +1,4 @@
-//! #294: `aibus runs compare | repro` and the JSON inspector, over the recorded spike traces. The binary prints what
+//! #294: `busfactory runs compare | repro` and the JSON inspector, over the recorded spike traces. The binary prints what
 //! `aibus_trace::compare` renders, never needs a provider, a network or a CLI on PATH, writes nothing
 //! and refuses what it cannot read.
 

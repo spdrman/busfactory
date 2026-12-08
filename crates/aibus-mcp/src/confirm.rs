@@ -55,7 +55,7 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 const REFUSED: &str = "the confirmation is not valid: it was edited, expired, already used or belongs to another call. \
 Nothing was written or started. Call the tool again to be asked again.";
 
-/// How `Server` confirms, set once at start. The three move together: `aibus mcp --confirm`
+/// How `Server` confirms, set once at start. The three move together: `busfactory mcp --confirm`
 /// fills `elicit`, the run tools fill `run_cap_usd` with their process-wide cost cap, and the
 /// tests shorten `ttl`.
 #[derive(Clone, Debug)]

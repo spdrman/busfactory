@@ -196,7 +196,7 @@ pub struct Scene<'a> {
     pub copied: bool,
     /// What the last action on the agents or accounts screen said.
     pub note: &'a str,
-    /// The client of `aibus mcp` connected to this session, if any (#274).
+    /// The client of `busfactory mcp` connected to this session, if any (#274).
     pub remote: Option<&'a str>,
     /// A panel an attached agent put up, drawn over the log (#322).
     pub presented: Option<&'a aibus_core::attach::Presented>,
@@ -671,7 +671,7 @@ pub struct Ui {
     pub selection: Option<Cells>,
     pub copied: bool,
     pub note: String,
-    /// The client of `aibus mcp` connected to this session, for the status bar (#274).
+    /// The client of `busfactory mcp` connected to this session, for the status bar (#274).
     pub remote: Option<String>,
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: aibus_core::attach::Attachments,

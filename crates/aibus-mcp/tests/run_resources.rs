@@ -1,4 +1,4 @@
-//! `aibus://runs/{run}` and `aibus://runs/{run}/log` (#105), against the stand-in for `aibus run`
+//! `aibus://runs/{run}` and `aibus://runs/{run}/log` (#105), against the stand-in for `busfactory run`
 //! (`common::fake_aibus`). Both exist only with `--allow run`, and only for runs this process
 //! started.
 #![cfg(unix)]
