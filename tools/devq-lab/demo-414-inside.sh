@@ -54,8 +54,8 @@ op workers
 step "two clients submit eight 2 CPU jobs into 6 CPUs"
 jobs=()
 for i in 1 2 3 4; do
-  jobs+=("$(alice submit --cpu 2 --memory 128MiB --idempotency-key a$i -- sh -c "echo alice $i; sleep 20")")
-  jobs+=("$(bob submit --cpu 2 --memory 128MiB --idempotency-key b$i -- sh -c "echo bob $i; sleep 20")")
+  jobs+=("$(alice submit --no-source --cpu 2 --memory 128MiB --idempotency-key a$i -- sh -c "echo alice $i; sleep 20")")
+  jobs+=("$(bob submit --no-source --cpu 2 --memory 128MiB --idempotency-key b$i -- sh -c "echo bob $i; sleep 20")")
 done
 wait_count running 3
 wait_count pending_capacity 1
@@ -98,10 +98,10 @@ op list
 [ "$(count succeeded)" -eq 7 ] || fail "not all seven succeeded"
 
 step "a command's exit code and a job that can never fit"
-bad=$(alice submit --cpu 1 --memory 64MiB -- sh -c 'exit 7')
+bad=$(alice submit --no-source --cpu 1 --memory 64MiB -- sh -c 'exit 7')
 code=0; alice wait "$bad" --timeout 2m || code=$?
 [ $code -eq 7 ] || fail "exit 7 came back as $code"
-big=$(alice submit --cpu 12 --memory 64MiB -- true)
+big=$(alice submit --no-source --cpu 12 --memory 64MiB -- true)
 code=0; alice wait "$big" --timeout 2m || code=$?
 [ $code -eq 206 ] || fail "an oversized job exited $code"
 

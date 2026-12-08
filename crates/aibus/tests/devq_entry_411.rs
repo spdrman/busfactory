@@ -15,37 +15,7 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
 
 #[test]
 fn every_devq_action_parses_and_says_it_is_not_built() {
-    let job = "019a0000000070008000000000000001";
-    let lines: &[&[&str]] = &[
-        &["--devq"],
-        &[
-            "--devq",
-            "run",
-            "--profile",
-            "build",
-            "--",
-            "cargo",
-            "build",
-            "--workspace",
-        ],
-        &[
-            "--devq",
-            "run",
-            "--cpu",
-            "2",
-            "--memory",
-            "4GiB",
-            "--cancel-on-interrupt",
-            "--",
-            "cargo",
-            "test",
-        ],
-        &["--devq", "logs", job, "--follow"],
-        &["--devq", "artifacts", "list", job],
-        &["--devq", "artifacts", "fetch", job, "--output", "./out"],
-        &["--devq", "retry", job, "--acknowledge-unknown"],
-        &["mcp", "--devq"],
-    ];
+    let lines: &[&[&str]] = &[&["--devq"], &["mcp", "--devq"]];
     for args in lines {
         let (code, stdout, stderr) = run(args);
         assert_eq!(code, Some(208), "{args:?}: {stderr}");

@@ -1006,3 +1006,11 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Not done.** `run`, `logs`, `artifacts` and `retry` are #418. Source snapshots are #415 and the runner is #416.
 
 **Alternatives.** A hidden fake-backend switch in the binary would have made CLI tests simpler to write, but the tests can start a real coordinator over the fake backend in process, so nothing test-only ships.
+
+## D-418: `run` sends the current worktree, and stopping to watch never stops the job (#418, I2.4)
+
+**Context.** A person or an agent wants one command that behaves like running the build locally, and must never lose or double a job by accident.
+
+**Decision.** (1) `run` and `submit` send a snapshot of the current git worktree by default and start the command in the matching subdirectory; `--no-source` sends nothing, and outside a worktree one of the two has to be said. Another directory has to be inside the worktree, or inside `client.workspace_roots` when that is set, the same rule as the MCP tools. (2) The request is checked before anything is packed. (3) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (4) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (5) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
+
+**Alternatives.** Sending source only on `--workspace` would be safer against surprise uploads, but makes the common case two flags and silently tests nothing when forgotten. Streaming NDJSON from `run --json` would keep one channel, but every caller would then have to parse a stream to get one result.

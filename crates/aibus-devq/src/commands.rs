@@ -1,22 +1,29 @@
-//! The client actions of `busfactory --devq` (#414): submit, list, status, wait, cancel and
-//! workers. `--json` puts the API's own bodies on stdout; everything else goes to stderr.
+//! The client actions of `busfactory --devq` (#414, #418). `--json` puts the API's own bodies on
+//! stdout; everything else, the output of a `run` included, goes to stderr.
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use aibus_devq_core::api::{ListQuery, WaitResponse, MAX_WAIT_MS};
+use aibus_devq_core::api::{
+    ListQuery, LogPage, SubmitResponse, WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+};
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use aibus_devq_core::outcome::exit;
-use aibus_devq_core::{ArtifactPattern, DevqError, ErrorCode, JobId, JobStatus, ResourceRequest};
+use aibus_devq_core::report::LogStream;
+use aibus_devq_core::resources::parse_bytes;
+use aibus_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use aibus_devq_core::{
+    ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
+};
 use serde::Serialize;
 
-use crate::cli::{Action, JobArgs};
-use crate::client::HttpClient;
+use crate::cli::{Action, ArtifactsAction, JobArgs};
+use crate::client::{download_artifact, HttpClient};
 
-/// How long `wait` keeps asking an unreachable coordinator, which covers a restart.
+/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart.
 const RECONNECT: Duration = Duration::from_secs(60);
 /// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
@@ -57,7 +64,7 @@ fn failed(error: &DevqError, json: bool) -> u8 {
     }
 }
 
-/// Runs one of the client actions; `cli::run` keeps the others.
+/// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
     let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -79,7 +86,119 @@ async fn act(
     json: bool,
 ) -> Result<u8, DevqError> {
     match action {
-        Action::Submit(job) => return submit(job, config, client, json).await,
+        Action::Run {
+            job,
+            cancel_on_interrupt,
+        } => return run_job(job, cancel_on_interrupt, config, client, json).await,
+        Action::Submit(job) => {
+            let reply = send(job, config, client).await?;
+            if json {
+                say_json(&reply);
+            } else {
+                say(&reply.job_id.to_string());
+            }
+        }
+        Action::Logs {
+            job,
+            follow: forever,
+            cursor,
+        } => {
+            let to = if json { To::Pages } else { To::Streams };
+            return tokio::select! {
+                biased;
+                _ = tokio::signal::ctrl_c() => {
+                    eprintln!("devq: detached; job {job} goes on");
+                    Ok(INTERRUPTED)
+                }
+                read = follow(client, job, cursor, forever, to) => read.map(|(next, eof)| {
+                    if !eof && !json {
+                        eprintln!("devq: more may follow: --cursor {next}");
+                    }
+                    0
+                }),
+            };
+        }
+        Action::Artifacts(ArtifactsAction::List { job }) => {
+            let list = client.artifacts(job).await?;
+            if json {
+                say_json(&list);
+            } else {
+                say(&format!(
+                    "{:<12}  {:>12}  {:<64}  NAME",
+                    "ID", "BYTES", "SHA256"
+                ));
+                for a in &list.artifacts {
+                    say(&format!(
+                        "{:<12}  {:>12}  {:<64}  {}",
+                        plain(&a.id),
+                        a.size,
+                        plain(&a.sha256),
+                        plain(&a.name)
+                    ));
+                }
+            }
+        }
+        Action::Artifacts(ArtifactsAction::Fetch {
+            job,
+            output,
+            artifacts: wanted,
+        }) => {
+            let all = client.artifacts(job).await?.artifacts;
+            if let Some(id) = wanted.iter().find(|id| all.iter().all(|a| &a.id != *id)) {
+                return Err(DevqError::new(
+                    ErrorCode::NotFound,
+                    format!("job {job} has no artifact {id:?}"),
+                ));
+            }
+            let mut fetched = Vec::new();
+            for artifact in all
+                .iter()
+                .filter(|a| wanted.is_empty() || wanted.contains(&a.id))
+            {
+                let path = download_artifact(client, job, artifact, &output).await?;
+                if !json {
+                    say(&plain(&path.display().to_string()));
+                }
+                fetched.push(serde_json::json!({
+                    "id": artifact.id,
+                    "name": artifact.name,
+                    "size": artifact.size,
+                    "sha256": artifact.sha256,
+                    "path": path,
+                }));
+            }
+            if json {
+                say_json(&serde_json::json!({ "fetched": fetched }));
+            } else if fetched.is_empty() {
+                eprintln!("devq: job {job} saved no artifacts");
+            }
+        }
+        Action::Retry {
+            job,
+            acknowledge_unknown,
+        } => {
+            let reply = client
+                .retry(job, acknowledge_unknown)
+                .await
+                .inspect_err(|e| {
+                    if e.code == ErrorCode::RetryNeedsAcknowledge {
+                        eprintln!(
+                            "devq: check what the earlier attempt did, then add --acknowledge-unknown"
+                        );
+                    }
+                })?;
+            if reply.previous_outcome_unknown {
+                eprintln!("devq: warning: nobody knows how the earlier attempt ended, so its effects may now happen twice");
+            }
+            if json {
+                say_json(&reply);
+            } else {
+                say(&format!(
+                    "{}  attempt {}",
+                    reply.job_id, reply.attempt_number
+                ));
+            }
+        }
         Action::List {
             state,
             project,
@@ -175,7 +294,7 @@ async fn act(
                 }
             }
         }
-        _ => return Err(DevqError::new(ErrorCode::NotImplemented, "not built yet")),
+        Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
     }
     Ok(0)
 }
@@ -210,18 +329,101 @@ fn describe(job: &JobStatus) {
     }
 }
 
-async fn submit(
+/// The worktree to snapshot and where the current directory sits in it. It has to be inside
+/// `client.workspace_roots`, or, when that is empty, inside the current git worktree.
+fn workspace(flag: Option<&Path>, roots: &[PathBuf]) -> Result<(PathBuf, String), DevqError> {
+    let refused = |m: String| DevqError::new(ErrorCode::InvalidArgument, m);
+    let real = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| refused(format!("{}: {e}", p.display())))
+    };
+    let here = real(Path::new("."))?;
+    // A linked worktree has a `.git` file, a plain one a directory.
+    let worktree = here.ancestors().find(|d| d.join(".git").exists());
+    let root = match (flag, worktree) {
+        (Some(dir), _) => real(dir)?,
+        (None, Some(worktree)) => worktree.to_path_buf(),
+        (None, None) => {
+            return Err(refused(
+                "not inside a git worktree; name the source with --workspace DIR, or send none with --no-source".into(),
+            ))
+        }
+    };
+    let allowed = if roots.is_empty() {
+        worktree.is_some_and(|w| root.starts_with(w))
+    } else {
+        roots
+            .iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .any(|r| root.starts_with(r))
+    };
+    if !allowed {
+        return Err(refused(format!(
+            "{} is outside the workspace roots; add it to client.workspace_roots in the devq config",
+            root.display()
+        )));
+    }
+    let cwd = match here.strip_prefix(&root) {
+        Ok(under) if !under.as_os_str().is_empty() => under
+            .to_str()
+            .ok_or_else(|| refused("the current directory's name is not UTF-8".into()))?
+            .to_string(),
+        _ => ".".to_string(),
+    };
+    Ok((root, cwd))
+}
+
+/// Packs `root` into a directory only this user can read, uploads it and returns its digest.
+async fn stage(
+    root: &Path,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+) -> Result<String, DevqError> {
+    let io = |e: std::io::Error| {
+        DevqError::new(
+            ErrorCode::SnapshotInvalid,
+            format!("cannot pack the source: {e}"),
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("devq-{}", JobId::new()));
+    let mut private = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
+    private.create(&dir).map_err(io)?;
+    let archive = dir.join("source.tar.zst");
+    let limits = SnapshotLimits {
+        max_bytes: parse_bytes(&config.limits.max_snapshot)?,
+        ..SnapshotLimits::default()
+    };
+    let options = PackOptions {
+        exclude: &config.client.exclude,
+        limits,
+        progress: None,
+    };
+    let staged = match pack(root, &archive, &options) {
+        Ok(packed) => {
+            if !packed.excluded.is_empty() {
+                eprintln!(
+                    "devq: left out of the snapshot: {}",
+                    plain(&packed.excluded.join(", "))
+                );
+            }
+            client.stage(&packed.manifest, &archive).await
+        }
+        Err(e) => Err(e),
+    };
+    // Both ours, made above.
+    let _ = std::fs::remove_file(&archive);
+    let _ = std::fs::remove_dir(&dir);
+    Ok(staged?.digest)
+}
+
+/// What `run` and `submit` share: check the request, send the source, submit.
+async fn send(
     job: JobArgs,
     config: &DevqConfig,
     client: &dyn DevqClient,
-    json: bool,
-) -> Result<u8, DevqError> {
-    if job.workspace.is_some() {
-        return Err(DevqError::new(
-            ErrorCode::NotImplemented,
-            "--workspace: sending source is not built yet",
-        ));
-    }
+) -> Result<SubmitResponse, DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -231,14 +433,23 @@ async fn submit(
         })?;
         env.insert(key.to_string(), value.to_string());
     }
+    let source = if job.no_source {
+        None
+    } else {
+        Some(workspace(
+            job.workspace.as_deref(),
+            &config.client.workspace_roots,
+        )?)
+    };
     let pattern = |required| move |glob| ArtifactPattern { glob, required };
-    let request = config.request(JobSpec {
+    // Checked before anything is packed, so a typo costs nothing.
+    let mut request = config.request(JobSpec {
         argv: job.argv,
         profile: job.profile,
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
-        cwd: job.cwd,
+        cwd: job.cwd.or_else(|| source.as_ref().map(|s| s.1.clone())),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         env,
@@ -253,21 +464,177 @@ async fn submit(
         agent: job.agent,
         ..JobSpec::default()
     })?;
-    eprintln!("devq: no source is sent yet; the command runs on the image alone");
-    let reply = client.submit(&request).await.inspect_err(|e| {
+    if let Some((root, _)) = &source {
+        request.snapshot = Some(stage(root, config, client).await?);
+    }
+    client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
                 request.idempotency_key
             );
         }
-    })?;
-    if json {
-        say_json(&reply);
-    } else {
-        say(&reply.job_id.to_string());
+    })
+}
+
+/// Where a log page goes.
+#[derive(Clone, Copy, PartialEq)]
+enum To {
+    /// The job's stdout and stderr onto ours, byte for byte.
+    Streams,
+    /// Both onto stderr without control characters, so stdout stays one JSON document.
+    Stderr,
+    /// Each page as a line of JSON.
+    Pages,
+}
+
+fn print(page: &LogPage, to: To) {
+    if to == To::Pages {
+        say_json(page);
+        return;
     }
-    Ok(0)
+    for chunk in &page.chunks {
+        // A closed pipe (`| head`) ends nothing.
+        let _ = match (to, chunk.stream) {
+            (To::Streams, LogStream::Stdout) => {
+                let mut out = std::io::stdout().lock();
+                out.write_all(chunk.data.as_bytes())
+                    .and_then(|()| out.flush())
+            }
+            (To::Streams, _) => std::io::stderr().write_all(chunk.data.as_bytes()),
+            _ => {
+                let safe: String = chunk
+                    .data
+                    .chars()
+                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                    .collect();
+                std::io::stderr().write_all(safe.as_bytes())
+            }
+        };
+    }
+}
+
+/// Prints a job's output from `cursor`: what is there now, or, with `forever`, until the attempt is
+/// over. Returns the next cursor and whether that was the end. It never cancels anything.
+async fn follow(
+    client: &dyn DevqClient,
+    job: JobId,
+    mut cursor: u64,
+    forever: bool,
+    to: To,
+) -> Result<(u64, bool), DevqError> {
+    let mut lost: Option<tokio::time::Instant> = None;
+    let mut state: Option<JobState> = None;
+    let mut cut = false;
+    loop {
+        let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
+            Ok(page) => page,
+            // Only a follow that had got through waits for the coordinator to come back.
+            Err(e) if forever && cursor > 0 && e.code == ErrorCode::CoordinatorUnavailable => {
+                let since = *lost.get_or_insert_with(|| {
+                    eprintln!("devq: lost the coordinator, trying again: {}", e.message);
+                    tokio::time::Instant::now()
+                });
+                if since.elapsed() >= RECONNECT {
+                    return Err(e);
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        lost = None;
+        let quiet = page.chunks.is_empty();
+        if !quiet || (to == To::Pages && (page.eof || !forever)) {
+            print(&page, to);
+        }
+        if page.truncated && !cut {
+            cut = true;
+            eprintln!("devq: some output was dropped to stay inside the pool's log limit");
+        }
+        cursor = page.next_cursor;
+        if page.eof || (quiet && !forever) {
+            return Ok((cursor, page.eof));
+        }
+        if quiet {
+            let asked = tokio::time::Instant::now();
+            match client.wait(job, 500).await {
+                Ok(now) => {
+                    // Why nothing is coming, once per state. Machines read `status` instead.
+                    if to == To::Streams && state != Some(now.job.state) {
+                        state = Some(now.job.state);
+                        if let Some(reason) = &now.job.reason {
+                            eprintln!("devq: {}: {}", now.job.state.as_str(), plain(reason));
+                        }
+                    }
+                }
+                Err(e) if e.code == ErrorCode::CoordinatorUnavailable => {}
+                Err(e) => return Err(e),
+            }
+            if asked.elapsed() < Duration::from_millis(200) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+/// `run`: submit, follow the output, and end the way the command ended.
+async fn run_job(
+    job: JobArgs,
+    cancel_on_interrupt: bool,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+    json: bool,
+) -> Result<u8, DevqError> {
+    let id = send(job, config, client).await?.job_id;
+    let to = if json { To::Stderr } else { To::Streams };
+    let followed = async {
+        // Said from in here, after the select below has started listening for Ctrl-C.
+        eprintln!("devq: job {id}");
+        follow(client, id, 0, true, to).await?;
+        wait(client, id, None).await
+    };
+    let finished = |waited: &WaitResponse| {
+        if json {
+            say_json(waited);
+        }
+        let outcome = waited.job.attempt.outcome.as_ref();
+        let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());
+        if code != 0 {
+            let why = outcome.and_then(|o| o.message.as_deref()).unwrap_or("");
+            eprintln!(
+                "devq: job {id} ended {} {}",
+                waited.job.state.as_str(),
+                plain(why)
+            );
+        }
+        code
+    };
+    tokio::select! {
+        biased;
+        _ = tokio::signal::ctrl_c() => {}
+        waited = followed => return waited.map(|w| finished(&w)),
+    }
+    if !cancel_on_interrupt {
+        eprintln!("devq: detached; job {id} goes on. Come back with: busfactory --devq logs {id} --follow");
+        return Ok(INTERRUPTED);
+    }
+    eprintln!("devq: cancelling job {id}; interrupt again to stop waiting for it");
+    client.cancel(id).await?;
+    tokio::select! {
+        biased;
+        _ = tokio::signal::ctrl_c() => {}
+        waited = wait(client, id, Some(RECONNECT)) => {
+            let waited = waited?;
+            if waited.terminal {
+                return Ok(finished(&waited));
+            }
+        }
+    }
+    eprintln!(
+        "devq: the cancel is asked for but not confirmed; see: busfactory --devq status {id}"
+    );
+    Ok(INTERRUPTED)
 }
 
 /// Repeats bounded waits until the job settles or `limit` passes. It never cancels anything.
