@@ -246,8 +246,12 @@ mod tests {
             Arc::new(aibus_core::MemoryKeychain::default()),
             aibus_core::Redactor::new(),
         ));
-        assert!(store.resolve(&accounts[0]).is_ok(), "the refresh must reach the fetch");
-        let thread = refresh_stale_models(&accounts, registry, store, dir.path().into()).expect("the list is stale");
+        assert!(
+            store.resolve(&accounts[0]).is_ok(),
+            "the refresh must reach the fetch"
+        );
+        let thread = refresh_stale_models(&accounts, registry, store, dir.path().into())
+            .expect("the list is stale");
         assert!(thread.join().is_ok(), "the refresh thread panicked");
     }
 
