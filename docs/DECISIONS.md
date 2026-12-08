@@ -1045,3 +1045,11 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 **Decision.** (1) `run` and `submit` send what D-415 says, and a command started from a subdirectory of the worktree starts in that subdirectory on the worker. (2) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (3) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (4) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
 
 **Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
+
+## #420: devq over MCP
+
+- `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
+- I didn't limit them to jobs this server submitted instead: that list would be gone on restart and would be a second ownership rule next to the coordinator's. It can still be added later.
+- The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
+- An artifact is saved to a path the caller names, never to the name the job gave it.
+- Stdio only: `--devq` with `--http` is refused.

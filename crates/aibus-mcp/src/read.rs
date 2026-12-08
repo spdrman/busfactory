@@ -415,7 +415,7 @@ impl Server {
 
     /// A successful result: the redacted value as `structuredContent`, and as the text block the
     /// same value pretty-printed and wrapped as data.
-    fn data_result(&self, what: &str, mut value: Value) -> CallToolResult {
+    pub(crate) fn data_result(&self, what: &str, mut value: Value) -> CallToolResult {
         self.redactor.redact_json(&mut value);
         let text = serde_json::to_string_pretty(&value).unwrap_or_default();
         let mut result = CallToolResult::structured(value);
