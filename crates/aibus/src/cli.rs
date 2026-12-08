@@ -509,6 +509,16 @@ pub enum SessionsCmd {
         #[arg(long)]
         revoke: bool,
     },
+    /// Start a run busfactory owns from a copy of a session, after you confirm the prompt
+    Fork {
+        /// A session id or a unique prefix of one, a background job id or a unique name
+        session: String,
+        /// The prompt for the copy (redacted before it leaves; 8 KiB at most)
+        text: String,
+        /// The Claude Code config directory (default: CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -893,6 +903,7 @@ mod tests {
         "sessions hooks install",
         "sessions hooks uninstall",
         "sessions allow-transcripts",
+        "sessions fork",
         "extensions search",
         "extensions install",
         "extensions verify",

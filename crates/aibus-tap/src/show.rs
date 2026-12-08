@@ -155,7 +155,7 @@ pub fn tap(
         } else {
             std::path::Path::new("/nonexistent")
         },
-        managed.exists().then_some(managed.as_path()),
+        Some(&managed),
     );
     out.push_str(&crate::control::status_lines(s, setting));
     out.push('\n');

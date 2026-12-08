@@ -955,6 +955,14 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## D-429: A fork is a supervised run of a copy, and sends fail closed (#429, of #348)
+
+**Rule.** `busfactory sessions fork <session> <text>` runs the official CLI from PATH under the supervisor with `--resume <id> --fork-session`, never `--resume` alone, so the open session is not written to. A CLI whose `--help` lacks either flag is refused. It needs a terminal and a yes each time (no `--yes`), runs with only the user's settings and `--permission-prompts none`, takes the prompt on stdin after redaction, and records a metadata-only run under `<state>/traces/`, with a `fork` audit row that holds a hash of the prompt.
+
+For `sessions send`: the 10 a minute count and the new audit row happen under one lock for all sessions, the socket is checked again after the yes, its directory has to be the user's and writable by nobody else, the listening process has to be the user's, and managed settings that exist but cannot be read count as `refuse`.
+
+**Alternatives.** An interactive hand-off (exec `claude --resume <id> --fork-session` in my terminal) is simpler but busfactory would own nothing and record nothing. Holding the rate lock across the confirmation would close the same race but let one open prompt block every other send.
+
 ## D-428: One adapter per client, and Codex is watch-only until a live check (#428, phase 3a of #348)
 
 **Context.** Tap in only knew Claude Code. Codex has a documented app-server (`thread/loaded/list`, `thread/status/changed`, `turn/steer`, `turn/interrupt`) and `command` hooks, but nothing I read says a second client can act on the thread a terminal is showing.
