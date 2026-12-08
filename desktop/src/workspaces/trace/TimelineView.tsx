@@ -1,37 +1,34 @@
-import { useEffect, useRef } from "react";
-import { keyOf } from "../../data/graph";
-import { useTrace } from "./context";
+import { useState } from "react";
+import { loadPref, savePref } from "../../shell/prefs";
+import { EventList } from "./EventList";
+import { Waterfall } from "./Waterfall";
 
-// The newest events only. The virtualised timeline over the whole run is #311.
+const VIEWS = { events: "Events", waterfall: "Waterfall" } as const;
+type ViewName = keyof typeof VIEWS;
+
+// The whole run, either as its events in order or as the tree of agents, tools and handoffs on
+// aibus's clock. Both are virtualised and ask the bridge only for what is on screen.
 export function TimelineView() {
-  const { events, selection, select } = useTrace();
-  const end = useRef<HTMLTableRowElement>(null);
-  const last = events[events.length - 1]?.event_id;
-  useEffect(() => end.current?.scrollIntoView?.({ block: "nearest" }), [last]);
-  if (!events.length) return <div className="panel muted">Waiting for events...</div>;
+  const [view, setView] = useState<ViewName>(() => loadPref("trace.timeline", "events", (v): v is ViewName => v === "events" || v === "waterfall"));
   return (
-    <div className="panel">
-      <table aria-label="Timeline of normalised events">
-        <thead>
-          <tr><th>#</th><th>Kind</th><th>Agent</th><th>Evidence</th><th>Origin</th></tr>
-        </thead>
-        <tbody>
-          {events.map((r) => {
-            const key = r.agent_id === null ? null : keyOf(r.attempt_id, r.agent_id);
-            const pick = () => select(key === null ? null : { kind: "agent", key });
-            return (
-              <tr key={r.event_id} data-selected={key !== null && selection?.key === key} tabIndex={0} aria-label={`Event ${r.position}, ${r.kind}`} onClick={pick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }}>
-                <td>{r.position}</td>
-                <td>{r.kind}{r.corroborates ? " (corroborates)" : ""}</td>
-                <td>{r.agent_id?.slice(0, 12) ?? ""}</td>
-                <td>{r.visibility}</td>
-                <td>{r.origin}</td>
-              </tr>
-            );
-          })}
-          <tr ref={end} />
-        </tbody>
-      </table>
+    <div className="timeline">
+      <div className="timeline__views" role="group" aria-label="Timeline view">
+        {(Object.keys(VIEWS) as ViewName[]).map((v) => (
+          <button
+            key={v}
+            type="button"
+            className="chip"
+            aria-pressed={view === v}
+            onClick={() => {
+              setView(v);
+              savePref("trace.timeline", v);
+            }}
+          >
+            {VIEWS[v]}
+          </button>
+        ))}
+      </div>
+      {view === "events" ? <EventList /> : <Waterfall />}
     </div>
   );
 }

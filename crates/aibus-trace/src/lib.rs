@@ -23,6 +23,8 @@ mod store;
 pub mod suggest;
 pub mod view;
 
+/// What `TraceStore` and the views redact with, for a reader that must do the same.
+pub use aibus_core::Redactor;
 pub use project::{
     project, AgentNode, AttemptView, Edge, Evidence, GapRow, Projection, Projector, TimelineRow,
     ToolNode, ToolOutcome, Touched,

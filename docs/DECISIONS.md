@@ -954,3 +954,9 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Reopen when** there is a trigger cron cannot express, the scheduler host is wired up, #352 has landed, and there is a written threat model for an unattended lead.
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
+
+## D-311: kept text crosses the bridge one redacted page at a time (#311, B2.3)
+
+The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
+
+**Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.

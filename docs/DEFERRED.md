@@ -259,3 +259,12 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #311 trace timeline and inspector
+
+* **Retries.** No event of trace schema 2 records a retry, so the inspector says "not reported (unknown)". It needs the scheduler to put one in the trace (#427 is the host that could).
+* **Artifacts.** Nothing produces `artifact_created` yet (the worktree work of #290 is meant to), so reveal and open are only tested against synthetic events. Whoever produces them has to say whether `data.name` is a file in the run directory.
+* **Search** covers the ids, kind, origin and note of an event. It does not search inside kept payloads; the transcript has its own find for the page on screen.
+* **Linux reveal** opens the directory the file is in, it does not select the file.
+* **Real webview.** First render, selection and live-append times against the condition 3 targets are not measured for the timeline, and nothing ran in WKWebView.
+* **The first filter or waterfall request on a very long run** walks every event once in Rust. I did not time it at 100k events.
