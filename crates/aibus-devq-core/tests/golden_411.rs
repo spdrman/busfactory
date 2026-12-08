@@ -224,6 +224,9 @@ fn runner_protocol_and_snapshot() {
             logs_truncated: false,
             artifacts: vec![artifact()],
             missing_artifacts: Vec::new(),
+            oom_killed: false,
+            message: None,
+            collection_error: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![

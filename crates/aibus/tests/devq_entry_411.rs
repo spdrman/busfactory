@@ -15,53 +15,7 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
 
 #[test]
 fn every_devq_action_parses_and_says_it_is_not_built() {
-    let job = "019a0000000070008000000000000001";
-    let lines: &[&[&str]] = &[
-        &["--devq", "serve", "--config", "x.toml"],
-        &[
-            "--devq",
-            "run",
-            "--profile",
-            "build",
-            "--",
-            "cargo",
-            "build",
-            "--workspace",
-        ],
-        &[
-            "--devq",
-            "run",
-            "--cpu",
-            "2",
-            "--memory",
-            "4GiB",
-            "--cancel-on-interrupt",
-            "--",
-            "cargo",
-            "test",
-        ],
-        &[
-            "--devq",
-            "submit",
-            "--profile",
-            "unit-test",
-            "--",
-            "cargo",
-            "test",
-            "--workspace",
-        ],
-        &["--devq", "list", "--state", "queued", "--json"],
-        &["--devq", "status", job, "--json"],
-        &["--devq", "wait", job, "--timeout", "30m", "--json"],
-        &["--devq", "logs", job, "--follow"],
-        &["--devq", "artifacts", "list", job],
-        &["--devq", "artifacts", "fetch", job, "--output", "./out"],
-        &["--devq", "cancel", job],
-        &["--devq", "retry", job, "--acknowledge-unknown"],
-        &["--devq", "workers", "--json"],
-        &["doctor", "--devq"],
-        &["mcp", "--devq"],
-    ];
+    let lines: &[&[&str]] = &[&["mcp", "--devq"]];
     for args in lines {
         let (code, stdout, stderr) = run(args);
         assert_eq!(code, Some(208), "{args:?}: {stderr}");

@@ -6,31 +6,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use aibus_core::Redactor;
+use aibus_devq::client::HttpClient;
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::config::{discover, DevqConfig};
 use aibus_devq_core::outcome::exit;
-use aibus_devq_core::{DevqError, ErrorCode};
 use aibus_tui::devq::Setup;
 
-/// The client of the configured pool. A config that does not load, or a pool this build cannot
-/// reach, is what the screen shows instead.
-fn client(config: Option<&Path>) -> Result<Arc<dyn DevqClient>, DevqError> {
-    let config = DevqConfig::load(discover(config).as_deref())?;
-    Err(DevqError::new(
-        ErrorCode::NotImplemented,
-        format!(
-            "this build has no HTTP client for the coordinator at {} yet",
-            config.client.url
-        ),
-    ))
-}
-
-/// What every dashboard gets, so `/devq` works there too.
+/// What every dashboard gets, so `/devq` works there too. The client is the configured pool's;
+/// a config that does not load or names no token is what the screen shows instead.
 pub fn setup(config: Option<&Path>, open: bool) -> Setup {
-    Setup {
-        client: client(config),
-        open,
-    }
+    let client = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| HttpClient::connect(&config))
+        .map(|client| Arc::new(client) as Arc<dyn DevqClient>);
+    Setup { client, open }
 }
 
 pub fn open(config: Option<&Path>) -> u8 {
