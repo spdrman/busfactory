@@ -18,6 +18,8 @@ wasm = ["aibus-extension/wasm"]
 
 [dependencies]
 aibus-core.workspace = true
+aibus-devq.workspace = true
+aibus-devq-core.workspace = true
 aibus-extension = { path = "../aibus-extension" }
 aibus-graph.workspace = true
 aibus-mcp.workspace = true
