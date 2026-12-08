@@ -265,6 +265,7 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 I wired `workflow run` onto the scheduler. These parts are not in it...
 
 * **One step at a time.** `max_parallel` is accepted and not used.
+* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a step with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
 * **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
 * **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
 * **MCP `workflow_run`** still refuses what the chain runner could not run.
@@ -367,3 +368,43 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 * **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
 * **500 visible graph nodes** were not tried: the cap is 200.
 * **The #310 and #311 notes** about `list_runs` reading every run on each call, and about the first filter on a long run not being timed, are done here.
+
+## #429 fork and send hardening (of #348)
+
+The four `#373` items above (fork, the global lock, the socket re-check with the peer check, failing closed on managed settings) are done. Left over:
+
+* The fork has not been run against a real Claude Code, only a stand-in replaying a captured stream. The live check of the `[aibus]` message line is still open.
+* The peer credential refusal has no test: it needs a listener of another user behind a socket of mine.
+* The fork is headless and one prompt long. The reply is not kept (metadata only); `claude --resume <new id>` opens it. There is no `/fork` on the TUI.
+* A socket sitting directly in a shared directory such as `/tmp` is now refused. I have not checked where a real Claude Code puts its inbox socket on every OS.
+
+## #428 Codex sessions (phase 3a of #348)
+
+* **No live check.** Everything about Codex comes from its docs and source and a fake daemon in the tests. Not run against a real Codex: the socket path and upgrade, the `thread/read` fields (`cwd`, `source`, `cliVersion`), that the hook `session_id` is the thread id (a fork may differ), and that trusted hooks reach the receiver.
+* **Steer and interrupt are off.** Turning them on needs the live check that a second client can act on a terminal's thread, and then the same confirm, one-controller lock, audit row and rate limit that `control::send` gives Claude Code.
+* **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
+* **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
+* **`codex queue`** is not used: it is in `--help` but not in the docs.
+
+## #348 The other clients (phase 3b)
+
+* **No live check of any of them.** Not run against a real CLI: the `--list-sessions` output and its empty-list wording, `qwen sessions list --json`, Kimi's index fields and lock file names, whether hooks reach the receiver, whether Gemini accepts a hook that prints nothing, and Kimi's tool call id field (I accept `tool_use_id` or `tool_call_id`).
+* **Antigravity, Copilot and Cursor** have nothing until their vendors document a list or hooks that work without a terminal. Qwen is list only.
+* **Live state.** Gemini and Qwen lists are saved sessions of the current project, with no way to tell which is open.
+* **Fork** is #429, not part of this.
+
+## #415 snapshots
+
+* **Case collisions are compared by lower case only**; two names that differ in Unicode normalisation are not caught before extraction.
+* **Sparse checkouts:** a tracked file that is not on disk is sent as deleted.
+* **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
+* **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
+* **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
+
+## #417 logs, results and artifacts
+
+* **No pool-wide disk quota.** Limits are per job; the total is bounded only by retention.
+* **Retention is by age only**, and job records are never deleted.
+* **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
+* **Artifacts are not resumable**: a broken upload starts again from the first byte.
+* **A secret that can't be deleted** is retried when its attempt expires, and not after that.

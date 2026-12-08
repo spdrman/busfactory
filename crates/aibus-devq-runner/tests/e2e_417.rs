@@ -1,0 +1,209 @@
+//! #417: the real runner against the real coordinator over HTTP, on a fake pool. The test plays the
+//! engine: it starts the runner with what the service spec says, then ends the task with the
+//! runner's exit code.
+#![cfg(unix)]
+
+use std::sync::Arc;
+
+use aibus_devq::auth::{Principal, Tokens};
+use aibus_devq::client::{download_artifact, HttpClient};
+use aibus_devq::coordinator::Coordinator;
+use aibus_devq::server;
+use aibus_devq_core::backend::service_name;
+use aibus_devq_core::client::DevqClient;
+use aibus_devq_core::clock::SystemClock;
+use aibus_devq_core::config::{DevqConfig, Image};
+use aibus_devq_core::fake::FakeBackend;
+use aibus_devq_core::snapshot::{pack, PackOptions};
+use aibus_devq_core::{ErrorCode, JobId, JobRequest, JobState, JobStatus, ResourceRequest};
+use tempfile::TempDir;
+
+struct Pool {
+    dir: TempDir,
+    backend: Arc<FakeBackend>,
+    coordinator: Arc<Coordinator>,
+    client: HttpClient,
+}
+
+fn operator() -> Principal {
+    Principal {
+        name: "local".into(),
+        operator: true,
+    }
+}
+
+async fn pool() -> Pool {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(aibus_devq_core::clock::FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock));
+    backend.add_worker(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 16 << 30,
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.server.worker_url = Some(url.clone());
+    config.limits.max_artifacts_per_job = "1MiB".into();
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+        },
+    );
+    config.client.url = url;
+    config.client.token_file = Some(config.server.state_dir.join("client.token"));
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), Arc::new(SystemClock)).unwrap();
+    let tokens = Tokens::load_or_create(&config.server.state_dir).unwrap();
+    tokio::spawn(server::serve(
+        coordinator.clone(),
+        tokens,
+        listener,
+        std::future::pending(),
+    ));
+    Pool {
+        client: HttpClient::connect(&config).unwrap(),
+        dir,
+        backend,
+        coordinator,
+    }
+}
+
+impl Pool {
+    /// Runs one job through the real runner and returns how it settled.
+    async fn run(&self, request: serde_json::Value) -> (JobId, JobStatus) {
+        let request: JobRequest = serde_json::from_value(request).unwrap();
+        let job = self.client.submit(&request).await.unwrap().job_id;
+        self.coordinator.reconcile().await.unwrap();
+        let name = service_name("local", job, 1);
+        let spec = self.backend.spec(&name).expect("a service");
+        let run = self.dir.path().join(job.to_string());
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("token"), spec.secrets[0].data.as_ref().unwrap()).unwrap();
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_devq-runner"))
+            .envs(&spec.env)
+            .env("DEVQ_TOKEN_FILE", run.join("token"))
+            .env("DEVQ_CA_FILE", run.join("no-ca"))
+            .env("DEVQ_WORK_DIR", run.join("work"))
+            .env("DEVQ_MEMORY_EVENTS", run.join("memory.events"))
+            .output()
+            .await
+            .unwrap();
+        self.backend.finish(&name, output.status.code().unwrap());
+        self.coordinator.reconcile().await.unwrap();
+        (job, self.coordinator.status(&operator(), job).unwrap())
+    }
+}
+
+fn request(key: &str, script: &str, artifacts: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "argv": ["sh", "-c", script],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+        "execution_timeout_seconds": 60,
+        "idempotency_key": key,
+        "artifacts": artifacts,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn source_goes_up_output_and_artifacts_come_back() {
+    let pool = pool().await;
+    let tree = pool.dir.path().join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("input"), "from the worktree\n").unwrap();
+    let archive = pool.dir.path().join("a.tar.zst");
+    let packed = pack(
+        &tree,
+        &archive,
+        &PackOptions {
+            exclude: &[],
+            limits: Default::default(),
+            progress: None,
+        },
+    )
+    .unwrap();
+    let digest = pool
+        .client
+        .stage(&packed.manifest, &archive)
+        .await
+        .unwrap()
+        .digest;
+    // A link out of the tree matches the pattern and must not be picked up.
+    let mut wanted = request(
+        "a",
+        "cat input; echo oops >&2; mkdir -p out/deep; cp input out/deep/copy; \
+         ln -s /etc/hostname out/leak",
+        serde_json::json!([{"glob": "out/**", "required": true}]),
+    );
+    wanted["snapshot"] = digest.into();
+    let (job, status) = pool.run(wanted).await;
+    assert_eq!(
+        status.state,
+        JobState::Succeeded,
+        "{:?}",
+        status.attempt.outcome
+    );
+    let logs = pool.client.logs(job, 0, 65536).await.unwrap();
+    assert!(logs.eof && !logs.truncated);
+    let text: String = logs.chunks.iter().map(|c| c.data.as_str()).collect();
+    assert!(text.contains("from the worktree") && text.contains("oops"));
+    let listed = pool.client.artifacts(job).await.unwrap().artifacts;
+    assert_eq!(
+        listed.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+        ["out/deep/copy"]
+    );
+    let got = download_artifact(&pool.client, job, &listed[0], &pool.dir.path().join("got"))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(got).unwrap(), "from the worktree\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failures_keep_their_exit_code_and_a_missing_or_oversized_artifact_is_not_success() {
+    let pool = pool().await;
+    let required = serde_json::json!([{"glob": "result", "required": true}]);
+
+    let (job, status) = pool
+        .run(request(
+            "fail",
+            "echo partial > result; exit 5",
+            required.clone(),
+        ))
+        .await;
+    assert_eq!(status.state, JobState::Failed);
+    assert_eq!(status.attempt.outcome.unwrap().command_exit_code, Some(5));
+    // Collected even though the command failed.
+    assert_eq!(pool.client.artifacts(job).await.unwrap().artifacts.len(), 1);
+
+    let (_, status) = pool.run(request("none", "true", required.clone())).await;
+    assert_eq!(status.state, JobState::Failed);
+    let outcome = status.attempt.outcome.unwrap();
+    assert_eq!(outcome.command_exit_code, Some(0));
+    assert_eq!(outcome.error_code, Some(ErrorCode::ArtifactMissing));
+
+    let (job, status) = pool
+        .run(request(
+            "big",
+            "head -c 2000000 /dev/zero > result",
+            required,
+        ))
+        .await;
+    assert_eq!(status.state, JobState::InfrastructureFailed);
+    let outcome = status.attempt.outcome.unwrap();
+    assert_eq!(outcome.error_code, Some(ErrorCode::ArtifactMissing));
+    assert!(outcome.message.unwrap().contains("artifact limit"));
+    assert!(pool
+        .client
+        .artifacts(job)
+        .await
+        .unwrap()
+        .artifacts
+        .is_empty());
+}

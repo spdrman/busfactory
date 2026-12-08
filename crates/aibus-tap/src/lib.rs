@@ -1,6 +1,9 @@
 //! Tap in to Claude Code sessions that are already open (#348 phases 1 and 2, #355, #373).
 //!
-//! * `agents`: the list, from `claude agents --json` (the one process this crate starts).
+//! * `client`: the adapter each CLI sits behind: discover, observe, control (#428).
+//! * `codex`: Codex CLI behind that adapter: the running app-server daemon and its hooks.
+//! * `others`: Gemini, Antigravity, Kimi, Copilot, Cursor and Qwen, watch only at most (#348).
+//! * `agents`: the list, from `claude agents --json` (`others` runs Gemini's and Qwen's list commands too).
 //! * `hooks`: the settings entries that make a session post its events to aibus, shown as a diff.
 //! * `tap`: those events through the supervisor's `Normalizer` into a tap run directory.
 //! * `intent`: plan and task files, shown as intent.
@@ -9,12 +12,17 @@
 //!
 //! * `control`: guidance to a session (#373), over the documented inbox socket only, with consent
 //!   at both ends. Nothing here types a key, answers a permission prompt or changes a setting.
+//! * `fork`: a copy of a session as a run busfactory owns (#429); the open one is not touched.
 #![forbid(unsafe_code)]
 
 pub mod agents;
+pub mod client;
+pub mod codex;
 pub mod control;
+pub mod fork;
 pub mod hooks;
 pub mod intent;
+pub mod others;
 pub mod show;
 pub mod tap;
 pub mod transcript;

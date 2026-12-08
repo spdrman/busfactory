@@ -1,0 +1,100 @@
+05:47:10 build busfactory with bf-gate:1.89
+    Finished `dev` profile [unoptimized] target(s) in 58.67s
+05:48:37 lab i5 is up: job image 10.231.45.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME      STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+u99iume14lm9r3c1tqrxuf3dd *   bf-lab-i5-a   Ready     Active         Leader           29.10.1
+s40xyvjid5hr65fsfeppxreiy     bf-lab-i5-b   Ready     Active                          29.10.1
+
+== 05:48:39 serve and doctor
+ok    client          URL and token file read
+ok    coordinator     answers at http://127.0.0.1:8787
+ok    manager         Docker Engine 29.10.1, Swarm manager
+ok    nodes           2 of 2 take jobs
+ok    image rust      10.231.45.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec is in its registry
+      node bf-lab-i5-b  takes jobs
+      node bf-lab-i5-a  takes jobs
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i5-b           ready     yes       4 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+bf-lab-i5-a           ready     yes       2 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+
+== 05:48:39 two clients submit eight 2 CPU jobs into 6 CPUs
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+devq: no source is sent yet; the command runs on the image alone
+JOB                                   STATE                  BY            COMMAND
+01a25432-6a49-729c-b0a4-73a062539e58  pending_capacity       bob           sh -c echo bob 4; sleep 20
+01a25432-6a18-742d-9708-3c05d8180d2a  pending_capacity       alice         sh -c echo alice 4; sleep 20
+01a25432-6a05-7254-aac0-83131cc5f4df  running                bob           sh -c echo bob 3; sleep 20
+01a25432-69f5-76a7-87b4-0fb63a979f65  running                alice         sh -c echo alice 3; sleep 20
+01a25432-69e5-73af-86ba-f6d764d7992b  running                bob           sh -c echo bob 2; sleep 20
+01a25432-69d7-7594-a60b-d0819762ab18  pending_capacity       alice         sh -c echo alice 2; sleep 20
+01a25432-69c3-766e-bd7c-ec6df500ea1e  pending_capacity       bob           sh -c echo bob 1; sleep 20
+01a25432-69ad-743a-beac-c63c24ec9cc8  pending_capacity       alice         sh -c echo alice 1; sleep 20
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i5-b           ready     yes       4 cpu, 31.2 GiB         4 cpu, 0.2 GiB
+bf-lab-i5-a           ready     yes       2 cpu, 31.2 GiB         2 cpu, 0.1 GiB
+
+== 05:48:41 restart the coordinator with jobs running and pending
+
+== 05:48:42 Ctrl-C detaches
+devq: detached; job 01a25432-6a49-729c-b0a4-73a062539e58 goes on. Come back with: busfactory --devq wait 01a25432-6a49-729c-b0a4-73a062539e58
+job      01a25432-6a49-729c-b0a4-73a062539e58
+state    pending_capacity
+reason   no suitable node (insufficient resources on 2 nodes)
+command  sh -c echo bob 4; sleep 20
+wants    2 cpu, 0.1 GiB
+attempt  1
+
+== 05:48:44 cancel one job
+01a25432-6a49-729c-b0a4-73a062539e58  cancel_requested
+job      01a25432-6a49-729c-b0a4-73a062539e58
+state    cancelled
+reason   cancelled on request
+command  sh -c echo bob 4; sleep 20
+wants    2 cpu, 0.1 GiB
+attempt  1
+ended    cancelled on request
+
+== 05:48:44 the rest run as capacity frees
+JOB                                   STATE                  BY            COMMAND
+01a25432-6a49-729c-b0a4-73a062539e58  cancelled              bob           sh -c echo bob 4; sleep 20
+01a25432-6a18-742d-9708-3c05d8180d2a  succeeded              alice         sh -c echo alice 4; sleep 20
+01a25432-6a05-7254-aac0-83131cc5f4df  succeeded              bob           sh -c echo bob 3; sleep 20
+01a25432-69f5-76a7-87b4-0fb63a979f65  succeeded              alice         sh -c echo alice 3; sleep 20
+01a25432-69e5-73af-86ba-f6d764d7992b  succeeded              bob           sh -c echo bob 2; sleep 20
+01a25432-69d7-7594-a60b-d0819762ab18  succeeded              alice         sh -c echo alice 2; sleep 20
+01a25432-69c3-766e-bd7c-ec6df500ea1e  succeeded              bob           sh -c echo bob 1; sleep 20
+01a25432-69ad-743a-beac-c63c24ec9cc8  succeeded              alice         sh -c echo alice 1; sleep 20
+
+== 05:49:44 a command's exit code and a job that can never fit
+devq: no source is sent yet; the command runs on the image alone
+job      01a25433-67c3-7331-b24d-009c5cd8ada8
+state    failed
+command  sh -c exit 7
+wants    1 cpu, 0.1 GiB
+attempt  1
+worker   u99iume14lm9r3c1tqrxuf3dd
+exit     7
+ended    task: non-zero exit (7)
+devq: no source is sent yet; the command runs on the image alone
+job      01a25433-70fe-7076-bd0c-23cd5cfd9b94
+state    unschedulable
+reason   no eligible worker can ever hold 12 CPUs and 64MiB on Amd64
+command  true
+wants    12 cpu, 0.1 GiB
+attempt  1
+ended    no eligible worker can ever hold 12 CPUs and 64MiB on Amd64
+DEMO PASSED
+05:49:56 removed bf-lab-i5-b
+05:49:56 removed bf-lab-i5-a
+05:49:57 removed bf-lab-i5-reg
+05:49:58 removed bf-lab-i5-a-hold
+05:49:59 removed volume bf-lab-i5-a-data
+05:50:00 removed bf-lab-i5-b-hold
+05:50:00 removed volume bf-lab-i5-b-data
+05:50:03 removed bf-lab-i5-net
