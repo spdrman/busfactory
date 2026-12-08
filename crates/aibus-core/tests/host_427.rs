@@ -214,6 +214,22 @@ async fn a_chain_with_the_same_agent_twice_runs_every_step_and_retries_it() {
     assert_eq!(world.who().len(), 4);
 }
 
+/// The amendment to #288's rule (D-427): a declared retry reruns over a step with side effects,
+/// and every approval in the steps it reruns is asked again.
+#[tokio::test]
+async fn a_chains_own_retry_asks_again_for_the_approvals_in_the_steps_it_reruns() {
+    let text = format!("{RETRY}\n[approvals]\nrequired_for = [\"shell\"]\n");
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(World::default());
+    *world.fail.lock().unwrap() = 1;
+    let first = drive(&text, &granting(root.path(), &world, None, "general"), &world)
+        .await
+        .unwrap();
+    assert_eq!(first.state, RunState::WaitingApproval, "{:?}", first.report);
+    assert_eq!(world.who(), ["explore", "general", "explore"]);
+    assert!(stopped(&first).contains("approval:shell"), "{}", stopped(&first));
+}
+
 const HELD: &str = r#"
 [[step]]
 id = "a"
