@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use uuid::Uuid;
 
 /// The dashboard key map (05 section 4), short enough for `--help`.
 pub const KEY_MAP: &str = "\
@@ -316,6 +317,15 @@ pub struct RunArgs {
     /// `session resume --run`)
     #[arg(skip)]
     pub resume: Option<aibus_core::RunId>,
+    /// `workflow run|resume --approve`: the person's yes, never a model's (#427)
+    #[arg(skip)]
+    pub approve: Vec<String>,
+    /// `workflow resume --applied|--not-applied`: (step, applied)
+    #[arg(skip)]
+    pub reconcile: Vec<(String, bool)>,
+    /// `workflow resume`: the scheduled run to carry on
+    #[arg(skip)]
+    pub carry_on: Option<Uuid>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -813,9 +823,29 @@ pub enum WorkflowCmd {
         #[arg(long, value_name = "HASH")]
         apply: Option<String>,
     },
+    /// Run a workflow on the scheduler, journaled, so a stopped run can be resumed
     Run {
         name: String,
         input: String,
+        /// Say yes to what this step is held for, once; repeat for more (workflow plan lists them)
+        #[arg(long, value_name = "STEP")]
+        approve: Vec<String>,
+        /// Play this RON script on the fake provider (for tests)
+        #[arg(long, value_name = "FILE", hide = true)]
+        script: Option<PathBuf>,
+    },
+    /// Carry on a stopped or interrupted run, by the id its report gave
+    Resume {
+        run_id: Uuid,
+        /// Say yes to what this step is held for, once; repeat for more
+        #[arg(long, value_name = "STEP")]
+        approve: Vec<String>,
+        /// This step that was cut off did happen
+        #[arg(long, value_name = "STEP")]
+        applied: Vec<String>,
+        /// This step that was cut off did not happen, so it may run again
+        #[arg(long, value_name = "STEP")]
+        not_applied: Vec<String>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
@@ -892,6 +922,7 @@ mod tests {
         "workflow validate",
         "workflow show",
         "workflow run",
+        "workflow resume",
         "workflow pack",
         "workflow install",
         "workflow plan",

@@ -14,7 +14,8 @@ busfactory session list | show <id> | resume <id> [--run <run-id>] [MESSAGE] | e
 busfactory handoff create [--topic T] [--outcome O] | list | show [PATH]
 busfactory ledger show | new <topic> | update <section> <text>
 busfactory memory recall <query> [-k N] | add <text> [--type T] [--scope S] | index
-busfactory workflow list | show <name> | validate [<name>|<path>|<file>.aibus] | run <name> <input>
+busfactory workflow list | show <name> | validate [<name>|<path>|<file>.aibus] | run <name> <input> [--approve <step>]...
+               resume <run-id> [--approve <step>]... [--applied <step>]... [--not-applied <step>]...
                pack <name>... -o <file>.aibus [--description T] [--with-agents] [--force]
                install <file>.aibus [--user] [--force] [--allow gates]
                plan <target> --dry-run [--locked <plan.json>] | diff <a> <b> | manifest <target> [--input <text>|-] | export <target> [--dir <dir>] [--apply <hash>]
@@ -178,6 +179,12 @@ An MCP server for other programs to read workflows through. It starts read-only,
 The tools, resources and prompts are in `docs/MCP.md`. Logging goes to stderr, and each call leaves a redacted line under `<state>/logs/mcp/`.
 
 A terminal session (`busfactory` with no subcommand) opens a control socket for the session tools unless `--no-control` is given: `$XDG_RUNTIME_DIR/aibus/sessions/<session>.sock`, or `$TMPDIR/aibus-<uid>/sessions/` without `XDG_RUNTIME_DIR`, with a token file and an info file next to it, all removed on exit. One JSON object per line each way, like the headless control channel in section 2. What a client sends is stepped as if typed and tagged `via: "mcp"` (05 section 2.7, 07 section 2.2). docs/MCP.md, Live sessions, has the checks and the limits.
+
+## 8a. How `workflow run` runs a file (#427)
+
+`workflow run`, `run --workflow`, `/workflow run` and the `workflow` tool compile the file to its plan and drive it with the scheduler, journaled under `<state>/workflow-runs/<run id>/`. Routes, loops, `[limits]`, `[approvals]`, `isolation` on aibus steps and the `cli.claude`, `cli.codex` and `cli.gemini` runtimes run. A chain with attached steps still runs on the chain runner. The `openrouter` runtime and isolation on a vendor step have no host yet and start nothing.
+
+A step that needs a yes (an `[approvals]` capability, data moving to another provider or account, a vendor session that has to start over) stops the run, and the report says what it waits for and the `workflow resume` command that answers it. Approvals come only from `--approve` on the command line, one per request. A vendor step needs its extension installed (`busfactory extensions install <id>`) and runs only in a session opened with `workflow run`, `run --workflow` or `workflow resume`. Its trace is under `<state>/traces/<run id>/`. Steps run one at a time, whatever `max_parallel` says. MCP `workflow_run` still refuses what the chain runner could not run.
 
 ## 9. Where workflows come from, and `.aibus` bundles
 

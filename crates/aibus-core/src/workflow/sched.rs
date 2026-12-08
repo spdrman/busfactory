@@ -156,6 +156,10 @@ struct Edge {
     back: bool,
     max: u32,
     taken: u32,
+    /// A chain's own `on_fail = "retry:N"` (#427): the file asks for this re-run by name, as the
+    /// chain runner always did it, so it holds even over a step with side effects.
+    #[serde(default)]
+    declared: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -305,6 +309,7 @@ impl Scheduler {
                 back,
                 max,
                 taken: 0,
+                declared: kind == "retry",
             });
         }
         if nodes.is_empty() {
@@ -341,7 +346,7 @@ impl Scheduler {
             plan_hash: plan["plan_hash"].as_str().unwrap_or_default().to_owned(),
             policy_revision: policy,
             scheduler_revision: compile::content_hash(
-                "aibus-scheduler/2\nroute: a step starts when its forward routes are settled and one was taken\nvalidate: routes only between scheduled steps\nholds: an aibus step waits for its account; the OpenRouter approval holds for the run; the plan's approvals and handoff consent are asked per attempt\nlimits: max_parallel (default 1), max_agent_runs, write-exclusive without isolation, wall clock\nretry: bounded, retryable only, never over a step with side effects after a failure\nfailure: nothing new starts, a person is told\nresume: aibus and OpenRouter steps come back, a vendor CLI step waits for a yes to start a new session, a step with side effects requires reconciliation\n",
+                "aibus-scheduler/2\nroute: a step starts when its forward routes are settled and one was taken\nvalidate: routes only between scheduled steps\nholds: an aibus step waits for its account; the OpenRouter approval holds for the run; the plan's approvals and handoff consent are asked per attempt\nlimits: max_parallel (default 1), max_agent_runs, write-exclusive without isolation, wall clock\nretry: bounded, retryable only, never over a step with side effects after a failure unless it is the chain's own on_fail\nfailure: nothing new starts, a person is told\nresume: aibus and OpenRouter steps come back, a vendor CLI step waits for a yes to start a new session, a step with side effects requires reconciliation\n",
             ),
             state: RunState::Queued,
             nodes,
@@ -427,8 +432,16 @@ impl Scheduler {
                 })
         };
         let from = &self.nodes[e.from];
-        matches!(from.status, Status::Completed | Status::Failed { .. })
-            && Cond::parse(&e.when).is_ok_and(|c| holds_cond(&c, &fact))
+        // A chain's own edges name their step by key, which can hold a `#` (`general#3`) that the
+        // condition grammar refuses, so they are matched here rather than parsed (#427).
+        match e.when.strip_prefix(from.key.as_str()) {
+            Some(".completed") => from.status == Status::Completed,
+            Some(".failed") => matches!(from.status, Status::Failed { .. }),
+            _ => {
+                matches!(from.status, Status::Completed | Status::Failed { .. })
+                    && Cond::parse(&e.when).is_ok_and(|c| holds_cond(&c, &fact))
+            }
+        }
     }
 
     /// Moves every Pending step whose forward routes are all settled: Ready when one was taken,
@@ -775,9 +788,10 @@ impl Scheduler {
                     continue;
                 }
                 // A failure is never answered by running an irreversible step again.
-                if range
-                    .iter()
-                    .any(|&j| self.nodes[j].request.risk_class == "side_effects")
+                if !self.edges[k].declared
+                    && range
+                        .iter()
+                        .any(|&j| self.nodes[j].request.risk_class == "side_effects")
                 {
                     self.escalate_failure(i, "irreversible_not_retried");
                     continue;
