@@ -50,14 +50,13 @@ pub enum DesignerCommand {
         from: Option<WorkflowRef>,
         draft: Draft,
     },
-    /// Writes it. `expected` is `current` of the last check, so nothing else is overwritten.
-    /// `allow_gates` is the person's yes to the shell commands the check listed.
+    /// Writes it. `expected` is `current` of the last check, so nothing else is overwritten. A
+    /// save that would add or change a `gate` is refused: the page never writes a shell command.
     Save {
         to: WorkflowRef,
         from: Option<WorkflowRef>,
         draft: Draft,
         expected: Option<String>,
-        allow_gates: bool,
     },
     /// Packs a saved workflow into an `.aibus` bundle next to the workflows directory.
     Export {
@@ -154,7 +153,7 @@ pub enum DesignerReply {
         check: CheckDto,
         /// The revision of the file saving would replace, `None` when it would be new.
         current: Option<String>,
-        /// Shell commands (`gate`) saving would add.
+        /// Shell commands (`gate`) the draft adds to the file, which saving refuses.
         new_gates: Vec<String>,
     },
     Saved {
@@ -347,7 +346,6 @@ impl Designer {
                 from,
                 draft,
                 expected,
-                allow_gates,
             } => {
                 let (text, current) = self.next(to, from.as_ref(), draft)?;
                 if self.redactor.redact(&text) != text {
@@ -356,9 +354,9 @@ impl Designer {
                     ));
                 }
                 let gates = new_gates(current.as_deref().unwrap_or(""), &text);
-                if !gates.is_empty() && !allow_gates {
+                if !gates.is_empty() {
                     return Err(bad(format!(
-                        "a gate is a shell command that runs as you; confirm before saving: {}",
+                        "not saved: a gate is a shell command that runs as you, so the designer does not add or change one ({}). Write it into the file by hand, or run busfactory workflow install <file> --allow gates",
                         gates.join("; ")
                     )));
                 }
@@ -625,16 +623,23 @@ impl Designer {
     }
 }
 
-/// The gate commands of `new` that `old` does not have.
+/// The gate commands of `new` that `old` does not have. Counted, so the same command on one more
+/// step is a new one too.
 fn new_gates(old: &str, new: &str) -> Vec<String> {
     let gates = |text: &str| -> Vec<String> {
         edit::open(text)
             .map(|d| d.steps.into_iter().filter_map(|s| s.gate).collect())
             .unwrap_or_default()
     };
-    let had = gates(old);
+    let mut had = gates(old);
     gates(new)
         .into_iter()
-        .filter(|g| !had.contains(g))
+        .filter(|g| match had.iter().position(|h| h == g) {
+            Some(i) => {
+                had.swap_remove(i);
+                false
+            }
+            None => true,
+        })
         .collect()
 }

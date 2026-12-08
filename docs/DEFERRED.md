@@ -324,6 +324,15 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 - **Linux aarch64 packages.** Only x86_64 is built and install-tested.
 - **Desktop in the release workflow.** Packages are built and attached by hand.
 - **A real icon.** The only one is the 64 pixel placeholder.
+- **Native confirmation outside the page** (rest of D6): starting and approving runs, a save that drops
+  `[approvals]` or adds capabilities, importing agents, and `artifact_open` with a page-sent `confirmed`.
+  The designer already writes no gate, so what is left gives a script no command of its own.
+- **`freezePrototype`** (D5) stays off until dockview and the graph are checked with it.
+- **Paths in a failed run's last stderr line** (D7) outside the stripped directories can still show.
+- **No limit on `provider_probe`** (D8) running at once.
+- **`open`/`xdg-open` from `PATH`** (D9) without the directory check, and a file can change between the
+  check and the open.
+- **A linked `.aibus/workflows` or `exports` directory** (D10) is followed on save. Not tested.
 
 ## #314 recorded replay and comparison
 

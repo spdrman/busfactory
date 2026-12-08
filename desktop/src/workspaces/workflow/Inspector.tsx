@@ -74,8 +74,11 @@ export function StepInspector({ draft, index, agents, onChange }: { draft: Draft
       {select("Hands on", step.output, ["summary", "json"], (v) => set({ output: v as typeof step.output }))}
       <label>
         Gate (shell command that runs as you)
-        <input value={step.gate ?? ""} onChange={(e) => set({ gate: optional(e.target.value) })} />
+        <input readOnly value={step.gate ?? ""} placeholder="none" aria-describedby="designer-gate-hint" />
       </label>
+      <p id="designer-gate-hint" className="muted">
+        Read only here. Write a gate into the file by hand, or run busfactory workflow install &lt;file&gt; --allow gates.
+      </p>
       <label>
         Retries on failure
         <input type="number" min={0} max={5} value={step.retries} onChange={(e) => set({ retries: count(e.target.value) ?? 0 })} />

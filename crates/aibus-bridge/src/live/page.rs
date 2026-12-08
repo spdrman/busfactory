@@ -520,7 +520,9 @@ impl Run {
         }
         let (duration, calls, bad) = match agent_id {
             Some(_) => {
-                let t = raw.as_ref().and_then(|r| self.tools.get(&(attempt, r.clone())));
+                let t = raw
+                    .as_ref()
+                    .and_then(|r| self.tools.get(&(attempt, r.clone())));
                 (
                     view::elapsed(&mine),
                     t.map_or(0, |t| t.calls.len() as u32),

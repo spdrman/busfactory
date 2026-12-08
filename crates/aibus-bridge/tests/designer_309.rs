@@ -103,7 +103,7 @@ fn a_check_shows_the_diff_and_writes_nothing_then_save_writes_exactly_it_309() {
     assert_eq!(fs::read_to_string(&path).unwrap(), FILE);
 
     let save = json!({ "op": "save", "to": fix(), "from": fix(), "draft": draft,
-        "expected": check["current"], "allow_gates": false });
+        "expected": check["current"] });
     reply(&b, save.clone());
     let now = fs::read_to_string(&path).unwrap();
     let shown: Vec<&str> = check["diff"]
@@ -164,7 +164,7 @@ fn problems_and_plan_only_steps_come_from_the_rust_validator_and_compiler_309() 
     let v = ask(
         &b,
         json!({ "op": "save", "to": fix(), "from": fix(), "draft": draft,
-        "expected": check["current"], "allow_gates": false }),
+        "expected": check["current"] }),
     );
     assert!(
         v["error"]["message"]
@@ -235,7 +235,7 @@ fn a_gate_that_was_already_there_survives_a_save() {
     reply(
         &b,
         json!({ "op": "save", "to": fix(), "from": fix(), "draft": draft,
-            "expected": check["current"], "allow_gates": false }),
+            "expected": check["current"] }),
     );
     let now = fs::read_to_string(&path).unwrap();
     assert!(now.contains("gate = \"make test\""), "{now}");
@@ -250,7 +250,7 @@ fn a_credential_is_never_written_309() {
     let v = ask(
         &b,
         json!({ "op": "save", "to": fix(), "from": fix(), "draft": draft,
-        "expected": null, "allow_gates": false }),
+        "expected": null }),
     );
     assert!(
         v["error"]["message"]

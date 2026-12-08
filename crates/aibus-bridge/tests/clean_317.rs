@@ -203,8 +203,13 @@ fn the_timeline_replies_are_clean_and_their_ids_still_filter_317() {
         .find(|r| r["event"]["kind"] == "tool_started")
         .unwrap()["event"]["tool_use_id"]
         .clone();
-    let mine = ask(&mut bridge, filter(agent, Value::Null));
+    let mine = ask(&mut bridge, filter(agent.clone(), Value::Null));
     assert_eq!(mine["reply"]["matched"], 2, "{mine}");
+    // With the attempt set too, the rows come from the agent's own index, keyed by the raw id.
+    let mut indexed = filter(agent, Value::Null);
+    indexed["filter"]["attempt_id"] = attempt;
+    let indexed = ask(&mut bridge, indexed);
+    assert_eq!(indexed["reply"]["matched"], 2, "{indexed}");
     let one = ask(&mut bridge, filter(Value::Null, tool));
     assert_eq!(one["reply"]["matched"], 1, "{one}");
 }
@@ -277,9 +282,92 @@ fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
     );
     clean(&checked);
     let refused = send(json!({
-        "op": "save", "to": to, "from": from, "draft": draft, "expected": null,
-        "allow_gates": false
+        "op": "save", "to": to, "from": from, "draft": draft, "expected": null
     }));
     assert_eq!(refused["status"], "error", "{refused}");
     clean(&refused);
+}
+
+/// Replay, compare and diagnostics read two more files of a run, `run-manifest.json` and
+/// `evaluation.json`, and word tool and agent names into their own sentences (#314, #315).
+#[test]
+fn replay_compare_and_diagnostics_replies_are_clean_317() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_run(tmp.path());
+    let dir = tmp.path().join("run-a");
+    let mut events: String = fs::read_to_string(dir.join("events.jsonl")).unwrap();
+    // Enough failed calls of one hostile tool by one hostile agent for a suggestion to name both.
+    let last: TraceEvent = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    for n in 1..=3u128 {
+        let mut e = last.clone();
+        e.event_id = Uuid::from_u128(last.event_id.as_u128() + (n << 64));
+        e.position = last.position + n as u64;
+        e.kind = EventKind::ToolFailed;
+        e.agent_id = Some(hostile("child"));
+        e.native.tool_use_id = Some(hostile(&format!("toolu_F{n}")));
+        e.data = json!({ "tool": hostile("Grep") });
+        events.push_str(&format!("{}\n", serde_json::to_string(&e).unwrap()));
+    }
+    fs::write(dir.join("events.jsonl"), events).unwrap();
+    let fact = |s: &str| json!({ "value": hostile(s) });
+    fs::write(
+        dir.join("run-manifest.json"),
+        json!({
+            "execution": { "rerun_of": fact("run-0") },
+            "workflow": { "name": fact("ship"), "revision": { "unknown": hostile("why") },
+                          "plan_hash": { "not_applicable": hostile("none") } },
+            "aibus": { "version": fact("0.3.0") },
+            "runtimes": [{ "id": hostile("codex"), "version": fact("1"),
+                           "extension_version": { "unknown": hostile("why") } }],
+            "host": { "os": fact("linux"), "arch": fact("x86_64") },
+            "repository": { "base_commit": fact("abc") },
+            "environment": { "variable_names": [hostile("HOME")], "fingerprint": hostile("sha") },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let result = json!({
+        "result_version": 1, "suite": hostile("s"), "suite_version": 1, "case_id": hostile("c1"),
+        "variant": hostile("v"), "workflow_run_ids": [Uuid::from_u128(1)],
+        "context": { "repository_revision": hostile("abc"), "extension_version": hostile("1"),
+                     "cli_version": hostile("2"), "concurrent_runs": 1, "cache_note": null },
+        "assessor": { "type": "deterministic", "tool": "t", "version": "1" },
+        "verdict": "fail",
+        "checks": [{ "kind": "unit_tests", "name": hostile("test"), "outcome": "fail" }],
+        "assessments": [], "metrics": [], "privacy": "metadata_only",
+    });
+    let mut bridge = Bridge::new(tmp.path());
+    // Once with a result that is read, once with one that is refused and echoed in the reason.
+    for evaluation in [result.to_string(), format!("{{\"{}\": ", hostile("k"))] {
+        fs::write(dir.join("evaluation.json"), evaluation).unwrap();
+        for command in [
+            json!({ "cmd": "replay", "run": "run-a", "at": null, "speed": 1 }),
+            json!({ "cmd": "compare", "a": "run-a", "b": "run-a" }),
+            json!({ "cmd": "diagnose", "run": "run-a" }),
+        ] {
+            let v = ask(&mut bridge, command);
+            assert_eq!(v["status"], "ok", "{v}");
+            let text = v.to_string();
+            assert!(!text.contains(tmp.path().to_str().unwrap()), "{text}");
+            // Not vacuous: something hostile was shown, written out.
+            assert!(text.contains("u{202e}"), "{text}");
+        }
+    }
+    let found = ask(&mut bridge, json!({ "cmd": "diagnose", "run": "run-a" }));
+    assert!(
+        !found["reply"]["diagnostics"]["suggestions"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{found}"
+    );
+    for command in [
+        json!({ "cmd": "replay", "run": "nope", "at": null, "speed": 1 }),
+        json!({ "cmd": "compare", "a": "run-a", "b": "nope" }),
+        json!({ "cmd": "diagnose", "run": "nope" }),
+    ] {
+        let v = ask(&mut bridge, command);
+        assert_eq!(v["status"], "error", "{v}");
+        assert!(!v.to_string().contains(tmp.path().to_str().unwrap()), "{v}");
+    }
 }

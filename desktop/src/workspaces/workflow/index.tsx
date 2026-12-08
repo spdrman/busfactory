@@ -43,7 +43,6 @@ function Designer({ invoke }: { invoke: Invoke }) {
   const [checked, setChecked] = useState<Checked | null>(null);
   const [opened, setOpened] = useState<CheckDto | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  const [allowGates, setAllowGates] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -88,7 +87,6 @@ function Designer({ invoke }: { invoke: Invoke }) {
     if (!open) return;
     let stale = false;
     setChecked(null);
-    setAllowGates(false);
     const timer = setTimeout(() => {
       ask(invoke, { op: "check", to: { scope: open.scope, name: open.name }, from: open.from, draft: open.draft }, "checked").then(
         (reply) => {
@@ -114,7 +112,7 @@ function Designer({ invoke }: { invoke: Invoke }) {
     attempt(async () => {
       if (!open || !checked) return;
       const to = { scope: open.scope, name: open.name };
-      await ask(invoke, { op: "save", to, from: open.from, draft: open.draft, expected: checked.current, allow_gates: allowGates }, "saved");
+      await ask(invoke, { op: "save", to, from: open.from, draft: open.draft, expected: checked.current }, "saved");
       const reply = await ask(invoke, { op: "open", from: to }, "opened");
       show({ from: to, scope: to.scope, name: to.name, draft: reply.draft });
       setOpened(reply.check);
@@ -289,12 +287,12 @@ function Designer({ invoke }: { invoke: Invoke }) {
                     ))}
                   </pre>
                   {checked.new_gates.length > 0 && (
-                    <label className="designer__gates">
-                      <input type="checkbox" checked={allowGates} onChange={(e) => setAllowGates(e.target.checked)} /> This adds shell commands that run as you: {checked.new_gates.join("; ")}
-                    </label>
+                    <p className="designer__gates">
+                      This would add shell commands that run as you: {checked.new_gates.join("; ")}. The designer does not write them. Add them by hand, or run busfactory workflow install &lt;file&gt; --allow gates.
+                    </p>
                   )}
                   {checked.check.errors.length > 0 && <p>Fix the errors before writing the file.</p>}
-                  <button type="button" className="chip" disabled={checked.check.errors.length > 0 || (checked.new_gates.length > 0 && !allowGates)} onClick={() => void save()}>
+                  <button type="button" className="chip" disabled={checked.check.errors.length > 0 || checked.new_gates.length > 0} onClick={() => void save()}>
                     Write file
                   </button>
                   <button type="button" className="chip" onClick={() => setReviewing(false)}>

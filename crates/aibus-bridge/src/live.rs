@@ -266,7 +266,9 @@ impl Run {
             .parse()
             .ok()
             .and_then(|a| {
-                // The webview sends back the cleaned id it was given.
+                // The webview sends back the cleaned id it was given. `clean` cuts at TEXT characters,
+                // so two raw ids with the same first TEXT characters read as one and the first one
+                // wins. Only the person's own traces can do that.
                 self.projector.agent_index(a, agent_id).or_else(|| {
                     self.projector
                         .so_far()

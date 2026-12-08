@@ -15,6 +15,6 @@ project: string | null, } | { "kind": "opened", draft: Draft, check: CheckDto, }
  */
 current: string | null, 
 /**
- * Shell commands (`gate`) saving would add.
+ * Shell commands (`gate`) the draft adds to the file, which saving refuses.
  */
 new_gates: Array<string>, } | { "kind": "saved", revision: string, } | { "kind": "exported", file: string, } | { "kind": "imported", files: Array<string>, };
