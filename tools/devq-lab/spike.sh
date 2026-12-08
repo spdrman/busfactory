@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The #410 experiments: brings the lab up, runs each experiments/NN-*.sh, tears the lab down, and writes a
-# transcript to docs/devq/data/. Pass names to run a subset: spike.sh 20 40
+# The #410 experiments: brings the lab up, runs the eNN_ functions of experiments.sh in order, tears the lab
+# down, and writes a transcript to docs/devq/data/. Pass numbers to run a subset (00 and 10 always run):
+# spike.sh 20 40. Exit status is non-zero on any FAIL or INCONC.
 # Env: see lib.sh. DEVQ_LAB_KEEP=1 leaves the lab running afterwards (the TTL still applies).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,6 +19,13 @@ main() {
   show dk version --format 'outer engine {{.Server.Version}} api {{.Server.APIVersion}}'
   # never tear down a lab this run did not start
   ! dk container inspect "$NODE_A" >/dev/null 2>&1 || die "a lab with id $LAB_ID is already up"
+  # a host that takes this long over an empty container cannot give answers about timing or recovery
+  local t0 took; dk image inspect "$JOB_BASE" >/dev/null 2>&1 || dk pull -q --platform "$PLATFORM" "$JOB_BASE" >/dev/null
+  t0=$(date +%s)
+  dk run --rm --name "bf-lab-$LAB_ID-preflight" --network none --platform "$PLATFORM" "$JOB_BASE" true
+  took=$(( $(date +%s) - t0 ))
+  say "preflight: an empty container took ${took}s"
+  [ "$took" -le "${DEVQ_LAB_MAX_START:-20}" ] || die "the host is too loaded, not starting the lab (DEVQ_LAB_MAX_START to override)"
   [ "${DEVQ_LAB_KEEP:-}" = 1 ] || trap './down.sh' EXIT
   ./up.sh
   JOB_IMAGE=$(cat "$JOB_IMAGE_FILE")
@@ -28,7 +36,12 @@ main() {
       [ -n "$want" ] || continue
     fi
     say ""; say "==== $fn"
-    "$fn" || check "$fn" FAIL "the experiment itself stopped early"
+    CURRENT=${fn%%_*}
+    snapshot
+    if [ "$fn" != e00_versions_and_capacity ] && ! lab_healthy; then
+      check "$CURRENT" INCONC "lab unhealthy before $fn, stopping here"; snapshot; break
+    fi
+    "$fn" || check "$CURRENT" INCONC "the experiment itself stopped early"
     reset_jobs
   done
   say ""; say "==== summary"
@@ -36,4 +49,4 @@ main() {
 }
 main "$@" 2>&1 | tee "$log"
 echo "transcript: tools/devq-lab/$log"
-! grep -q ' FAIL ' "$checks"
+! grep -qE ' (FAIL|INCONC) ' "$checks"

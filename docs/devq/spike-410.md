@@ -1,7 +1,7 @@
 # #410 spike: Swarm batch jobs and resource reservations
 
-The scripts are written and **have not been run**. They start privileged containers, and I need the host
-owner's OK for that first. Everything here describes what they are meant to show.
+The lab starts privileged containers, so it only runs where the host owner has agreed to that. One run so far,
+partly usable (see Results).
 
 ## The lab
 
@@ -9,10 +9,11 @@ owner's OK for that first. Everything here describes what they are meant to show
 
 * a user-defined network and a `registry:2`, so jobs name their image by digest;
 * two privileged `docker:dind` nodes, a manager pinned to 2 CPUs and a worker pinned to 4, with 2 GiB and
-  3.5 GiB of real memory. `swarm init` and `join` happen inside the nested daemons only.
+  3.5 GiB of real memory. Each node's `/var/lib/docker` is a tmpfs volume, kept mounted across node restarts
+  by a tiny holder container. `swarm init` and `join` happen inside the nested daemons only.
 
 No published ports, no host mounts, everything is `--rm` and named `bf-lab-<id>-*`, and each container stops
-itself after an hour even if the script that started it dies. `down.sh` removes it all by name.
+itself after 90 minutes even if the script that started it dies. `down.sh` removes it all by name.
 
 dind does not virtualise memory (both nodes advertise the outer host's), so the memory capacities are made
 different with a reservation-only guard service on each node, which is the headroom approach from the spec.
@@ -33,12 +34,13 @@ tools/devq-lab/down.sh --images
 |---|---|
 | two workers with distinct capacities, saturate one, place on the other | `e00_versions_and_capacity`, `e20_saturation_then_release` |
 | pending job runs when capacity frees up | `e20_saturation_then_release` |
-| larger than any worker never runs; permanent mismatch vs temporary | `e30_never_fits`, `e90` (missing image) |
+| larger than any worker never runs; permanent mismatch vs temporary | `e30_never_fits`, `e55` (missing image) |
 | CPU and memory enforcement, exit, OOM, logs, removal | `e40`, `e50`, `e60`, `e70_cancel`, `e80_manager_restart`, `e85_worker_loss` |
 | ADR, reproducible scripts, go/no-go | [ADR-I-001](ADR-I-001-swarm.md) |
 | node headroom guard (scope) | `e10_headroom_guard` |
-| bollard on Rust 1.89 (scope) | `build-probe.sh`, `e95_bollard` |
+| bollard on Rust 1.89 (scope) | `build-probe.sh`, `e45_bollard` |
 
+`CHECK ... INCONC` means a precondition never happened, so the run says nothing either way.
 `CHECK ... PASS/FAIL` lines are things devq depends on. `CHECK ... SEEN` lines are behaviour I want written
 down whichever way it goes, for example:
 
@@ -59,7 +61,36 @@ Runner packaging: the plan is a small Linux binary baked into approved toolchain
 
 ## Results
 
-Not run yet.
+`bollard` 0.22.0 (`bollard-stubs` 1.57.0-rc.29.10.0, default features) builds and passes clippy with rustc
+1.89.0 on linux/amd64.
+
+### Run 1: 2026-12-08 01:12 to 01:55 UTC, MARS (outer Engine 26.1.5), nodes on 29.10.1
+
+[Transcript](data/410-spike-docker-29.10.1-dind-20261208T011220Z.log). These are observations from one loaded
+host, not measurements.
+
+Usable: everything in `e00` to `e50`, the log and removal checks in `e60`, and the pending-cancel and
+update-reruns checks in `e70`. The findings are in [ADR-I-001](ADR-I-001-swarm.md).
+
+**Not usable**, whatever the transcript's CHECK lines say:
+
+* the log flood in `e60` and `--replicas 0` in `e70`: the jobs never got past `preparing`;
+* "removed container still running after 60 s": the job was still `starting` when I removed it, and every
+  command was taking tens of seconds. One thing in it is worth confirming: the next job stayed pending while
+  the removed container was still up;
+* "manager did not come back": the outer daemon could not restart the node at all ("tried to kill container,
+  but did not receive an exit event"), which left it dead;
+* everything after that (worker loss, missing image, network, secrets, bollard) talked to a dead manager.
+
+The host was starved. A few minutes after the run, a 64 MiB container that only read `/proc` took 17 minutes
+from `docker run` to exit. Right after the run it had a load of 26 to 33 on 28 CPUs, I/O pressure `some` around
+55 to 60% with `full` at 32% over five minutes, CPU `some` over 70%, and plenty of free memory. I did not
+take a reading during the run, so tying the stalls to disk I/O is an inference.
+
+The script's own part in it: it carried on after a wait timed out, so unmet preconditions turned into PASS,
+FAIL and SEEN lines, and leftovers from one experiment blocked the next. Now a missed precondition is
+`INCONC`, an unhealthy lab stops the run, every experiment starts with a load and pressure snapshot, waits are
+240 s, the run refuses to start on a host that needs more than 20 s for an empty container, and each node's `/var/lib/docker` is a tmpfs volume (not a host path) so disk stalls stay out of raft.
 
 ## Not covered by a dind lab
 
