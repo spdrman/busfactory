@@ -37,7 +37,7 @@ test("a pick in the timeline is the same pick in the graph and the details", asy
   const row = trace.getByRole("row", { name: /agent_started/ }).last();
   await row.focus();
   await page.keyboard.press("Enter");
-  await expect(row).toHaveAttribute("data-selected", "true");
+  await expect(row).toHaveAttribute("aria-selected", "true");
   const inspector = trace.getByTestId("inspector");
   const id = await inspector.locator("dt:text-is('id') + dd").textContent();
   await expect(trace.locator(".agent[data-selected='true']")).toContainText(id!.slice(0, 18));
@@ -62,7 +62,7 @@ test("the controls inside the dock follow the app's colour scheme", async ({ pag
   await page.goto("/");
   await nav(page, "Trace").click();
   const scheme = (of: ReturnType<Page["locator"]>) => of.evaluate((e) => getComputedStyle(e).colorScheme);
-  const inDock = region(page, "Trace").getByRole("combobox", { name: "Evidence" });
+  const inDock = region(page, "Trace").getByRole("combobox", { name: "Evidence", exact: true });
   // WebKit draws a select from the colour scheme: a dark one under a light theme hides its text.
   expect(await scheme(inDock)).toBe(await scheme(runs(page)));
 });

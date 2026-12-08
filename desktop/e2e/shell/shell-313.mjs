@@ -38,7 +38,7 @@ const invoke = (cmd, args) =>
   );
 
 async function until(what, body) {
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 300; i++) {
     if (await page(body).catch(() => false)) return;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -46,7 +46,8 @@ async function until(what, body) {
 }
 
 before(async () => {
-  driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit" });
+  // The app's project is the directory it starts in, which it inherits from the driver.
+  driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", cwd: process.env.PROJECT });
   for (let i = 0; ; i++) {
     try {
       await fetch(BASE + "/status");
@@ -92,13 +93,13 @@ test("a workflow is written through the real shell and read back", async () => {
   const at = { scope: "user", name: "shell-313" };
   const step = { origin: null, id: null, agent: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "aibus", mode: "aibus_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
   const draft = { description: "from the shell test", revision: null, steps: [step], routes: [], limits: null, approvals: [] };
-  const saved = await design({ op: "save", to: at, from: null, draft, expected: null, allow_gates: false });
+  const saved = await design({ op: "save", to: at, from: null, draft, expected: null });
   assert.equal(saved.status, "ok", JSON.stringify(saved));
   const opened = await design({ op: "open", from: at });
   assert.equal(opened.reply.draft.description, "from the shell test", JSON.stringify(opened));
 });
 
-test("the designer takes no path, and a gate needs its own yes", async () => {
+test("the designer takes no path, and writes no gate", async () => {
   for (const name of ["../../../etc/passwd", "/etc/passwd", "a/b"]) {
     const r = await design({ op: "open", from: { scope: "user", name } });
     assert.equal(r.status, "error", `${name}: ${JSON.stringify(r)}`);
@@ -107,9 +108,9 @@ test("the designer takes no path, and a gate needs its own yes", async () => {
   const opened = await design({ op: "open", from: { scope: "user", name: "shell-313" } });
   const draft = { ...opened.reply.draft, steps: opened.reply.draft.steps.map((s) => ({ ...s, gate: "touch /tmp/shell-313-gate" })) };
   const at = { scope: "user", name: "shell-313-gate" };
-  const r = await design({ op: "save", to: at, from: null, draft: { ...draft, revision: null }, expected: null, allow_gates: false });
+  const r = await design({ op: "save", to: at, from: null, draft: { ...draft, revision: null }, expected: null, allow_gates: true });
   assert.equal(r.status, "error", JSON.stringify(r));
-  assert.match(r.error.message, /confirm before saving/);
+  assert.match(r.error.message, /does not add or change one/);
 });
 
 test("no shell, filesystem, opener, http, event or window command is granted", async () => {
@@ -155,4 +156,93 @@ test("the content security policy keeps the page from reaching a server", async 
   } finally {
     server.close();
   }
+});
+
+// The Phase 2 exit gate: the same path as exit-gate-313.spec.ts, through the real host, the real
+// `busfactory` and an installed extension. The CLI behind the extension is the stand-in run.sh
+// writes, which plays a recorded Codex stream, and waits first when the task says "slow".
+
+/** `document` helpers for the page scripts below: React only sees a value set the native way. */
+const dom = `
+  const [a, b] = args;
+  const section = (name) => document.querySelector('section[aria-label="' + name + '"]');
+  const button = (root, text) => [...root.querySelectorAll("button")].find((e) => e.textContent.trim() === text && !e.disabled);
+  const field = (root, text) => {
+    const label = [...root.querySelectorAll("label")].find((l) => l.firstChild?.textContent.trim().startsWith(text));
+    return label?.querySelector("input, textarea, select");
+  };
+  const set = (el, value) => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+    el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  };
+  const cards = () => [...document.querySelectorAll('article[aria-label^="Run gate-313 "]')];
+`;
+
+/** Runs `body` until it returns true; it returns false while what it needs is not there yet. */
+const when = (what, body, a = null, b = null) =>
+  until(what, `const args = ${JSON.stringify([a, b])}; ${dom} ${body}`);
+
+const press = (name, text) =>
+  when(`${text} in ${name}`, `const e = button(section(a), b); if (!e) return false; e.click(); return true;`, name, text);
+const type = (name, label, value) =>
+  when(`${label} in ${name}`, `const e = field(section(a), b[0]); if (!e) return false; set(e, b[1]); return true;`, name, [label, value]);
+const go = (workspace) =>
+  page(`[...document.querySelectorAll('nav[aria-label="Workspaces"] button')].find((b) => b.textContent === "${workspace}").click();`);
+
+async function start(task) {
+  await when("the workflow in the list", `const e = field(section("Start a run"), "Workflow"); if (!e || ![...e.options].some((o) => o.value === "gate-313")) return false; set(e, "gate-313"); return true;`);
+  await type("Start a run", "Task", task);
+  await press("Start a run", "Start run");
+}
+
+/** Says yes to the held step of the newest run. */
+const approve = () =>
+  when("a held step", `const e = cards()[0] && [...cards()[0].querySelectorAll("button")].find((x) => /^Approve .+ once$/.test(x.textContent.trim()) && !x.disabled); if (!e) return false; e.click(); return true;`);
+
+const heading = (n, state) =>
+  when(`run ${n} ${state}`, `return cards().length > a && cards()[a].querySelector("h3").textContent.includes(b);`, n, state);
+
+test("exit_gate_313: author, launch, watch, approve, cancel and reopen against the real host", { timeout: 240_000 }, async () => {
+  await go("Workflow");
+  await press("Workflow", "New");
+  await type("Workflow", "Name", "gate-313");
+  await type("Workflow", "Agent", "explore");
+  await type("Workflow", "Runtime", "cli.codex");
+  await type("Workflow", "Prompt", "review {{input}}");
+  await when("the approval box", `const set_ = [...section("Workflow").querySelectorAll("fieldset")].find((f) => f.querySelector("legend")?.textContent === "Hold for a person's yes");
+    const box = set_ && [...set_.querySelectorAll("label")].find((l) => l.textContent.trim() === "repo_read")?.querySelector("input");
+    if (!box) return false; box.click(); return true;`);
+  await press("Workflow", "Review changes");
+  await press("Workflow", "Write file");
+  await when("the file written", `return section("Workflow").textContent.includes("Saved gate-313.");`);
+
+  await go("Providers");
+  await start("the diff");
+  await heading(0, "waiting");
+  await approve();
+  await heading(0, "completed");
+
+  // The step left a trace; the list rereads when it takes focus.
+  await when("the extension's run", `const s = document.querySelector('select[aria-label="Recorded runs"]'); s.blur(); s.focus();
+    const o = [...s.options].find((o) => o.value && o.value !== "run-delegation");
+    if (!o) return false; set(s, o.value); return true;`);
+  const opened = await page(`return document.querySelector('select[aria-label="Recorded runs"]').value;`);
+  await go("Run");
+  await when("an agent in the graph", `return section("Run").querySelectorAll(".agent").length > 0;`);
+  await go("Trace");
+  await when("rows in the timeline", `return section("Trace").querySelectorAll('[role="row"]').length > 1;`);
+
+  await go("Providers");
+  await start("a slow one");
+  await when("a second run", `return cards().length === 2;`);
+  await approve();
+  await when("the second run going", `return cards()[0].textContent.includes("running from this app");`);
+  await when("its cancel", `const e = button(cards()[0], "Cancel"); if (!e) return false; e.click(); return true;`);
+  await heading(0, "cancelled");
+
+  await page("location.reload();");
+  await when("the app again", `return document.querySelector('select[aria-label="Recorded runs"]')?.value === a;`, opened);
+  await go("Providers");
+  await heading(1, "completed");
+  await heading(0, "cancelled");
 });

@@ -9,13 +9,19 @@ type Exchange = { source: string; command: Record<string, unknown>; response: un
 export const REPLAY_RUN = session.replay.run;
 
 const key = (source: unknown, c: Record<string, unknown>) =>
-  [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.agent_id ?? "", c.offset ?? ""].join("|");
+  [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.agent_id ?? "", c.event_id ?? "", c.offset ?? "", c.at ?? "", c.a ?? "", c.b ?? ""].join("|");
+
+export const HELD_DESIGNS = session.held;
 
 /** JSON with its object keys in order, so two spellings of one request match. */
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
 
 export class Recorded {
+  /** The designer exchanges in use: authoring one workflow, or the exit gate's held one. */
+  designs: typeof session.designer = session.designer;
+  /** How many of the recorded start, resume and cancel calls the app has made. */
+  controlled = 0;
   /** Set once the designer has written its file: it answers from then on as after the save. */
   saved = false;
   /** How far `run-live` has got: 0, 1 or 2. */
@@ -28,11 +34,28 @@ export class Recorded {
   readonly invoked: string[] = [];
   readonly misses: string[] = [];
 
-  answer(cmd: string, args: { source?: string; request?: string }): unknown {
+  /** The recorded id of the `nth` run the controls started. */
+  readonly runId = (nth: 0 | 1) => (session.controls.calls[nth * 2 + 1].args as { run: string }).run;
+
+  answer(cmd: string, args: { source?: string; request?: string; [key: string]: unknown }): unknown {
     this.invoked.push(cmd);
     if (this.fail !== null) throw new Error(this.fail);
     if (cmd === "fixture_start") return session.replay;
     if (cmd === "designer") return this.design(JSON.parse(args.request!).command);
+    const { providers, views, calls } = session.controls;
+    if (cmd === "provider_overview") return providers;
+    if (cmd === "run_overview") return views[this.controlled];
+    if (cmd === "workflow_start" || cmd === "workflow_resume" || cmd === "run_cancel") {
+      // The host took exactly this call when the recording was made, in this order.
+      const next = calls[this.controlled];
+      if (next?.cmd === cmd && canonical(next.args) === canonical(args)) {
+        this.controlled += 1;
+        return null;
+      }
+      const wanted = `${cmd} ${canonical(args)}`;
+      this.misses.push(wanted);
+      throw new Error(`nothing recorded for ${wanted}`);
+    }
     if (cmd !== "bridge") throw new Error(`${cmd} is not a command of this host`);
     const command = JSON.parse(args.request!).command as Record<string, unknown>;
     if (this.replaced !== null && command.run === this.replaced && command.after) {
@@ -50,9 +73,12 @@ export class Recorded {
 
   private design(command: { op: string }): string {
     const wanted = canonical(command);
-    const all = session.designer.filter((e) => canonical(e.command) === wanted);
+    const all = this.designs.filter((e) => canonical(e.command) === wanted);
     const found = all.find((e) => e.saved === this.saved) ?? all[0];
-    if (!found) return this.miss(wanted);
+    if (!found) {
+      this.misses.push(wanted);
+      return this.miss(wanted);
+    }
     if (command.op === "save") this.saved = true;
     return JSON.stringify(found.response);
   }
