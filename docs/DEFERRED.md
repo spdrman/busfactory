@@ -273,6 +273,16 @@ I wired `workflow run` onto the scheduler. These parts are not in it...
 * **An account fallback during an aibus step** can move it to another provider after consent was decided.
 * **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
 
+## #311 trace timeline and inspector
+
+* **Retries.** No event of trace schema 2 records a retry, so the inspector says "not reported (unknown)". It needs the scheduler to put one in the trace (#427 is the host that could).
+* **Artifacts.** Nothing produces `artifact_created` yet (the worktree work of #290 is meant to), so reveal and open are only tested against synthetic events. Whoever produces them has to say whether `data.name` is a file in the run directory.
+* **Search** covers the ids, kind, origin and note of an event. It does not search inside kept payloads; the transcript has its own find for the page on screen.
+* **The #310 note** about the Trace workspace showing the newest 500 events is replaced by this work. I changed the row selectors in `tools/desktop/measure-310.mjs` to match and have not run it.
+* **Linux reveal** opens the directory the file is in, it does not select the file.
+* **Real webview.** First render, selection and live-append times against the condition 3 targets are not measured for the timeline, and nothing ran in WKWebView.
+* **The first filter or waterfall request on a very long run** walks every event once in Rust. I did not time it at 100k events.
+
 ## #310 live execution graph
 
 I wired the bridge into the desktop host and built the live graph. Left for later...

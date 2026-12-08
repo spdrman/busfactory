@@ -4,6 +4,7 @@
   "description": "The main window may call the commands listed here and nothing else: no shell, fs, opener or http plugin, no core defaults.",
   "windows": ["main"],
   "permissions": [
+    "allow-artifact-open",
     "allow-bridge",
     "allow-fixture-start",
     "allow-provider-overview",
