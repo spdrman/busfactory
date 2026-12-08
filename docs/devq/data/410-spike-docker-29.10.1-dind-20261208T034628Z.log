@@ -1,0 +1,114 @@
+03:46:28 devq Swarm spike, lab spike, docker:29.10.1-dind
+03:46:28 $ dk version --format outer engine {{.Server.Version}} api {{.Server.APIVersion}}
+outer engine 26.1.5+dfsg1 api 1.45
+03:46:46 preflight: an empty container took 17s
+03:49:48 lab spike is up: job image 10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME         STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+b8y7ub1qahctx7xgwqiq8wf91 *   bf-lab-spike-a   Ready     Active         Leader           29.10.1
+m8450s5vx8d4jtaq4ylnd9j7s     bf-lab-spike-b   Ready     Active                          29.10.1
+03:49:49 
+03:49:49 ==== e00_versions_and_capacity
+03:49:50 host: 28.94 29.20 23.92|cpu: some avg10=48.91 avg60=44.85 avg300=39.45 total=30935704527 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=21.14 avg60=28.16 avg300=39.99 total=137458756953 full avg10=1.61 avg60=6.49 avg300=16.00 total=124768124076 |memory: some avg10=0.01 avg60=0.22 avg300=0.96 total=20270875590 full avg10=0.00 avg60=0.00 avg300=0.22 total=18529635750 |
+03:49:50 bf-lab-spike-a: mem 236134400/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.63 avg60=0.15 avg300=0.03 total=314237|io: some avg10=25.04 avg60=12.90 avg300=3.85 total=13103885|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:49:51 bf-lab-spike-b: mem 47120384/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=62132|io: some avg10=0.49 avg60=0.54 avg300=0.14 total=515790|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:49:52 one 'node ls' through the manager took 0s
+03:49:52 $ na info --format storage driver {{.Driver}}
+storage driver overlayfs
+03:49:52 $ na version --format node engine {{.Server.Version}} api {{.Server.APIVersion}} (min {{.Server.MinAPIVersion}}) {{.Server.Os}}/{{.Server.Arch}}
+node engine 29.10.1 api 1.57 (min 1.40) linux/amd64
+03:49:53 $ na info --format cgroup v{{.CgroupVersion}} driver {{.CgroupDriver}} kernel {{.KernelVersion}} init {{.InitBinary}}
+cgroup v2 driver cgroupfs kernel 6.12.111+deb13-amd64 init docker-init
+03:49:53 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-a
+bf-lab-spike-a NanoCPUs=2000000000 MemoryBytes=33483489280
+03:49:54 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-b
+bf-lab-spike-b NanoCPUs=4000000000 MemoryBytes=33483489280
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+03:49:55 memory advertised by both nodes is the outer host's, as expected for dind
+03:49:56 
+03:49:56 ==== e10_headroom_guard
+03:49:57 host: 27.35 28.86 23.84|cpu: some avg10=50.38 avg60=45.55 avg300=39.71 total=30939507217 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=20.60 avg60=27.35 avg300=39.58 total=137460214715 full avg10=1.19 avg60=5.94 avg300=15.69 total=124768194862 |memory: some avg10=0.00 avg60=0.20 avg300=0.93 total=20270875590 full avg10=0.00 avg60=0.00 avg300=0.22 total=18529635750 |
+03:49:57 bf-lab-spike-a: mem 236167168/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=1.12 avg60=0.29 avg300=0.06 total=434524|io: some avg10=13.75 avg60=11.67 avg300=3.77 total=13103885|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:49:58 bf-lab-spike-b: mem 47144960/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=76958|io: some avg10=0.22 avg60=0.47 avg300=0.14 total=515790|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:49:58 one 'node ls' through the manager took 0s
+03:50:29 over-guard: state=pending node= exit= tasks=1
+03:50:31 over-guard: message='pending task scheduling' err='no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+03:50:32 $ na stats --no-stream --format {{.Name}} mem={{.MemUsage}}
+devq-guard-a.1.opqx15jwqw3fjrxywp0jxdvkm mem=408KiB / 31.18GiB
+03:50:35 
+03:50:35 ==== e80_manager_restart
+03:50:35 host: 25.50 28.06 23.77|cpu: some avg10=51.18 avg60=47.86 avg300=41.02 total=30958917895 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=25.31 avg60=28.20 avg300=38.37 total=137471951991 full avg10=1.78 avg60=4.27 avg300=14.06 total=124769340972 |memory: some avg10=1.23 avg60=0.35 avg300=0.87 total=20271151890 full avg10=0.00 avg60=0.00 avg300=0.19 total=18529644525 |
+03:50:36 bf-lab-spike-a: mem 244121600/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.29 avg60=0.26 avg300=0.08 total=711097|io: some avg10=9.68 avg60=19.75 avg300=7.29 total=25948419|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:50:36 bf-lab-spike-b: mem 88809472/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=116135|io: some avg10=8.11 avg60=12.69 avg300=3.80 total=12419027|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:50:36 one 'node ls' through the manager took 0s
+03:50:51 $ dk restart -t 30 bf-lab-spike-a
+bf-lab-spike-a
+03:52:53 long: state=complete node=bf-lab-spike-b exit=0 tasks=1
+03:52:55 long: message='finished' err=''
+03:52:58 short: state=failed node=bf-lab-spike-b exit=5 tasks=1
+03:53:00 short: message='started' err='task: non-zero exit (5)'
+03:53:05 waiting: state=pending node= exit= tasks=1
+03:53:07 waiting: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC4   PASS manager restart keeps services and task ids
+CHECK AC4   PASS outcomes of worker tasks are right after the restart
+CHECK AC4   PASS nothing ran twice
+03:53:11 $ na service logs --raw short
+begin
+end
+03:53:11 manager unreachable (paused) while a task finishes
+03:53:15 $ dk pause bf-lab-spike-a
+bf-lab-spike-a
+03:54:19 worker view during the outage: 364df2cef640 Exited (0) 46 seconds ago
+03:54:19 $ dk unpause bf-lab-spike-a
+bf-lab-spike-a
+03:54:26 away: state=complete node=bf-lab-spike-b exit=0 tasks=1
+03:54:28 away: message='finished' err=''
+CHECK AC4   PASS a task that finished during a manager outage is reported complete, once
+03:54:32 
+03:54:32 ==== e85_worker_loss
+03:54:32 host: 20.76 25.38 23.80|cpu: some avg10=0.00 avg60=2.40 avg300=22.89 total=30987027327 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=71.22 avg60=76.29 avg300=56.19 total=137631940614 full avg10=68.27 avg60=73.08 avg300=42.14 total=124912213826 |memory: some avg10=6.34 avg60=1.31 avg300=0.70 total=20272426723 full avg10=5.49 avg60=1.11 avg300=0.30 total=18530483403 |
+03:54:32 bf-lab-spike-a: mem 175632384/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.26 avg60=0.07 avg300=0.04 total=947634|io: some avg10=0.00 avg60=0.11 avg300=0.27 total=1586508|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:54:33 bf-lab-spike-b: mem 88317952/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=261332|io: some avg10=1.68 avg60=13.19 avg300=10.02 total=49935974|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:54:33 one 'node ls' through the manager took 0s
+03:55:03 $ dk pause bf-lab-spike-b
+bf-lab-spike-b
+03:55:51 lost: state=running node=bf-lab-spike-b exit=0 tasks=1
+03:55:53 lost: message='started' err=''
+03:55:53 $ na service ps --no-trunc lost
+ID                          NAME                             IMAGE                                                                                                    NODE             DESIRED STATE   CURRENT STATE                ERROR     PORTS
+qopu0of2774hpljpe7i39eaem   lost.m8450s5vx8d4jtaq4ylnd9j7s   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   bf-lab-spike-b   Complete        Running about a minute ago             
+CHECK AC4   PASS worker unreachable: no replacement (state running)
+03:55:56 $ dk unpause bf-lab-spike-b
+bf-lab-spike-b
+03:56:30 $ na service ps --no-trunc lost
+ID                          NAME                             IMAGE                                                                                                    NODE             DESIRED STATE   CURRENT STATE                ERROR     PORTS
+qopu0of2774hpljpe7i39eaem   lost.m8450s5vx8d4jtaq4ylnd9j7s   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   bf-lab-spike-b   Complete        Running about a minute ago             
+CHECK AC4   PASS worker back: one task, no second run (state running)
+03:56:38 worker daemon restart under a running job
+03:57:08 $ dk restart -t 30 bf-lab-spike-b
+bf-lab-spike-b
+03:58:16 dies: state=failed node=bf-lab-spike-b exit=0 tasks=1
+03:58:18 dies: message='started' err='No such container: dies.m8450s5vx8d4jtaq4ylnd9j7s.lnxdvhvjicue4eryu9hwjs8ux'
+03:58:18 $ na service ps --no-trunc dies
+ID                          NAME                             IMAGE                                                                                                    NODE             DESIRED STATE   CURRENT STATE           ERROR                                                                           PORTS
+lnxdvhvjicue4eryu9hwjs8ux   dies.m8450s5vx8d4jtaq4ylnd9j7s   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   bf-lab-spike-b   Shutdown        Failed 37 seconds ago   "No such container: dies.m8450s5vx8d4jtaq4ylnd9j7s.lnxdvhvjicue4eryu9hwjs8ux"   
+CHECK AC4   PASS worker restart: one task, no second run (state failed)
+03:58:23 
+03:58:23 ==== summary
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+CHECK AC4   PASS manager restart keeps services and task ids
+CHECK AC4   PASS outcomes of worker tasks are right after the restart
+CHECK AC4   PASS nothing ran twice
+CHECK AC4   PASS a task that finished during a manager outage is reported complete, once
+CHECK AC4   PASS worker unreachable: no replacement (state running)
+CHECK AC4   PASS worker back: one task, no second run (state running)
+CHECK AC4   PASS worker restart: one task, no second run (state failed)
+03:59:10 removed bf-lab-spike-b
+03:59:12 removed bf-lab-spike-a
+03:59:13 removed bf-lab-spike-reg
+03:59:13 removed bf-lab-spike-a-hold
+03:59:14 removed volume bf-lab-spike-a-data
+03:59:38 removed bf-lab-spike-b-hold
+03:59:52 removed volume bf-lab-spike-b-data
+03:59:53 removed bf-lab-spike-net
