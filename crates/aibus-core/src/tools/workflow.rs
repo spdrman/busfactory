@@ -66,7 +66,12 @@ struct Host<'a> {
 
 #[async_trait::async_trait]
 impl StepHost for Host<'_> {
-    async fn run(&self, agent: &AgentName, prompt: String) -> Result<StepOutcome, HostError> {
+    async fn run(
+        &self,
+        agent: &AgentName,
+        model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError> {
         let orch = &self.tool.orch;
         let (run, wait) = orch
             .reserve(self.parent, false)
@@ -81,7 +86,7 @@ impl StepHost for Host<'_> {
             isolation: Isolation::None,
             parent: Some(self.parent),
             run: Some(run),
-            model: None,
+            model: model.map(str::to_owned),
             account: None,
         });
         if self.tx.send(queued).await.is_err() {
