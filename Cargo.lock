@@ -214,8 +214,11 @@ name = "aibus-devq-runner"
 version = "0.2.1"
 dependencies = [
  "aibus-devq-core",
+ "rcgen",
  "reqwest",
  "rustix 1.1.6",
+ "rustls",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tar",

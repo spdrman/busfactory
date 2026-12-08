@@ -16,5 +16,7 @@
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   ],
-  "missing_artifacts": []
+  "missing_artifacts": [],
+  "oom_killed": false,
+  "message": null
 }

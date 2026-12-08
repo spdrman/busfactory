@@ -1,0 +1,59 @@
+# The devq runner and the Rust worker image (#416)
+
+`devq-runner` is the only thing the coordinator starts in a job container. It runs one attempt and
+ends.
+
+## What a service has to give it
+
+| What | How |
+|---|---|
+| Coordinator address | `DEVQ_COORDINATOR_URL`, `https://` (plain `http` is accepted for loopback only) |
+| Attempt | `DEVQ_ATTEMPT_ID` |
+| Job token | Swarm secret mounted as `/run/secrets/devq-token` |
+| Pool CA | Swarm secret mounted as `/run/secrets/devq-ca`. When present it is the only CA trusted |
+| Command | `/usr/local/bin/devq-runner`, with `init` on |
+
+Mount both secrets for uid 10001, mode 0400. The endpoints it calls are listed in
+`aibus-devq-core`'s `report` module.
+
+## What it does
+
+It fetches the attempt's manifest and snapshot, checks and extracts the snapshot into a directory
+only it can read, and runs the argv directly, never through a shell. The command gets `PATH`, `LANG`,
+`LC_ALL`, `TZ`, `CARGO_HOME`, `RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` from the image, a private `HOME`
+and `TMPDIR`, and whatever the job asked for. No `DEVQ_` variable reaches it.
+
+The command leads its own process group. On the deadline or on TERM the group gets TERM, then KILL
+five seconds later, and anything still in the group is killed when the command ends. Output goes to
+the coordinator in numbered chunks, up to the job's limit, and to the container's own streams.
+
+| Ended by | `termination` in the report | Runner's exit code |
+|---|---|---|
+| the command | `exited` | the command's |
+| a signal that wasn't ours | `signalled` | 128 + signal |
+| the deadline | `timed_out` | 204 |
+| TERM or INT to the runner | `cancelled` | 203 |
+| a snapshot that fails its checks | `snapshot_invalid` | 205 |
+| a program that can't be started | `spawn_failed` | 127 |
+| no coordinator, bad token, report refused | no report | 205 |
+
+An image the registry can't serve never starts a runner: the task is `rejected` and there is no
+report. No report means no success, whatever the container says. `oom_killed` in the report comes
+from the container's cgroup, so it also covers a child that was killed while the command carried on.
+
+## What the container may do
+
+The reference image (`docker/devq-rust/Dockerfile`) runs as uid 10001 with no capabilities. The
+toolchain is read-only to jobs. The service gets no Docker socket, no privileged mode and no host
+mounts; the only mounts are its two secrets. It has the network its Swarm node gives it, so a job can
+reach whatever that node can reach unless the operator restricts it.
+
+The command runs as the same user as the runner, so it can read the job token. The token is good for
+its own attempt only: a hostile job can lie about itself, not about anybody else. Run only source you
+would run on a build machine.
+
+## Limits for now
+
+Snapshots over 1 GiB are refused. Artifacts aren't collected yet (#417), so a job with a required
+artifact is reported as `artifact_missing`. The image has no dependency cache: a job downloads its
+crates again each time.
