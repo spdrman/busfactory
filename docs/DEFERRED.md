@@ -315,3 +315,12 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - Picking a project directory from inside the app: for now it is where the app was started.
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
 - The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
+
+## #314 recorded replay and comparison
+
+* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The workflow host (#427) is where a run starts and should write it.
+* **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
+* **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
+* **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
+* **Graphs past 500 agents** show the first 500 at a cursor.
+* **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.

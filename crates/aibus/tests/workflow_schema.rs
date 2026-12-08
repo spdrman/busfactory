@@ -113,6 +113,7 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
         assert_eq!(check_against(&plan_schema, &plan), Vec::<String>::new(), "{}", path.display());
         for (input, commit) in [(Some("task".to_owned()), Ok("abc".to_owned())), (None, Err("not a repository".to_owned()))] {
             let facts = RunFacts {
+                rerun_of: input.as_ref().map(|_| "run-before".into()),
                 input,
                 aibus_version: "0.0.0".into(),
                 os: "linux".into(),
