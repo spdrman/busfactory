@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aibus_devq_core::api::{ListQuery, WaitResponse, MAX_WAIT_MS};
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use aibus_devq_core::outcome::exit;
+use aibus_devq_core::resources::parse_bytes;
+use aibus_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use aibus_devq_core::{ArtifactPattern, DevqError, ErrorCode, JobId, JobStatus, ResourceRequest};
 use serde::Serialize;
 
@@ -216,12 +218,6 @@ async fn submit(
     client: &dyn DevqClient,
     json: bool,
 ) -> Result<u8, DevqError> {
-    if job.workspace.is_some() {
-        return Err(DevqError::new(
-            ErrorCode::NotImplemented,
-            "--workspace: sending source is not built yet",
-        ));
-    }
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -232,7 +228,7 @@ async fn submit(
         env.insert(key.to_string(), value.to_string());
     }
     let pattern = |required| move |glob| ArtifactPattern { glob, required };
-    let request = config.request(JobSpec {
+    let mut request = config.request(JobSpec {
         argv: job.argv,
         profile: job.profile,
         cpu: job.cpu,
@@ -253,7 +249,19 @@ async fn submit(
         agent: job.agent,
         ..JobSpec::default()
     })?;
-    eprintln!("devq: no source is sent yet; the command runs on the image alone");
+    // After the request is known to be good, and before it is sent: a failed upload leaves no job.
+    let here = std::env::current_dir().map_err(|e| {
+        DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("current directory: {e}"),
+        )
+    })?;
+    match workspace(config, &here, job.workspace.as_deref())? {
+        Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
+        None => eprintln!(
+            "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
+        ),
+    }
     let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
@@ -268,6 +276,121 @@ async fn submit(
         say(&reply.job_id.to_string());
     }
     Ok(0)
+}
+
+/// The git worktree around `dir`.
+fn worktree(dir: &Path) -> Option<PathBuf> {
+    dir.canonicalize()
+        .ok()?
+        .ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// The directory a submission from `here` sends: `--workspace`, or else the worktree around
+/// `here`, or nothing. Either way it has to be inside `client.workspace_roots`, and with none
+/// configured inside the current worktree, as for the MCP tools.
+fn workspace(
+    config: &DevqConfig,
+    here: &Path,
+    asked: Option<&Path>,
+) -> Result<Option<PathBuf>, DevqError> {
+    let current = worktree(here);
+    let real = match asked {
+        Some(path) => here
+            .join(path)
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| {
+                DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("--workspace {} is not a directory", path.display()),
+                )
+            })?,
+        None => match &current {
+            Some(root) => root.clone(),
+            None => return Ok(None),
+        },
+    };
+    let configured = &config.client.workspace_roots;
+    let allowed = if configured.is_empty() {
+        current.is_some_and(|root| real.starts_with(root))
+    } else {
+        configured
+            .iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .any(|r| real.starts_with(r))
+    };
+    if !allowed {
+        return Err(DevqError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "{} is outside the workspace roots; add it to client.workspace_roots in the devq config",
+                real.display()
+            ),
+        ));
+    }
+    Ok(Some(real))
+}
+
+/// Packs the workspace at `root`, uploads it and gives the snapshot's digest. The caller has
+/// already decided that `root` may be sent.
+pub async fn stage_workspace(
+    client: &dyn DevqClient,
+    config: &DevqConfig,
+    root: PathBuf,
+) -> Result<String, DevqError> {
+    let internal = |e: String| DevqError::new(ErrorCode::Internal, format!("packing: {e}"));
+    let exclude = config.client.exclude.clone();
+    let limits = SnapshotLimits {
+        max_bytes: parse_bytes(&config.limits.max_snapshot)?,
+        ..SnapshotLimits::default()
+    };
+    // The archive is the source, so only this user may look.
+    let mut scratch = tempfile::Builder::new();
+    scratch.prefix("devq-snapshot-");
+    #[cfg(unix)]
+    scratch.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let scratch = scratch.tempdir().map_err(|e| internal(e.to_string()))?;
+    let archive = scratch.path().join("source.tar.zst");
+    let (packed, archive) = tokio::task::spawn_blocking(move || {
+        let options = PackOptions {
+            exclude: &exclude,
+            limits,
+            progress: None,
+        };
+        pack(&root, &archive, &options).map(|packed| (packed, archive))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
+    if !packed.excluded.is_empty() {
+        eprintln!(
+            "devq: left out {} paths (secret patterns, nested repositories): {}",
+            packed.excluded.len(),
+            plain(
+                &packed
+                    .excluded
+                    .iter()
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        );
+    }
+    let staged = client.stage(&packed.manifest, &archive).await?;
+    eprintln!(
+        "devq: source: {} files, snapshot {}{}",
+        packed.manifest.entries.len(),
+        staged.digest,
+        if staged.already_present {
+            " (already there)"
+        } else {
+            ""
+        }
+    );
+    Ok(staged.digest)
 }
 
 /// Repeats bounded waits until the job settles or `limit` passes. It never cancels anything.

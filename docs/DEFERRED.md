@@ -284,3 +284,10 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **Live state.** Gemini and Qwen lists are saved sessions of the current project, with no way to tell which is open.
 * **Fork** is #429, not part of this.
 
+## #415 snapshots
+
+* **Case collisions are compared by lower case only**; two names that differ in Unicode normalisation are not caught before extraction.
+* **Sparse checkouts:** a tracked file that is not on disk is sent as deleted.
+* **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
+* **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
+* **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
