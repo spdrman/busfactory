@@ -38,6 +38,7 @@ fn line(r: &mut Rig, state: &Path, text: &str) {
                 state,
                 &state.join("cfg"),
                 None,
+                &[],
                 &lister,
                 &Redactor::new(),
             ) {
@@ -113,6 +114,7 @@ fn without_a_claude_config_directory_nothing_is_read_relative_to_the_cwd() {
         tmp.path(),
         Path::new(""),
         None,
+        &[],
         &lister,
         &Redactor::new(),
     );
@@ -124,6 +126,7 @@ fn without_a_claude_config_directory_nothing_is_read_relative_to_the_cwd() {
         state: tmp.path().into(),
         config: None,
         codex: None,
+        others: Vec::new(),
         redactor: Redactor::new(),
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -144,6 +147,7 @@ fn a_slow_claude_agents_json_does_not_hold_the_caller() {
         state: tmp.path().into(),
         config: Some(tmp.path().join("cfg")),
         codex: None,
+        others: Vec::new(),
         redactor: Redactor::new(),
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -175,6 +179,7 @@ fn the_session_redactor_reaches_the_screen_text() {
         tmp.path(),
         &tmp.path().join("cfg"),
         None,
+        &[],
         &lister,
         &r,
     );

@@ -10,6 +10,7 @@ use aibus_trace::view::{self, clean, Filter, Recorded};
 use crate::agents::{self, Session};
 use crate::client::{Claude, Client};
 use crate::codex::Codex;
+use crate::others::{Kind, Other};
 use crate::{intent, tap, transcript, Env};
 
 fn now_ms() -> i64 {
@@ -311,4 +312,105 @@ pub fn codex_tap(
     }
     out.push_str("\nintent: unavailable (Codex writes no plan or task file busfactory reads)\n");
     Some(out)
+}
+
+/// `base` (the Claude Code and Codex list) with the other clients under it (#348). Every row says
+/// it is watch only; a client with no list gets one line saying why.
+pub fn others_list(
+    base: Result<String, String>,
+    others: &[Other],
+    redactor: &Redactor,
+) -> Result<String, String> {
+    if others.is_empty() {
+        return base;
+    }
+    let mut out = base.unwrap_or_else(|why| format!("claude: {why}\n"));
+    for o in others {
+        let name = o.name();
+        let way = o.kind.watch_only();
+        match o.discover() {
+            None => out.push_str(&format!(
+                "\n{name}: nothing ({}); it has no documented way in\n",
+                o.kind.no_list().unwrap_or("no documented list")
+            )),
+            Some(Err(why)) => out.push_str(&format!("\n{}\n", clean(&why, 200))),
+            Some(Ok(list)) if list.is_empty() => {
+                out.push_str(&format!("\nno {name} sessions listed\n"))
+            }
+            Some(Ok(mut list)) => {
+                redact(&mut list, redactor);
+                out.push('\n');
+                // 16 characters: a Kimi id starts with `session_`.
+                out.push_str(&agents::table(name, &list, 16, now_ms(), |_| way));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The client and session `arg` names: one of their lists has it, or a tap run of that exact id is
+/// on disk.
+pub fn find_other<'a>(env: &Env, others: &'a [Other], arg: &str) -> Option<(&'a Other, Session)> {
+    let listed = others.iter().find_map(|o| {
+        let list = o.discover()?.ok()?;
+        agents::resolve(&list, arg).ok().map(|s| (o, s.clone()))
+    });
+    listed.or_else(|| {
+        others
+            .iter()
+            .find(|o| has_tap(&env.state.join("taps").join(o.name()), arg))
+            .map(|o| (o, unlisted(arg, "gone")))
+    })
+}
+
+/// `find_other` and `other_text`.
+pub fn other_tap(env: &Env, others: &[Other], redactor: &Redactor, arg: &str) -> Option<String> {
+    find_other(env, others, arg).map(|(o, s)| other_text(env, o, s, redactor))
+}
+
+/// One session of one of the other clients.
+pub fn other_text(env: &Env, o: &Other, mut s: Session, redactor: &Redactor) -> String {
+    let name = o.name();
+    let root = env.state.join("taps").join(name);
+    redact(std::slice::from_mut(&mut s), redactor);
+    let rec = has_tap(&root, &s.session_id)
+        .then(|| Recorded::load(&root.join(&s.session_id)).ok())
+        .flatten();
+    let mut out = format!(
+        "tap {name} ({})\nclient: {name}   state: {}   kind: {}\ncwd: {}\nsources:\n  list: the saved sessions; busfactory cannot tell which one a terminal has open\n",
+        clean(&s.session_id, 64),
+        clean(&s.state, 20),
+        clean(&s.kind, 20),
+        clean(&s.cwd, 160),
+    );
+    match &rec {
+        Some(r) => out.push_str(&format!(
+            "  hooks: {} events, observed (the session posted them; only what happened since the hooks were installed)\n",
+            r.events.len()
+        )),
+        None if o.observe().is_some() => out.push_str(&format!(
+            "  hooks: unavailable (no hook event received for this session; `busfactory sessions hooks install --client {name}`, then keep `busfactory sessions tap <id> --follow` running)\n"
+        )),
+        None => out.push_str(&format!(
+            "  hooks: unavailable (busfactory knows no documented hooks for {name})\n"
+        )),
+    }
+    if o.kind == Kind::Gemini {
+        out.push_str(
+            "  gemini sends no tool call id: starts and ends are paired by busfactory (inferred)\n",
+        );
+    }
+    out.push_str(&format!(
+        "  transcripts: unavailable (busfactory does not read them for {name})\ncontrol: {}; busfactory never answers a permission prompt, changes a setting or types a key\n\n",
+        o.kind.watch_only()
+    ));
+    match &rec {
+        Some(r) => {
+            out.push_str(&view::graph(r, &s.session_id));
+            out.push_str(&view::timeline(r, &Filter::default()));
+        }
+        None => out.push_str("graph and timeline: unavailable (no events yet)\n"),
+    }
+    out.push_str("\nintent: unavailable (busfactory reads no plan or task file of this client)\n");
+    out
 }

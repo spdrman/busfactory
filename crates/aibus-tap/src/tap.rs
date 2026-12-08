@@ -13,6 +13,8 @@ use aibus_trace::{AttemptRef, PayloadPolicy, StoreLimits, TraceStore};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::others::Pairs;
+
 /// The most one hook payload may be: a tool's whole input can be big, and the store keeps none.
 const MAX_BODY: usize = 1 << 20;
 const META: &str = "tap-meta.json";
@@ -39,6 +41,9 @@ pub struct Tap {
     session_id: String,
     store: TraceStore,
     norm: Normalizer,
+    /// The client the root is named after, and its tool calls that have no id.
+    client: String,
+    pairs: Pairs,
 }
 
 fn uuid_of(label: &str, session_id: &str) -> Uuid {
@@ -56,17 +61,16 @@ impl Tap {
             StoreLimits::default(),
         )
         .map_err(|e| format!("tap run {}: {e}", dir.display()))?;
+        // The root is `<state>/taps/<client>`.
+        let client = root
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let norm = Normalizer::with_ids(
             AttemptRef {
                 workflow_run_id: uuid_of("tap-run", session_id),
                 attempt_id: uuid_of("tap-attempt", session_id),
                 parent_attempt_id: None,
-                // The root is `<state>/taps/<client>`.
-                provider_extension: if root.ends_with("codex") {
-                    "aibus.tap.codex".into()
-                } else {
-                    "aibus.tap.claude".into()
-                },
+                provider_extension: format!("aibus.tap.{client}"),
             },
             store.ids(),
         );
@@ -75,6 +79,8 @@ impl Tap {
             session_id: session_id.to_owned(),
             store,
             norm,
+            client,
+            pairs: Pairs::default(),
         })
     }
 
@@ -88,10 +94,11 @@ impl Tap {
         if body.len() > MAX_BODY {
             return Err("hook payload over 1 MiB".into());
         }
-        let v: Value = serde_json::from_slice(body).map_err(|_| "hook payload is not JSON")?;
+        let mut v: Value = serde_json::from_slice(body).map_err(|_| "hook payload is not JSON")?;
         if v.get("session_id").and_then(Value::as_str) != Some(self.session_id.as_str()) {
             return Err("hook payload is for another session".into());
         }
+        self.pairs.translate(&self.client, &mut v);
         // One line, whatever the sender's formatting was.
         let line = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
         let batch = self.norm.hook_line(&line, at);

@@ -13,16 +13,18 @@ use tokio::sync::mpsc;
 
 use aibus_core::{Command, Msg, Screen, SessionsQuery};
 use aibus_tap::codex::Codex;
+use aibus_tap::others::Other;
 use aibus_tap::{show, Env};
 
 /// What `query` shows. `state` is aibus's state directory, `config` Claude Code's, `codex` the
-/// Codex home when there is one; `lister` is the
+/// Codex home when there is one, `others` the other clients installed; `lister` is the
 /// `claude agents --json` call, passed in so a test never needs the CLI.
 pub fn apply(
     query: &SessionsQuery,
     state: &Path,
     config: &Path,
     codex: Option<&Path>,
+    others: &[Other],
     lister: &dyn Fn() -> Result<Vec<u8>, String>,
     redactor: &Redactor,
 ) -> Vec<Msg> {
@@ -38,9 +40,12 @@ pub fn apply(
     };
     let codex = codex.map(|home| Codex { home: home.into() });
     let shown = match query {
-        SessionsQuery::List => show::list_with(&env, lister, codex.as_ref(), redactor)
-            .map(|t| ("sessions".to_owned(), t)),
+        SessionsQuery::List => {
+            let text = show::list_with(&env, lister, codex.as_ref(), redactor);
+            show::others_list(text, others, redactor).map(|t| ("sessions".to_owned(), t))
+        }
         SessionsQuery::Tap(s) => show::tap_with(&env, lister, codex.as_ref(), redactor, s)
+            .or_else(|why| show::other_tap(&env, others, redactor, s).ok_or(why))
             .map(|t| (format!("tap {}", aibus_trace::view::clean(s, 40)), t)),
     };
     match shown {
@@ -63,6 +68,8 @@ pub struct Setup {
     pub config: Option<PathBuf>,
     /// `CODEX_HOME`, else `~/.codex`.
     pub codex: Option<PathBuf>,
+    /// The other clients installed here (#348).
+    pub others: Vec<Other>,
     pub redactor: Redactor,
 }
 
@@ -82,6 +89,7 @@ pub fn spawn(
             &setup.state,
             &config,
             setup.codex.as_deref(),
+            &setup.others,
             &*lister,
             &setup.redactor,
         ) {
