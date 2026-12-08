@@ -282,9 +282,10 @@ fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_job() {
     let mut d = Devq::default();
     d.apply(Update::Pool(Ok(pool())));
     let ids = |d: &Devq| {
+        let tail = |s: String| s[s.len() - 4..].to_owned();
         d.visible()
             .iter()
-            .map(|j| j.id.to_string()[28..].to_owned())
+            .map(|j| tail(j.id.to_string()))
             .collect::<Vec<_>>()
     };
     assert_eq!(ids(&d), ["0005", "0004", "0003", "0002", "0001"]);
