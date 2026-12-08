@@ -1,26 +1,36 @@
 //! #419: reliability and abuse tests for devq.
 //!
-//! The harness is two pieces: [`chaos::Chaos`] breaks a backend on request, and
-//! [`invariants::History`] judges what clients saw. The tests here prove both against the fakes,
-//! so a green run later against the real coordinator and a real Swarm means something.
-//! `tools/devq-lab/reliability-419.sh` is the lab side.
+//! Two pieces of harness: [`chaos::Chaos`] breaks a backend on request, and [`invariants::History`]
+//! judges what clients saw. This file proves both against the fakes, so a quiet run elsewhere means
+//! something, and holds the pool the other modules share: a real coordinator and journal over the
+//! fake backend. `crash` kills it at every side effect, `outage` takes the manager, a worker or the
+//! status away, `security` attacks the HTTP API. The same things against a real Swarm and the real
+//! binary are `tools/devq-lab/reliability-419.sh` and `tools/devq-lab/crash-419.sh`.
 
 mod chaos;
+mod crash;
 mod invariants;
+mod outage;
+mod security;
 
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use aibus_devq_core::backend::{Backend, BackendErrorKind, ServiceSpec, TaskState};
+use aibus_devq::auth::{Principal, Tokens};
+use aibus_devq::client::HttpClient;
+use aibus_devq::coordinator::Coordinator;
+use aibus_devq::server;
+use aibus_devq_core::api::{ListQuery, MAX_LIST_LIMIT};
+use aibus_devq_core::backend::{service_name, Backend, BackendErrorKind, ServiceSpec, TaskState};
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::clock::FakeClock;
-use aibus_devq_core::config::{DevqConfig, JobSpec};
+use aibus_devq_core::config::{DevqConfig, Image, JobSpec};
 use aibus_devq_core::fake::FakeBackend;
 use aibus_devq_core::fake_client::FakeClient;
 use aibus_devq_core::worker::Platform;
 use aibus_devq_core::{
-    AttemptId, Availability, JobId, JobOutcome, JobRequest, JobState, OomEvidence, OutcomeKind,
-    ResourceRequest, WorkerInfo,
+    AttemptId, Availability, JobId, JobRequest, JobState, JobStatus, ResourceRequest, WorkerInfo,
 };
 
 use chaos::{Call, Chaos};
@@ -78,26 +88,216 @@ fn service() -> ServiceSpec {
 }
 
 /// A fake pool of one 2 CPU worker, behind the fault injector.
-fn pool() -> (Arc<FakeBackend>, Chaos) {
+fn backend() -> (Arc<FakeBackend>, Chaos) {
     let fake = Arc::new(FakeBackend::new(Arc::new(FakeClock::at(0))));
     fake.add_worker("a", size(2, 8));
     let chaos = Chaos::new(fake.clone());
     (fake, chaos)
 }
 
-fn succeeded() -> JobOutcome {
-    JobOutcome {
-        outcome: OutcomeKind::Succeeded,
-        command_exit_code: Some(0),
-        error_code: None,
-        message: None,
-        oom: OomEvidence::None,
+fn operator() -> Principal {
+    Principal {
+        name: "op".into(),
+        operator: true,
     }
+}
+
+/// A coordinator and its journal over a fake pool.
+struct Pool {
+    dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    fake: Arc<FakeBackend>,
+    chaos: Arc<Chaos>,
+    coordinator: Arc<Coordinator>,
+}
+
+fn open(config: DevqConfig, chaos: &Arc<Chaos>, clock: &Arc<FakeClock>) -> Arc<Coordinator> {
+    Coordinator::open(config, None, chaos.clone(), clock.clone()).unwrap()
+}
+
+fn pool_with(workers: &[(&str, ResourceRequest)], change: impl FnOnce(&mut DevqConfig)) -> Pool {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let fake = Arc::new(FakeBackend::new(clock.clone()));
+    for (id, total) in workers {
+        fake.add_worker(id, *total);
+    }
+    let chaos = Arc::new(Chaos::new(fake.clone()));
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+        },
+    );
+    change(&mut config);
+    let coordinator = open(config, &chaos, &clock);
+    Pool {
+        dir,
+        clock,
+        fake,
+        chaos,
+        coordinator,
+    }
+}
+
+fn pool() -> Pool {
+    pool_with(&[("a", size(2, 8))], |_| {})
+}
+
+impl Pool {
+    fn submit(&self, key: &str) -> JobId {
+        self.coordinator
+            .submit(&operator(), &request(key))
+            .unwrap()
+            .job_id
+    }
+
+    fn status(&self, job: JobId) -> JobStatus {
+        self.coordinator.status(&operator(), job).unwrap()
+    }
+
+    fn state(&self, job: JobId) -> JobState {
+        self.status(job).state
+    }
+
+    fn name(&self, job: JobId) -> String {
+        service_name("local", job, self.status(job).attempt.number)
+    }
+
+    async fn tick(&self, times: usize) {
+        for _ in 0..times {
+            // An injected failure comes back as an error; the next pass is what matters.
+            let _ = self.coordinator.reconcile().await;
+        }
+    }
+
+    async fn look(&self, history: &mut History) {
+        let query = ListQuery {
+            limit: Some(MAX_LIST_LIMIT),
+            ..ListQuery::default()
+        };
+        let jobs = self.coordinator.list(&operator(), &query).unwrap().jobs;
+        history.observe(&jobs, &self.coordinator.workers().await.workers);
+    }
+
+    /// A new coordinator on the same state and the same pool, as after a kill.
+    fn restart(self) -> Pool {
+        let config = self.coordinator.config().clone();
+        self.chaos.hang_at(None);
+        drop(self.coordinator);
+        let coordinator = open(config, &self.chaos, &self.clock);
+        Pool {
+            coordinator,
+            ..self
+        }
+    }
+
+    /// Serves the API on loopback for three principals and returns where.
+    async fn serve(&self) -> SocketAddr {
+        let tokens = self.dir.path().join("tokens.json");
+        let entries: Vec<_> = ["alice", "bob", "op"]
+            .iter()
+            .map(|who| {
+                serde_json::json!({"principal": who, "token": token(who), "operator": *who == "op"})
+            })
+            .collect();
+        std::fs::write(
+            &tokens,
+            serde_json::json!({ "tokens": entries }).to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tokens, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let tokens = Tokens::load(&tokens).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(server::serve(
+            self.coordinator.clone(),
+            tokens,
+            listener,
+            std::future::pending(),
+        ));
+        address
+    }
+
+    fn client(&self, address: SocketAddr, who: &str) -> HttpClient {
+        let file = self.dir.path().join(format!("{who}.token"));
+        std::fs::write(&file, token(who)).unwrap();
+        let mut config = DevqConfig::default();
+        config.client.url = format!("http://{address}");
+        config.client.token_file = Some(file);
+        HttpClient::connect(&config).unwrap()
+    }
+}
+
+/// The test token of a principal.
+fn token(who: &str) -> String {
+    format!("{who}-token-0123456789abcdef")
+}
+
+/// Twenty clients at once against a coordinator whose pool holds six of the jobs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_concurrent_requests_queue_and_complete_within_reservations() {
+    let pool = pool_with(&[("a", size(2, 8)), ("b", size(4, 8))], |_| {});
+    let address = pool.serve().await;
+    let client = Arc::new(pool.client(address, "op"));
+    let mut submits = tokio::task::JoinSet::new();
+    for i in 0..20 {
+        let client = client.clone();
+        submits.spawn(async move { client.submit(&request(&format!("k{i}"))).await });
+    }
+    let ids: BTreeSet<JobId> = submits
+        .join_all()
+        .await
+        .into_iter()
+        .map(|r| r.unwrap().job_id)
+        .collect();
+    assert_eq!(ids.len(), 20);
+
+    let mut history = History::default();
+    for _round in 0..40 {
+        pool.tick(1).await;
+        history.sample(client.as_ref()).await.unwrap();
+        if history.latest().all(|j| j.state.is_settled()) {
+            break;
+        }
+        for service in pool.fake.list_owned().await.unwrap() {
+            if service.task == TaskState::Running {
+                pool.fake.finish(&service.name, 0);
+            }
+        }
+    }
+    assert_eq!(history.violations, BTreeSet::new());
+    assert_eq!(history.peak_running, 6);
+    assert_eq!(history.latest().count(), 20);
+    assert!(history.latest().all(|j| j.state == JobState::Succeeded));
+    assert_eq!(pool.fake.creates(), 20);
+    assert!(pool.fake.list_owned().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_key_sent_twenty_times_at_once_over_http_is_one_job() {
+    let pool = pool();
+    let address = pool.serve().await;
+    let client = Arc::new(pool.client(address, "alice"));
+    let wanted = request("same");
+    let mut submits = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let (client, wanted) = (client.clone(), wanted.clone());
+        submits.spawn(async move { client.submit(&wanted).await.unwrap() });
+    }
+    let answers = submits.join_all().await;
+    let ids: BTreeSet<JobId> = answers.iter().map(|a| a.job_id).collect();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(answers.iter().filter(|a| !a.deduplicated).count(), 1);
 }
 
 #[tokio::test]
 async fn a_lost_create_answer_leaves_one_service_to_adopt() {
-    let (fake, chaos) = pool();
+    let (fake, chaos) = backend();
     let spec = service();
     chaos.lose_next_create();
     let lost = chaos.create(&spec).await.unwrap_err();
@@ -111,7 +311,7 @@ async fn a_lost_create_answer_leaves_one_service_to_adopt() {
 
 #[tokio::test]
 async fn an_outage_refuses_every_call_and_changes_nothing() {
-    let (fake, chaos) = pool();
+    let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
     chaos.create(&spec).await.unwrap();
@@ -138,7 +338,7 @@ async fn an_outage_refuses_every_call_and_changes_nothing() {
 
 #[tokio::test]
 async fn stale_status_keeps_the_last_look_until_it_clears() {
-    let (fake, chaos) = pool();
+    let (fake, chaos) = backend();
     let spec = service();
     let name = spec.name();
     chaos.create(&spec).await.unwrap();
@@ -153,72 +353,6 @@ async fn stale_status_keeps_the_last_look_until_it_clears() {
     );
     chaos.set_stale(false);
     assert_eq!(task().await, TaskState::Complete);
-}
-
-/// Twenty clients at once on a pool that holds six jobs. The test moves the jobs itself (there is
-/// no coordinator in it); what it proves is that the sampling sees the queue and stays quiet when
-/// nothing is wrong.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn twenty_concurrent_requests_queue_and_settle_cleanly() {
-    let client = Arc::new(FakeClient::default());
-    let workers = [worker("a", size(2, 8)), worker("b", size(4, 8))];
-    client.set_workers(workers.to_vec());
-    let mut submits = tokio::task::JoinSet::new();
-    for i in 0..20 {
-        let client = client.clone();
-        submits.spawn(async move { client.submit(&request(&format!("k{i}"))).await });
-    }
-    let ids: BTreeSet<JobId> = submits
-        .join_all()
-        .await
-        .into_iter()
-        .map(|r| r.unwrap().job_id)
-        .collect();
-    assert_eq!(ids.len(), 20);
-
-    let mut history = History::default();
-    let mut waiting: Vec<JobId> = ids.iter().copied().collect();
-    let mut running: Vec<JobId> = Vec::new();
-    for _round in 0..20 {
-        history.sample(client.as_ref()).await.unwrap();
-        for job in running.drain(..) {
-            client.set_state(job, JobState::Collecting, None).unwrap();
-            client.set_outcome(job, succeeded()).unwrap();
-            client.set_state(job, JobState::Succeeded, None).unwrap();
-        }
-        for w in &workers {
-            for _slot in 0..w.total.nano_cpus / 1_000_000_000 {
-                let Some(job) = waiting.pop() else { break };
-                client.set_state(job, JobState::Submitted, None).unwrap();
-                client.set_worker(job, &w.id).unwrap();
-                client.set_state(job, JobState::Running, None).unwrap();
-                running.push(job);
-            }
-        }
-        history.sample(client.as_ref()).await.unwrap();
-        if history.latest().all(|j| j.state.is_settled()) {
-            break;
-        }
-    }
-    assert_eq!(history.violations, BTreeSet::new());
-    assert_eq!(history.peak_running, 6);
-    assert_eq!(history.latest().count(), 20);
-    assert!(history.latest().all(|j| j.state == JobState::Succeeded));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_same_key_sent_twenty_times_at_once_is_one_job() {
-    let client = Arc::new(FakeClient::default());
-    let wanted = request("same");
-    let mut submits = tokio::task::JoinSet::new();
-    for _ in 0..20 {
-        let (client, wanted) = (client.clone(), wanted.clone());
-        submits.spawn(async move { client.submit(&wanted).await.unwrap() });
-    }
-    let answers = submits.join_all().await;
-    let ids: BTreeSet<JobId> = answers.iter().map(|a| a.job_id).collect();
-    assert_eq!(ids.len(), 1);
-    assert_eq!(answers.iter().filter(|a| !a.deduplicated).count(), 1);
 }
 
 /// Each way of lying has to be caught, or a quiet run proves nothing.
