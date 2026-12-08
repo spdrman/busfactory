@@ -4,4 +4,4 @@
  * The closed set of things the UI can ask for. Every one is a read. There is no command that runs
  * a process, writes the store or takes a path, and an unknown command does not deserialize.
  */
-export type Command = { "cmd": "list_runs" } | { "cmd": "projection", run: string, } | { "cmd": "events", run: string, after: string | null, limit: number | null, };
+export type Command = { "cmd": "list_runs" } | { "cmd": "projection", run: string, } | { "cmd": "events", run: string, after: string | null, limit: number | null, } | { "cmd": "graph", run: string, after: string | null, limit: number | null, } | { "cmd": "agent_tools", run: string, attempt_id: string, agent_id: string, offset: number, limit: number | null, } | { "cmd": "edge", run: string, attempt_id: string, child: string, };

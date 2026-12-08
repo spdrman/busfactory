@@ -272,3 +272,15 @@ I wired `workflow run` onto the scheduler. These parts are not in it...
 * **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
 * **An account fallback during an aibus step** can move it to another provider after consent was decided.
 * **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
+
+## #310 live execution graph
+
+I wired the bridge into the desktop host and built the live graph. Left for later...
+
+- **A live supervised run.** The graph follows any trace on disk by cursor, but nothing in the desktop app starts a run, so the start-up view is the labelled fixture replay.
+- **macOS.** No WKWebView build, run or measurement. The steps are in `docs/desktop/VERIFY-MACOS.md`.
+- **The revisit trigger on real hardware.** The numbers I have are from Xvfb with software rendering, which can't pass or fail the gate.
+- **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
+- **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
+- **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
+

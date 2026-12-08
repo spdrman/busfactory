@@ -14,6 +14,9 @@
 //! `tests/contract.rs` fails when it drifts from the Rust.
 #![forbid(unsafe_code)]
 
+mod live;
+pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE};
+
 use std::fmt;
 use std::path::Path;
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -91,6 +94,33 @@ impl From<&Evidence> for EvidenceDto {
             event_id: e.event_id.to_string(),
             visibility: e.visibility.into(),
             origin: wire(e.origin),
+        }
+    }
+}
+
+impl From<&aibus_trace::ToolNode> for ToolCallDto {
+    fn from(t: &aibus_trace::ToolNode) -> Self {
+        Self {
+            attempt_id: t.attempt_id.to_string(),
+            tool_use_id: t.tool_use_id.clone(),
+            agent_id: t.agent_id.clone(),
+            name: t.name.as_deref().map(|n| aibus_trace::view::clean(n, 160)),
+            outcome: t.outcome.into(),
+            evidence: t.evidence.iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<&aibus_trace::Edge> for EdgeDto {
+    fn from(e: &aibus_trace::Edge) -> Self {
+        Self {
+            attempt_id: e.attempt_id.to_string(),
+            parent: e.parent.clone(),
+            child: e.child.clone(),
+            via_tool_use_id: e.via_tool_use_id.clone(),
+            level: e.level.into(),
+            cross_checked: e.cross_checked,
+            sources: e.sources.iter().map(Into::into).collect(),
         }
     }
 }
@@ -224,6 +254,62 @@ pub struct EventBatch {
     pub more: bool,
 }
 
+/// An attempt's state, as the graph header shows it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct AttemptDto {
+    pub attempt_id: String,
+    /// The trace's `AttemptStatus` wire name; `None` while no end is recorded.
+    pub status: Option<String>,
+    pub requires_reconciliation: bool,
+}
+
+/// One agent of the graph with the delegation edge into it and its tool calls counted, not listed.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct GraphNodeDto {
+    pub attempt_id: String,
+    pub agent_id: String,
+    pub provider: Option<String>,
+    pub role: Option<String>,
+    pub status: Option<String>,
+    /// aibus's clock at the agent's first event, and at its stop when one was recorded.
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub parent: Option<String>,
+    pub via_tool_use_id: Option<String>,
+    /// The edge's evidence level; `None` for the lead, which has no edge.
+    pub level: Option<Visibility>,
+    pub cross_checked: bool,
+    /// How many events back the edge. `Command::Edge` lists them.
+    pub sources: u32,
+    pub tools: u32,
+    pub tools_failed: u32,
+    /// Started and never finished in the trace.
+    pub tools_open: u32,
+}
+
+/// What changed in a run's graph after the cursor `after`. Apply `nodes` by (attempt, agent) over
+/// what is held and take `next` as the new cursor; `more` says another delta is waiting.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct GraphDelta {
+    pub schema_version: u32,
+    pub run: String,
+    pub after: Option<String>,
+    pub next: Option<String>,
+    pub more: bool,
+    pub workflow_run_id: Option<String>,
+    pub events: u32,
+    pub agents: u32,
+    pub tools: u32,
+    /// Gaps the trace reported. Edges of level `unavailable` are gaps too and show as edges.
+    pub gaps: u32,
+    pub attempts: Vec<AttemptDto>,
+    pub nodes: Vec<GraphNodeDto>,
+    /// The evidence levels in words, and what to say of a child nothing names a parent for: the
+    /// TUI's own text.
+    pub levels: String,
+    pub parent_unavailable: String,
+}
+
 /// The closed set of things the UI can ask for. Every one is a read. There is no command that runs
 /// a process, writes the store or takes a path, and an unknown command does not deserialize.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -238,6 +324,26 @@ pub enum Command {
         after: Option<String>,
         limit: Option<u32>,
     },
+    /// The graph nodes that changed after the cursor.
+    Graph {
+        run: String,
+        after: Option<String>,
+        limit: Option<u32>,
+    },
+    /// A page of one agent's tool calls, for an expanded node.
+    AgentTools {
+        run: String,
+        attempt_id: String,
+        agent_id: String,
+        offset: u32,
+        limit: Option<u32>,
+    },
+    /// The delegation edge into `child`, with the events behind it.
+    Edge {
+        run: String,
+        attempt_id: String,
+        child: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -249,9 +355,28 @@ pub struct Request {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
-    Runs { runs: Vec<RunDto> },
-    Projection { projection: ProjectionDto },
-    Events { batch: EventBatch },
+    Runs {
+        runs: Vec<RunDto>,
+    },
+    Projection {
+        projection: ProjectionDto,
+    },
+    Events {
+        batch: EventBatch,
+    },
+    Graph {
+        delta: GraphDelta,
+    },
+    AgentTools {
+        agent_id: String,
+        offset: u32,
+        total: u32,
+        tools: Vec<ToolCallDto>,
+    },
+    Edge {
+        edge: EdgeDto,
+        total_sources: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,144 +425,111 @@ pub enum Response {
     Error { error: BridgeError },
 }
 
-/// Answers one request from the runs under `root`.
+/// Answers one request from the runs under `root`, reading them afresh. A caller that asks more
+/// than once keeps a `Bridge`.
 pub fn handle(root: &Path, req: &Request) -> Result<Reply, BridgeError> {
-    if req.schema_version != BRIDGE_SCHEMA {
-        let fix = if req.schema_version < BRIDGE_SCHEMA {
-            "update the desktop app to match this aibus"
-        } else {
-            "update aibus to match the desktop app"
-        };
-        return Err(err(
-            ErrorCode::SchemaMismatch,
-            format!(
-                "the UI speaks bridge schema {} and aibus speaks {}: {fix}",
-                req.schema_version, BRIDGE_SCHEMA
-            ),
-        ));
+    Bridge::new(root).handle(req)
+}
+
+/// `handle` for the wire.
+pub fn handle_json(root: &Path, request: &str) -> String {
+    Bridge::new(root).handle_json(request)
+}
+
+fn check_schema(req: &Request) -> Result<(), BridgeError> {
+    if req.schema_version == BRIDGE_SCHEMA {
+        return Ok(());
     }
-    match &req.command {
-        Command::ListRuns => Ok(Reply::Runs {
-            runs: view::fleet(root)
-                .iter()
-                .map(|r| RunDto {
-                    id: r.id.clone(),
-                    state: wire(r.state),
-                    provider: r.provider.clone(),
-                    last_seen: r.last_seen.clone(),
-                    events: r.events as u32,
-                    attempts: r.attempts as u32,
-                    agents: r.agents as u32,
-                    tools: r.tools as u32,
-                    edges: r.edges.map(|n| n as u32),
-                    gaps: r.gaps as u32,
-                    error: r.error.clone(),
-                })
-                .collect(),
-        }),
-        Command::Projection { run } => {
-            let rec = load(root, run)?;
-            let p = project(&rec.events);
-            Ok(Reply::Projection {
-                projection: ProjectionDto {
-                    schema_version: BRIDGE_SCHEMA,
-                    run: run.clone(),
-                    head: rec.events.last().map(|e| e.event_id.to_string()),
-                    agents: p
-                        .agents
-                        .iter()
-                        .map(|a| AgentDto {
-                            attempt_id: a.attempt_id.to_string(),
-                            agent_id: a.agent_id.clone(),
-                            role: a.role.clone(),
-                            status: a.status.clone(),
-                            evidence: a.evidence.iter().map(Into::into).collect(),
-                        })
-                        .collect(),
-                    tools: p
-                        .tools
-                        .iter()
-                        .map(|t| ToolCallDto {
-                            attempt_id: t.attempt_id.to_string(),
-                            tool_use_id: t.tool_use_id.clone(),
-                            agent_id: t.agent_id.clone(),
-                            name: t.name.clone(),
-                            outcome: t.outcome.into(),
-                            evidence: t.evidence.iter().map(Into::into).collect(),
-                        })
-                        .collect(),
-                    edges: p
-                        .edges
-                        .iter()
-                        .map(|e| EdgeDto {
-                            attempt_id: e.attempt_id.to_string(),
-                            parent: e.parent.clone(),
-                            child: e.child.clone(),
-                            via_tool_use_id: e.via_tool_use_id.clone(),
-                            level: e.level.into(),
-                            cross_checked: e.cross_checked,
-                            sources: e.sources.iter().map(Into::into).collect(),
-                        })
-                        .collect(),
-                    gaps: p
-                        .gaps
-                        .iter()
-                        .map(|g| GapDto {
-                            position: g.position,
-                            attempt_id: g.attempt_id.to_string(),
-                            reason: g.reason.clone(),
-                        })
-                        .collect(),
-                },
+    let fix = if req.schema_version < BRIDGE_SCHEMA {
+        "update the desktop app to match this aibus"
+    } else {
+        "update aibus to match the desktop app"
+    };
+    Err(err(
+        ErrorCode::SchemaMismatch,
+        format!(
+            "the UI speaks bridge schema {} and aibus speaks {}: {fix}",
+            req.schema_version, BRIDGE_SCHEMA
+        ),
+    ))
+}
+
+fn runs(root: &Path) -> Vec<RunDto> {
+    view::fleet(root)
+        .iter()
+        .map(|r| RunDto {
+            id: r.id.clone(),
+            state: wire(r.state),
+            provider: r.provider.clone(),
+            last_seen: r.last_seen.clone(),
+            events: r.events as u32,
+            attempts: r.attempts as u32,
+            agents: r.agents as u32,
+            tools: r.tools as u32,
+            edges: r.edges.map(|n| n as u32),
+            gaps: r.gaps as u32,
+            error: r.error.clone(),
+        })
+        .collect()
+}
+
+fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
+    let p = project(events);
+    ProjectionDto {
+        schema_version: BRIDGE_SCHEMA,
+        run: run.to_owned(),
+        head: events.last().map(|e| e.event_id.to_string()),
+        agents: p
+            .agents
+            .iter()
+            .map(|a| AgentDto {
+                attempt_id: a.attempt_id.to_string(),
+                agent_id: a.agent_id.clone(),
+                role: a.role.clone(),
+                status: a.status.clone(),
+                evidence: a.evidence.iter().map(Into::into).collect(),
             })
-        }
-        Command::Events { run, after, limit } => {
-            let rec = load(root, run)?;
-            Ok(Reply::Events {
-                batch: events_after(run, &rec.events, after.as_deref(), *limit)?,
+            .collect(),
+        tools: p.tools.iter().map(Into::into).collect(),
+        edges: p.edges.iter().map(Into::into).collect(),
+        gaps: p
+            .gaps
+            .iter()
+            .map(|g| GapDto {
+                position: g.position,
+                attempt_id: g.attempt_id.to_string(),
+                reason: g.reason.clone(),
             })
-        }
+            .collect(),
     }
 }
 
-/// `handle` for the wire: parses a request, answers it, and turns any failure (including a request
-/// that does not parse, such as an unknown command) into a `Response::Error`.
-pub fn handle_json(root: &Path, request: &str) -> String {
-    let res = serde_json::from_str::<Request>(request)
-        .map_err(|e| err(ErrorCode::BadRequest, format!("not a bridge request: {e}")))
-        .and_then(|r| handle(root, &r));
-    let out = match res {
-        Ok(reply) => Response::Ok { reply },
-        Err(error) => Response::Error { error },
-    };
-    serde_json::to_string(&out).unwrap_or_default()
+fn unsupported(run: &str, lines: u64) -> BridgeError {
+    err(
+        ErrorCode::SchemaMismatch,
+        format!(
+            "{run} was written under another trace schema ({lines} lines skipped) and this build reads \
+             schema {TRACE_SCHEMA}: open it with the aibus that recorded it, or update aibus"
+        ),
+    )
 }
 
 fn load(root: &Path, run: &str) -> Result<Recorded, BridgeError> {
     let dir = view::resolve(root, run).map_err(|m| err(ErrorCode::UnknownRun, m))?;
     let rec = Recorded::load(&dir).map_err(|e| err(ErrorCode::Io, format!("{run}: {e}")))?;
     if rec.events.is_empty() && rec.report.unsupported_schema > 0 {
-        return Err(err(
-            ErrorCode::SchemaMismatch,
-            format!(
-                "{run} was written under another trace schema ({} lines skipped) and this build reads \
-                 schema {TRACE_SCHEMA}: open it with the aibus that recorded it, or update aibus",
-                rec.report.unsupported_schema
-            ),
-        ));
+        return Err(unsupported(run, rec.report.unsupported_schema));
     }
     Ok(rec)
 }
 
-/// The events of a run after `after`, at most `limit` (default 200, never over `MAX_BATCH`). `events`
-/// is in event id order, as `Recorded` keeps it.
-fn events_after(
+/// The index of the first event after the cursor `after`, in events sorted by id.
+fn cursor_index(
     run: &str,
     events: &[TraceEvent],
     after: Option<&str>,
-    limit: Option<u32>,
-) -> Result<EventBatch, BridgeError> {
-    let start = match after {
+) -> Result<usize, BridgeError> {
+    Ok(match after {
         None => 0,
         Some(c) => {
             let id = c.parse::<uuid::Uuid>().map_err(|_| {
@@ -456,7 +548,18 @@ fn events_after(
                 }
             }
         }
-    };
+    })
+}
+
+/// The events of a run after `after`, at most `limit` (default 200, never over `MAX_BATCH`). `events`
+/// is in event id order, as `Recorded` keeps it.
+fn events_after(
+    run: &str,
+    events: &[TraceEvent],
+    after: Option<&str>,
+    limit: Option<u32>,
+) -> Result<EventBatch, BridgeError> {
+    let start = cursor_index(run, events, after)?;
     let n = limit.unwrap_or(DEFAULT_BATCH).clamp(1, MAX_BATCH) as usize;
     let end = (start + n).min(events.len());
     let slice = &events[start..end];
