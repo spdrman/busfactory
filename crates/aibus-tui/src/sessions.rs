@@ -12,14 +12,17 @@ use aibus_core::Redactor;
 use tokio::sync::mpsc;
 
 use aibus_core::{Command, Msg, Screen, SessionsQuery};
+use aibus_tap::codex::Codex;
 use aibus_tap::{show, Env};
 
-/// What `query` shows. `state` is aibus's state directory, `config` the CLI's; `lister` is the
+/// What `query` shows. `state` is aibus's state directory, `config` Claude Code's, `codex` the
+/// Codex home when there is one; `lister` is the
 /// `claude agents --json` call, passed in so a test never needs the CLI.
 pub fn apply(
     query: &SessionsQuery,
     state: &Path,
     config: &Path,
+    codex: Option<&Path>,
     lister: &dyn Fn() -> Result<Vec<u8>, String>,
     redactor: &Redactor,
 ) -> Vec<Msg> {
@@ -33,11 +36,11 @@ pub fn apply(
         state: state.to_owned(),
         config: config.to_owned(),
     };
+    let codex = codex.map(|home| Codex { home: home.into() });
     let shown = match query {
-        SessionsQuery::List => {
-            show::list(&env, lister, redactor).map(|t| ("sessions".to_owned(), t))
-        }
-        SessionsQuery::Tap(s) => show::tap(&env, lister, redactor, s)
+        SessionsQuery::List => show::list_with(&env, lister, codex.as_ref(), redactor)
+            .map(|t| ("sessions".to_owned(), t)),
+        SessionsQuery::Tap(s) => show::tap_with(&env, lister, codex.as_ref(), redactor, s)
             .map(|t| (format!("tap {}", aibus_trace::view::clean(s, 40)), t)),
     };
     match shown {
@@ -58,6 +61,8 @@ pub fn apply(
 pub struct Setup {
     pub state: PathBuf,
     pub config: Option<PathBuf>,
+    /// `CODEX_HOME`, else `~/.codex`.
+    pub codex: Option<PathBuf>,
     pub redactor: Redactor,
 }
 
@@ -72,7 +77,14 @@ pub fn spawn(
     let (query, setup) = (query.clone(), setup.clone());
     std::thread::spawn(move || {
         let config = setup.config.clone().unwrap_or_default();
-        for m in apply(&query, &setup.state, &config, &*lister, &setup.redactor) {
+        for m in apply(
+            &query,
+            &setup.state,
+            &config,
+            setup.codex.as_deref(),
+            &*lister,
+            &setup.redactor,
+        ) {
             if tx.blocking_send(m).is_err() {
                 return;
             }

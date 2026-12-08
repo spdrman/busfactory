@@ -268,3 +268,11 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * The peer credential refusal has no test: it needs a listener of another user behind a socket of mine.
 * The fork is headless and one prompt long. The reply is not kept (metadata only); `claude --resume <new id>` opens it. There is no `/fork` on the TUI.
 * A socket sitting directly in a shared directory such as `/tmp` is now refused. I have not checked where a real Claude Code puts its inbox socket on every OS.
+
+## #428 Codex sessions (phase 3a of #348)
+
+* **No live check.** Everything about Codex comes from its docs and source and a fake daemon in the tests. Not run against a real Codex: the socket path and upgrade, the `thread/read` fields (`cwd`, `source`, `cliVersion`), that the hook `session_id` is the thread id (a fork may differ), and that trusted hooks reach the receiver.
+* **Steer and interrupt are off.** Turning them on needs the live check that a second client can act on a terminal's thread, and then the same confirm, one-controller lock, audit row and rate limit that `control::send` gives Claude Code.
+* **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
+* **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
+* **`codex queue`** is not used: it is in `--help` but not in the docs.

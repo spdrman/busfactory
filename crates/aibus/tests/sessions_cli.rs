@@ -182,14 +182,51 @@ fn hooks_install_yes_then_uninstall_yes_round_trips_and_keeps_the_token_out_of_t
 }
 
 #[test]
-fn hooks_install_refuses_a_client_other_than_claude() {
+fn hooks_install_refuses_a_client_it_has_no_hooks_for() {
     let home = aibus_testkit::xdg_temp();
     let o = aibus(
         home.path(),
-        &["sessions", "hooks", "install", "--client", "codex", "--yes"],
+        &[
+            "sessions", "hooks", "install", "--client", "cursor", "--yes",
+        ],
     );
     assert!(!o.status.success());
     assert!(stderr(&o).contains("claude"), "{}", stderr(&o));
+}
+
+#[test]
+fn codex_hooks_go_into_hooks_json_and_come_out_again() {
+    let home = aibus_testkit::xdg_temp();
+    let codex = home.path().join("codex");
+    fs::create_dir_all(&codex).unwrap();
+    let dir = codex.to_str().unwrap();
+    let run = |verb: &str| {
+        let o = sessions(
+            home.path(),
+            &[
+                "hooks",
+                verb,
+                "--client",
+                "codex",
+                "--config-dir",
+                dir,
+                "--yes",
+            ],
+        );
+        assert!(o.status.success(), "{}", stderr(&o));
+        out(&o)
+    };
+    let said = run("install");
+    assert!(said.contains("/hooks"), "{said}");
+    let file = fs::read_to_string(codex.join("hooks.json")).unwrap();
+    assert!(
+        file.contains("PreToolUse") && file.contains("aibus-tap-hook.sh"),
+        "{file}"
+    );
+    assert!(!file.contains("PostToolUseFailure") && !file.contains("PermissionRequest"));
+    run("uninstall");
+    let file = fs::read_to_string(codex.join("hooks.json")).unwrap();
+    assert!(!file.contains("aibus-tap-hook.sh"), "{file}");
 }
 
 #[test]

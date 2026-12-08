@@ -498,7 +498,7 @@ pub enum SessionsCmd {
         #[arg(long, value_name = "DIR")]
         config_dir: Option<PathBuf>,
     },
-    /// Put aibus's hooks in your Claude Code settings, or take them out again
+    /// Put aibus's hooks in your Claude Code or Codex config, or take them out again
     #[command(subcommand)]
     Hooks(SessionsHooksCmd),
     /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
@@ -523,7 +523,7 @@ pub enum SessionsCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsHooksCmd {
-    /// Show the exact change to `<config>/settings.json` and ask before writing it
+    /// Show the exact change to the client's hooks file and ask before writing it
     Install {
         #[arg(long, value_name = "CLIENT")]
         client: String,

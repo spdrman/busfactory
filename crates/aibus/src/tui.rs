@@ -375,6 +375,7 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
     opts.sessions = Some(aibus_tui::sessions::Setup {
         state: paths.state.clone(),
         config: aibus_tap::Env::claude_config_from_env(),
+        codex: aibus_tap::codex::Codex::home_from_env(),
         redactor: ctx.redactor.clone(),
     });
     count_session(&paths.state);
