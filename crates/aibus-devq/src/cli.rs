@@ -170,7 +170,15 @@ pub fn not_built(what: &str) -> u8 {
 pub fn run(cli: DevqCli) -> u8 {
     not_built(match cli.action {
         None => "the devq screen",
-        Some(Action::Serve) => "serve",
+        Some(Action::Serve) => {
+            return match crate::serve::serve(cli.config.as_deref()) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("devq: {e}");
+                    exit::VALIDATION
+                }
+            }
+        }
         Some(Action::Run { .. }) => "run",
         Some(Action::Submit(_)) => "submit",
         Some(Action::List { .. }) => "list",
