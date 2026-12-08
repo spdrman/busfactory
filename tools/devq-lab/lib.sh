@@ -10,7 +10,12 @@ DIND_IMAGE=${DEVQ_LAB_DIND_IMAGE:-docker:29.10.1-dind}
 REGISTRY_IMAGE=${DEVQ_LAB_REGISTRY_IMAGE:-registry:2}
 JOB_BASE=${DEVQ_LAB_JOB_BASE:-alpine:3.20}
 SUBNET=${DEVQ_LAB_SUBNET:-10.231.41}               # a /24, first three octets
-TTL=${DEVQ_LAB_TTL:-3600}                          # every lab container stops itself after this long
+TTL=${DEVQ_LAB_TTL:-5400}                          # every lab container stops itself after this long
+# Each node's /var/lib/docker is a tmpfs volume: raft and container creation fsync, and on a busy host disk
+# that stalled the nodes for minutes. A tiny holder container keeps it mounted across a node restart.
+# DEVQ_LAB_TMPFS=0 goes back to an ordinary anonymous volume.
+TMPFS=${DEVQ_LAB_TMPFS:-1}
+TMPFS_SIZE=${DEVQ_LAB_TMPFS_SIZE:-1g}
 # Node A gets 2 CPUs and node B gets 4. The affinity mask is what Swarm sees as capacity; --cpus is the
 # quota that keeps the pair within 4 CPUs of real time. Memory is not virtualised in dind (guards do that).
 CPUSET_A=${DEVQ_LAB_CPUSET_A:-22-23}

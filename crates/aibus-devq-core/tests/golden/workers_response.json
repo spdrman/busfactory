@@ -1,0 +1,22 @@
+{
+  "workers": [
+    {
+      "id": "node-1",
+      "hostname": "dev-01",
+      "platform": {
+        "arch": "amd64"
+      },
+      "eligible": true,
+      "availability": "ready",
+      "total": {
+        "nano_cpus": 16000000000,
+        "memory_bytes": 68719476736
+      },
+      "reserved": null,
+      "observed_at_ms": 4000
+    }
+  ],
+  "observed_at_ms": 4000,
+  "backend_healthy": false,
+  "backend_error": "manager unreachable"
+}

@@ -4,7 +4,7 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ "${DEVQ_LAB_PRIVILEGED_OK:-}" = 1 ] || die "this starts privileged containers; set DEVQ_LAB_PRIVILEGED_OK=1 once the host's owner has agreed"
-for c in "$REG" "$NODE_A" "$NODE_B"; do
+for c in "$REG" "$NODE_A" "$NODE_B" "$NODE_A-hold" "$NODE_B-hold"; do
   ! dk container inspect "$c" >/dev/null 2>&1 || die "$c already exists; run down.sh with the same DEVQ_LAB_ID first"
 done
 
@@ -25,9 +25,16 @@ arm_ttl "$REG"
 # No published ports and no host mounts. The nested API listens on the node's loopback only; the bollard
 # probe reaches it by joining the manager's network namespace.
 node() { # name ip cpuset cpus memory
+  local store=()
+  if [ "$TMPFS" = 1 ]; then
+    dk volume create --label devq.lab="$LAB_ID" --opt type=tmpfs --opt device=tmpfs --opt o=size="$TMPFS_SIZE" "$1-data" >/dev/null
+    dk run -d --rm --name "$1-hold" --label devq.lab="$LAB_ID" --platform "$PLATFORM" --network none \
+      --memory 16m --memory-swap 16m --cpus 0.1 -v "$1-data:/hold" "$JOB_BASE" sleep "$TTL" >/dev/null
+    store=(-v "$1-data:/var/lib/docker")
+  fi
   dk run -d --rm --privileged --name "$1" --hostname "$1" --label devq.lab="$LAB_ID" --platform "$PLATFORM" \
     --network "$NET" --ip "$2" --cpuset-cpus "$3" --cpus "$4" --memory "$5" --memory-swap "$5" \
-    -e DOCKER_TLS_CERTDIR= "$DIND_IMAGE" \
+    -e DOCKER_TLS_CERTDIR= ${store[@]+"${store[@]}"} "$DIND_IMAGE" \
     dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375 --insecure-registry="$REG_ADDR" >/dev/null
   arm_ttl "$1"
 }
