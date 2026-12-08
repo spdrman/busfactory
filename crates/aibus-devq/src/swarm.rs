@@ -20,8 +20,8 @@ use bollard::errors::Error;
 use bollard::models::{
     self, Limit, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
     ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
-    TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
-    TaskSpecRestartPolicyConditionEnum,
+    TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
+    TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
@@ -485,6 +485,11 @@ impl Backend for SwarmBackend {
                     labels: Some(container_labels),
                     secrets: Some(secrets),
                     init: Some(true),
+                    // A setuid program in the image gains nothing.
+                    privileges: Some(TaskSpecContainerSpecPrivileges {
+                        no_new_privileges: Some(true),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 }),
                 resources: Some(TaskSpecResources {
@@ -551,7 +556,11 @@ impl Backend for SwarmBackend {
                 Some(task),
                 &self.ready_nodes().await?,
             );
-            if !matches!(seen.task, TaskState::Pending(_) | TaskState::Orphaned) {
+            // A task that was still being prepared never started, and must not read as running.
+            if !matches!(
+                seen.task,
+                TaskState::Pending(_) | TaskState::Starting | TaskState::Orphaned
+            ) {
                 seen.task = TaskState::Running;
             }
             seen.exit_code = None;

@@ -21,6 +21,10 @@
 
 A stop is `service rm`, confirmed only once the manager has no task record left. Until then the job stays `cancel_requested`. If the task's worker is not ready when the removal is asked for, the stop stays unconfirmed until the worker answers. That last memory is in the process: after a coordinator restart the task record is the only evidence left. In the lab the record stayed for as long as the worker was paused.
 
+A job that hasn't started by its queue timeout is removed and ends `timed_out` with `queue_timeout`, once the removal is confirmed. That is what ends an image pull from a registry that drops packets, which the engine never gives up on by itself (ten minutes in the lab). The default timeout is long (`limits.queue_timeout_seconds`, 4 hours), so set `--queue-timeout` when that matters.
+
+Every job container runs with `no-new-privileges`.
+
 ## Real Swarm tests
 
 `tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`. The run of 2026-12-08 on Engine 29.10.1 passed all 8: [transcript](data/413-lab-20261208T043155Z.log).
