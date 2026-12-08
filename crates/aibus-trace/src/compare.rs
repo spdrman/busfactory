@@ -16,8 +16,8 @@ use crate::view::{
     clean, clean_metric, data_str, payload_bytes, span_ms, wire, Recorded, RunRow, RunState,
 };
 use crate::{
-    project, sha256_hex, DataQuality, EventKind, Metric, Origin, Projection, ToolOutcome,
-    TraceEvent, Visibility,
+    project, sha256_hex, AttemptStatus, DataQuality, EventKind, Metric, Origin, Projection,
+    ToolOutcome, TraceEvent, Visibility,
 };
 
 /// A value the trace carries, or the reason it does not.
@@ -104,6 +104,9 @@ pub struct RunSide {
     /// Delegation edges by level: observed, correlated, inferred, unavailable.
     pub edges: [usize; 4],
     pub gaps: usize,
+    /// The longest chain of delegations: 0 for a run with no child agent.
+    pub depth: usize,
+    pub attempts_failed: usize,
     /// What the read of the trace skipped: lines that are not an event, bytes of a torn tail and
     /// lines of another schema version. Any of them makes every count here partial.
     pub corrupt_lines: u64,
@@ -539,7 +542,30 @@ pub fn side(run: &RunInput) -> RunSide {
         .find(|e| e.name == "repository_revision")
         .map_or_else(|| Known::Gap("not recorded".into()), |e| e.value.clone());
 
+    // Walks up from each child; the length bound stops a parent loop in a damaged trace.
+    let parent: BTreeMap<_, _> = p
+        .edges
+        .iter()
+        .filter_map(|e| Some(((e.attempt_id, e.child.as_str()), e.parent.as_deref()?)))
+        .collect();
+    let depth = parent
+        .keys()
+        .map(|&(attempt, child)| {
+            std::iter::successors(Some(child), |c| parent.get(&(attempt, *c)).copied())
+                .take(parent.len() + 1)
+                .count()
+                - 1
+        })
+        .max()
+        .unwrap_or(0);
+
     RunSide {
+        depth,
+        attempts_failed: p
+            .attempts
+            .iter()
+            .filter(|a| a.status == Some(AttemptStatus::Failed))
+            .count(),
         id: row.id,
         state: row.state,
         provider: row.provider,
@@ -685,10 +711,23 @@ fn num(v: f64) -> String {
     }
 }
 
-fn metric_text(m: &Metric) -> String {
+/// A number with its quality and source, or `unknown` with the reason. Never a bare zero.
+pub fn metric_text(m: &Metric) -> String {
     match m.value {
         Some(v) => format!("{} {} ({}, {})", num(v), m.unit, wire(m.quality), m.source),
         None => format!("unknown ({})", m.source),
+    }
+}
+
+/// Whether the two runs can be read as like for like, in one line.
+pub fn verdict_line(c: &Comparable) -> String {
+    match c {
+        Comparable::Yes => "comparable: every environment field is known and equal".to_owned(),
+        Comparable::No(f) => format!("not comparable as like for like: {} differ", f.join(", ")),
+        Comparable::Unknown(f) => format!(
+            "comparability unknown: {} not known for both runs",
+            f.join(", ")
+        ),
     }
 }
 
@@ -698,23 +737,7 @@ fn metric_text(m: &Metric) -> String {
 pub fn render(c: &Comparison) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "comparison of {} (a) and {} (b)", c.a.id, c.b.id);
-    match &c.comparable {
-        Comparable::Yes => s.push_str("comparable: every environment field is known and equal\n"),
-        Comparable::No(f) => {
-            let _ = writeln!(
-                s,
-                "not comparable as like for like: {} differ",
-                f.join(", ")
-            );
-        }
-        Comparable::Unknown(f) => {
-            let _ = writeln!(
-                s,
-                "comparability unknown: {} not known for both runs",
-                f.join(", ")
-            );
-        }
-    }
+    let _ = writeln!(s, "{}", verdict_line(&c.comparable));
     let both = |s: &mut String, f: &dyn Fn(&RunSide) -> String| {
         let _ = writeln!(s, "  a: {}", f(&c.a));
         let _ = writeln!(s, "  b: {}", f(&c.b));

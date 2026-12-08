@@ -1,0 +1,178 @@
+//! Two recorded runs side by side for the UI (#314): `aibus-trace`'s comparison (#294), turned into
+//! rows of cells. A cell nobody recorded is `missing` and says why, so it never reads as a zero.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use aibus_trace::compare::{compare_runs, metric_text, verdict_line, Known, RunInput, RunSide};
+use aibus_trace::replay::provenance;
+use aibus_trace::view::clean;
+use aibus_trace::Metric;
+
+use crate::*;
+
+/// Trace text on its way to the UI: redacted again, controls written out, cut.
+fn cell(text: &str, missing: bool) -> CellDto {
+    CellDto {
+        text: clean(&aibus_trace::Redactor::new().redact(text), 400),
+        missing,
+    }
+}
+
+fn known(k: &Known<String>) -> CellDto {
+    match k {
+        Known::Value(v) => cell(v, false),
+        Known::Gap(why) => cell(why, true),
+    }
+}
+
+fn metric(m: &Metric) -> CellDto {
+    cell(&metric_text(m), m.value.is_none())
+}
+
+fn row(name: &str, a: CellDto, b: CellDto) -> CompareRowDto {
+    CompareRowDto {
+        name: clean(name, 160),
+        a,
+        b: Some(b),
+        change: None,
+        verdict: None,
+    }
+}
+
+/// The provenance of the run in `dir`, beside that of `other` when there is one.
+pub(crate) fn provenance_rows(dir: &Path, other: Option<&Path>) -> Vec<CompareRowDto> {
+    let b = other.map(provenance);
+    provenance(dir)
+        .iter()
+        .enumerate()
+        .map(|(i, (name, a))| CompareRowDto {
+            name: name.clone(),
+            a: known(a),
+            b: b.as_ref().map(|b| known(&b[i].1)),
+            change: None,
+            verdict: None,
+        })
+        .collect()
+}
+
+pub(crate) fn compare(root: &Path, a: &str, b: &str) -> Result<ComparisonDto, BridgeError> {
+    let (ra, rb) = (load(root, a)?, load(root, b)?);
+    let input = |id, rec| RunInput {
+        id,
+        rec,
+        result: None,
+    };
+    let c = compare_runs(&input(a, &ra), &input(b, &rb));
+
+    let partial = |s: &RunSide| s.corrupt_lines > 0 || s.torn_bytes > 0 || s.unsupported_schema > 0;
+    let caveats: Vec<String> = [("a", &c.a), ("b", &c.b)]
+        .iter()
+        .filter(|(_, s)| partial(s))
+        .map(|(label, s)| {
+            format!(
+                "run {label} was read only in part ({} corrupt lines, {} torn bytes, {} lines of another schema), so its counts are partial",
+                s.corrupt_lines, s.torn_bytes, s.unsupported_schema
+            )
+        })
+        .collect();
+    // A count read from a whole trace is a real number, zero included.
+    let count = |name: &str, x: usize, y: usize| {
+        let mut r = row(
+            name,
+            cell(&x.to_string(), false),
+            cell(&y.to_string(), false),
+        );
+        r.change = Some(if caveats.is_empty() {
+            cell(&format!("{:+}", y as i64 - x as i64), false)
+        } else {
+            cell("a trace was read only in part", true)
+        });
+        r
+    };
+    let both = |name: &str, f: &dyn Fn(&RunSide) -> CellDto| row(name, f(&c.a), f(&c.b));
+    let section = |title: &str, rows| CompareSectionDto {
+        title: title.to_owned(),
+        rows,
+    };
+
+    let outcome = vec![
+        both("state", &|s| cell(&wire(s.state), false)),
+        count("attempts", c.a.attempts, c.b.attempts),
+        count("attempts failed", c.a.attempts_failed, c.b.attempts_failed),
+        both("evaluation", &|s| match &s.quality {
+            Known::Value(q) => cell(
+                &format!(
+                    "{}: {} passed, {} failed, {} not run",
+                    q.verdict, q.checks_passed, q.checks_failed, q.checks_not_run
+                ),
+                false,
+            ),
+            Known::Gap(why) => cell(why, true),
+        }),
+        both("worktree diff", &|s| known(&s.worktree_diff)),
+    ];
+    let mut topology = vec![
+        count("agents", c.a.agents, c.b.agents),
+        count("deepest delegation", c.a.depth, c.b.depth),
+    ];
+    for (i, level) in ["observed", "correlated", "inferred", "unavailable"]
+        .iter()
+        .enumerate()
+    {
+        topology.push(count(&format!("{level} edges"), c.a.edges[i], c.b.edges[i]));
+    }
+    topology.push(count("gaps", c.a.gaps, c.b.gaps));
+    let measures = c
+        .deltas
+        .iter()
+        .map(|d| {
+            let mut r = row(&d.metric, metric(&d.a), metric(&d.b));
+            r.change = Some(match &d.change {
+                Known::Value(v) => cell(&format!("{:+}", (v * 1e6).round() / 1e6), false),
+                Known::Gap(why) => cell(why, true),
+            });
+            r
+        })
+        .collect();
+    let mut tools = vec![
+        count("tool calls", c.a.tools.total, c.b.tools.total),
+        count("completed", c.a.tools.completed, c.b.tools.completed),
+        count("failed", c.a.tools.failed, c.b.tools.failed),
+        count("never reported back", c.a.tools.unknown, c.b.tools.unknown),
+    ];
+    let names: BTreeSet<&String> =
+        c.a.tools
+            .by_name
+            .keys()
+            .chain(c.b.tools.by_name.keys())
+            .collect();
+    for name in names {
+        let n = |s: &RunSide| s.tools.by_name.get(name).copied().unwrap_or(0);
+        tools.push(count(&format!("calls of {name}"), n(&c.a), n(&c.b)));
+    }
+    let environment = c
+        .environment
+        .iter()
+        .map(|e| {
+            let mut r = row(&e.name, known(&e.a), known(&e.b));
+            r.verdict = Some(wire(e.verdict));
+            r
+        })
+        .collect();
+
+    Ok(ComparisonDto {
+        a: clean(a, 160),
+        b: clean(b, 160),
+        verdict: clean(&verdict_line(&c.comparable), 400),
+        sections: vec![
+            section("Outcome", outcome),
+            section("Graph topology", topology),
+            section("Duration, tokens and cost", measures),
+            section("Tools", tools),
+            section("Environment", environment),
+            section("Provenance", provenance_rows(&ra.dir, Some(&rb.dir))),
+        ],
+        caveats,
+    })
+}

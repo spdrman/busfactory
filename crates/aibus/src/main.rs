@@ -15,6 +15,7 @@ mod control;
 mod doctor;
 mod env;
 mod events;
+mod extensions_cmd;
 mod gcloud;
 mod headless;
 mod keychain;
@@ -27,13 +28,12 @@ mod net;
 mod oauth;
 mod plain;
 mod providers;
-mod extensions_cmd;
 mod runs_cmd;
 mod schedule_cmd;
-mod sessions_cmd;
 mod session_cmd;
-mod skill_cmd;
+mod sessions_cmd;
 mod signals;
+mod skill_cmd;
 mod startup;
 mod term;
 mod trace;
@@ -67,7 +67,10 @@ fn main() -> std::process::ExitCode {
     match outcome {
         Ok(Ok(code)) => std::process::ExitCode::from(code),
         Ok(Err(e)) => {
-            eprintln!("busfactory: {}", aibus_core::text::strip_ansi(&redactor.redact(&e.to_string())));
+            eprintln!(
+                "busfactory: {}",
+                aibus_core::text::strip_ansi(&redactor.redact(&e.to_string()))
+            );
             std::process::ExitCode::from(e.exit_code())
         }
         Err(_) => std::process::ExitCode::from(1),
@@ -124,11 +127,30 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         Some(Command::Workflow(WorkflowCmd::Validate { target })) => {
             commands::workflow_validate(&cli.global, target.as_deref())
         }
-        Some(Command::Workflow(WorkflowCmd::Show { name })) => commands::workflow_show(&cli.global, &name),
-        Some(Command::Workflow(WorkflowCmd::Pack { names, output, description, with_agents, force })) => {
-            commands::workflow_pack(&cli.global, &names, &output, &description, with_agents, force, redactor)
+        Some(Command::Workflow(WorkflowCmd::Show { name })) => {
+            commands::workflow_show(&cli.global, &name)
         }
-        Some(Command::Workflow(WorkflowCmd::Install { file, user, force, allow })) => commands::workflow_install(
+        Some(Command::Workflow(WorkflowCmd::Pack {
+            names,
+            output,
+            description,
+            with_agents,
+            force,
+        })) => commands::workflow_pack(
+            &cli.global,
+            &names,
+            &output,
+            &description,
+            with_agents,
+            force,
+            redactor,
+        ),
+        Some(Command::Workflow(WorkflowCmd::Install {
+            file,
+            user,
+            force,
+            allow,
+        })) => commands::workflow_install(
             &cli.global,
             &file,
             user,
@@ -136,17 +158,33 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
             allow.iter().any(|a| a == "gates"),
             redactor,
         ),
-        Some(Command::Workflow(WorkflowCmd::Plan { target, dry_run, locked })) => {
-            workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), redactor)
+        Some(Command::Workflow(WorkflowCmd::Plan {
+            target,
+            dry_run,
+            locked,
+        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), redactor),
+        Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
+            workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }
-        Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => workflow_plan::diff_cmd(&cli.global, &a, &b, redactor),
-        Some(Command::Workflow(WorkflowCmd::Manifest { target, input })) => {
-            workflow_plan::manifest(&cli.global, &target, input.as_deref(), redactor)
-        }
+        Some(Command::Workflow(WorkflowCmd::Manifest {
+            target,
+            input,
+            rerun_of,
+        })) => workflow_plan::manifest(&cli.global, &target, input.as_deref(), rerun_of, redactor),
         Some(Command::Workflow(WorkflowCmd::Export { target, dir, apply })) => {
-            workflow_plan::export(&cli.global, &target, dir.as_deref(), apply.as_deref(), redactor)
+            workflow_plan::export(
+                &cli.global,
+                &target,
+                dir.as_deref(),
+                apply.as_deref(),
+                redactor,
+            )
         }
-        Some(Command::Workflow(WorkflowCmd::Run { name, input, script })) => {
+        Some(Command::Workflow(WorkflowCmd::Run {
+            name,
+            input,
+            script,
+        })) => {
             // The same session as `busfactory run --workflow <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
@@ -158,9 +196,12 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         }
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
-        Some(Command::Doctor { session }) => {
-            doctor::doctor(&cli.global, session.as_deref(), redactor, &keychain::OsKeychain)
-        }
+        Some(Command::Doctor { session }) => doctor::doctor(
+            &cli.global,
+            session.as_deref(),
+            redactor,
+            &keychain::OsKeychain,
+        ),
         Some(Command::Demo { text }) => aibus_tui::demo::print(text, std::io::stdout().lock())
             .map(|()| 0)
             .map_err(|e| AibusError::Io(std::io::Error::other(e))),

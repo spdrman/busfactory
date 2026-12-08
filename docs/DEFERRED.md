@@ -268,3 +268,12 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Linux reveal** opens the directory the file is in, it does not select the file.
 * **Real webview.** First render, selection and live-append times against the condition 3 targets are not measured for the timeline, and nothing ran in WKWebView.
 * **The first filter or waterfall request on a very long run** walks every event once in Rust. I did not time it at 100k events.
+
+## #314 recorded replay and comparison
+
+* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The workflow host (#427) is where a run starts and should write it.
+* **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
+* **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
+* **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
+* **Graphs past 500 agents** show the first 500 at a cursor.
+* **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.

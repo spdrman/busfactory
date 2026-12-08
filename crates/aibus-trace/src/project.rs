@@ -231,7 +231,7 @@ pub struct Touched {
 /// `project` one event at a time, so a reader that follows a growing trace (the desktop bridge,
 /// #310) never replays what it already has. Events have to arrive in event id order. This is the
 /// only lineage code: `project` is this plus `finish`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Projector {
     /// Everything but `edges`, which `edge` derives per agent.
     p: Projection,
