@@ -278,3 +278,10 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - Picking a project directory from inside the app: for now it is where the app was started.
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
 - The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
+
+## B2.5 desktop usability and integration tests (#313)
+
+- **Launch and cancel from the app.** The specs author a workflow, inspect, and reopen. Starting and cancelling a run need the controls of #312, so their specs come after it, and a cancelled run is only inspected for now.
+- **The Phase 2 exit gate** (execute through an authorized CLI extension) can't be met until #312 lands. No real, signed-in provider run was made.
+- **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`.
+- **Restored dock layouts** saved by an older build while the workspace was hidden keep their bad sizes until the panes are dragged.
