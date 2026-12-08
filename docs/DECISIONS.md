@@ -986,7 +986,7 @@ The replayed specs answer Tauri's IPC from one JSON file that a host test writes
 
 **Alternatives.** A hand written mock would be quicker to edit and would drift silently. Running every spec through `tauri-driver` would need no recordings but is slow, Linux only and can't act out a host dropping out. A WebDriver client library would read nicer than `fetch` and add a dependency for nine tests.
 
-The `workflow` tool is not dropped on a cancel like other tools: it stops its own step and then records the cancel in the run's journal. Dropped, a run stopped from the app or with Ctrl-C kept reading as running.
+The `workflow` tool is not dropped on a cancel like other tools: it stops its own step and then records the cancel in the run's journal, and it gets 8 seconds to do that before it is dropped like the rest. Dropped, a run stopped from the app or with Ctrl-C kept reading as running.
 
 ## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
 
