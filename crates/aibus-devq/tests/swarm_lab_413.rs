@@ -124,7 +124,7 @@ async fn limits_reach_the_cgroup_and_one_name_runs_once() {
     // Swap must be zero: through bollard this was never checked before.
     let spec = small(
         "cd /sys/fs/cgroup; echo swap=$(cat memory.swap.max) mem=$(cat memory.max) \
-         pids=$(cat pids.max) cpu=$(cat cpu.max); echo err >&2",
+         pids=$(cat pids.max) cpu=$(cat cpu.max); grep NoNewPrivs /proc/self/status; echo err >&2",
     );
     let name = spec.name();
     backend.create(&spec).await.unwrap();
@@ -146,6 +146,7 @@ async fn limits_reach_the_cgroup_and_one_name_runs_once() {
         "{out}"
     );
     assert!(out.contains("err"));
+    assert!(out.contains("NoNewPrivs:\t1"), "{out}");
     assert_eq!(backend.list_owned().await.unwrap().len(), 1);
     removed(&backend, &name).await;
     assert!(backend.list_owned().await.unwrap().is_empty());
