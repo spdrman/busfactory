@@ -35,6 +35,10 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-danger", "surface-raised", 3, "failed node edge"],
   ["focus-ring", "bg-app", 3, "focus ring"],
   ["focus-ring", "bg-subtle", 3, "focus ring on the nav bar"],
+  ["text-primary", "surface-modal", 4.5, "command palette entries"],
+  ["text-secondary", "surface-modal", 4.5, "command palette, nothing matches"],
+  ["text-primary", "surface-selected", 4.5, "command palette, the picked entry"],
+  ["focus-ring", "surface-modal", 3, "command palette, outline of the picked entry"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

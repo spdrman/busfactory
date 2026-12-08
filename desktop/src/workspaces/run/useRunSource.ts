@@ -1,8 +1,12 @@
-// What is being followed: the fixture replay (the start-up default) or a recorded run.
+// What is being followed: the fixture replay (the start-up default) or a recorded run. The last
+// recorded run that was open is opened again at the next start, while it is still there.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
 import { listRuns } from "../../../../crates/aibus-bridge/ts/bridge";
 import { bridgeFor, inTauri, startFixture, type Replay, type Source } from "../../data/ipc";
+import { loadPref, savePref } from "../../shell/prefs";
+
+const isRun = (v: unknown): v is string | null => v === null || typeof v === "string";
 
 export function useRunSource() {
   const [target, setTarget] = useState<{ source: Source; run: string } | null>(null);
@@ -22,6 +26,7 @@ export function useRunSource() {
     try {
       const r = await startFixture();
       setReplay(r);
+      savePref("run", null);
       setTarget({ source: "fixture", run: r.run });
     } catch (e) {
       setError(String(e));
@@ -29,12 +34,25 @@ export function useRunSource() {
   }, []);
   const open = useCallback((run: string) => {
     setError(null);
+    savePref("run", run);
     setTarget({ source: "runs", run });
   }, []);
   useEffect(() => {
-    void replayFixture();
-    void refresh();
-  }, [replayFixture, refresh]);
+    const last = loadPref("run", null, isRun);
+    if (last === null || !inTauri()) {
+      void replayFixture();
+      void refresh();
+      return;
+    }
+    void listRuns(bridgeFor("runs")).then(
+      (found) => {
+        setRuns(found);
+        if (found.some((r) => r.id === last)) open(last);
+        else void replayFixture();
+      },
+      () => void replayFixture(),
+    );
+  }, [replayFixture, refresh, open]);
 
   const source = target?.source ?? null;
   const invoke = useMemo(() => (source ? bridgeFor(source) : null), [source]);

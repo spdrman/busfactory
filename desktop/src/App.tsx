@@ -22,7 +22,14 @@ export function App() {
   ];
   return (
     <TraceContext.Provider value={{ run: from.run, invoke: from.invoke, graph, events, selection, select }}>
-      <Shell workspaces={workspaces} header={<ProvenanceBanner from={from} />} />
+      <Shell
+        workspaces={workspaces}
+        header={<ProvenanceBanner from={from} />}
+        commands={[
+          { id: "replay-fixture", label: "Replay the fixture", run: () => void from.replayFixture() },
+          ...from.runs.map((r) => ({ id: `run:${r.id}`, label: `Open recorded run ${r.id} (${r.state})`, run: () => from.open(r.id) })),
+        ]}
+      />
     </TraceContext.Provider>
   );
 }
