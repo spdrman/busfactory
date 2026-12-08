@@ -260,6 +260,29 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
 
+## #427 Scheduler, journal and extension host on `workflow run`
+
+I wired `workflow run` onto the scheduler. These parts are not in it...
+
+* **One step at a time.** `max_parallel` is accepted and not used.
+* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
+* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
+* **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
+* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
+
+## #311 trace timeline and inspector
+
+* **Retries.** No event of trace schema 2 records a retry, so the inspector says "not reported (unknown)". It needs the scheduler to put one in the trace (#427 is the host that could).
+* **Artifacts.** Nothing produces `artifact_created` yet (the worktree work of #290 is meant to), so reveal and open are only tested against synthetic events. Whoever produces them has to say whether `data.name` is a file in the run directory.
+* **Search** covers the ids, kind, origin and note of an event. It does not search inside kept payloads; the transcript has its own find for the page on screen.
+* **The #310 note** about the Trace workspace showing the newest 500 events is replaced by this work. I changed the row selectors in `tools/desktop/measure-310.mjs` to match and have not run it.
+* **Linux reveal** opens the directory the file is in, it does not select the file.
+* **Real webview.** First render, selection and live-append times against the condition 3 targets are not measured for the timeline, and nothing ran in WKWebView.
+* **The first filter or waterfall request on a very long run** walks every event once in Rust. I did not time it at 100k events.
+
 ## #310 live execution graph
 
 I wired the bridge into the desktop host and built the live graph. Left for later...
@@ -270,6 +293,20 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
 - **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
 - **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
+
+## #312 runtime controls and provider UI
+
+I built the Providers workspace and the start, resume, approve and cancel commands. Left for later...
+
+- **Cancel only reaches runs this app started.** There is no command that cancels another process's run, so the button says so.
+- **No deny and no retry.** The command line has neither, so a held step stays held and a failed run is started again.
+- **No worktree review.** Kept worktrees are listed. Nothing in the product calls `worktree::approve` or `reject` yet, so the app doesn't either.
+- **No sign-in state.** The manifest records who owns sign-in and the command that checks it. The app shows those and doesn't run them.
+- **Policies are read only.** The routing policy is code, and `extension-policy.toml` is edited by hand.
+- **The project is the directory the app was started in.** There is no project picker, and a run doesn't record its directory, so resuming from another project is refused by the plan hash.
+- **No installing or enabling extensions from the app.**
+- **A run outlives the app.** Closing the window doesn't stop it, and the next start can't cancel it.
+- **Real vendor CLIs and a live run from the window** were not tried. The tests use a stand-in `busfactory`.
 
 ## B2.1 workflow designer (#309)
 
@@ -285,3 +322,48 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **The Phase 2 exit gate** (execute through an authorized CLI extension) can't be met until #312 lands. No real, signed-in provider run was made.
 - **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`.
 - **Restored dock layouts** saved by an older build while the workspace was hidden keep their bad sizes until the panes are dragged.
+
+## #317 desktop security and packaging
+
+The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those...
+
+- **macOS package.** `tools/desktop/package.sh app,dmg out` and the Gatekeeper steps have not been run on a Mac.
+- **Linux aarch64 packages.** Only x86_64 is built and install-tested.
+- **Desktop in the release workflow.** Packages are built and attached by hand.
+- **A real icon.** The only one is the 64 pixel placeholder.
+- **Native confirmation outside the page** (rest of D6): starting and approving runs, a save that drops
+  `[approvals]` or adds capabilities, importing agents, and `artifact_open` with a page-sent `confirmed`.
+  The designer already writes no gate, so what is left gives a script no command of its own.
+- **`freezePrototype`** (D5) stays off until dockview and the graph are checked with it.
+- **Paths in a failed run's last stderr line** (D7) outside the stripped directories can still show.
+- **No limit on `provider_probe`** (D8) running at once.
+- **`open`/`xdg-open` from `PATH`** (D9) without the directory check, and a file can change between the
+  check and the open.
+- **A linked `.aibus/workflows` or `exports` directory** (D10) is followed on save. Not tested.
+
+## #314 recorded replay and comparison
+
+* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The workflow host (#427) is where a run starts and should write it.
+* **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
+* **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
+* **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
+* **Graphs past 500 agents** show the first 500 at a cursor.
+* **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.
+
+## Desktop diagnostics (#315)
+
+- **Generated workflow diffs.** A #293 suggestion is a sentence, and a trace can't be tied to the workflow file that made it (nothing writes the run manifest next to a trace yet, #427). So I show what to try and let the person change a copy themselves; nothing proposes or applies a diff.
+- **Running the candidate.** The desktop can't start a run, so the evaluator compares two runs that are already recorded. It needs the workflow host (#427) to run a copy itself.
+- **Weak agent assignment and approval waiting.** They need events nothing emits yet, same as under #293.
+- **Writing `evaluation.json`.** I read an `EvaluationResult` from the run's directory, but no command writes one there yet.
+- **Policy evaluation (Jev).** Policy invariant checks count as failed checks in the comparison. I don't show them one by one.
+
+
+## #316 performance and data scale
+
+* **macOS.** Nothing is measured in WKWebView.
+* **Webview gaps.** The small dataset's live append p95 (899 ms in WebKitGTK under Xvfb) is unexplained, medium flat and the large nested live phase have no numbers, and app start and webview memory weren't measured (docs/desktop/PERF-316.md).
+* **Waterfall after an append** rebuilds the row order, so its cost grows with the run (docs/desktop/PERF-316.md). Keeping the order up to date as events arrive would fix it.
+* **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
+* **500 visible graph nodes** were not tried: the cap is 200.
+* **The #310 and #311 notes** about `list_runs` reading every run on each call, and about the first filter on a long run not being timed, are done here.

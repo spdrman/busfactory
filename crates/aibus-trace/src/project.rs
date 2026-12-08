@@ -231,7 +231,7 @@ pub struct Touched {
 /// `project` one event at a time, so a reader that follows a growing trace (the desktop bridge,
 /// #310) never replays what it already has. Events have to arrive in event id order. This is the
 /// only lineage code: `project` is this plus `finish`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Projector {
     /// Everything but `edges`, which `edge` derives per agent.
     p: Projection,
@@ -257,6 +257,10 @@ impl Projector {
 
     pub fn agent_index(&self, attempt: Uuid, agent: &str) -> Option<usize> {
         self.agents.get(&(attempt, agent.to_owned())).copied()
+    }
+
+    pub fn tool_index(&self, attempt: Uuid, tool_use_id: &str) -> Option<usize> {
+        self.tools.get(&(attempt, tool_use_id.to_owned())).copied()
     }
 
     /// The delegation edge into agent `index`, as far as the events so far say. `None` for the

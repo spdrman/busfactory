@@ -5,21 +5,29 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use aibus_trace::view::{self, clean, Recorded, LEVELS_LEGEND, PARENT_UNAVAILABLE};
+use aibus_trace::replay::Replay;
+use aibus_trace::view::{self, millis, Recorded, RunRow, LEVELS_LEGEND, PARENT_UNAVAILABLE};
 use aibus_trace::{EventKind, Projector, TraceEvent};
 use uuid::Uuid;
 
 use crate::*;
 
+mod diagnose;
+mod page;
+mod replay;
+
 /// The most graph nodes in one delta, which keeps the reply well under 1 MB.
 pub const MAX_GRAPH_NODES: u32 = 500;
 /// The most tool calls in one page and the most sources in one edge.
 pub const MAX_PAGE: u32 = 200;
-/// Past this many runs held at once, the cache starts over.
+/// The most rows or spans in one window.
+pub const MAX_ROWS: u32 = 500;
+/// The most runs held at once, and the most events across them. Past either, the run left longest
+/// is dropped and read again if it is asked for; the run being asked for always stays.
 const MAX_CACHED_RUNS: usize = 4;
-/// Longest piece of trace text sent to the UI.
-const TEXT: usize = 160;
+pub const MAX_CACHED_EVENTS: usize = 200_000;
 
 /// The tool calls of one agent, kept up to date as events arrive.
 #[derive(Default)]
@@ -28,6 +36,15 @@ struct AgentTools {
     calls: Vec<usize>,
     failed: u32,
     open: u32,
+}
+
+/// What one attempt's numbers need, kept up to date so asking for them reads no event (#316).
+#[derive(Default)]
+struct Totals {
+    /// The earliest and latest of aibus's clock, each with the index of its event.
+    clock: Option<[(i64, u32); 2]>,
+    tools: u32,
+    failed: u32,
 }
 
 struct Run {
@@ -44,6 +61,21 @@ struct Run {
     tools: HashMap<(Uuid, String), AgentTools>,
     /// Per tool, the agent and outcome it is counted under.
     counted: Vec<Option<(String, aibus_trace::ToolOutcome)>>,
+    /// Per agent, the indexes of its events in `events`.
+    by_agent: HashMap<(Uuid, String), Vec<u32>>,
+    attempts: HashMap<Uuid, Totals>,
+    /// Per tool, whether its attempt's totals count it as failed.
+    failed_tools: Vec<bool>,
+    /// Events the queries have looked at.
+    scanned: u64,
+    /// When this run was last asked for, on the bridge's counter.
+    used: u64,
+    /// The last event list filter and the events that match it, extended as the run grows.
+    matched: Option<page::Matched>,
+    /// The waterfall's row order, rebuilt when the run grows or something folds.
+    waterfall: Option<page::Waterfall>,
+    /// Snapshots to seek a recorded replay from, built when one is first asked for.
+    replay: Replay,
 }
 
 impl Run {
@@ -58,6 +90,14 @@ impl Run {
             changed: Vec::new(),
             tools: HashMap::new(),
             counted: Vec::new(),
+            by_agent: HashMap::new(),
+            attempts: HashMap::new(),
+            failed_tools: Vec::new(),
+            scanned: 0,
+            used: 0,
+            matched: None,
+            waterfall: None,
+            replay: Replay::default(),
         }
     }
 
@@ -66,6 +106,28 @@ impl Run {
         e.position = at as u64 + 1;
         let touched = self.projector.push(&e);
         let p = self.projector.so_far();
+        if let Some(agent) = &e.agent_id {
+            let key = (e.attempt_id, agent.clone());
+            self.by_agent.entry(key).or_default().push(at as u32);
+        }
+        let totals = self.attempts.entry(e.attempt_id).or_default();
+        if let Some(ms) = millis(&e.observed_at) {
+            let now = (ms, at as u32);
+            let [first, last] = totals.clock.get_or_insert([now, now]);
+            *first = (*first).min(now);
+            *last = (*last).max(now);
+        }
+        if let Some(i) = touched.tool {
+            // A new tool is always the last one, and its attempt is this event's.
+            if i == self.failed_tools.len() {
+                self.failed_tools.push(false);
+                totals.tools += 1;
+            }
+            if !self.failed_tools[i] && p.tools[i].outcome == aibus_trace::ToolOutcome::Failed {
+                self.failed_tools[i] = true;
+                totals.failed += 1;
+            }
+        }
         self.changed.resize(p.agents.len(), at);
         for i in touched.agents {
             self.changed[i] = at;
@@ -99,9 +161,10 @@ impl Run {
         self.events.push(e);
     }
 
-    fn node(&self, i: usize) -> GraphNodeDto {
-        let a = &self.projector.so_far().agents[i];
-        let edge = self.projector.edge(i);
+    /// Agent `i` of `projector`, with its tool calls as (all, failed, never ended).
+    fn node(&self, projector: &Projector, i: usize, tools: (u32, u32, u32)) -> GraphNodeDto {
+        let a = &projector.so_far().agents[i];
+        let edge = projector.edge(i);
         let event = |position: u64| &self.events[position as usize - 1];
         let first = a.evidence.first().map(|ev| event(ev.position));
         let ended = a
@@ -109,10 +172,9 @@ impl Run {
             .iter()
             .map(|ev| event(ev.position))
             .find(|e| e.kind == EventKind::AgentStopped);
-        let tools = self.tools.get(&(a.attempt_id, a.agent_id.clone()));
         GraphNodeDto {
             attempt_id: a.attempt_id.to_string(),
-            agent_id: a.agent_id.clone(),
+            agent_id: clean(&a.agent_id, TEXT),
             provider: first
                 .map(|e| clean(&e.provider_extension, TEXT))
                 .filter(|p| !p.is_empty()),
@@ -120,14 +182,20 @@ impl Run {
             status: a.status.as_deref().map(|s| clean(s, TEXT)),
             started_at: first.map(|e| clean(&e.observed_at, TEXT)),
             ended_at: ended.map(|e| clean(&e.observed_at, TEXT)),
-            parent: edge.as_ref().and_then(|e| e.parent.clone()),
-            via_tool_use_id: edge.as_ref().and_then(|e| e.via_tool_use_id.clone()),
+            parent: edge
+                .as_ref()
+                .and_then(|e| e.parent.as_deref())
+                .map(|p| clean(p, TEXT)),
+            via_tool_use_id: edge
+                .as_ref()
+                .and_then(|e| e.via_tool_use_id.as_deref())
+                .map(|v| clean(v, TEXT)),
             level: edge.as_ref().map(|e| e.level.into()),
             cross_checked: edge.as_ref().is_some_and(|e| e.cross_checked),
             sources: edge.as_ref().map_or(0, |e| e.sources.len() as u32),
-            tools: tools.map_or(0, |t| t.calls.len() as u32),
-            tools_failed: tools.map_or(0, |t| t.failed),
-            tools_open: tools.map_or(0, |t| t.open),
+            tools: tools.0,
+            tools_failed: tools.1,
+            tools_open: tools.2,
         }
     }
 
@@ -179,7 +247,15 @@ impl Run {
                     requires_reconciliation: a.requires_reconciliation,
                 })
                 .collect(),
-            nodes: changed[..end].iter().map(|(_, i)| self.node(*i)).collect(),
+            nodes: changed[..end]
+                .iter()
+                .map(|(_, i)| {
+                    let a = &p.agents[*i];
+                    let t = self.tools.get(&(a.attempt_id, a.agent_id.clone()));
+                    let counts = t.map_or((0, 0, 0), |t| (t.calls.len() as u32, t.failed, t.open));
+                    self.node(&self.projector, *i, counts)
+                })
+                .collect(),
             levels: LEVELS_LEGEND.into(),
             parent_unavailable: PARENT_UNAVAILABLE.into(),
         })
@@ -189,7 +265,18 @@ impl Run {
         attempt_id
             .parse()
             .ok()
-            .and_then(|a| self.projector.agent_index(a, agent_id))
+            .and_then(|a| {
+                // The webview sends back the cleaned id it was given. `clean` cuts at TEXT characters,
+                // so two raw ids with the same first TEXT characters read as one and the first one
+                // wins. Only the person's own traces can do that.
+                self.projector.agent_index(a, agent_id).or_else(|| {
+                    self.projector
+                        .so_far()
+                        .agents
+                        .iter()
+                        .position(|x| x.attempt_id == a && clean(&x.agent_id, TEXT) == agent_id)
+                })
+            })
             .ok_or_else(|| {
                 err(
                     ErrorCode::BadRequest,
@@ -203,8 +290,14 @@ impl Run {
 pub struct Bridge {
     root: PathBuf,
     runs: HashMap<String, Run>,
+    /// The run list's rows, each with the file it was read from.
+    listed: HashMap<String, (Stamp, RunRow)>,
     bytes_read: u64,
+    asked: u64,
 }
+
+/// A trace file as the run list saw it: identity, length and modification time.
+type Stamp = ((u64, u64), u64, Option<SystemTime>);
 
 #[cfg(unix)]
 fn identity(m: &fs::Metadata) -> (u64, u64) {
@@ -222,7 +315,9 @@ impl Bridge {
         Self {
             root: root.into(),
             runs: HashMap::new(),
+            listed: HashMap::new(),
             bytes_read: 0,
+            asked: 0,
         }
     }
 
@@ -232,13 +327,42 @@ impl Bridge {
         self.bytes_read
     }
 
+    /// Events held in memory across the cached runs.
+    pub fn events_held(&self) -> usize {
+        self.runs.values().map(|r| r.events.len()).sum()
+    }
+
+    /// Events the row and number queries have looked at, over the runs held now.
+    pub fn events_scanned(&self) -> u64 {
+        self.runs.values().map(|r| r.scanned).sum()
+    }
+
+    /// Every run under the root. A trace is read again only when its file changed.
+    fn list(&mut self) -> Vec<RunRow> {
+        let mut had = std::mem::take(&mut self.listed);
+        view::fleet_by(&self.root, |name| {
+            let stamp = fs::symlink_metadata(self.root.join(name).join("events.jsonl"))
+                .map(|m| (identity(&m), m.len(), m.modified().ok()))
+                .unwrap_or_default();
+            let row = match had.remove(name) {
+                Some((s, row)) if s == stamp => row,
+                _ => {
+                    self.bytes_read += stamp.1;
+                    view::run_row(&self.root, name)
+                }
+            };
+            self.listed.insert(name.to_owned(), (stamp, row.clone()));
+            row
+        })
+    }
+
     /// The run, caught up with its file.
-    fn follow(&mut self, name: &str) -> Result<&Run, BridgeError> {
+    fn follow(&mut self, name: &str) -> Result<&mut Run, BridgeError> {
         let io = |e: std::io::Error| err(ErrorCode::Io, format!("{name}: {e}"));
         let cached = self.runs.remove(name);
         let dir = match &cached {
             Some(r) => r.dir.clone(),
-            None => view::resolve(&self.root, name).map_err(|m| err(ErrorCode::UnknownRun, m))?,
+            None => resolve(&self.root, name)?,
         };
         let meta = fs::symlink_metadata(dir.join("events.jsonl")).map_err(io)?;
         let file = identity(&meta);
@@ -267,8 +391,21 @@ impl Bridge {
         if run.events.is_empty() && run.unsupported_schema > 0 {
             return Err(unsupported(name, run.unsupported_schema));
         }
-        if self.runs.len() >= MAX_CACHED_RUNS {
-            self.runs.clear();
+        self.asked += 1;
+        run.used = self.asked;
+        // Room for this one: the runs left longest go first.
+        while self.runs.len() >= MAX_CACHED_RUNS
+            || self.events_held() + run.events.len() > MAX_CACHED_EVENTS
+        {
+            let Some(oldest) = self
+                .runs
+                .iter()
+                .min_by_key(|(_, r)| r.used)
+                .map(|(n, _)| n.clone())
+            else {
+                break;
+            };
+            self.runs.remove(&oldest);
         }
         Ok(self.runs.entry(name.to_owned()).or_insert(run))
     }
@@ -278,7 +415,7 @@ impl Bridge {
         check_schema(req)?;
         match &req.command {
             Command::ListRuns => Ok(Reply::Runs {
-                runs: runs(&self.root),
+                runs: runs(&self.list()),
             }),
             Command::Projection { run } => {
                 let r = self.follow(run)?;
@@ -306,11 +443,11 @@ impl Bridge {
                 limit,
             } => {
                 let r = self.follow(run)?;
-                r.agent(run, attempt_id, agent_id)?;
-                let attempt: Uuid = attempt_id.parse().unwrap_or_default();
+                let i = r.agent(run, attempt_id, agent_id)?;
+                let a = &r.projector.so_far().agents[i];
                 let calls = r
                     .tools
-                    .get(&(attempt, agent_id.clone()))
+                    .get(&(a.attempt_id, a.agent_id.clone()))
                     .map_or(&[][..], |t| &t.calls);
                 let n = limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE) as usize;
                 let all = &r.projector.so_far().tools;
@@ -345,7 +482,64 @@ impl Bridge {
                     total_sources: total,
                 })
             }
+            Command::Rows {
+                run,
+                filter,
+                offset,
+                limit,
+            } => Ok(self.follow(run)?.rows(filter, *offset, *limit)),
+            Command::Spans {
+                run,
+                collapsed,
+                offset,
+                limit,
+                reveal,
+            } => Ok(self
+                .follow(run)?
+                .spans(collapsed, *offset, *limit, reveal.as_deref())),
+            Command::Metrics {
+                run,
+                attempt_id,
+                agent_id,
+            } => {
+                let r = self.follow(run)?;
+                r.metrics(run, attempt_id, agent_id.as_deref())
+            }
+            Command::Transcript {
+                run,
+                event_id,
+                offset,
+                limit,
+            } => {
+                let r = self.follow(run)?;
+                r.transcript(run, event_id, *offset, *limit)
+            }
+            Command::Replay { run, at, speed } => Ok(self.follow(run)?.replay(run, *at, *speed)),
+            Command::Compare { a, b } => Ok(Reply::Compare {
+                comparison: crate::compare::compare(&self.root, a, b)?,
+            }),
+            Command::Diagnose { run } => Ok(self.follow(run)?.diagnose(run)),
         }
+    }
+
+    /// The run's directory and what its `artifact_created` event `event_id` names, for the host to
+    /// resolve and check. Neither goes to the webview.
+    pub fn artifact(
+        &mut self,
+        run: &str,
+        event_id: &str,
+    ) -> Result<(PathBuf, Option<String>, Option<String>), BridgeError> {
+        let r = self.follow(run)?;
+        let e = r.event(run, event_id)?;
+        if e.kind != EventKind::ArtifactCreated {
+            return Err(err(
+                ErrorCode::BadRequest,
+                format!("event {event_id} of {run} is not an artifact"),
+            ));
+        }
+        let name = e.data["name"].as_str().map(str::to_owned);
+        let kept = e.payload_ref.clone();
+        Ok((r.dir.clone(), name, kept))
     }
 
     /// `handle` for the wire: parses a request, answers it, and turns any failure (including a

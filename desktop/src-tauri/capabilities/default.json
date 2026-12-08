@@ -4,8 +4,15 @@
   "description": "The main window may call the commands listed here and nothing else: no shell, fs, opener or http plugin, no core defaults.",
   "windows": ["main"],
   "permissions": [
+    "allow-artifact-open",
     "allow-bridge",
     "allow-designer",
-    "allow-fixture-start"
+    "allow-fixture-start",
+    "allow-provider-overview",
+    "allow-provider-probe",
+    "allow-run-cancel",
+    "allow-run-overview",
+    "allow-workflow-resume",
+    "allow-workflow-start"
   ]
 }

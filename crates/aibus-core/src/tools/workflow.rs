@@ -19,6 +19,7 @@ use crate::msg::{Command, Msg};
 use crate::orchestrator::{Orchestrator, Waited};
 use crate::run::{result, RunStatus};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
+use crate::workflow::host::{self, Schedule};
 use crate::workflow::{self, GateCall, GateVerdict, HostError, StepHost, StepOutcome};
 
 pub struct RunWorkflow {
@@ -28,6 +29,9 @@ pub struct RunWorkflow {
     dirs: Vec<PathBuf>,
     /// The session's attachment, when it was started with `--control-attach` (#353).
     attached: Option<tokio::sync::mpsc::Sender<crate::attach::Dispatch>>,
+    /// The scheduled path (#427). With none, and for a chain with attached steps, the chain
+    /// runner walks the file.
+    schedule: Option<Schedule>,
 }
 
 impl RunWorkflow {
@@ -38,12 +42,14 @@ impl RunWorkflow {
         hooks: Arc<HookRunner>,
         dirs: Vec<PathBuf>,
         attached: Option<tokio::sync::mpsc::Sender<crate::attach::Dispatch>>,
+        schedule: Option<Schedule>,
     ) -> Self {
         Self {
             orch,
             hooks,
             dirs,
             attached,
+            schedule,
         }
     }
 }
@@ -64,13 +70,13 @@ struct Host<'a> {
     cancel: &'a CancellationToken,
 }
 
-#[async_trait::async_trait]
-impl StepHost for Host<'_> {
-    async fn run(
+impl Host<'_> {
+    async fn delegate(
         &self,
         agent: &AgentName,
         model: Option<&str>,
         prompt: String,
+        isolation: Isolation,
     ) -> Result<StepOutcome, HostError> {
         let orch = &self.tool.orch;
         let (run, wait) = orch
@@ -83,7 +89,7 @@ impl StepHost for Host<'_> {
             agent: agent.clone(),
             prompt,
             background: false,
-            isolation: Isolation::None,
+            isolation,
             parent: Some(self.parent),
             run: Some(run),
             model: model.map(str::to_owned),
@@ -112,6 +118,27 @@ impl StepHost for Host<'_> {
             )),
             Err(_) => Err(HostError::Failed("the orchestrator went away".into())),
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl StepHost for Host<'_> {
+    async fn run(
+        &self,
+        agent: &AgentName,
+        model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError> {
+        self.delegate(agent, model, prompt, Isolation::None).await
+    }
+
+    async fn run_isolated(
+        &self,
+        agent: &AgentName,
+        model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError> {
+        self.delegate(agent, model, prompt, Isolation::Worktree).await
     }
 
     async fn run_attached(
@@ -227,7 +254,24 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
-        let wf = workflow::load(&self.dirs, &i.name).map_err(ToolError::Invalid)?;
+        let found = workflow::list(&self.dirs)
+            .into_iter()
+            .find(|f| f.name == i.name);
+        // The scheduler takes what the chain runner calls plan-only; an attached chain stays on
+        // the chain runner, where `/attach accept` is the person's yes to what it is handed.
+        let (wf, scheduled) = match (&self.schedule, &found) {
+            (Some(schedule), Some(found)) => {
+                let wf = found.trusted().map_err(ToolError::Invalid)?.clone();
+                match &found.text {
+                    Some(text) if !wf.uses_attached() => (wf, Some((schedule, text.clone()))),
+                    _ => (found.runnable().map_err(ToolError::Invalid)?.clone(), None),
+                }
+            }
+            _ => (
+                workflow::load(&self.dirs, &i.name).map_err(ToolError::Invalid)?,
+                None,
+            ),
+        };
         let roster = self.orch.roster();
         if let Some(step) = wf
             .steps
@@ -263,12 +307,25 @@ impl Tool for RunWorkflow {
             tx: &cx.tx,
             cancel: &cx.cancel,
         };
-        let report = workflow::execute(&wf, &i.input, &host).await;
+        let (report, content) = match scheduled {
+            Some((schedule, text)) => {
+                let done = host::run(&wf, &text, &i.input, schedule, &host, cx.run, &cx.cancel)
+                    .await
+                    .map_err(ToolError::Invalid)?;
+                let content = done.text(&wf);
+                (done.report, content)
+            }
+            None => {
+                let report = workflow::execute(&wf, &i.input, &host).await;
+                let content = report.text(&wf);
+                (report, content)
+            }
+        };
         if report.ending == workflow::Ending::Cancelled && cx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
         Ok(ToolOutput {
-            content: report.text(&wf),
+            content,
             ..Default::default()
         })
     }

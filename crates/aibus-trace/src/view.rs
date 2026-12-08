@@ -16,10 +16,13 @@ use std::fmt::Write;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
+
+use aibus_core::Redactor;
 
 use crate::{
     project, AttemptStatus, DataQuality, Edge, EventKind, Metric, Projection, ReadReport,
@@ -30,6 +33,8 @@ use crate::{
 pub const LEVELS_LEGEND: &str = "levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap";
 /// What a view says of a child whose delegator nothing names.
 pub const PARENT_UNAVAILABLE: &str = "parent unavailable: nothing in the trace says who delegated";
+/// What a view says of a number the vendor never gave. Never "0" and never an estimate of our own.
+pub const NOT_REPORTED: &str = "not reported (unknown)";
 /// The largest `events.jsonl` a view reads. The store's own soft limit is 256 MiB.
 const MAX_TRACE_BYTES: u64 = 512 << 20;
 
@@ -50,7 +55,7 @@ pub struct Recorded {
 /// Opens `path` for reading only when it is a regular file inside its directory: a symbolic link
 /// is refused (`O_NOFOLLOW`), the open of a FIFO or a device returns at once (`O_NONBLOCK`) and is
 /// then refused, so a hostile run directory cannot hang or redirect a view.
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut o = fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -122,12 +127,24 @@ impl Recorded {
 
     /// The events of `bytes`, read the way `TraceStore::read` reads a file, keeping each line.
     pub fn from_bytes(dir: &Path, bytes: &[u8]) -> Self {
-        let mut report = ReadReport::default();
-        let mut rows: Vec<(TraceEvent, Vec<u8>)> = Vec::new();
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if !line.ends_with(b"\n") {
-                report.torn_bytes += line.len() as u64;
-                break;
+        /// One complete line: an event of this schema, one of another schema, or neither.
+        // Boxing the event would cost an allocation a line, which is what this loop is saving.
+        #[allow(clippy::large_enum_variant)]
+        enum Line {
+            Event(TraceEvent),
+            Other,
+            Corrupt,
+        }
+        fn read(line: &[u8]) -> Line {
+            // Nearly every line is a current event, read in one pass. A line with a `\u` escape or
+            // bytes that are not UTF-8 goes the long way: the one pass skips unknown fields without
+            // checking them.
+            let fast = std::str::from_utf8(line)
+                .ok()
+                .filter(|l| !l.contains("\\u"))
+                .and_then(|l| serde_json::from_str::<TraceEvent>(l).ok());
+            if let Some(e) = fast.filter(|e| e.schema_version == SCHEMA_VERSION) {
+                return Line::Event(e);
             }
             let v = serde_json::from_slice::<Value>(line).ok();
             match v
@@ -136,13 +153,44 @@ impl Recorded {
                 .and_then(Value::as_u64)
             {
                 Some(s) if s == u64::from(SCHEMA_VERSION) => {
-                    match serde_json::from_value::<TraceEvent>(v.unwrap_or_default()) {
-                        Ok(e) => rows.push((e, line.to_vec())),
-                        Err(_) => report.corrupt_lines += 1,
-                    }
+                    serde_json::from_value(v.unwrap_or_default()).map_or(Line::Corrupt, Line::Event)
                 }
-                Some(_) => report.unsupported_schema += 1,
-                None => report.corrupt_lines += 1,
+                Some(_) => Line::Other,
+                None => Line::Corrupt,
+            }
+        }
+        /// Below this many lines a second thread costs more than it saves.
+        const PER_THREAD: usize = 4096;
+
+        let mut report = ReadReport::default();
+        let mut lines: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+        if let Some(torn) = lines.pop_if(|l| !l.ends_with(b"\n")) {
+            report.torn_bytes += torn.len() as u64;
+        }
+        // A long run is parsed on several threads (#316); the lines stay in file order.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let size = lines.len().div_ceil(threads).max(PER_THREAD);
+        let parse = |part: &[&[u8]]| part.iter().map(|l| read(l)).collect::<Vec<_>>();
+        let parsed: Vec<Vec<Line>> = if lines.len() <= size {
+            vec![parse(&lines)]
+        } else {
+            std::thread::scope(|s| {
+                let parts: Vec<_> = lines
+                    .chunks(size)
+                    .map(|part| s.spawn(move || parse(part)))
+                    .collect();
+                parts
+                    .into_iter()
+                    .map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                    .collect()
+            })
+        };
+        let mut rows: Vec<(TraceEvent, Vec<u8>)> = Vec::with_capacity(lines.len());
+        for (line, read) in lines.iter().zip(parsed.into_iter().flatten()) {
+            match read {
+                Line::Event(e) => rows.push((e, line.to_vec())),
+                Line::Other => report.unsupported_schema += 1,
+                Line::Corrupt => report.corrupt_lines += 1,
             }
         }
         // The event id (a uuid v7) is the order; the position is only its rank, for display.
@@ -574,17 +622,24 @@ pub fn resolve(root: &Path, id: &str) -> Result<PathBuf, String> {
 
 /// Every run under `root`, most recently seen first.
 pub fn fleet(root: &Path) -> Vec<RunRow> {
-    let mut rows: Vec<RunRow> = run_dirs(root)
-        .iter()
-        .map(|name| match Recorded::load(&root.join(name)) {
-            Ok(rec) => RunRow::of(name, &rec),
-            Err(e) => {
-                let mut row = RunRow::of(name, &Recorded::from_bytes(&root.join(name), b""));
-                row.error = Some(clean(&e.to_string(), 160));
-                row
-            }
-        })
-        .collect();
+    fleet_by(root, |name| run_row(root, name))
+}
+
+/// The row of run `name`, read from its trace.
+pub fn run_row(root: &Path, name: &str) -> RunRow {
+    match Recorded::load(&root.join(name)) {
+        Ok(rec) => RunRow::of(name, &rec),
+        Err(e) => {
+            let mut row = RunRow::of(name, &Recorded::from_bytes(&root.join(name), b""));
+            row.error = Some(clean(&e.to_string(), 160));
+            row
+        }
+    }
+}
+
+/// `fleet` with the rows from `row`, for a caller that keeps the ones it already has (#316).
+pub fn fleet_by(root: &Path, mut row: impl FnMut(&str) -> RunRow) -> Vec<RunRow> {
+    let mut rows: Vec<RunRow> = run_dirs(root).iter().map(|name| row(name)).collect();
     rows.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then_with(|| a.id.cmp(&b.id)));
     rows
 }
@@ -826,7 +881,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                         levels(a.evidence.iter())
                     );
                     if a.usage.is_empty() {
-                        s.push_str("  usage: not reported (unknown)\n");
+                        let _ = writeln!(s, "  usage: {NOT_REPORTED}");
                     }
                     for m in &a.usage {
                         let _ = writeln!(s, "  usage {}", metric_line(m));
@@ -837,7 +892,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                         s,
                         "attempt {attempt} start and end not recorded  [no events]"
                     );
-                    s.push_str("  usage: not reported (unknown)\n");
+                    let _ = writeln!(s, "  usage: {NOT_REPORTED}");
                 }
             }
             match x.parent_attempt.get(&attempt) {
@@ -1008,8 +1063,8 @@ pub struct Filter {
     pub level: Option<Visibility>,
 }
 
-/// A short note of what one event says, from its metadata.
-fn note(e: &TraceEvent) -> String {
+/// A short note of what one event says, from its metadata, cleaned but not redacted.
+pub fn note(e: &TraceEvent) -> String {
     let mut parts = Vec::new();
     for k in [
         "tool",
@@ -1108,6 +1163,75 @@ pub(crate) fn payload_bytes(rec: &Recorded, payload_ref: &str) -> Option<Vec<u8>
     let mut b = Vec::new();
     file.take(1 << 20).read_to_end(&mut b).ok()?;
     Some(b)
+}
+
+/// The most characters in one transcript line; a longer one is wrapped, not cut.
+const TRANSCRIPT_WIDTH: usize = 500;
+
+/// A vendor's private reasoning is not a transcript: such blocks are replaced, and the signatures
+/// that carry them are dropped.
+fn hide_reasoning(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(hide_reasoning),
+        Value::Object(o) => {
+            if o.get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("thinking"))
+            {
+                o.retain(|k, _| k == "type");
+                o.insert(
+                    "not_shown".into(),
+                    "private model reasoning is not displayed".into(),
+                );
+                return;
+            }
+            o.remove("signature");
+            o.remove("thinking");
+            o.values_mut().for_each(hide_reasoning);
+        }
+        _ => {}
+    }
+}
+
+/// One kept payload of the run as lines a view can show: redacted again with the current rules,
+/// hidden characters written out, long lines wrapped and private reasoning left out. The flag says
+/// the file was longer than the 1 MiB a view reads. `None` when the run did not keep it.
+pub fn transcript(dir: &Path, payload_ref: &str) -> Option<(Vec<String>, bool)> {
+    static REDACTOR: OnceLock<Redactor> = OnceLock::new();
+    let redactor = REDACTOR.get_or_init(Redactor::new);
+    let rec = Recorded::from_bytes(dir, &[]);
+    let bytes = payload_bytes(&rec, payload_ref)?;
+    let cut = bytes.len() >= 1 << 20;
+    let text = match serde_json::from_slice::<Value>(&bytes) {
+        Ok(mut v) => {
+            hide_reasoning(&mut v);
+            redactor.redact_json(&mut v);
+            serde_json::to_string_pretty(&v).unwrap_or_default()
+        }
+        // Not JSON (or cut mid-way): nothing can be left out by structure, so a file that mentions
+        // reasoning is not shown at all.
+        Err(_) => {
+            let t = String::from_utf8_lossy(&bytes);
+            if t.contains("thinking") {
+                "not shown: this payload cannot be read well enough to leave out private reasoning"
+                    .into()
+            } else {
+                t.into_owned()
+            }
+        }
+    };
+    let mut lines = Vec::new();
+    for line in redactor.redact(&text).lines() {
+        let chars: Vec<char> = line.chars().collect();
+        for piece in chars.chunks(TRANSCRIPT_WIDTH) {
+            let piece: String = piece.iter().collect();
+            lines.push(clean(&piece, TRANSCRIPT_WIDTH));
+        }
+        if chars.is_empty() {
+            lines.push(String::new());
+        }
+    }
+    Some((lines, cut))
 }
 
 fn push_payload(s: &mut String, rec: &Recorded, payload_ref: &str, pad: &str) {
@@ -1215,36 +1339,36 @@ fn payloads(s: &mut String, x: &Facts, events: &[&TraceEvent], what: &str) {
     }
 }
 
+/// Milliseconds since the epoch of `YYYY-MM-DDTHH:MM:SS[.mmm]Z`, the form aibus writes.
+pub fn millis(ts: &str) -> Option<i64> {
+    let b = ts.as_bytes();
+    if b.len() < 20 || !b.is_ascii() || b[4] != b'-' || b[10] != b'T' || !ts.ends_with('Z') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| ts.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let ms = if b.get(19) == Some(&b'.') {
+        num(20..23).unwrap_or(0)
+    } else {
+        0
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + ms)
+}
+
 /// First to last `observed_at` of `events` in milliseconds, on aibus's own clock; `None` when no
 /// event has a timestamp in the form aibus writes.
 pub(crate) fn span_ms(events: &[&TraceEvent]) -> Option<i64> {
-    /// Milliseconds since the epoch of `YYYY-MM-DDTHH:MM:SS[.mmm]Z`, the form aibus writes.
-    fn millis(ts: &str) -> Option<i64> {
-        let b = ts.as_bytes();
-        if b.len() < 20 || !b.is_ascii() || b[4] != b'-' || b[10] != b'T' || !ts.ends_with('Z') {
-            return None;
-        }
-        let num = |r: std::ops::Range<usize>| ts.get(r)?.parse::<i64>().ok();
-        let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-        let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
-        let ms = if b.get(19) == Some(&b'.') {
-            num(20..23).unwrap_or(0)
-        } else {
-            0
-        };
-        if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
-            return None;
-        }
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = y.div_euclid(400);
-        let yoe = y - era * 400;
-        let mp = (m + 9) % 12;
-        let doy = (153 * mp + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        let days = era * 146_097 + doe - 719_468;
-        Some(((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + ms)
-    }
-
     let ms: Vec<i64> = events
         .iter()
         .filter_map(|e| millis(&e.observed_at))
@@ -1252,7 +1376,8 @@ pub(crate) fn span_ms(events: &[&TraceEvent]) -> Option<i64> {
     Some(ms.iter().max()? - ms.iter().min()?)
 }
 
-fn elapsed(events: &[&TraceEvent]) -> String {
+/// First to last event on aibus's clock, in the words the inspector uses.
+pub fn elapsed(events: &[&TraceEvent]) -> String {
     match span_ms(events) {
         Some(ms) => format!(
             "{:.3} s (derived from aibus's clock, first to last event)",

@@ -39,13 +39,31 @@ fn replayed(root: &Path) -> (Host, String) {
 #[test]
 fn the_graph_the_trace_and_the_permissions_name_the_same_commands_310() {
     let permissions: Value = serde_json::from_str(&here("capabilities/default.json")).unwrap();
-    assert_eq!(
-        permissions["permissions"],
-        json!(["allow-bridge", "allow-designer", "allow-fixture-start"])
-    );
-    assert!(here("build.rs").contains(r#"&["bridge", "designer", "fixture_start"]"#));
-    assert!(here("src/commands/mod.rs")
-        .contains("generate_handler![bridge::bridge, designer::designer, fixture::fixture_start]"));
+    // Every permission is a command build.rs declares and the handler list registers, so a later
+    // command is added in all three places or none.
+    let granted: Vec<String> = permissions["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            p.as_str()
+                .unwrap()
+                .strip_prefix("allow-")
+                .unwrap()
+                .replace('-', "_")
+        })
+        .collect();
+    assert!(granted.contains(&"bridge".to_owned()));
+    let build = here("build.rs");
+    let handler = here("src/commands/mod.rs");
+    for command in &granted {
+        assert!(build.contains(&format!("\"{command}\"")), "{command}");
+        assert!(handler.contains(&format!("::{command}")), "{command}");
+    }
+    let listed = handler.split("generate_handler![").nth(1).unwrap();
+    let listed = listed.split(']').next().unwrap();
+    let listed = listed.split(',').filter(|c| !c.trim().is_empty()).count();
+    assert_eq!(listed, granted.len());
     assert!(!here("Cargo.toml").contains("tauri-plugin"));
 }
 

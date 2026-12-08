@@ -288,10 +288,13 @@ fn the_causl_crate_lock_and_deny_follow_the_root() {
 #[test]
 fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
     let floors = [
-        // RUSTSEC-2026-0566, -0569 and -0571 (wasmtime, wasmtime-wasi, wasmtime-wasi-http)
-        ("wasmtime", [36, 0, 21]),
+        // RUSTSEC-2026-0566, -0569 and -0571 (wasmtime, wasmtime-wasi, wasmtime-wasi-http), then
+        // -0633 to -0648 (#317)
+        ("wasmtime", [36, 0, 24]),
         // RUSTSEC-2026-0592 (Url::origin stack overflow on nested blob: URLs)
         ("url", [2, 5, 9]),
+        // RUSTSEC-2026-0649 and -0650 (#317)
+        ("serde_json", [1, 0, 157]),
     ];
     let lock = std::fs::read_to_string(root().join("Cargo.lock")).expect("read Cargo.lock");
     let mut name = "";

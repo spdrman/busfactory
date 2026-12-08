@@ -7,17 +7,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::io::Read;
+use std::path::Path;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::eval::{CheckOutcome, EvaluationResult, RESULT_VERSION};
 use crate::view::{
-    clean, clean_metric, data_str, payload_bytes, span_ms, wire, Recorded, RunRow, RunState,
+    clean, clean_metric, data_str, open_regular, payload_bytes, span_ms, wire, Recorded, RunRow,
+    RunState,
 };
 use crate::{
-    project, sha256_hex, DataQuality, EventKind, Metric, Origin, Projection, ToolOutcome,
-    TraceEvent, Visibility,
+    project, sha256_hex, AttemptStatus, DataQuality, EventKind, Metric, Origin, Projection,
+    ToolOutcome, TraceEvent, Visibility,
 };
 
 /// A value the trace carries, or the reason it does not.
@@ -104,6 +107,9 @@ pub struct RunSide {
     /// Delegation edges by level: observed, correlated, inferred, unavailable.
     pub edges: [usize; 4],
     pub gaps: usize,
+    /// The longest chain of delegations: 0 for a run with no child agent.
+    pub depth: usize,
+    pub attempts_failed: usize,
     /// What the read of the trace skipped: lines that are not an event, bytes of a torn tail and
     /// lines of another schema version. Any of them makes every count here partial.
     pub corrupt_lines: u64,
@@ -288,13 +294,17 @@ const UNIT_SEP: &str = "\u{1f}";
 /// Why `r` is not the evaluation result of the run in `rec`, when it is not: another result
 /// version, or a result whose `workflow_run_ids` do not name the run.
 pub fn result_mismatch(rec: &Recorded, r: &EvaluationResult) -> Option<String> {
+    mismatch(&rec.events, r)
+}
+
+fn mismatch(events: &[TraceEvent], r: &EvaluationResult) -> Option<String> {
     if r.result_version != RESULT_VERSION {
         return Some(format!(
             "the evaluation result has result_version {} and this build reads {RESULT_VERSION}",
             r.result_version
         ));
     }
-    let ids: BTreeSet<_> = rec.events.iter().map(|e| e.workflow_run_id).collect();
+    let ids: BTreeSet<_> = events.iter().map(|e| e.workflow_run_id).collect();
     let missing = ids.iter().find(|id| !r.workflow_run_ids.contains(id));
     match (ids.is_empty(), missing) {
         (true, _) => Some("the trace has no events, so no evaluation result belongs to it".into()),
@@ -302,6 +312,35 @@ pub fn result_mismatch(rec: &Recorded, r: &EvaluationResult) -> Option<String> {
             "the evaluation result is not for this run: its workflow_run_ids do not name {id}"
         )),
         _ => None,
+    }
+}
+
+/// The evaluation result kept beside a run (#315), as `evaluation.json` in its directory:
+/// `Ok(None)` when there is none, `Err` with the reason when the file is not one for the run whose
+/// events these are. Only a regular file of at most 4 MiB is read, never through a symlink.
+pub fn evaluation_file(
+    dir: &Path,
+    events: &[TraceEvent],
+) -> Result<Option<EvaluationResult>, String> {
+    const MAX: u64 = 4 << 20;
+    let path = dir.join("evaluation.json");
+    if let Err(e) = std::fs::symlink_metadata(&path) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+    }
+    let mut bytes = Vec::new();
+    open_regular(&path)
+        .and_then(|f| f.take(MAX + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("evaluation.json: {e}"))?;
+    if bytes.len() as u64 > MAX {
+        return Err("evaluation.json is over 4 MiB".into());
+    }
+    let result: EvaluationResult = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("evaluation.json does not parse: {e}"))?;
+    match mismatch(events, &result) {
+        Some(why) => Err(why),
+        None => Ok(Some(result)),
     }
 }
 
@@ -539,7 +578,30 @@ pub fn side(run: &RunInput) -> RunSide {
         .find(|e| e.name == "repository_revision")
         .map_or_else(|| Known::Gap("not recorded".into()), |e| e.value.clone());
 
+    // Walks up from each child; the length bound stops a parent loop in a damaged trace.
+    let parent: BTreeMap<_, _> = p
+        .edges
+        .iter()
+        .filter_map(|e| Some(((e.attempt_id, e.child.as_str()), e.parent.as_deref()?)))
+        .collect();
+    let depth = parent
+        .keys()
+        .map(|&(attempt, child)| {
+            std::iter::successors(Some(child), |c| parent.get(&(attempt, *c)).copied())
+                .take(parent.len() + 1)
+                .count()
+                - 1
+        })
+        .max()
+        .unwrap_or(0);
+
     RunSide {
+        depth,
+        attempts_failed: p
+            .attempts
+            .iter()
+            .filter(|a| a.status == Some(AttemptStatus::Failed))
+            .count(),
         id: row.id,
         state: row.state,
         provider: row.provider,
@@ -685,10 +747,23 @@ fn num(v: f64) -> String {
     }
 }
 
-fn metric_text(m: &Metric) -> String {
+/// A number with its quality and source, or `unknown` with the reason. Never a bare zero.
+pub fn metric_text(m: &Metric) -> String {
     match m.value {
         Some(v) => format!("{} {} ({}, {})", num(v), m.unit, wire(m.quality), m.source),
         None => format!("unknown ({})", m.source),
+    }
+}
+
+/// Whether the two runs can be read as like for like, in one line.
+pub fn verdict_line(c: &Comparable) -> String {
+    match c {
+        Comparable::Yes => "comparable: every environment field is known and equal".to_owned(),
+        Comparable::No(f) => format!("not comparable as like for like: {} differ", f.join(", ")),
+        Comparable::Unknown(f) => format!(
+            "comparability unknown: {} not known for both runs",
+            f.join(", ")
+        ),
     }
 }
 
@@ -698,23 +773,7 @@ fn metric_text(m: &Metric) -> String {
 pub fn render(c: &Comparison) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "comparison of {} (a) and {} (b)", c.a.id, c.b.id);
-    match &c.comparable {
-        Comparable::Yes => s.push_str("comparable: every environment field is known and equal\n"),
-        Comparable::No(f) => {
-            let _ = writeln!(
-                s,
-                "not comparable as like for like: {} differ",
-                f.join(", ")
-            );
-        }
-        Comparable::Unknown(f) => {
-            let _ = writeln!(
-                s,
-                "comparability unknown: {} not known for both runs",
-                f.join(", ")
-            );
-        }
-    }
+    let _ = writeln!(s, "{}", verdict_line(&c.comparable));
     let both = |s: &mut String, f: &dyn Fn(&RunSide) -> String| {
         let _ = writeln!(s, "  a: {}", f(&c.a));
         let _ = writeln!(s, "  b: {}", f(&c.b));

@@ -20,6 +20,7 @@ use aibus_core::persist::paths::{project_dir, Paths};
 use aibus_core::persist::retention::prune_if_due;
 use aibus_core::persist::session::{read_runs, SessionMeta, SessionWriter};
 use aibus_core::permission::bypass_allowed;
+use aibus_core::workflow::host::{Grants, Schedule};
 use aibus_core::{
     expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, AibusError, App,
     AutoHandoff, Bash, Budgets, Compactor, CreateHandoff, CredentialStore, Delegate, Effects, Fork,
@@ -694,7 +695,20 @@ impl Step for EnterLoop {
         // opens with a `workflow` call and then goes on with the report in hand.
         let workflow_dirs = aibus_core::workflow::dirs(&ctx.cwd, Some(&paths.config));
         if let (Some(name), None) = (ctx.run.workflow.clone(), &resume) {
-            let wf = aibus_core::workflow::load(&workflow_dirs, &name).map_err(AibusError::Usage)?;
+            // The scheduler runs what the chain runner calls plan-only (#427); what neither can
+            // run is refused here, before anything starts.
+            let found = aibus_core::workflow::list(&workflow_dirs)
+                .into_iter()
+                .find(|f| f.name == name)
+                .ok_or_else(|| {
+                    AibusError::Usage(format!(
+                        "no workflow named {name} (busfactory workflow list)"
+                    ))
+                })?;
+            let wf = found.trusted().map_err(AibusError::Usage)?;
+            if let Some(why) = aibus_core::workflow::host::unhosted(wf) {
+                return Err(AibusError::Usage(why));
+            }
             // A headless run has no attached session to hand the step to, so nothing starts.
             if wf.uses_attached() {
                 return Err(AibusError::Usage(format!(
@@ -876,7 +890,37 @@ impl Step for EnterLoop {
             ctx.attached_steps = Some(from);
             to_attached = Some(to);
         }
-        registry.register(Arc::new(RunWorkflow::new(orch.clone(), hooks.clone(), workflow_dirs.clone(), to_attached)));
+        // Workflows run on the scheduler (#427). Approvals come only from the command line.
+        let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
+        let schedule = Schedule {
+            root: paths.state.join("workflow-runs"),
+            grants: std::sync::Mutex::new(ctx.run.workflow.clone().map(|workflow| Grants {
+                workflow,
+                approve: ctx.run.approve.clone(),
+                reconcile: ctx.run.reconcile.clone(),
+                resume: ctx.run.carry_on,
+            })),
+            by: std::env::var("USER")
+                .ok()
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or_else(|| "local-user".into()),
+            redactor: ctx.redactor.clone(),
+            port: Arc::new(crate::workflow_host::Port {
+                launcher: scheduled_launcher.clone(),
+                cwd: ctx.cwd.clone(),
+                extensions: paths.data.join("extensions"),
+                policy: paths.config.join("extension-policy.toml"),
+                traces: paths.state.join("traces"),
+                redactor: ctx.redactor.clone(),
+            }),
+        };
+        registry.register(Arc::new(RunWorkflow::new(
+            orch.clone(),
+            hooks.clone(),
+            workflow_dirs.clone(),
+            to_attached,
+            Some(schedule),
+        )));
         registry.register(Arc::new(Delegate::new(orch.clone())));
         // Skills (EPIC H): the tool only exists when there is something to load.
         let skill_user = paths.config.join("skills");
@@ -945,6 +989,7 @@ impl Step for EnterLoop {
             author_server: author.is_some(),
             author_write: Default::default(),
         });
+        let _ = scheduled_launcher.set(launcher.clone());
         // A `prompt` hook asks the session's own model; the account is only touched when some hook
         // wants it, so a session with none never reads a key for this.
         let prompt_hooks = cfg.hooks.events.values().flatten().any(|h| h.kind == aibus_core::HookKind::Prompt)
@@ -1323,6 +1368,9 @@ mod tests {
                 record: None,
                 session_dir: None,
                 resume: None,
+                approve: Vec::new(),
+                reconcile: Vec::new(),
+                carry_on: None,
             },
             Redactor::new(),
         )

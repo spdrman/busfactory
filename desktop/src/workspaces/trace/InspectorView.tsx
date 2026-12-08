@@ -1,31 +1,20 @@
-import { useEffect, useState } from "react";
-import type { EdgeDto } from "../../../../crates/aibus-bridge/bindings/EdgeDto";
+import { useState } from "react";
 import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
-import type { ToolCallDto } from "../../../../crates/aibus-bridge/bindings/ToolCallDto";
 import { loadAgentTools, loadEdge } from "../../../../crates/aibus-bridge/ts/bridge";
 import { duration } from "../../data/format";
-import { keyOf } from "../../data/graph";
+import { useLatest } from "../../data/useLatest";
 import { statusOf } from "../run/graph/model";
 import { useTrace } from "./context";
+import { Metrics, Transcript } from "./Telemetry";
 
 /** The edge into a node with the event ids behind it, or why there is none to show. */
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
   const { run, invoke, graph } = useTrace();
-  const [found, setFound] = useState<{ for: string; edge: EdgeDto; total: number } | { for: string; error: string } | null>(null);
-  const { attempt_id, agent_id, level, parent, sources } = node;
-  const key = keyOf(attempt_id, agent_id);
+  const id = run && invoke && node.level !== null ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
   // Asked again only when the edge itself changed, not on every tool call of the agent.
-  useEffect(() => {
-    if (!run || !invoke || level === null) return;
-    let stop = false;
-    loadEdge(invoke, run, attempt_id, agent_id).then(
-      (r) => !stop && setFound({ for: key, ...r }),
-      (e) => !stop && setFound({ for: key, error: String(e) }),
-    );
-    return () => void (stop = true);
-  }, [run, invoke, key, attempt_id, agent_id, level, parent, sources]);
+  const stamp = JSON.stringify([node.level, node.parent, node.sources]);
+  const now = useLatest(id, stamp, () => loadEdge(invoke!, run!, node.attempt_id, node.agent_id));
   if (node.level === null) return <p className="muted">This agent has no delegation edge.</p>;
-  const now = found?.for === key ? found : null;
   return (
     <section aria-label="Delegation edge">
       <h3>Delegation edge</h3>
@@ -39,15 +28,15 @@ function EdgeDetails({ node }: { node: GraphNodeDto }) {
       </dl>
       <h3>Supporting events</h3>
       {now && "error" in now && <p>Evidence unavailable: {now.error}</p>}
-      {now && "edge" in now && now.total === 0 && <p>Evidence unavailable.</p>}
-      {now && "edge" in now && now.total > 0 && (
+      {now && "value" in now && now.value.total === 0 && <p>Evidence unavailable.</p>}
+      {now && "value" in now && now.value.total > 0 && (
         <ul aria-label="Supporting event ids">
-          {now.edge.sources.map((s) => (
+          {now.value.edge.sources.map((s) => (
             <li key={s.event_id}>
               <code>{s.event_id}</code> {s.visibility}/{s.origin}
             </li>
           ))}
-          {now.total > now.edge.sources.length && <li>and {now.total - now.edge.sources.length} more</li>}
+          {now.value.total > now.value.edge.sources.length && <li>and {now.value.total - now.value.edge.sources.length} more</li>}
         </ul>
       )}
     </section>
@@ -58,17 +47,10 @@ function EdgeDetails({ node }: { node: GraphNodeDto }) {
 function Tools({ node }: { node: GraphNodeDto }) {
   const { run, invoke } = useTrace();
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<{ tools: ToolCallDto[]; total: number }>({ tools: [], total: 0 });
-  const { attempt_id, agent_id, tools, tools_open, tools_failed } = node;
-  useEffect(() => {
-    if (!run || !invoke || tools === 0) return;
-    let stop = false;
-    loadAgentTools(invoke, run, attempt_id, agent_id, offset).then(
-      (r) => !stop && setPage(r),
-      () => !stop && setPage({ tools: [], total: 0 }),
-    );
-    return () => void (stop = true);
-  }, [run, invoke, attempt_id, agent_id, tools, tools_open, tools_failed, offset]);
+  const id = run && invoke && node.tools > 0 ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
+  const stamp = JSON.stringify([node.tools, node.tools_open, node.tools_failed, offset]);
+  const found = useLatest(id, stamp, () => loadAgentTools(invoke!, run!, node.attempt_id, node.agent_id, offset));
+  const page = found && "value" in found ? found.value : { tools: [], total: 0 };
   if (node.tools === 0) return <p className="muted">No tool calls recorded.</p>;
   return (
     <section aria-label="Tool calls">
@@ -95,7 +77,8 @@ export function InspectorView() {
   const node = selection ? graph?.nodes.get(selection.key) : undefined;
   return (
     <div className="panel" data-testid="inspector">
-      {!node && <><h3>Details</h3><p className="muted">Pick an agent, an edge label or a timeline row.</p></>}
+      {selection?.event && <Transcript key={selection.event} eventId={selection.event} />}
+      {!node && !selection?.event && <><h3>Details</h3><p className="muted">Pick an agent, an edge label or a timeline row.</p></>}
       {node && selection?.kind === "agent" && (
         <>
           <h3>Agent {node.role ?? ""}</h3>
@@ -109,6 +92,7 @@ export function InspectorView() {
             <dt>workflow run</dt><dd>{graph?.workflow_run_id ?? "unknown"}</dd>
             <dt>delegated by tool use</dt><dd>{node.via_tool_use_id ?? (node.level === null ? "none" : "unavailable")}</dd>
           </dl>
+          <Metrics title="Agent metrics" attempt={node.attempt_id} agent={node.agent_id} />
           <EdgeDetails node={node} />
           <Tools key={selection.key} node={node} />
         </>
@@ -124,6 +108,7 @@ export function InspectorView() {
           <dt>attempt</dt><dd>{graph.attempts[0]?.status ?? "no end recorded"}</dd>
         </dl>
       )}
+      {graph?.attempts.map((a) => <Metrics key={a.attempt_id} title="Attempt metrics" attempt={a.attempt_id} agent={null} />)}
     </div>
   );
 }

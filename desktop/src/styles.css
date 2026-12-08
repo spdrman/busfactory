@@ -100,6 +100,47 @@ dd { margin: 0; word-break: break-all; }
   .run { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(18rem, 2fr) minmax(0, 1fr); }
 }
 
+.providers h2 { font-size: var(--ui-font-size-md); }
+.providers .card { margin: 0 0 var(--ui-space-3); padding: var(--ui-space-3); background: var(--ui-surface-raised); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.providers .card h3 { margin: 0; font-size: var(--ui-font-size-sm); }
+.providers .card th { position: static; background: var(--ui-surface-raised); }
+.providers td.wrap { white-space: normal; }
+.providers .start { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ui-space-2); max-width: 40rem; }
+.providers .start label { display: flex; flex-direction: column; gap: var(--ui-space-1); align-self: stretch; }
+.providers select, .providers textarea { font: inherit; padding: var(--ui-space-1) var(--ui-space-2); background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }
+.providers select { -webkit-appearance: none; appearance: none; }
+.controls { display: flex; flex-wrap: wrap; gap: var(--ui-space-3); }
+.control { display: inline-flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: center; }
+.held { margin: var(--ui-space-2) 0; padding-left: var(--ui-space-3); border-left: 4px solid var(--ui-text-warning); }
+.problem { color: var(--ui-text-danger); }
+/* The timeline (#311): rows are absolutely placed by the virtualiser, one fixed height each. */
+.timeline { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--ui-bg-app); color: var(--ui-text-primary); }
+.timeline__views, .timeline__bar { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: center; padding: var(--ui-space-1) var(--ui-space-2); border-bottom: 1px solid var(--ui-divider); }
+.timeline__bar input, .timeline__bar select, .panel input[type="search"] { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }
+.timeline__error { color: var(--ui-text-danger); margin: 0; padding: 0 var(--ui-space-2); }
+.timeline__scroll { flex: 1; min-height: 0; overflow: auto; }
+.timeline__space { position: relative; width: 100%; }
+.event, .span { position: absolute; top: 0; left: 0; width: 100%; display: grid; gap: var(--ui-space-2); align-items: center; box-sizing: border-box; padding: 0 var(--ui-space-2); border-bottom: 1px solid var(--ui-divider); white-space: nowrap; cursor: pointer; }
+.event { grid-template-columns: 4rem minmax(9rem, 1fr) 7rem minmax(8rem, 2fr) 6rem 7rem; }
+.span { grid-template-columns: minmax(10rem, 1fr) minmax(8rem, 2fr) 6rem; }
+.event > span, .span__name { overflow: hidden; text-overflow: ellipsis; }
+.event[aria-selected="true"], .span[aria-selected="true"] { background: var(--ui-surface-selected); box-shadow: inset 3px 0 0 var(--ui-focus-ring); }
+.event:focus-visible, .span:focus-visible { outline: 2px solid var(--ui-focus-ring); outline-offset: -2px; }
+.event[data-failed="true"] > span:nth-child(2), .span[data-failed="true"] .span__name { color: var(--ui-text-danger); }
+/* Red on the selected ground is under 4.5:1 in the dark theme: the words "!" and "(failed)" stay. */
+.event[aria-selected="true"] > span:nth-child(2), .span[aria-selected="true"] .span__name { color: var(--ui-text-primary) !important; }
+.artifact { display: inline-flex; gap: var(--ui-space-1); align-items: center; }
+.span__track { position: relative; height: 100%; }
+.span__bar { position: absolute; top: 6px; bottom: 6px; min-width: 3px; box-sizing: border-box; background: var(--ui-action-bg); }
+.span[data-kind="tool"] .span__bar { top: 8px; bottom: 8px; background: var(--ui-text-link); }
+.span[data-kind="handoff"] .span__bar { background: none; border: 2px solid var(--ui-text-primary); }
+.span[data-failed="true"] .span__bar { background: var(--ui-text-danger); }
+.span__bar[data-open="true"] { border-right: 4px dotted var(--ui-text-primary); }
+.span[aria-selected="true"][data-kind="agent"] .span__bar { top: 3px; bottom: 3px; outline: 2px solid var(--ui-focus-ring); }
+.metric { display: contents; }
+.transcript { max-height: 24rem; overflow: auto; padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); white-space: pre-wrap; word-break: break-word; font-family: var(--ui-font-mono); }
+.transcript mark { background: var(--ui-surface-selected); color: var(--ui-text-primary); }
+.transcript mark[data-redacted="true"] { outline: 1px dashed var(--ui-text-primary); }
 /* The workflow designer (#309). A planned node is dashed, so it never reads as a recorded one. */
 .designer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .designer__error { margin: 0; padding: var(--ui-space-2); color: var(--ui-text-danger); background: var(--ui-surface-raised); }
@@ -136,6 +177,24 @@ dd { margin: 0; word-break: break-all; }
 @media (max-width: 900px) {
   .designer__body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
 }
+
+/* Replay and Compare (#314). */
+.replay { display: flex; flex-direction: column; height: 100%; width: 100%; min-height: 0; background: var(--ui-bg-app); color: var(--ui-text-primary); }
+.replay__body { flex: 1; min-height: 0; }
+.replay__view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.replay__note { margin: 0; padding: var(--ui-space-1) var(--ui-space-2); }
+.replay__graph { flex: 3; min-height: 14rem; }
+.replay__tables { flex: 2; min-height: 0; overflow: auto; padding: var(--ui-space-3); }
+.replay th[scope="row"] { position: static; font-weight: 400; }
+.replay caption { text-align: left; font-weight: 600; padding: var(--ui-space-3) 0 var(--ui-space-1); }
+.replay__cell { white-space: normal; }
+/* Missing is said in words; the italic and the quieter colour only repeat it. */
+.replay__cell[data-missing="true"] { color: var(--ui-text-secondary); font-style: italic; }
+
+/* Diagnostics (#315): existing token pairs only. */
+.diagnosis { margin: var(--ui-space-3) 0; padding: var(--ui-space-3); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.diagnosis h3 { margin: 0 0 var(--ui-space-2); font-size: var(--ui-font-size-md); }
+.diagnosis ul { list-style: none; padding: 0; }
 
 .dockview-theme-spike {
   --dv-group-view-background-color: var(--ui-bg-app);

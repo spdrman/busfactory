@@ -955,9 +955,28 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## #427 Host for the scheduler
+
+* **Approvals come from the command line only.** The `workflow` tool is called by a model, so nothing in its input can say yes. A held step stops the run and `workflow resume --approve <step>` answers it, once per request. A prompt inside the session is later work (#312).
+* **A chain's `on_fail = "retry:N"` still reruns the pair over a step with side effects.** The scheduler refuses that for loops it decides on its own, but `on_fail` is the file asking for exactly that re-run, and the shipped `fix` and `build` examples depend on it.
+* **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
+* **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
+
+## #312 the desktop app starts runs through the busfactory command
+
+The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
+
+Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.
+
+## D-311: kept text crosses the bridge one redacted page at a time (#311, B2.3)
+
+The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
+
+**Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.
+
 ## D-309: The designer edits the file through Rust, and what you review is what gets written (#309, B2.1)
 
-I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and a new `gate` command needs its own yes. A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
+I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and the designer never writes a `gate`: a save that adds or changes one is refused, gates already in the file stay and show read only (amended by #317). A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
 
 **Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.
 
@@ -966,3 +985,27 @@ I keep one rule set. The desktop sends a draft, and Rust applies it to the file 
 The replayed specs answer Tauri's IPC from one JSON file that a host test writes and then compares on every run, so a changed reply fails there instead of leaving the specs testing a host that no longer exists. A request nobody recorded fails the spec. The real shell is covered separately with plain WebDriver calls to `tauri-driver`, which keeps the npm dependencies as they were. The last recorded run is remembered by its name only.
 
 **Alternatives.** A hand written mock would be quicker to edit and would drift silently. Running every spec through `tauri-driver` would need no recordings but is slow, Linux only and can't act out a host dropping out. A WebDriver client library would read nicer than `fetch` and add a dependency for eight tests.
+
+## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
+
+**Context.** #317 asks for installable macOS and Linux builds with recorded provenance, no signing, and a licence rule that excludes LGPL linking. An AppImage copies WebKitGTK and GTK, both LGPL, into the file it ships.
+
+**Decision.** (1) Linux ships as a .deb, which depends on the distribution's own libraries. `tools/desktop/package.sh` can build the AppImage and `install-test.sh` covers it, but it is not published until the owner says the bundled libraries are fine. (2) Packaging settings live in `tauri.bundle.conf.json`, passed with `--config`, so a plain `cargo build` needs no generated files. (3) Provenance is a checksum list and `provenance.json` carrying the source tree id the release attestation signs; `release.yml` is not changed. (4) The licence gates allow anything outside #317's list by package name only. (5) The designer does not add or change a `gate`, whatever the page sends. A page script reaching "run this shell command as you" in two calls is the generic shell invocation #317 rules out, so gates are written by hand or with `busfactory workflow install <file> --allow gates`, the same rule bundle import and the MCP server follow. The other in-page confirmations stay and are deferred in favour of a native dialog.
+
+**Alternatives.** Publishing the AppImage with the LGPL notices and a source offer: it runs on more distributions, but it makes me the distributor of those libraries. A native dialog for gates: the better long term answer, but a new dependency and a native path nobody can try on a Mac before the first verification. Adding desktop jobs to `release.yml`: automatic provenance, but it ties every CLI release to a WebKitGTK build and a Mac runner for a preview.
+
+## D-314: replay reads, a rerun executes, and the comparison is worded in Rust (#314, B3.1)
+
+Replay is the projection of a run's first N events. `aibus-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `run-manifest.json` (`busfactory workflow manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
+
+**Alternatives.** Snapshots written beside the trace would make the first seek cheap, but they are a second file format to version and to keep from going stale. Shipping `Comparison` to React and formatting it there would put the unknown-versus-zero rule in two languages.
+
+## Desktop diagnostics (#315)
+
+I show #293's suggestions as they are, from the same Rust, and added one there: tool calls with no result in an attempt that ended. A run's evaluation result is read from `evaluation.json` in its directory, only when its run ids match. Without one, a suggestion isn't marked safe to copy and a comparison says nothing about correctness. Rejecting is kept in the view only.
+
+## D-316: bounds over bigger caps (#316, B3.3)
+
+I kept the canvas at 200 agents although #316 floats 500 visible nodes: the responsiveness targets say about 200, everything past it stays reachable by search, focus or expand, and nothing measured says 500 stays interactive. The bridge holds at most 4 runs and 200,000 events and drops the one left longest. Lists in the window keep 8 pages and have one request out. Long traces are parsed on several threads inside `aibus-trace`, which is the one place off-thread work paid for itself.
+
+**Alternatives.** Raising the cap with `onlyRenderVisibleElements` draws less but still lays out and holds every node, and needs its own webview measurement. A second on-disk index of the trace would make the first load cheaper still, at the price of a file to keep in step with `events.jsonl`.

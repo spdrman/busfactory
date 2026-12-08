@@ -1,0 +1,42 @@
+# Licence, source and advisory check for the desktop host (#317). It has its own lockfile, so the
+# root deny.toml never sees it. The licence list is the one in #317 and nothing more.
+[graph]
+# macOS and Linux are the only desktop targets, so Windows-only crates are not part of what ships.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"]
+all-features = false
+
+[advisories]
+version = 2
+unmaintained = "all"
+yanked = "deny"
+# proc-macro-error (build time only) comes in through glib-macros, part of the GTK3 bindings tauri uses
+# on Linux. No fixed version exists. Reviewed for #317 on 2026-12-08; review again by 2027-03-08.
+ignore = [{ id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained, via tauri's GTK3 bindings, no fix; review by 2027-03-08 (#317)" }]
+
+[licenses]
+version = 2
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Unicode-3.0"]
+# Crates tauri brings in under a licence that is not on #317's list. Each is named, so a new crate under
+# the same licence still fails. All three licences are on the repository's own list (root deny.toml).
+#   MPL-2.0: file-level copyleft. I ship these unmodified and THIRD-PARTY-NOTICES says where the source is.
+#   Zlib: permissive.
+#   Apache-2.0 WITH LLVM-exception: Apache-2.0 plus an extra grant; build time only.
+exceptions = [
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "foldhash", allow = ["Zlib"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

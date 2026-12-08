@@ -14,15 +14,17 @@
 //! `tests/contract.rs` fails when it drifts from the Rust.
 #![forbid(unsafe_code)]
 
+mod compare;
+pub mod controls;
 pub mod designer;
 mod live;
-pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE};
+pub use live::{Bridge, MAX_CACHED_EVENTS, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, TrySendError};
 
-use aibus_trace::view::{self, Recorded};
+use aibus_trace::view::{self, clean, Recorded};
 use aibus_trace::{project, Evidence, TraceEvent, SCHEMA_VERSION as TRACE_SCHEMA};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,6 +35,8 @@ pub const BRIDGE_SCHEMA: u32 = 1;
 /// The most events in one batch, whatever the caller asks for.
 pub const MAX_BATCH: u32 = 500;
 const DEFAULT_BATCH: u32 = 200;
+/// Longest piece of trace text sent to the UI. Every string a trace chose goes through `clean`.
+const TEXT: usize = 160;
 
 /// The wire name of an enum value (`tool_started`, `cli_stream`, ...).
 fn wire(v: impl Serialize) -> String {
@@ -103,9 +107,9 @@ impl From<&aibus_trace::ToolNode> for ToolCallDto {
     fn from(t: &aibus_trace::ToolNode) -> Self {
         Self {
             attempt_id: t.attempt_id.to_string(),
-            tool_use_id: t.tool_use_id.clone(),
-            agent_id: t.agent_id.clone(),
-            name: t.name.as_deref().map(|n| aibus_trace::view::clean(n, 160)),
+            tool_use_id: clean(&t.tool_use_id, TEXT),
+            agent_id: t.agent_id.as_deref().map(|a| clean(a, TEXT)),
+            name: t.name.as_deref().map(|n| clean(n, TEXT)),
             outcome: t.outcome.into(),
             evidence: t.evidence.iter().map(Into::into).collect(),
         }
@@ -116,9 +120,9 @@ impl From<&aibus_trace::Edge> for EdgeDto {
     fn from(e: &aibus_trace::Edge) -> Self {
         Self {
             attempt_id: e.attempt_id.to_string(),
-            parent: e.parent.clone(),
-            child: e.child.clone(),
-            via_tool_use_id: e.via_tool_use_id.clone(),
+            parent: e.parent.as_deref().map(|p| clean(p, TEXT)),
+            child: clean(&e.child, TEXT),
+            via_tool_use_id: e.via_tool_use_id.as_deref().map(|v| clean(v, TEXT)),
             level: e.level.into(),
             cross_checked: e.cross_checked,
             sources: e.sources.iter().map(Into::into).collect(),
@@ -126,7 +130,8 @@ impl From<&aibus_trace::Edge> for EdgeDto {
     }
 }
 
-/// One event of a run. Metadata only: payloads and tool input never cross the bridge.
+/// One event of a run. Metadata only: no list carries a payload or tool input. The one way kept
+/// text crosses is `Command::Transcript`, a redacted page of one event's payload (#311).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct EventDto {
     /// A uuid v7 and the ordering key.
@@ -155,16 +160,16 @@ impl From<&TraceEvent> for EventDto {
         Self {
             event_id: e.event_id.to_string(),
             position: e.position,
-            observed_at: e.observed_at.clone(),
-            occurred_at: e.occurred_at.clone(),
+            observed_at: clean(&e.observed_at, TEXT),
+            occurred_at: e.occurred_at.as_deref().map(|t| clean(t, TEXT)),
             kind: wire(e.kind),
             origin: wire(e.origin),
             visibility: e.visibility.into(),
             attempt_id: e.attempt_id.to_string(),
-            agent_id: e.agent_id.clone(),
-            parent_agent_id: e.parent_agent_id.clone(),
-            parent_tool_use_id: e.parent_tool_use_id.clone(),
-            tool_use_id: e.native.tool_use_id.clone(),
+            agent_id: e.agent_id.as_deref().map(|a| clean(a, TEXT)),
+            parent_agent_id: e.parent_agent_id.as_deref().map(|a| clean(a, TEXT)),
+            parent_tool_use_id: e.parent_tool_use_id.as_deref().map(|t| clean(t, TEXT)),
+            tool_use_id: e.native.tool_use_id.as_deref().map(|t| clean(t, TEXT)),
             corroborates: e.corroborates.map(|c| c.to_string()),
         }
     }
@@ -311,6 +316,190 @@ pub struct GraphDelta {
     pub parent_unavailable: String,
 }
 
+/// Which events of a run to list. Every field that is set has to match.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RowFilter {
+    /// With `agent_id`, one agent's events.
+    pub attempt_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    /// The trace's `EventKind` wire name.
+    pub kind: Option<String>,
+    pub level: Option<Visibility>,
+    /// Only failed tools and attempts, gaps and warnings.
+    pub failures: bool,
+    /// Case-insensitive, over the ids, kind, origin and note of an event.
+    pub search: String,
+}
+
+/// One row of the event list.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct RowDto {
+    pub event: EventDto,
+    /// What the event says, from its metadata, redacted.
+    pub note: String,
+    pub failed: bool,
+    /// The artifact's name, on an `artifact_created` event. The file itself never crosses.
+    pub artifact: Option<String>,
+    /// The run kept a payload for this event.
+    pub has_transcript: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SpanKind {
+    Agent,
+    Tool,
+    /// A delegation: the moment (or the tool call) that started a child.
+    Handoff,
+}
+
+/// One bar of the waterfall. Times are milliseconds on aibus's clock after the run's first event.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct SpanDto {
+    pub kind: SpanKind,
+    pub attempt_id: String,
+    pub agent_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    /// The first event behind this bar.
+    pub event_id: Option<String>,
+    pub depth: u32,
+    pub label: String,
+    pub status: String,
+    pub failed: bool,
+    pub start_ms: Option<u32>,
+    /// `None` while no end is recorded.
+    pub end_ms: Option<u32>,
+    pub duration: String,
+    pub children: u32,
+    pub collapsed: bool,
+}
+
+/// A number with how good it is. `text` is the stored label, so a missing one reads the same here
+/// and in the TUI.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct MetricDto {
+    pub name: String,
+    pub text: String,
+    pub quality: Option<String>,
+    pub source: Option<String>,
+}
+
+/// The numbers of one agent, or of an attempt.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct MetricsDto {
+    pub duration: String,
+    pub status: Option<String>,
+    pub tools: u32,
+    pub tools_failed: u32,
+    pub retries: String,
+    pub usage: Vec<MetricDto>,
+}
+
+/// A page of one kept payload, redacted in Rust before it crosses.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct TranscriptDto {
+    pub event_id: String,
+    pub origin: String,
+    pub visibility: Visibility,
+    pub offset: u32,
+    pub total_lines: u32,
+    pub lines: Vec<String>,
+    /// Why there is nothing to show, or what was left out.
+    pub note: Option<String>,
+}
+
+/// One cell of a comparison. `missing` says nobody recorded it, so `text` is the reason and never
+/// stands for a zero.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CellDto {
+    pub text: String,
+    pub missing: bool,
+}
+
+/// One fact of one run, or of two side by side.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CompareRowDto {
+    pub name: String,
+    pub a: CellDto,
+    pub b: Option<CellDto>,
+    /// `b - a`, or why there is none.
+    pub change: Option<CellDto>,
+    /// `same`, `differs` or `unknown`, for the environment.
+    pub verdict: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CompareSectionDto {
+    pub title: String,
+    pub rows: Vec<CompareRowDto>,
+}
+
+/// Two recorded runs side by side (#294's comparison), worded in Rust.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ComparisonDto {
+    pub a: String,
+    pub b: String,
+    /// Whether they can be read as like for like, and why not.
+    pub verdict: String,
+    /// What the evaluation results (or their absence) allow anyone to say, `a` being the baseline.
+    pub claim: String,
+    pub sections: Vec<CompareSectionDto>,
+    /// What makes counts partial.
+    pub caveats: Vec<String>,
+}
+
+/// One of #293's suggestions for a run, with the recorded events it rests on.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct SuggestionDto {
+    /// Stable for one run, so a rejected one stays rejected on a reload.
+    pub id: String,
+    pub title: String,
+    pub observation: String,
+    pub suggestion: String,
+    /// Which way a benefit would go. Never how much.
+    pub direction: String,
+    pub confidence: String,
+    pub limitation: String,
+    /// The first events behind it, of `evidence_total`.
+    pub evidence: Vec<RowDto>,
+    pub evidence_total: u32,
+}
+
+/// The diagnostics of one run (#315). Reading them changes nothing.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct DiagnosticsDto {
+    pub run: String,
+    /// What the run's evaluation result says, or that there is none.
+    pub evaluation: String,
+    pub note: String,
+    pub suggestions: Vec<SuggestionDto>,
+    /// All suggestions, of which `suggestions` holds the first.
+    pub total: u32,
+}
+
+/// A recorded run as it stood after its first `cursor` events. Nothing is executed to make it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ReplayDto {
+    pub cursor: u32,
+    /// Events recorded in the run.
+    pub total: u32,
+    /// The cursor playback shows next, after waiting `wait_ms`; `None` at the end.
+    pub next_cursor: Option<u32>,
+    pub wait_ms: u32,
+    /// Recorded time of the cursor and of the whole run, after the first event.
+    pub at_ms: Option<u32>,
+    pub run_ms: Option<u32>,
+    /// The last events up to the cursor, oldest first.
+    pub rows: Vec<RowDto>,
+    /// The whole graph at the cursor (the first `MAX_GRAPH_NODES` agents), as one delta from nothing.
+    pub graph: GraphDelta,
+    pub provenance: Vec<CompareRowDto>,
+    /// What replay is, in words.
+    pub note: String,
+}
+
 /// The closed set of things the UI can ask for. Every one is a read. There is no command that runs
 /// a process, writes the store or takes a path, and an unknown command does not deserialize.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -345,6 +534,47 @@ pub enum Command {
         attempt_id: String,
         child: String,
     },
+    /// A window of the events that match, in event id order. No `offset`: the last window.
+    Rows {
+        run: String,
+        filter: RowFilter,
+        offset: Option<u32>,
+        limit: Option<u32>,
+    },
+    /// A window of the waterfall. `collapsed` and `reveal` name agents as `attempt/agent`.
+    Spans {
+        run: String,
+        collapsed: Vec<String>,
+        offset: u32,
+        limit: Option<u32>,
+        reveal: Option<String>,
+    },
+    Metrics {
+        run: String,
+        attempt_id: String,
+        agent_id: Option<String>,
+    },
+    Transcript {
+        run: String,
+        event_id: String,
+        offset: u32,
+        limit: Option<u32>,
+    },
+    /// The recorded run after its first `at` events (no `at`: all of them), and the next frame of
+    /// a playback at `speed` times the recorded pace.
+    Replay {
+        run: String,
+        at: Option<u32>,
+        speed: Option<u32>,
+    },
+    Compare {
+        a: String,
+        b: String,
+    },
+    /// Suggestions read from a recorded run. Nothing is applied.
+    Diagnose {
+        run: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -377,6 +607,38 @@ pub enum Reply {
     Edge {
         edge: EdgeDto,
         total_sources: u32,
+    },
+    Rows {
+        /// Events in the run.
+        total: u32,
+        /// Events that match the filter.
+        matched: u32,
+        offset: u32,
+        rows: Vec<RowDto>,
+    },
+    Spans {
+        total: u32,
+        offset: u32,
+        /// First to last event of the run.
+        run_ms: u32,
+        /// The row of the agent asked for, when it is not under a collapsed one.
+        reveal: Option<u32>,
+        spans: Vec<SpanDto>,
+    },
+    Metrics {
+        metrics: MetricsDto,
+    },
+    Transcript {
+        transcript: TranscriptDto,
+    },
+    Replay {
+        replay: Box<ReplayDto>,
+    },
+    Compare {
+        comparison: ComparisonDto,
+    },
+    Diagnostics {
+        diagnostics: DiagnosticsDto,
     },
 }
 
@@ -455,14 +717,13 @@ fn check_schema(req: &Request) -> Result<(), BridgeError> {
     ))
 }
 
-fn runs(root: &Path) -> Vec<RunDto> {
-    view::fleet(root)
-        .iter()
+fn runs(rows: &[view::RunRow]) -> Vec<RunDto> {
+    rows.iter()
         .map(|r| RunDto {
             id: r.id.clone(),
             state: wire(r.state),
             provider: r.provider.clone(),
-            last_seen: r.last_seen.clone(),
+            last_seen: r.last_seen.as_deref().map(|t| clean(t, TEXT)),
             events: r.events as u32,
             attempts: r.attempts as u32,
             agents: r.agents as u32,
@@ -485,9 +746,9 @@ fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
             .iter()
             .map(|a| AgentDto {
                 attempt_id: a.attempt_id.to_string(),
-                agent_id: a.agent_id.clone(),
-                role: a.role.clone(),
-                status: a.status.clone(),
+                agent_id: clean(&a.agent_id, TEXT),
+                role: a.role.as_deref().map(|r| clean(r, TEXT)),
+                status: a.status.as_deref().map(|s| clean(s, TEXT)),
                 evidence: a.evidence.iter().map(Into::into).collect(),
             })
             .collect(),
@@ -499,7 +760,7 @@ fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
             .map(|g| GapDto {
                 position: g.position,
                 attempt_id: g.attempt_id.to_string(),
-                reason: g.reason.clone(),
+                reason: clean(&g.reason, TEXT),
             })
             .collect(),
     }
@@ -515,8 +776,16 @@ fn unsupported(run: &str, lines: u64) -> BridgeError {
     )
 }
 
+/// The directory of `run`. The refusal names the run and never the directory it looked in.
+fn resolve(root: &Path, run: &str) -> Result<PathBuf, BridgeError> {
+    view::resolve(root, run).map_err(|m| {
+        let m = m.replace(&root.display().to_string(), "the recorded runs");
+        err(ErrorCode::UnknownRun, m)
+    })
+}
+
 fn load(root: &Path, run: &str) -> Result<Recorded, BridgeError> {
-    let dir = view::resolve(root, run).map_err(|m| err(ErrorCode::UnknownRun, m))?;
+    let dir = resolve(root, run)?;
     let rec = Recorded::load(&dir).map_err(|e| err(ErrorCode::Io, format!("{run}: {e}")))?;
     if rec.events.is_empty() && rec.report.unsupported_schema > 0 {
         return Err(unsupported(run, rec.report.unsupported_schema));

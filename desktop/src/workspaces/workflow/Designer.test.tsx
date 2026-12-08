@@ -46,7 +46,8 @@ function host() {
       case "open":
         return { kind: "opened", draft: newDraft("general"), check: checkOf(newDraft("general")) };
       case "check": {
-        const gate = command.draft.steps[0].gate;
+        // Stands for a file whose gate would be new where it is saved to.
+        const gate = command.to.name === "copy" ? "make" : null;
         const changed = JSON.stringify(command.draft) !== JSON.stringify(newDraft("general"));
         return { kind: "checked", current: "sha256:aa", check: checkOf(command.draft), new_gates: gate ? [gate] : [], diff: [{ change: changed ? "added" : "same", text: `model = "${command.draft.steps[0].model}"` }] };
       }
@@ -95,19 +96,29 @@ describe("workflow designer", () => {
     expect(writes(sent)).toEqual([]);
     await user.click(within(review).getByRole("button", { name: "Write file" }));
     await screen.findByText("Saved fix.");
-    expect(writes(sent)).toMatchObject([{ expected: "sha256:aa", allow_gates: false, to: { scope: "project", name: "fix" } }]);
+    expect(writes(sent)).toMatchObject([{ expected: "sha256:aa", to: { scope: "project", name: "fix" } }]);
   });
 
-  it("will not write a new shell command without a yes, or a draft with errors", async () => {
+  it("shows a gate read only and writes nothing that would add one, or a draft with errors", async () => {
     const { user, sent } = await openFix();
-    await user.type(screen.getByRole("textbox", { name: /^Gate/ }), "make");
+    const gate = screen.getByRole("textbox", { name: /^Gate/ });
+    expect(gate).toHaveAttribute("readonly");
+    expect(gate).toHaveAccessibleDescription(/--allow gates/);
+    await user.type(gate, "make");
+    expect(gate).toHaveValue("");
+
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "copy");
+    await user.type(screen.getByRole("textbox", { name: "Model" }), "opus");
     await waitFor(() => expect(screen.getByRole("button", { name: "Review changes" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Review changes" }));
-    const write = screen.getByRole("button", { name: "Write file" });
-    expect(write).toBeDisabled();
-    await user.click(screen.getByRole("checkbox", { name: /shell commands that run as you: make/ }));
-    expect(write).toBeEnabled();
+    expect(screen.getByRole("region", { name: "Review changes" })).toHaveTextContent("would add shell commands that run as you: make.");
+    expect(screen.queryByRole("checkbox", { name: /shell commands/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Write file" })).toBeDisabled();
+
     await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    await user.clear(screen.getByRole("textbox", { name: "Name" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "fix");
     await user.clear(screen.getByRole("textbox", { name: "Prompt" }));
     await screen.findByText("error: step 1: the prompt is empty");
     await user.click(screen.getByRole("button", { name: "Review changes" }));

@@ -37,6 +37,7 @@ pub mod durable;
 pub mod edit;
 pub mod graph;
 pub mod handoff;
+pub mod host;
 pub mod jev;
 pub mod manifest;
 pub mod native;
@@ -767,6 +768,18 @@ impl Found {
     /// run: the gate is a shell command from someone else, and it runs only once the user has
     /// trusted it by installing the bundle with `--allow gates`.
     pub fn runnable(&self) -> Result<&Workflow, String> {
+        let w = self.trusted()?;
+        // A plan-only workflow (#283) is refused here too, so every run path that asks for a runnable
+        // workflow refuses it before a step starts.
+        match w.plan_only() {
+            Some(why) => Err(why),
+            None => Ok(w),
+        }
+    }
+
+    /// The workflow, if it parsed and its gates may run here. What the scheduled path (#427) asks
+    /// for: it runs what the chain runner calls plan-only.
+    pub fn trusted(&self) -> Result<&Workflow, String> {
         let w = self
             .parsed
             .as_ref()
@@ -782,12 +795,7 @@ impl Found {
                 ));
             }
         }
-        // A plan-only workflow (#283) is refused here too, so every run path that asks for a runnable
-        // workflow refuses it before a step starts.
-        match w.plan_only() {
-            Some(why) => Err(why),
-            None => Ok(w),
-        }
+        Ok(w)
     }
 }
 
@@ -1185,6 +1193,17 @@ pub trait StepHost: Send + Sync {
     /// ends (#353). A host with no such session refuses.
     async fn run_attached(&self, _agent: &AgentName, _prompt: String) -> Result<StepOutcome, HostError> {
         Err(HostError::Failed("no attached session".into()))
+    }
+    /// `run` in a git worktree of its own, for a step with `isolation = "git_worktree"` (#427).
+    async fn run_isolated(
+        &self,
+        _agent: &AgentName,
+        _model: Option<&str>,
+        _prompt: String,
+    ) -> Result<StepOutcome, HostError> {
+        Err(HostError::Failed(
+            "this host has no worktree isolation".into(),
+        ))
     }
     /// Runs the step's gate command with hook semantics.
     async fn gate(&self, command: &str, call: &GateCall<'_>) -> Result<GateVerdict, HostError>;

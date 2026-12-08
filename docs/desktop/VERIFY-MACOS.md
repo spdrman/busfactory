@@ -55,6 +55,15 @@ npx tauri build --no-bundle -- --locked
    Record RSS of the app plus its WebKit WebContent and Networking processes, CPU over 30 s, binary
    size and how long the first `cargo build` took.
 
+## Providers and runtime controls (#312)
+
+Run this on the branch `feat/312-runtime-controls`, with `busfactory` built from the same tree on PATH and the app started from a project directory.
+
+1. Providers lists each installed extension with its version, sign-in commands and publisher. "Check codex" (or claude) shows the CLI version.
+2. Start a workflow of two `busfactory` steps. It shows up under Scheduled runs, and a held step lists what an approval says yes to.
+3. Approve it, and cancel a second run while it is going. Both states match `busfactory` in the terminal.
+4. A control that is off shows its reason as text, in light and dark.
+
 ## Recording the result
 
 Add a "macOS (MacBook, YYYY-MM-DD)" section to [B1.1-go-no-go.md](B1.1-go-no-go.md) with the macOS

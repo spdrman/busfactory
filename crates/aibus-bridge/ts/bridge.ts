@@ -2,15 +2,23 @@
 // come from ../bindings, generated from the Rust. `invoke` is injected so this module does not
 // depend on Tauri; the desktop app passes its `bridge` command (#310).
 import type { BridgeError } from "../bindings/BridgeError";
+import type { ComparisonDto } from "../bindings/ComparisonDto";
+import type { DiagnosticsDto } from "../bindings/DiagnosticsDto";
 import type { EdgeDto } from "../bindings/EdgeDto";
 import type { EventBatch } from "../bindings/EventBatch";
 import type { GraphDelta } from "../bindings/GraphDelta";
 import type { ProjectionDto } from "../bindings/ProjectionDto";
+import type { MetricsDto } from "../bindings/MetricsDto";
 import type { Reply } from "../bindings/Reply";
+import type { ReplayDto } from "../bindings/ReplayDto";
 import type { Request } from "../bindings/Request";
 import type { Response } from "../bindings/Response";
+import type { RowDto } from "../bindings/RowDto";
+import type { RowFilter } from "../bindings/RowFilter";
 import type { RunDto } from "../bindings/RunDto";
+import type { SpanDto } from "../bindings/SpanDto";
 import type { ToolCallDto } from "../bindings/ToolCallDto";
+import type { TranscriptDto } from "../bindings/TranscriptDto";
 
 export const BRIDGE_SCHEMA = 1;
 
@@ -57,6 +65,50 @@ export async function loadAgentTools(invoke: Invoke, run: string, attemptId: str
   const reply = await call(invoke, { cmd: "agent_tools", run, attempt_id: attemptId, agent_id: agentId, offset, limit: null });
   if (reply.kind !== "agent_tools") throw new Error(`unexpected reply ${reply.kind}`);
   return { tools: reply.tools, total: reply.total };
+}
+
+export async function loadRows(invoke: Invoke, run: string, filter: RowFilter, offset: number | null, limit: number | null): Promise<{ total: number; matched: number; offset: number; rows: RowDto[] }> {
+  const reply = await call(invoke, { cmd: "rows", run, filter, offset, limit });
+  if (reply.kind !== "rows") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply;
+}
+
+export async function loadSpans(invoke: Invoke, run: string, collapsed: string[], offset: number, limit: number | null, reveal: string | null): Promise<{ total: number; run_ms: number; reveal: number | null; spans: SpanDto[] }> {
+  const reply = await call(invoke, { cmd: "spans", run, collapsed, offset, limit, reveal });
+  if (reply.kind !== "spans") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply;
+}
+
+export async function loadMetrics(invoke: Invoke, run: string, attemptId: string, agentId: string | null): Promise<MetricsDto> {
+  const reply = await call(invoke, { cmd: "metrics", run, attempt_id: attemptId, agent_id: agentId });
+  if (reply.kind !== "metrics") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.metrics;
+}
+
+export async function loadTranscript(invoke: Invoke, run: string, eventId: string, offset: number): Promise<TranscriptDto> {
+  const reply = await call(invoke, { cmd: "transcript", run, event_id: eventId, offset, limit: null });
+  if (reply.kind !== "transcript") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.transcript;
+}
+
+/** The recorded run after its first `at` events (`null`: all of them). Nothing is executed. */
+export async function loadReplay(invoke: Invoke, run: string, at: number | null, speed: number): Promise<ReplayDto> {
+  const reply = await call(invoke, { cmd: "replay", run, at, speed });
+  if (reply.kind !== "replay") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.replay;
+}
+
+export async function loadComparison(invoke: Invoke, a: string, b: string): Promise<ComparisonDto> {
+  const reply = await call(invoke, { cmd: "compare", a, b });
+  if (reply.kind !== "compare") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.comparison;
+}
+
+/** Suggestions read from a recorded run. Nothing is applied. */
+export async function loadDiagnostics(invoke: Invoke, run: string): Promise<DiagnosticsDto> {
+  const reply = await call(invoke, { cmd: "diagnose", run });
+  if (reply.kind !== "diagnostics") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.diagnostics;
 }
 
 /** Mirrors `aibus_bridge::Subscriber`: a batch applies only when it continues from the cursor. */

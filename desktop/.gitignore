@@ -1,6 +1,7 @@
 node_modules
 dist
 run-out
+THIRD-PARTY-NOTICES.txt
 test-results
 src-tauri/target
 src-tauri/gen
