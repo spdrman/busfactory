@@ -195,9 +195,17 @@ async function start(task) {
   await press("Start a run", "Start run");
 }
 
-/** Says yes to the held step of the newest run. */
+/**
+ * Says yes to the held step of the newest run, and again while it stays held: the host refuses a
+ * resume while the process that stopped on the hold is still winding down.
+ */
 const approve = () =>
-  when("a held step", `const e = cards()[0] && [...cards()[0].querySelectorAll("button")].find((x) => /^Approve .+ once$/.test(x.textContent.trim()) && !x.disabled); if (!e) return false; e.click(); return true;`);
+  when("the held step approved", `const card = cards()[0];
+    if (!card) return false;
+    const e = [...card.querySelectorAll("button")].find((x) => /^Approve .+ once$/.test(x.textContent.trim()));
+    if (!e) return !card.querySelector("h3").textContent.includes("waiting");
+    if (!e.disabled) e.click();
+    return false;`);
 
 const heading = (n, state) =>
   when(`run ${n} ${state}`, `return cards().length > a && cards()[a].querySelector("h3").textContent.includes(b);`, n, state);
@@ -219,6 +227,7 @@ test("exit_gate_313: author, launch, watch, approve, cancel and reopen against t
   await go("Providers");
   await start("the diff");
   await heading(0, "waiting");
+  await when("the first process gone", `return section("Start a run").textContent.includes("ended with exit code 0");`);
   await approve();
   await heading(0, "completed");
 

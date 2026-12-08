@@ -319,8 +319,9 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 
 ## B2.5 desktop usability and integration tests (#313)
 
-- **Launch and cancel from the app.** The specs author a workflow, inspect, and reopen. Starting and cancelling a run need the controls of #312, so their specs come after it, and a cancelled run is only inspected for now.
-- **The Phase 2 exit gate** (execute through an authorized CLI extension) can't be met until #312 lands. No real, signed-in provider run was made.
+- **A real, signed-in provider run.** The Phase 2 exit gate runs through the installed Codex extension with a stand-in CLI that plays a recorded stream. No live vendor CLI was started.
+- **Approving right as a hold appears** can be refused with "this app is already working on that run" while the process that stopped on the hold is still winding down. The button should stay off until it has gone.
+- **The lead model in the exit gate** is the scripted one: a stand-in `busfactory` on `PATH` adds `--script` to the real one.
 - **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`.
 - **Restored dock layouts** saved by an older build while the workspace was hidden keep their bad sizes until the panes are dragged.
 
