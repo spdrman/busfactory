@@ -91,7 +91,7 @@ docker push manager.lan:5000/devq-rust:1
 docker image inspect --format '{{index .RepoDigests 0}}' manager.lan:5000/devq-rust:1
 ```
 
-For other toolchains, build an image that has `devq-runner` at `/usr/local/bin/devq-runner` and a non-root user (see [RUNNER.md](RUNNER.md)).
+For other toolchains, build an image that has `devq-runner` at `/usr/local/bin/devq-runner` and runs as uid 10001 (see [RUNNER.md](RUNNER.md)).
 
 ## 5. Coordinator
 

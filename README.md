@@ -170,6 +170,10 @@ Three short flows...
 
 **Build a workflow and run it.** `/workflow new review a PR and leave a summary` has the built-in `workflow-author` agent draft one, read-only, checked against the agents you actually have. `/workflow save pr-review` writes the latest valid draft to `.aibus/workflows/pr-review.toml` (`--user` puts it in your config directory, `--force` replaces a file that exists), and `/workflow run pr-review the diff of my branch` runs it. If you want the author to save for you, `/workflow new --write ...` (and `/workflow edit <name> <change>`) lets it, one run at a time, and every save asks in the permission modal first with no "always".
 
+## devq
+
+`busfactory --devq` queues builds and tests on a pool of your own machines (Docker Swarm), from your uncommitted worktree, and gives you the output, the exit code and the files back. It's a preview: I've only run it on a two node lab. Start at [docs/devq/INSTALL.md](docs/devq/INSTALL.md); [docs/devq/ACCEPTANCE.md](docs/devq/ACCEPTANCE.md) says what's been checked and what hasn't.
+
 ## Layout
 
 ```
@@ -182,6 +186,9 @@ crates/aibus-provider-openai      OpenAI, Kimi/Moonshot and OpenAI-compatible di
 crates/aibus-provider-gemini      Google's native Gemini API
 crates/aibus-tui                  ratatui widgets and view model
 crates/aibus-testkit
+crates/aibus-devq-core            devq: contracts, job states, snapshots
+crates/aibus-devq                 devq: coordinator, API, Swarm backend, CLI
+crates/aibus-devq-runner          devq: what runs inside a job container
 ```
 
 ## Licence

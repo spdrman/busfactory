@@ -558,7 +558,7 @@ impl Coordinator {
         if let Some(digest) = &status.request.snapshot {
             if !snapshot_known(&db, digest)? {
                 return Err(DevqError::new(
-                    ErrorCode::SnapshotInvalid,
+                    ErrorCode::SnapshotExpired,
                     "the job's snapshot has expired; submit it again",
                 ));
             }
