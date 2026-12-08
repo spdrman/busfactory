@@ -972,3 +972,10 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Not done.** `serve` has no real backend until #413, so it reports itself unhealthy and jobs stay queued. Until the runner (#416, #417) the engine's exit code is the result. Pool ownership across two hosts or two users is not enforced. Retention and GC are #417.
 
 **Alternatives.** Marking an unconfirmed submit `outcome_unknown` instead of creating it again would be stricter, but then every crash between the journal write and the create would need a person. A mutex held across backend calls would be simpler than re-checking each transition, but a slow manager would stall every API call.
+
+## #413 devq Swarm backend
+
+- A removed service counts as stopped only when no task record is left. While one is, `inspect` reports it as not finished, so a kill caused by the removal is never read as the command's result.
+- A guard service is any service labelled `devq.guard=true`; its reservations come off the node's capacity.
+- Workers need Engine 29 or later, because older ones cannot set swap to 0.
+- I added `futures-util` (already in the lockfile) to `aibus-devq` to read the log stream.

@@ -1,0 +1,26 @@
+# The Swarm backend (#413)
+
+`busfactory --devq serve` talks to the Swarm manager that `DOCKER_HOST`, the current docker context or the local socket names. The rules it follows come from [ADR-I-001](ADR-I-001-swarm.md).
+
+## What a pool needs
+
+* A reachable manager. Anything else makes the pool unhealthy: jobs queue, and nothing runs locally.
+* Workers on Docker Engine 29 or later with the pool's node label (`devq.enabled=true` by default). Older engines cannot turn swap off, so they are not eligible.
+* For headroom, a reservation-only service per node with the service label `devq.guard=true`. What it reserves comes off that worker's capacity, so a job that only fits without the guard is `unschedulable`.
+
+## How states are read
+
+| Manager says | devq says |
+|---|---|
+| pending, "insufficient resources" or "no suitable node" | `pending_capacity` |
+| `complete` | collect, exit code 0 |
+| `failed` with `task: non-zero exit (N)` | collect, exit code N (137 is a suspected memory kill) |
+| `failed` with anything else, `rejected` | `infrastructure_failed` |
+| task on a node that is not `ready` | `outcome_unknown` |
+| `shutdown`, `orphaned` | `outcome_unknown` |
+
+A stop is `service rm`, confirmed only once the manager has no task record left. Until then the job stays `cancel_requested`. If the task's worker is not ready when the removal is asked for, the stop stays unconfirmed until the worker answers. That last memory is in the process: after a coordinator restart the task record is the only evidence left. In the lab the record stayed for as long as the worker was paused.
+
+## Real Swarm tests
+
+`tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`. The run of 2026-12-08 on Engine 29.10.1 passed all 8: [transcript](data/413-lab-20261208T043155Z.log).

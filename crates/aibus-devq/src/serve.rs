@@ -3,54 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aibus_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec,
-};
 use aibus_devq_core::clock::SystemClock;
 use aibus_devq_core::config::{discover, DevqConfig};
-use aibus_devq_core::report::LogChunk;
-use aibus_devq_core::{DevqError, ErrorCode, WorkerInfo};
-use async_trait::async_trait;
+use aibus_devq_core::{DevqError, ErrorCode};
 
 use crate::auth::Tokens;
 use crate::coordinator::Coordinator;
 use crate::server;
-
-/// Stands where the Swarm backend (#413) goes. It places nothing, so jobs queue and the pool
-/// reports itself unhealthy; there is no local fallback.
-struct NoBackend;
-
-fn none<T>() -> Result<T, BackendError> {
-    Err(BackendError::new(
-        BackendErrorKind::Unavailable,
-        "this build has no Swarm backend yet",
-    ))
-}
-
-#[async_trait]
-impl Backend for NoBackend {
-    async fn health(&self) -> Result<String, BackendError> {
-        none()
-    }
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
-        none()
-    }
-    async fn create(&self, _: &ServiceSpec) -> Result<(), BackendError> {
-        none()
-    }
-    async fn inspect(&self, _: &str) -> Result<Option<ServiceObservation>, BackendError> {
-        none()
-    }
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
-        none()
-    }
-    async fn logs(&self, _: &str, _: u32) -> Result<Vec<LogChunk>, BackendError> {
-        none()
-    }
-    async fn remove(&self, _: &str) -> Result<(), BackendError> {
-        none()
-    }
-}
+use crate::swarm::SwarmBackend;
 
 /// Runs until SIGINT or SIGTERM. Jobs and their state stay in the journal.
 pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
@@ -69,10 +29,13 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
         .map(|dir| PathBuf::from(dir).join(".devq-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
+        // `DOCKER_HOST` or the local socket. A manager that is away makes the pool unhealthy; there
+        // is no local fallback.
+        let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
         let coordinator = Coordinator::open(
             config,
             pool_locks.as_deref(),
-            Arc::new(NoBackend),
+            Arc::new(backend),
             Arc::new(SystemClock),
         )?;
         let server_config = &coordinator.config().server;

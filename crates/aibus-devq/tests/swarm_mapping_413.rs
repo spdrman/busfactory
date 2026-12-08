@@ -5,12 +5,18 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use aibus_devq::auth::Principal;
+use aibus_devq::coordinator::Coordinator;
 use aibus_devq::swarm::SwarmBackend;
 use aibus_devq_core::backend::{
     Backend, BackendErrorKind, PendingReason, SecretMount, ServiceSpec, TaskState,
 };
+use aibus_devq_core::clock::SystemClock;
+use aibus_devq_core::config::{DevqConfig, Image};
 use aibus_devq_core::report::LogStream;
-use aibus_devq_core::{AttemptId, Availability, JobId, Platform, ResourceRequest};
+use aibus_devq_core::{
+    AttemptId, Availability, JobId, JobRequest, JobState, Platform, ResourceRequest,
+};
 use docker_api::{node, service, task, Api, Shared};
 use serde_json::{json, Value};
 
@@ -421,4 +427,109 @@ async fn health_needs_a_reachable_swarm_manager() {
     ] {
         assert_eq!(kind, BackendErrorKind::Unavailable);
     }
+}
+
+/// A coordinator on the canned manager, its state in `dir`.
+async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.to_path_buf();
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: spec().image,
+            platform: Platform::default(),
+        },
+    );
+    let backend = SwarmBackend::new(Some(address.to_string()), "local", "devq.enabled=true");
+    Coordinator::open(config, None, Arc::new(backend), Arc::new(SystemClock)).unwrap()
+}
+
+fn alice() -> Principal {
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
+}
+
+fn request() -> JobRequest {
+    serde_json::from_value(json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "k",
+    }))
+    .unwrap()
+}
+
+/// Lets the manager's orchestrator make the task of the one service there is.
+fn schedule(api: &Shared, state: &str) {
+    let mut api = lock(api);
+    let t = task(&api.services[0], state, "n1", "");
+    api.tasks = vec![t];
+}
+
+#[tokio::test]
+async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays() {
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        fail_create: Some((500, "rpc error: code = DeadlineExceeded", true)),
+        logs: vec![(1, "ok\n".into())],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let first = coordinated(dir.path(), &address).await;
+    let job = first.submit(&alice(), &request()).unwrap().job_id;
+    first.reconcile().await.unwrap();
+    drop(first);
+
+    let second = coordinated(dir.path(), &address).await;
+    schedule(&api, "running");
+    second.reconcile().await.unwrap();
+    let seen = second.status(&alice(), job).unwrap();
+    assert_eq!(seen.state, JobState::Running);
+    assert_eq!(seen.attempt.worker_id.as_deref(), Some("n1"));
+
+    schedule(&api, "complete");
+    second.reconcile().await.unwrap();
+    assert!(lock(&api).services.is_empty());
+    assert_eq!(lock(&api).created.len(), 1);
+    drop(second);
+
+    let third = coordinated(dir.path(), &address).await;
+    assert_eq!(
+        third.status(&alice(), job).unwrap().state,
+        JobState::Succeeded
+    );
+    let page = third.logs(&alice(), job, 0, 1024).await.unwrap();
+    assert_eq!(page.chunks[0].data, "ok\n");
+}
+
+#[tokio::test]
+async fn a_cancel_stays_requested_until_the_task_record_is_gone() {
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        keep_tasks_on_delete: true,
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let coordinator = coordinated(dir.path(), &address).await;
+    let job = coordinator.submit(&alice(), &request()).unwrap().job_id;
+    coordinator.reconcile().await.unwrap();
+    schedule(&api, "running");
+    coordinator.reconcile().await.unwrap();
+
+    coordinator.cancel(&alice(), job).unwrap();
+    let state = |c: &Coordinator| c.status(&alice(), job).unwrap().state;
+    for _ in 0..2 {
+        coordinator.reconcile().await.unwrap();
+        assert_eq!(state(&coordinator), JobState::CancelRequested);
+    }
+    lock(&api).tasks.clear();
+    coordinator.reconcile().await.unwrap();
+    assert_eq!(state(&coordinator), JobState::Cancelled);
 }
