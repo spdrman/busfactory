@@ -203,5 +203,10 @@ fn bare(
         return headless::run(global, args, redactor.clone());
     }
     term::check_tui(std::env::var("TERM").ok().as_deref())?;
-    tui::run(global, prompt, redactor.clone(), devq_screen::setup(None, false))
+    tui::run(
+        global,
+        prompt,
+        redactor.clone(),
+        devq_screen::setup(None, false),
+    )
 }

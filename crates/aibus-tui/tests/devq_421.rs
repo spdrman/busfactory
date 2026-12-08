@@ -199,7 +199,7 @@ fn capacity_pending_jobs_assignments_reasons_and_ages_are_on_screen() {
     // Eligible and ready: mars and nas; mercury is down. nas's reservations are unknown.
     for want in [
         "eligible 16 cpu 32GiB on 2 of 3 workers",
-        "reserved there 6 cpu 8GiB (+ 1 unknown)",
+        "reserved on them: 6 cpu 8GiB (+ 1 unknown)",
         "jobs: 1 waiting, 1 running, 3 settled",
         "pending_capacity",
         "no worker has 2 cpu free",
