@@ -446,10 +446,16 @@ impl ToolExecutor {
         }
 
         let tool_cx = adm.cx.as_ref().unwrap_or(cx);
-        let out = tokio::select! {
-            biased;
-            () = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
-            r = tool.call(tool_cx, adm.input) => r?,
+        let out = if name == "workflow" {
+            // It stops its own step on a cancel and then journals it (#289, #313); dropping the
+            // call would leave the run reading as still going.
+            tool.call(tool_cx, adm.input).await?
+        } else {
+            tokio::select! {
+                biased;
+                () = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
+                r = tool.call(tool_cx, adm.input) => r?,
+            }
         };
         Ok(cap_output(out, cx.limits.bash_max_output_bytes))
     }
