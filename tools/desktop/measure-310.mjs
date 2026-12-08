@@ -178,6 +178,8 @@ const burstEnd = Date.now();
 await page(`await until(() => window.__painted[arguments[0]], "burst");`, total + written);
 const caught = await page(`return [window.__painted[arguments[0]], window.__gap];`, total + written);
 
+// The p95 of each 5 s of appends, to tell a steady cost from a stall.
+step(`p95 per 250 appends: ${Array.from({ length: Math.ceil(latency.length / 250) }, (_, i) => p95(latency.slice(i * 250, (i + 1) * 250))).join(" ")}`);
 console.log(
   JSON.stringify({
     dataset,
