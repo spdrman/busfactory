@@ -39,6 +39,7 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 ### Fixed
 
 * Starting with a model list older than seven days no longer panics (#405).
+* The desktop app no longer replaces a run you pick while it is still starting with the fixture replay.
 
 ### Not verified
 

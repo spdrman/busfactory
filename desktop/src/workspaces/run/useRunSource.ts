@@ -17,7 +17,8 @@ export function useRunSource() {
   const refresh = useCallback(async () => {
     if (inTauri()) await listRuns(bridgeFor("runs")).then(setRuns, (e) => setError(String(e)));
   }, []);
-  const replayFixture = useCallback(async () => {
+  // `startUp`: nobody asked for it, so a run picked while it was loading stays, saved choice and all.
+  const replayFixture = useCallback(async (startUp = false) => {
     if (!inTauri()) {
       setError("This page is not running inside the Tauri shell, so there is no data source.");
       return;
@@ -26,8 +27,11 @@ export function useRunSource() {
     try {
       const r = await startFixture();
       setReplay(r);
-      savePref("run", null);
-      setTarget({ source: "fixture", run: r.run });
+      setTarget((t) => {
+        if (startUp && t) return t;
+        savePref("run", null);
+        return { source: "fixture", run: r.run };
+      });
     } catch (e) {
       setError(String(e));
     }
@@ -40,7 +44,7 @@ export function useRunSource() {
   useEffect(() => {
     const last = loadPref("run", null, isRun);
     if (last === null || !inTauri()) {
-      void replayFixture();
+      void replayFixture(true);
       void refresh();
       return;
     }
@@ -48,9 +52,9 @@ export function useRunSource() {
       (found) => {
         setRuns(found);
         if (found.some((r) => r.id === last)) open(last);
-        else void replayFixture();
+        else void replayFixture(true);
       },
-      () => void replayFixture(),
+      () => void replayFixture(true),
     );
   }, [replayFixture, refresh, open]);
 
