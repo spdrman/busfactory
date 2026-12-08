@@ -40,8 +40,11 @@ export function useRunData(invoke: Invoke | null, run: string | null): RunData {
         const batch = await sub.fetch(invoke, 500);
         if (stop) return;
         if (sub.apply(batch) && batch.events.length) {
+          const first = events.length === 0;
           events = events.concat(batch.events).slice(-TAIL);
-          publish();
+          // While catching up on a long run, show the first screen and then the tail: redrawing
+          // the table for every batch in between would keep the window from answering.
+          if (first || !batch.more) publish();
           changed = true;
         }
         const open = graph.attempts.length === 0 || graph.attempts.some((a) => a.status === null);

@@ -91,9 +91,21 @@ function Canvas() {
     [visible, selection, select],
   );
 
+  // Every workspace stays mounted. A canvas nobody can see is not redrawn as events arrive.
+  const canvas = useRef<HTMLDivElement>(null);
+  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => setOnScreen(entries[entries.length - 1].isIntersecting));
+    observer.observe(canvas.current!);
+    return () => observer.disconnect();
+  }, []);
+  const drawn = useRef<{ nodes: AgentFlowNode[]; edges: DelegationFlowEdge[] }>({ nodes: [], edges: [] });
+  if (onScreen) drawn.current = { nodes, edges };
+
   // Fit when the view changes or the first nodes arrive, never on a live append: the person
   // reading the graph keeps their place while events stream in.
-  const any = nodes.length > 0;
+  const any = drawn.current.nodes.length > 0;
   useEffect(() => {
     if (!any) return;
     const frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 1 }));
@@ -136,10 +148,10 @@ function Canvas() {
         </span>
       </div>
       {graph && <p className="graph__legend muted">{graph.levels}</p>}
-      <div className="graph__canvas" aria-label="Agent graph: who delegated to whom" role="group">
+      <div className="graph__canvas" aria-label="Agent graph: who delegated to whom" role="group" ref={canvas}>
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={drawn.current.nodes}
+          edges={drawn.current.edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           nodesDraggable={false}

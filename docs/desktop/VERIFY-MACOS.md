@@ -21,11 +21,12 @@ cannot run in a Linux container, so it has to be native. Keep it to this folder.
 ## Steps
 
 ```sh
-git fetch origin && git switch feat/304-tauri-spike   # or main once #304 merges
+git fetch origin && git switch feat/310-live-graph   # or main once #310 merges
 cd desktop
 npm ci                                  # .npmrc sets ignore-scripts, so no install scripts run
 npx tsc --noEmit && npx vitest run      # same frontend gates as Linux
-(cd src-tauri && cargo test --locked)   # fixture shape, provenance, IPC boundary, golden snapshot
+(cd ../shared-ui && npm ci && npm run build)
+(cd src-tauri && cargo test --locked)   # command list, IPC boundary, fixture replay
 npx tauri build --no-bundle -- --locked
 ./src-tauri/target/release/aibus-desktop
 ```
@@ -35,13 +36,12 @@ npx tauri build --no-bundle -- --locked
 ## What to check and write down
 
 1. The window opens titled "aibus Desktop".
-2. The yellow banner says **Fixture** with "Recorded fixture, not a live run" and the step counter
-   climbs to its total in about 11 seconds.
-3. The Graph panel ends with one `lead` agent, two subagents (`reader-a`, `reader-b`), a `Read` tool
-   under each, and blue delegation links from the lead to both.
-4. The Timeline panel lists the normalised events and scrolls as they arrive; clicking a row or a node
-   highlights the same agent in the other panels and fills Details.
-5. The banner's right side names the Tauri version, `macos/aarch64` and the WebKit version.
+2. The banner says **Fixture** with "Recorded fixture, not a live run".
+3. In the Run and Trace workspaces the graph grows over about 5 seconds to one `lead` agent and two
+   subagents (`reader-a`, `reader-b`), each with a tool count, and a labelled delegation edge to each.
+4. The Timeline panel lists the normalised events and scrolls as they arrive; clicking a row, a node or
+   an edge label highlights it and fills Details, with the supporting event ids for an edge.
+5. The terminal you started the app from prints the Tauri and WebKit versions.
 6. Switch System Settings > Appearance between Light and Dark: the panels, banner and tabs follow.
 7. Dockview: drag a tab to split, resize a sash, and check nothing renders blank or flickers.
 8. Measurements, while the app is idle after the replay:
