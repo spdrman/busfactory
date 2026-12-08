@@ -19,6 +19,6 @@
   │ 00000005 created 1h ago, started -, finis… │
   │ reason: no worker has 2 cpu free           │
   │ bars are declared reservations, not measu… │
-  │ j/k  Tab  s  f  /  r  ? keys  Esc          │
+  │ Enter  Tab  s  f  /  r  ? keys  Esc        │
   └────────────────────────────────────────────┘
 
