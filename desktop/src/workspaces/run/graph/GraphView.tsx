@@ -2,6 +2,7 @@ import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/re
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Visibility } from "../../../../../crates/aibus-bridge/bindings/Visibility";
+import { useOnScreen } from "../../../shell/useOnScreen";
 import { useTrace } from "../../trace/context";
 import { layout, NODE_H, NODE_W } from "./layout";
 import { FULL_VIEW, visibleGraph, type StatusFilter, type View } from "./model";
@@ -92,14 +93,7 @@ function Canvas() {
   );
 
   // Every workspace stays mounted. A canvas nobody can see is not redrawn as events arrive.
-  const canvas = useRef<HTMLDivElement>(null);
-  const [onScreen, setOnScreen] = useState(typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => setOnScreen(entries[entries.length - 1].isIntersecting));
-    observer.observe(canvas.current!);
-    return () => observer.disconnect();
-  }, []);
+  const [canvas, onScreen] = useOnScreen();
   const drawn = useRef<{ nodes: AgentFlowNode[]; edges: DelegationFlowEdge[] }>({ nodes: [], edges: [] });
   if (onScreen) drawn.current = { nodes, edges };
 
@@ -108,7 +102,10 @@ function Canvas() {
   const any = drawn.current.nodes.length > 0;
   useEffect(() => {
     if (!any) return;
-    const frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 1 }));
+    // Two frames: the legend that arrives with the first nodes changes the canvas size.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 1 }));
+    });
     return () => cancelAnimationFrame(frame);
   }, [any, view, graph?.run, flow]);
 

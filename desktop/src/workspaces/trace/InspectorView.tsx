@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
 import { loadAgentTools, loadEdge } from "../../../../crates/aibus-bridge/ts/bridge";
 import { duration } from "../../data/format";
@@ -11,7 +11,9 @@ import { Metrics, Transcript } from "./Telemetry";
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
   const { run, invoke, graph } = useTrace();
   const id = run && invoke && node.level !== null ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
-  const now = useLatest(id, node, () => loadEdge(invoke!, run!, node.attempt_id, node.agent_id));
+  // Asked again only when the edge itself changed, not on every tool call of the agent.
+  const stamp = JSON.stringify([node.level, node.parent, node.sources]);
+  const now = useLatest(id, stamp, () => loadEdge(invoke!, run!, node.attempt_id, node.agent_id));
   if (node.level === null) return <p className="muted">This agent has no delegation edge.</p>;
   return (
     <section aria-label="Delegation edge">
@@ -46,8 +48,8 @@ function Tools({ node }: { node: GraphNodeDto }) {
   const { run, invoke } = useTrace();
   const [offset, setOffset] = useState(0);
   const id = run && invoke && node.tools > 0 ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
-  const asking = useMemo(() => ({ node, offset }), [node, offset]);
-  const found = useLatest(id, asking, () => loadAgentTools(invoke!, run!, node.attempt_id, node.agent_id, offset));
+  const stamp = JSON.stringify([node.tools, node.tools_open, node.tools_failed, offset]);
+  const found = useLatest(id, stamp, () => loadAgentTools(invoke!, run!, node.attempt_id, node.agent_id, offset));
   const page = found && "value" in found ? found.value : { tools: [], total: 0 };
   if (node.tools === 0) return <p className="muted">No tool calls recorded.</p>;
   return (

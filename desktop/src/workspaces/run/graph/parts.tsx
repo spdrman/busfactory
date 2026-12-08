@@ -33,7 +33,7 @@ export const AgentNode = memo(function AgentNode({ data }: NodeProps<AgentFlowNo
           {status} · {duration(n.started_at, n.ended_at)} · {n.provider ?? "provider unknown"}
         </span>
         <span className="sub">
-          {n.tools} tools{n.tools_failed ? `, ${n.tools_failed} failed` : ""}
+          {n.tools} {n.tools === 1 ? "tool" : "tools"}{n.tools_failed ? `, ${n.tools_failed} failed` : ""}
           {n.tools_open ? `, ${n.tools_open} open` : ""}
         </span>
       </button>
