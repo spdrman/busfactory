@@ -49,10 +49,19 @@ impl Stage<'_> {
         let delta = &graph["reply"]["delta"];
         assert_eq!(delta["more"], false);
         let head = delta["next"].clone();
-        self.ask(source, json!({ "cmd": "events", "run": run, "after": null }));
+        self.ask(
+            source,
+            json!({ "cmd": "events", "run": run, "after": null }),
+        );
         for after in cursors.iter().chain([&head]) {
-            self.ask(source, json!({ "cmd": "graph", "run": run, "after": after }));
-            self.ask(source, json!({ "cmd": "events", "run": run, "after": after }));
+            self.ask(
+                source,
+                json!({ "cmd": "graph", "run": run, "after": after }),
+            );
+            self.ask(
+                source,
+                json!({ "cmd": "events", "run": run, "after": after }),
+            );
         }
         for node in delta["nodes"].as_array().unwrap() {
             let (attempt, agent) = (&node["attempt_id"], &node["agent_id"]);
@@ -100,7 +109,8 @@ fn record(root: &Path) -> Value {
         out: Vec::new(),
     };
     // The replay is written by a thread; wait for all of it.
-    let all = json!({ "schema_version": 1, "command": { "cmd": "graph", "run": real } }).to_string();
+    let all =
+        json!({ "schema_version": 1, "command": { "cmd": "graph", "run": real } }).to_string();
     for tries in 0.. {
         let v: Value = serde_json::from_str(&host.answer(Source::Fixture, &all)).unwrap();
         if v["reply"]["delta"]["events"] == 29 {
