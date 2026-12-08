@@ -416,3 +416,18 @@ impl Pairs {
         });
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_command_that_closes_stdout_and_keeps_running_is_killed_318() {
+        let started = std::time::Instant::now();
+        let got = run_list("sh", &["-c", "exec >&-; exec sleep 60"]);
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_secs(30), "waited {waited:?}: {got:?}");
+        let err = got.unwrap_err();
+        assert!(err.contains("more than 10 seconds"), "{err}");
+    }
+}
