@@ -4,7 +4,7 @@ import fs from "node:fs";
 
 const [dataset, agents, runsDir, app] = process.argv.slice(2);
 const want = Math.min(Number(agents), 200);
-const base = "http://127.0.0.1:4444";
+const base = `http://127.0.0.1:${process.env.DRIVER_PORT ?? 4444}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function wd(method, path, body) {
@@ -37,6 +37,17 @@ async function page(script, ...args) {
 const median = (v) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)];
 const p95 = (v) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.ceil(v.length * 0.95) - 1)];
 const round = (v) => Math.round(v);
+
+// What the window showed when a step failed.
+process.on("uncaughtException", async (e) => {
+  console.log(`${dataset}: ${e.stack}`);
+  try {
+    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ agents: T.querySelectorAll(".agent").length, rows: T.querySelectorAll("tr[aria-label]").length, banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
+  } catch (again) {
+    console.log(`no page state: ${again.message}`);
+  }
+  process.exit(1);
+});
 
 await sleep(3000);
 await wd("POST", `${session}/execute/sync`, { script: `document.getElementById("ws-nav-trace").click()`, args: [] });

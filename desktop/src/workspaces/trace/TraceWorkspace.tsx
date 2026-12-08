@@ -1,5 +1,7 @@
 import { DockviewReact, type DockviewReadyEvent } from "dockview-react";
+import { useEffect, useState } from "react";
 import { loadPref, savePref } from "../../shell/prefs";
+import { useOnScreen } from "../../shell/useOnScreen";
 import { GraphView } from "../run/graph/GraphView";
 import { InspectorView } from "./InspectorView";
 import { TimelineView } from "./TimelineView";
@@ -28,6 +30,17 @@ function onReady(e: DockviewReadyEvent) {
   e.api.onDidLayoutChange(() => savePref("trace.layout", e.api.toJSON()));
 }
 
+// The dock is built the first time the workspace is seen: built while hidden it has no size, and the
+// graph panel ends up at its minimum height.
 export function TraceWorkspace() {
-  return <DockviewReact className="dock dockview-theme-spike" components={components} onReady={onReady} />;
+  const [ref, onScreen] = useOnScreen();
+  const [seen, setSeen] = useState(onScreen);
+  useEffect(() => {
+    if (onScreen) setSeen(true);
+  }, [onScreen]);
+  return (
+    <div className="dock" ref={ref}>
+      {seen && <DockviewReact className="dock__view dockview-theme-spike" components={components} onReady={onReady} />}
+    </div>
+  );
 }
