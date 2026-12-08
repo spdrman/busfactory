@@ -979,3 +979,13 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 - A guard service is any service labelled `devq.guard=true`; its reservations come off the node's capacity.
 - Workers need Engine 29 or later, because older ones cannot set swap to 0.
 - I added `futures-util` (already in the lockfile) to `aibus-devq` to read the log stream.
+
+## D-414: The first devq actions read through one client, and doctor looks from both sides (#414, I1.5)
+
+**Context.** Scripts and agents drive these actions, and the person debugging a pool needs to know which half is broken.
+
+**Decision.** (1) `submit`, `list`, `status`, `wait`, `cancel` and `workers` go through the HTTP client only. `--json` prints the API's own bodies on stdout; errors go to stderr, as JSON too. (2) `wait` asks in bounded slices, exits with the command's code, and has its own code (209) for running out of time, so that never reads as the job timing out. Ctrl-C exits 130 and leaves the job alone. A coordinator that goes away mid-wait is retried for a minute. (3) `submit` sends no source yet and says so on stderr; `--workspace` is refused rather than ignored. (4) `doctor --devq` asks the coordinator what a client sees, and asks Docker on this machine for node reasons and for the images in their registry. Only the manager's host can answer the second half, so elsewhere those are warnings. Node eligibility has one implementation, in the Swarm backend, which also gives the reasons. (5) Job text is stripped of control characters before it reaches a terminal.
+
+**Not done.** `run`, `logs`, `artifacts` and `retry` are #418. Source snapshots are #415 and the runner is #416.
+
+**Alternatives.** A hidden fake-backend switch in the binary would have made CLI tests simpler to write, but the tests can start a real coordinator over the fake backend in process, so nothing test-only ships.

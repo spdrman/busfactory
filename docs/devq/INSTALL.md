@@ -1,0 +1,138 @@
+# Setting up a devq pool
+
+devq is part of the `busfactory` command. There's no `devq` executable and no daemon to install beyond the coordinator, which is `busfactory --devq serve`.
+
+Right now a job runs its command on the image alone. Your source isn't sent to the worker yet.
+
+## What you need
+
+* Docker Engine 29 or later on every node. Older engines can't turn a job's swap off, so devq won't place anything on them.
+* A Swarm. The coordinator runs on (or points `DOCKER_HOST` at) a manager.
+* A registry every node can pull from. devq only runs images pinned by digest.
+* x86_64 Linux workers. I haven't qualified arm64.
+
+## Build
+
+```sh
+tools/devq-build.sh ~/bin
+```
+
+That builds a Linux binary inside a container. Copy it to the manager and to any machine that submits jobs.
+
+## The Swarm
+
+I never run these for you, they change your Docker daemons:
+
+```sh
+docker swarm init --advertise-addr <manager-ip>          # on the manager
+docker swarm join --token <token> <manager-ip>:2377      # on each worker
+docker node update --label-add devq.enabled=true <node>  # on the manager, per node that takes jobs
+```
+
+To keep some of a node back for other work, reserve it with a guard service. What it reserves comes off the capacity devq offers:
+
+```sh
+docker service create --name devq-guard-<node> --label devq.guard=true \
+  --constraint node.hostname==<node> --reserve-cpu 1 --reserve-memory 4g \
+  alpine:3.20 sleep infinity
+```
+
+## An image
+
+Push it to your registry and take the digest:
+
+```sh
+docker push registry.example:5000/devq-rust:1
+docker image inspect --format '{{index .RepoDigests 0}}' registry.example:5000/devq-rust:1
+```
+
+## Config
+
+The file is `--config`, else `$DEVQ_CONFIG`, else `~/.config/devq/config.toml`. On the manager:
+
+```toml
+[pool]
+name = "local"
+
+[server]
+listen = "127.0.0.1:8787"
+state_dir = "/var/lib/devq"
+
+[client]
+url = "http://127.0.0.1:8787"
+token_file = "/var/lib/devq/client.token"
+
+[images.rust]
+reference = "registry.example:5000/devq-rust@sha256:<digest>"
+```
+
+On first start the coordinator makes `tokens.json` and `client.token` in the state directory, readable by its account only. That token is an operator: it sees every job.
+
+For more than one client, write your own token file (mode 600), name it with `server.tokens_file`, and give each client its own token:
+
+```json
+{"tokens": [
+  {"principal": "alice", "token": "<at least 16 random characters>"},
+  {"principal": "ops", "token": "<another one>", "operator": true}
+]}
+```
+
+A client without `operator` sees and cancels only its own jobs.
+
+To take clients from other machines, listen on a real address and add `server.tls_cert` and `server.tls_key`. The coordinator refuses to listen off loopback without them. Clients then use an `https://` URL, plus `client.ca_file` if the certificate is your own.
+
+## Run it
+
+```sh
+busfactory --devq serve
+```
+
+It stays in the foreground, so put it under your service manager of choice. Jobs live in the state directory and survive restarts. Containers already running carry on while it's away.
+
+Then check the setup:
+
+```sh
+busfactory doctor --devq
+```
+
+It reports the coordinator, the manager, each node (and why it takes no jobs, if it doesn't) and whether every approved image is in its registry. The node reasons and the registry check need to run on the manager. Add `--json` for scripts: `busfactory --json doctor --devq`.
+
+## Use it
+
+```sh
+job=$(busfactory --devq submit --profile unit-test -- cargo --version)
+busfactory --devq list
+busfactory --devq status "$job" --json
+busfactory --devq wait "$job" --timeout 30m
+busfactory --devq cancel "$job"
+busfactory --devq workers
+```
+
+The command runs without a shell. Ask for one with `-- sh -lc '...'`.
+
+With `--json`, stdout holds the answer and nothing else. Diagnostics and errors go to stderr, errors as one JSON object. Nothing ever prompts.
+
+Ctrl-C on `wait` only detaches: the job keeps going, and you can wait on it again. If the coordinator restarts while you wait, `wait` reconnects for up to a minute.
+
+If `submit` loses the connection, it prints the `--idempotency-key` to repeat so you don't end up with two jobs.
+
+## Exit codes
+
+`wait` passes on the command's own exit code. Otherwise:
+
+| Code | Meaning |
+|---|---|
+| 0 | succeeded (or the action worked) |
+| 2 | the command line didn't parse |
+| 130 | you interrupted a `wait`, the job goes on |
+| 201 | bad request or config |
+| 202 | coordinator unreachable, or it refused your token |
+| 203 | cancelled |
+| 204 | the job hit its queue or execution timeout |
+| 205 | infrastructure failure (also: `doctor` found a problem) |
+| 206 | no worker could ever hold the job |
+| 207 | outcome unknown |
+| 208 | not built yet |
+| 209 | `wait --timeout` ran out, the job goes on |
+
+A command can exit with any of these numbers itself, so scripts should read `outcome`, `command_exit_code` and `error_code` from the JSON.
