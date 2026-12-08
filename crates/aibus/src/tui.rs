@@ -375,6 +375,8 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
     opts.sessions = Some(aibus_tui::sessions::Setup {
         state: paths.state.clone(),
         config: aibus_tap::Env::claude_config_from_env(),
+        codex: aibus_tap::codex::Codex::home_from_env(),
+        others: aibus_tap::others::Other::from_env(),
         redactor: ctx.redactor.clone(),
     });
     count_session(&paths.state);
@@ -535,7 +537,11 @@ mod tests {
         let env = Env {
             home: Some("/home/me".into()),
             cwd: PathBuf::from("/home/me/app"),
-            args: vec!["/usr/bin/busfactory".into(), "--model".into(), "sonnet".into()],
+            args: vec![
+                "/usr/bin/busfactory".into(),
+                "--model".into(),
+                "sonnet".into(),
+            ],
             ..Env::default()
         };
         let (o, warnings) = options(&global(&[]), &cfg, &paths(), None, "", &env);

@@ -259,3 +259,28 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #429 fork and send hardening (of #348)
+
+The four `#373` items above (fork, the global lock, the socket re-check with the peer check, failing closed on managed settings) are done. Left over:
+
+* The fork has not been run against a real Claude Code, only a stand-in replaying a captured stream. The live check of the `[aibus]` message line is still open.
+* The peer credential refusal has no test: it needs a listener of another user behind a socket of mine.
+* The fork is headless and one prompt long. The reply is not kept (metadata only); `claude --resume <new id>` opens it. There is no `/fork` on the TUI.
+* A socket sitting directly in a shared directory such as `/tmp` is now refused. I have not checked where a real Claude Code puts its inbox socket on every OS.
+
+## #428 Codex sessions (phase 3a of #348)
+
+* **No live check.** Everything about Codex comes from its docs and source and a fake daemon in the tests. Not run against a real Codex: the socket path and upgrade, the `thread/read` fields (`cwd`, `source`, `cliVersion`), that the hook `session_id` is the thread id (a fork may differ), and that trusted hooks reach the receiver.
+* **Steer and interrupt are off.** Turning them on needs the live check that a second client can act on a terminal's thread, and then the same confirm, one-controller lock, audit row and rate limit that `control::send` gives Claude Code.
+* **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
+* **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
+* **`codex queue`** is not used: it is in `--help` but not in the docs.
+
+## #348 The other clients (phase 3b)
+
+* **No live check of any of them.** Not run against a real CLI: the `--list-sessions` output and its empty-list wording, `qwen sessions list --json`, Kimi's index fields and lock file names, whether hooks reach the receiver, whether Gemini accepts a hook that prints nothing, and Kimi's tool call id field (I accept `tool_use_id` or `tool_call_id`).
+* **Antigravity, Copilot and Cursor** have nothing until their vendors document a list or hooks that work without a terminal. Qwen is list only.
+* **Live state.** Gemini and Qwen lists are saved sessions of the current project, with no way to tell which is open.
+* **Fork** is #429, not part of this.
+
