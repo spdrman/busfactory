@@ -6,7 +6,7 @@ use aibus_devq_core::backend::{Backend, TaskState};
 use aibus_devq_core::{ErrorCode, JobState};
 
 use super::invariants::History;
-use super::{operator, pool};
+use super::{operator, pool, pool_with, size};
 
 #[tokio::test]
 async fn a_manager_outage_places_nothing_and_concludes_nothing() {
@@ -113,4 +113,56 @@ async fn a_cancelled_pending_job_never_runs() {
     assert!(pool.fake.inspect(&name).await.unwrap().is_none());
     assert_eq!(pool.chaos.creates_of(&name), 1);
     assert_eq!(pool.state(waiting), JobState::Cancelled);
+}
+
+/// More unknown jobs than the pool has dispatch slots (32 by default). Their services are gone, so
+/// they hold nothing, across a restart too, and nothing runs them again.
+#[tokio::test]
+async fn unknown_jobs_whose_service_is_gone_hold_no_dispatch_slot() {
+    let pool = pool();
+    let unknown: Vec<_> = (0..33).map(|i| pool.submit(&format!("gone-{i}"))).collect();
+    for job in &unknown {
+        pool.tick(2).await;
+        pool.fake.remove(&pool.name(*job)).await.unwrap();
+    }
+    pool.tick(3).await;
+    let pool = pool.restart();
+    let next = pool.submit("next");
+    pool.tick(3).await;
+    assert_eq!(pool.state(next), JobState::Running);
+    for job in &unknown {
+        assert_eq!(pool.state(*job), JobState::OutcomeUnknown);
+    }
+    assert_eq!(pool.fake.creates(), 34);
+    // Still unknown, so running it again still has to be acknowledged.
+    let refused = pool.coordinator.retry(&operator(), unknown[0], false);
+    assert_eq!(refused.unwrap_err().code, ErrorCode::RetryNeedsAcknowledge);
+}
+
+#[tokio::test]
+async fn unknown_jobs_with_nothing_left_do_not_fill_the_accepted_jobs_limit() {
+    let pool = pool_with(&[("a", size(2, 8))], |c| c.pool.max_accepted_jobs = 1);
+    let job = pool.submit("a");
+    pool.tick(2).await;
+    pool.fake.remove(&pool.name(job)).await.unwrap();
+    pool.tick(3).await;
+    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
+    pool.submit("b");
+}
+
+/// The other half: while the manager still holds the service, the container may be running, so the
+/// slot stays taken.
+#[tokio::test]
+async fn an_unknown_job_that_may_still_run_keeps_its_slot() {
+    let pool = pool_with(&[("a", size(2, 8))], |c| {
+        c.pool.max_outstanding_services = 1
+    });
+    let lost = pool.submit("a");
+    pool.tick(2).await;
+    pool.fake
+        .set_task(&pool.name(lost), TaskState::Orphaned, None);
+    let next = pool.submit("b");
+    pool.tick(4).await;
+    assert_eq!(pool.state(lost), JobState::OutcomeUnknown);
+    assert_eq!(pool.state(next), JobState::Queued);
 }

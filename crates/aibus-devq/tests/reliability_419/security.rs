@@ -234,3 +234,26 @@ async fn services_the_journal_does_not_know_are_never_removed() {
         .journal()
         .contains(&Call::Removed(stranger.name())));
 }
+
+/// A service sitting on a job's own name, with an attempt id this journal never made. The job
+/// fails; the service is not devq's to delete, not at once and not when the job expires.
+#[tokio::test]
+async fn a_service_with_an_attempt_nobody_made_is_left_alone() {
+    let pool = pool();
+    let job = pool.submit("a");
+    let mut squatter = service();
+    squatter.job_id = job;
+    assert_eq!(squatter.name(), pool.name(job));
+    pool.fake.create(&squatter).await.unwrap();
+    pool.tick(4).await;
+    assert_eq!(pool.state(job), JobState::InfrastructureFailed);
+    assert!(pool.fake.inspect(&squatter.name()).await.unwrap().is_some());
+    let days = u64::from(pool.coordinator.config().limits.retention_days);
+    pool.clock.advance((days + 1) * 86_400_000);
+    pool.tick(3).await;
+    assert!(pool.fake.inspect(&squatter.name()).await.unwrap().is_some());
+    assert!(!pool
+        .chaos
+        .journal()
+        .contains(&Call::Removed(squatter.name())));
+}
