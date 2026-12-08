@@ -47,7 +47,8 @@ export const test = base.extend<{ host: Recorded }>({
     async ({ page }, use) => {
       const host = new Recorded();
       const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(String(e)));
+      // WebKit reports a resize observer that settles a frame late as an error; nothing is wrong.
+      page.on("pageerror", (e) => String(e).includes("ResizeObserver loop") || errors.push(String(e)));
       await page.exposeFunction("__bfInvoke", (cmd: string, args: { source?: string; request?: string }) => host.answer(cmd, args ?? {}));
       await page.addInitScript(() => {
         const w = window as unknown as { __bfInvoke: (c: string, a: unknown) => Promise<unknown>; __TAURI_INTERNALS__: unknown };

@@ -46,6 +46,27 @@ test("a pick in the timeline is the same pick in the graph and the details", asy
   await expect(region(page, "Run").getByTestId("inspector")).toContainText(id!);
 });
 
+test("the trace workspace opens with every pane big enough to read", async ({ page }) => {
+  await page.goto("/");
+  await runs(page).selectOption("run-delegation");
+  await nav(page, "Trace").click();
+  const trace = region(page, "Trace");
+  await expect(trace.getByRole("button", { name: /^Agent / })).toHaveCount(3);
+  const height = async (of: string) => (await trace.locator(of).first().boundingBox())!.height;
+  // The dock was built while this workspace was hidden, and must not keep the sizes of nothing.
+  expect(await height(".graph__canvas")).toBeGreaterThan(150);
+  expect(await height("[data-testid='inspector']")).toBeGreaterThan(200);
+});
+
+test("the controls inside the dock follow the app's colour scheme", async ({ page }) => {
+  await page.goto("/");
+  await nav(page, "Trace").click();
+  const scheme = (of: ReturnType<Page["locator"]>) => of.evaluate((e) => getComputedStyle(e).colorScheme);
+  const inDock = region(page, "Trace").getByRole("combobox", { name: "Evidence" });
+  // WebKit draws a select from the colour scheme: a dark one under a light theme hides its text.
+  expect(await scheme(inDock)).toBe(await scheme(runs(page)));
+});
+
 test("switching between runs never shows one run's agents under the other's name", async ({ page }) => {
   await page.goto("/");
   await nav(page, "Run").click();

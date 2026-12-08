@@ -92,10 +92,11 @@ fn record(root: &Path) -> Value {
     let prefix = |n: usize| live.split_inclusive('\n').take(n).collect::<String>();
     put("run-delegation", trace("11-foreground.hooks"));
     put("run-denied", trace("09-denied"));
-    // No capture ends in a cancel, so this one is the killed run with its last event reworded.
+    // No capture ends in a cancel, so this one is the killed run with its end status reworded.
     put(
         "run-cancelled",
-        trace("15-killed-midrun").replace("\"attempt_failed\"", "\"attempt_cancelled\""),
+        trace("15-killed-midrun")
+            .replace("\"status\":\"interrupted\"", "\"status\":\"cancelled\""),
     );
     put("run-live", prefix(LIVE[0]));
 

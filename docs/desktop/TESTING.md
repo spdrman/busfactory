@@ -38,7 +38,7 @@ On the Mac a Playwright run goes through the workspace lock, never bare. Only th
 cd desktop/src-tauri && BF_RECORD=1 cargo test --locked --test recordings_313
 ```
 
-The recorder makes these runs: the fixture replay, a run with delegations, a denied run, a cancelled run (the killed capture with its last event reworded, since no capture ends in a cancel) and a run that grows in three steps. A spec that asks for something nobody recorded fails.
+The recorder makes these runs: the fixture replay, a run with delegations, a denied run, a cancelled run (the killed capture with its end status reworded, since no capture ends in a cancel) and a run that grows in three steps. A spec that asks for something nobody recorded fails.
 
 ## What a person still checks on macOS, per release candidate
 
