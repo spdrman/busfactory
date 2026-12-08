@@ -20,7 +20,7 @@ use aibus_devq_core::clock::Clock;
 use aibus_devq_core::config::DevqConfig;
 use aibus_devq_core::report::{LogChunk, LogStream};
 use aibus_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
-use aibus_devq_core::snapshot::SnapshotManifest;
+use aibus_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use aibus_devq_core::{
     AttemptId, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState, JobStatus,
     OomEvidence, OutcomeKind, WorkerInfo,
@@ -574,8 +574,10 @@ impl Coordinator {
         }
     }
 
-    /// Journals an uploaded snapshot: `archive` is a finished file inside the state directory,
-    /// which moves to its content address. Checking the archive's contents is #415's.
+    /// Checks an uploaded snapshot against its digest, the limits and every file's hash, then
+    /// journals it: `archive` is a finished file inside the state directory, which moves to its
+    /// content address. A refusal records nothing, so no job can name it. This reads the whole
+    /// archive; call it off the async workers.
     pub fn stage(
         &self,
         digest: &str,
@@ -583,12 +585,11 @@ impl Coordinator {
         archive: &Path,
         bytes: u64,
     ) -> Result<StageResponse, DevqError> {
-        if manifest.digest() != digest {
-            return Err(DevqError::new(
-                ErrorCode::SnapshotInvalid,
-                "the manifest does not hash to that digest",
-            ));
-        }
+        let limits = SnapshotLimits {
+            max_bytes: parse_bytes(&self.config.limits.max_snapshot)?,
+            ..SnapshotLimits::default()
+        };
+        unpack(archive, manifest, digest, None, &limits)?;
         let dir = self.config.server.state_dir.join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))

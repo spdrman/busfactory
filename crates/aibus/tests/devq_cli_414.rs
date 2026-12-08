@@ -341,8 +341,8 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
             "--",
             "true",
         ],
-        208,
-        "not_implemented",
+        202,
+        "outside the workspace roots",
     );
     // Somebody else's job is not there to be seen or stopped.
     refused(

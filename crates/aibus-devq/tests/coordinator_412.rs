@@ -12,7 +12,7 @@ use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::clock::FakeClock;
 use aibus_devq_core::config::{DevqConfig, Image};
 use aibus_devq_core::fake::FakeBackend;
-use aibus_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
+use aibus_devq_core::snapshot::{pack, EntryKind, ManifestEntry, PackOptions, SnapshotManifest};
 use aibus_devq_core::{
     ErrorCode, JobId, JobRequest, JobState, OomEvidence, OutcomeKind, ResourceRequest,
 };
@@ -669,6 +669,14 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
     let rig = rig_with(|c| c.limits.max_snapshot = "64KiB".into());
     let (_, connect) = serve(&rig, None).await;
     let alice = connect(ALICE);
+    // A real snapshot: the coordinator reads every byte before it keeps one.
+    let source = rig.dir.path().join("source");
+    std::fs::create_dir_all(source.join("src")).unwrap();
+    std::fs::write(source.join("src/lib.rs"), "abc").unwrap();
+    let archive = rig.dir.path().join("archive");
+    let good = pack(&source, &archive, &PackOptions::default())
+        .unwrap()
+        .manifest;
     let manifest = |size| {
         SnapshotManifest::new(vec![ManifestEntry {
             path: "src/lib.rs".into(),
@@ -679,29 +687,32 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
             },
         }])
     };
-    let archive = rig.dir.path().join("archive");
-    std::fs::write(&archive, vec![7u8; 40_000]).unwrap();
 
     let mut wants = request("s", 1);
-    wants.snapshot = Some(manifest(3).digest());
+    wants.snapshot = Some(good.digest());
     assert_eq!(
         alice.submit(&wants).await.unwrap_err().code,
         ErrorCode::SnapshotInvalid
     );
-    assert!(
-        !alice
-            .stage(&manifest(3), &archive)
-            .await
-            .unwrap()
-            .already_present
+    // The right shape with the wrong content is not kept, so no job can name it.
+    let corrupt = alice.stage(&manifest(3), &archive).await.unwrap_err();
+    assert_eq!(corrupt.code, ErrorCode::SnapshotInvalid, "{corrupt:?}");
+    assert!(!rig.coordinator.has_snapshot(&manifest(3).digest()).unwrap());
+    let mut broken = request("broken", 1);
+    broken.snapshot = Some(manifest(3).digest());
+    assert_eq!(
+        alice.submit(&broken).await.unwrap_err().code,
+        ErrorCode::SnapshotInvalid
     );
-    assert!(
-        alice
-            .stage(&manifest(3), &archive)
-            .await
-            .unwrap()
-            .already_present
-    );
+    assert!(alice
+        .list(&ListQuery::default())
+        .await
+        .unwrap()
+        .jobs
+        .is_empty());
+
+    assert!(!alice.stage(&good, &archive).await.unwrap().already_present);
+    assert!(alice.stage(&good, &archive).await.unwrap().already_present);
     alice.submit(&wants).await.unwrap();
 
     // Too big once unpacked, then too big on the wire.
