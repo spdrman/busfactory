@@ -8,7 +8,11 @@ export type ComparisonDto = { a: string, b: string,
 /**
  * Whether they can be read as like for like, and why not.
  */
-verdict: string, sections: Array<CompareSectionDto>, 
+verdict: string, 
+/**
+ * What the evaluation results (or their absence) allow anyone to say, `a` being the baseline.
+ */
+claim: string, sections: Array<CompareSectionDto>, 
 /**
  * What makes counts partial.
  */

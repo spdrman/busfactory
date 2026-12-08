@@ -8,8 +8,9 @@
 //! same search). A suggestion from a run that failed a check or hit a permission denial is marked
 //! `safe_to_recommend: false`: a leaner run that broke the gate is not a model to copy.
 //!
-//! Covered: repeated searches, repeated failures, delegations whose child ran no tool, and
-//! delegations that ran one after the other with nothing between them. The rest of the spec list
+//! Covered: repeated searches, repeated failures, tool calls that never reported back (#315),
+//! delegations whose child ran no tool, and delegations that ran one after the other with nothing
+//! between them. The rest of the spec list
 //! (routing, model fit, approval waiting) needs events nothing emits yet; see `docs/DEFERRED.md`.
 
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::eval::{EvaluationResult, Verdict};
-use crate::{project, EventKind, TraceEvent};
+use crate::{project, EventKind, ToolOutcome, TraceEvent};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -27,6 +28,7 @@ pub enum Category {
     RepeatedFailure,
     UnusedDelegation,
     SerializableDelegation,
+    StalledTool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,13 @@ pub struct Suggestion {
 
 /// Suggestions for one evaluated run and its trace.
 pub fn suggest(result: &EvaluationResult, events: &[TraceEvent]) -> Vec<Suggestion> {
+    let safe = result.verdict == Verdict::Pass && result.value("permission_denials") == Some(0.0);
+    suggest_events(events, safe)
+}
+
+/// Suggestions from a trace alone. `safe` is false unless an evaluation says the run passed its
+/// checks with no permission denied: nobody evaluated it, nobody should copy it.
+pub fn suggest_events(events: &[TraceEvent], safe: bool) -> Vec<Suggestion> {
     // Tools whose repeated use is worth a look, matched on the tool name the trace carries.
     const SEARCH_TOOLS: [&str; 4] = ["Grep", "Glob", "WebSearch", "WebFetch"];
     // Calls (searches) or failures by one agent before they are mentioned.
@@ -81,7 +90,6 @@ pub fn suggest(result: &EvaluationResult, events: &[TraceEvent]) -> Vec<Suggesti
     const FAILURE_REPEAT_MIN: usize = 2;
     let mut sorted: Vec<&TraceEvent> = events.iter().filter(|e| e.corroborates.is_none()).collect();
     sorted.sort_by_key(|e| e.event_id);
-    let safe = result.verdict == Verdict::Pass && result.value("permission_denials") == Some(0.0);
     let mut out = Vec::new();
     let mut add = |category,
                    label,
@@ -147,6 +155,36 @@ pub fn suggest(result: &EvaluationResult, events: &[TraceEvent]) -> Vec<Suggesti
     }
 
     let p = project(events);
+    // A call still open in a running attempt is only a call in progress.
+    let mut stalled: BTreeMap<(Uuid, Option<String>, String), Vec<Uuid>> = BTreeMap::new();
+    for t in &p.tools {
+        let ended = p
+            .attempts
+            .iter()
+            .any(|a| a.attempt_id == t.attempt_id && a.status.is_some());
+        if ended && t.outcome == ToolOutcome::Unknown {
+            let name = t.name.clone().unwrap_or_else(|| "?".into());
+            stalled
+                .entry((t.attempt_id, t.agent_id.clone(), name))
+                .or_default()
+                .extend(t.evidence.iter().map(|e| e.event_id));
+        }
+    }
+    for ((_, agent, name), ids) in stalled {
+        add(
+            Category::StalledTool,
+            Label::Hypothesis,
+            Basis::Evidence,
+            Direction::FewerFailures,
+            format!(
+                "{} started {name} and the attempt ended with no result for it",
+                agent.as_deref().unwrap_or("an agent")
+            ),
+            "check whether the tool hangs or needs a time limit, then compare the next run",
+            ids,
+        );
+    }
+
     // An absence of tool events says nothing when the trace has gaps.
     if p.gaps.iter().all(|g| g.reason == "parent_unavailable") {
         for edge in &p.edges {

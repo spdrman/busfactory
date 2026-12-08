@@ -184,6 +184,11 @@ dd { margin: 0; word-break: break-all; }
 /* Missing is said in words; the italic and the quieter colour only repeat it. */
 .replay__cell[data-missing="true"] { color: var(--ui-text-secondary); font-style: italic; }
 
+/* Diagnostics (#315): existing token pairs only. */
+.diagnosis { margin: var(--ui-space-3) 0; padding: var(--ui-space-3); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.diagnosis h3 { margin: 0 0 var(--ui-space-2); font-size: var(--ui-font-size-md); }
+.diagnosis ul { list-style: none; padding: 0; }
+
 .dockview-theme-spike {
   --dv-group-view-background-color: var(--ui-bg-app);
   --dv-tabs-and-actions-container-background-color: var(--ui-bg-subtle);

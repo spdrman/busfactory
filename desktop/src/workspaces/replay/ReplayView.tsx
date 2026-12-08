@@ -10,9 +10,9 @@ import { Cell } from "./Cell";
 const SPEEDS = [1, 4, 16, 64];
 const seconds = (ms: number | null) => (ms === null ? "unknown time" : `${(ms / 1000).toFixed(1)} s`);
 
-export function ReplayView({ run, invoke }: { run: string | null; invoke: Invoke | null }) {
+export function ReplayView({ run, invoke, jump = null }: { run: string | null; invoke: Invoke | null; jump?: { at: number } | null }) {
   // `null` is the end of what was recorded when it was asked for.
-  const [at, setAt] = useState<number | null>(null);
+  const [at, setAt] = useState<number | null>(jump?.at ?? null);
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
   const [state, setState] = useState<ReplayDto | null>(null);
@@ -52,6 +52,13 @@ export function ReplayView({ run, invoke }: { run: string | null; invoke: Invoke
     const timer = setTimeout(() => setAt(next), state.wait_ms);
     return () => clearTimeout(timer);
   }, [playing, state, at]);
+
+  // Somebody picked an event elsewhere: stop there.
+  useEffect(() => {
+    if (!jump) return;
+    setPlaying(false);
+    setAt(jump.at);
+  }, [jump]);
 
   const graph = useMemo(() => (state ? applyDelta(null, state.graph) : null), [state]);
 
