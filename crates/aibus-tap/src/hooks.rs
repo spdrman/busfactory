@@ -427,7 +427,13 @@ pub fn edit(text: &str, command: Option<&str>, names: &[&str]) -> Result<Option<
             }
         }
         if let Some(c) = command {
-            let ours = json!({"hooks": [{"command": c, "timeout": 5, "type": "command"}]});
+            // Five seconds. Gemini CLI (the one with `BeforeTool`) counts in milliseconds.
+            let timeout = if names.contains(&"BeforeTool") {
+                5000
+            } else {
+                5
+            };
+            let ours = json!({"hooks": [{"command": c, "timeout": timeout, "type": "command"}]});
             items.push(pad(
                 &serde_json::to_string_pretty(&ours).unwrap_or_default(),
                 6,
@@ -535,6 +541,12 @@ pub fn apply(
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), 0o600),
         Err(e) => return Err(format!("{}: {e}", target.display())),
+    };
+    // Kimi Code keeps its hooks in `config.toml`, everyone else in JSON.
+    let edit = if settings_path.extension().is_some_and(|x| x == "toml") {
+        crate::others::edit_toml
+    } else {
+        edit
     };
     let Some(new_text) =
         edit(&old_text, command, events).map_err(|e| format!("{}: {e}", target.display()))?

@@ -503,7 +503,7 @@ pub enum SessionsCmd {
     Hooks(SessionsHooksCmd),
     /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
     AllowTranscripts {
-        /// The client; only `claude` exists in phase 1
+        /// The client; transcripts are read for `claude` only
         client: String,
         /// Switch it off again
         #[arg(long)]

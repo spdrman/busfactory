@@ -276,3 +276,11 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
 * **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
 * **`codex queue`** is not used: it is in `--help` but not in the docs.
+
+## #348 The other clients (phase 3b)
+
+* **No live check of any of them.** Not run against a real CLI: the `--list-sessions` output and its empty-list wording, `qwen sessions list --json`, Kimi's index fields and lock file names, whether hooks reach the receiver, whether Gemini accepts a hook that prints nothing, and Kimi's tool call id field (I accept `tool_use_id` or `tool_call_id`).
+* **Antigravity, Copilot and Cursor** have nothing until their vendors document a list or hooks that work without a terminal. Qwen is list only.
+* **Live state.** Gemini and Qwen lists are saved sessions of the current project, with no way to tell which is open.
+* **Fork** is #429, not part of this.
+

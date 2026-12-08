@@ -17,6 +17,7 @@ use aibus_supervisor::cli::{bounded_env, capture, discover, probe};
 use aibus_supervisor::{supervise, Normalizer};
 use aibus_tap::client::{Claude, Client};
 use aibus_tap::codex::Codex;
+use aibus_tap::others::{Kind, Other};
 use aibus_tap::{agents, fork, hooks, show, tap, transcript, Env};
 use aibus_trace::{AttemptStatus, PayloadPolicy, StoreLimits, TraceStore};
 use bytes::Bytes;
@@ -65,21 +66,38 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                     })
                 };
                 let threads = codex().and_then(|c| c.discover()?.ok()).unwrap_or_default();
+                let others: Vec<_> = Other::from_env()
+                    .iter()
+                    .flat_map(|o| {
+                        let can = if o.observe().is_some() {
+                            "watch"
+                        } else {
+                            "list"
+                        };
+                        let list = o.discover().and_then(Result::ok).unwrap_or_default();
+                        list.into_iter().map(move |s| {
+                            let mut r = row(o.name(), &s);
+                            r["can_do"] = json!([can]);
+                            r
+                        })
+                    })
+                    .collect();
                 // Claude Code missing is an error only when there is nothing else to show.
                 let claude = match claude_sessions(&e) {
-                    Err(why) if threads.is_empty() => return Err(why),
+                    Err(why) if threads.is_empty() && others.is_empty() => return Err(why),
                     other => other.unwrap_or_default(),
                 };
                 let rows: Vec<_> = claude
                     .iter()
                     .map(|s| row("claude", s))
                     .chain(threads.iter().map(|s| row("codex", s)))
+                    .chain(others)
                     .collect();
                 writeln!(out, "{}", serde_json::Value::Array(rows))?;
             } else {
                 let text =
-                    show::list_with(&e, &agents::run_agents_json, codex().as_ref(), redactor)
-                        .map_err(usage)?;
+                    show::list_with(&e, &agents::run_agents_json, codex().as_ref(), redactor);
+                let text = show::others_list(text, &Other::from_env(), redactor).map_err(usage)?;
                 out.write_all(text.as_bytes())?;
             }
         }
@@ -96,6 +114,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 redactor,
                 session,
             )
+            .or_else(|why| show::other_tap(&e, &Other::from_env(), redactor, session).ok_or(why))
             .map_err(usage)?;
             out.write_all(text.as_bytes())?;
             if *follow {
@@ -125,6 +144,11 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                             return Ok(0);
                         }
                     }
+                }
+            }
+            if found.is_none() {
+                if let Some((o, _)) = show::find_other(&e, &Other::from_env(), session) {
+                    return Err(usage(o.kind.watch_only()));
                 }
             }
             let list = list?;
@@ -308,10 +332,29 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                     (e, Codex { home }.observe())
                 }
                 other => {
-                    return Err(usage(format!(
-                        "client {}: hooks exist for `claude` and `codex`",
-                        aibus_trace::view::clean(other, 40)
-                    )))
+                    let none = || {
+                        usage(format!(
+                            "client {}: hooks exist for `claude`, `codex`, `gemini` and `kimi`",
+                            aibus_trace::view::clean(other, 40)
+                        ))
+                    };
+                    let kind = [Kind::Gemini, Kind::Kimi]
+                        .into_iter()
+                        .find(|k| k.name() == other)
+                        .ok_or_else(none)?;
+                    let home = config_dir.clone().or_else(|| kind.home()).ok_or_else(|| {
+                        usage("cannot tell where the client keeps its config: pass --config-dir")
+                    })?;
+                    let e = Env {
+                        state: g.paths()?.state,
+                        config: home.clone(),
+                    };
+                    let o = Other {
+                        kind,
+                        home,
+                        run: |_, _| Err("hooks need no list".into()),
+                    };
+                    (e, o.observe())
                 }
             };
             let observe = observe.ok_or_else(|| usage("nothing to watch for this client"))?;
@@ -341,6 +384,10 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 hooks::Outcome::Changed if cmd && client == "codex" => writeln!(
                     out,
                     "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your hooks file). Codex skips them until you trust them with `/hooks`. If busfactory is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client codex` takes them out."
+                )?,
+                hooks::Outcome::Changed if cmd && client != "claude" => writeln!(
+                    out,
+                    "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your {client} config). If busfactory is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client {client}` takes them out."
                 )?,
                 hooks::Outcome::Changed if cmd => writeln!(
                     out,
@@ -412,9 +459,25 @@ fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), AibusEr
             });
     }
     let is_codex = codex_id.is_some();
-    let list = if is_codex { Vec::new() } else { claude? };
-    let root = if is_codex { codex_root } else { e.taps() };
-    let id = codex_id.or(live).unwrap_or_else(|| arg.to_owned());
+    // Neither: a session of one of the other clients (#348).
+    let others = Other::from_env();
+    let other = (live.is_none() && !is_codex)
+        .then(|| show::find_other(e, &others, arg))
+        .flatten();
+    let list = if is_codex || other.is_some() {
+        Vec::new()
+    } else {
+        claude?
+    };
+    let root = match &other {
+        Some((o, _)) => e.state.join("taps").join(o.name()),
+        None if is_codex => codex_root,
+        None => e.taps(),
+    };
+    let id = codex_id
+        .or_else(|| other.as_ref().map(|(_, s)| s.session_id.clone()))
+        .or(live)
+        .unwrap_or_else(|| arg.to_owned());
     let ep = hooks::Endpoint::load_or_create(&e.state).map_err(usage)?;
     let sock = hooks::socket_path(&e.state, &hooks::default_short()).map_err(usage)?;
     let bound = hooks::bind_socket(&sock).map_err(usage)?;
@@ -439,7 +502,9 @@ fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), AibusEr
                 _ = tick.tick() => {
                     if dirty.swap(false, Ordering::Relaxed) {
                         let cached = serde_json::to_vec(&list_json(&list)).unwrap_or_default();
-                        let text = if is_codex {
+                        let text = if let Some((o, s)) = &other {
+                            Ok(show::other_text(e, o, s.clone(), redactor))
+                        } else if is_codex {
                             show::codex_tap(e, threads.as_deref(), redactor, &id)
                                 .ok_or_else(|| "the tap run is gone".to_owned())
                         } else {

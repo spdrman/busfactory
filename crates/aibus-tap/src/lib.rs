@@ -2,7 +2,8 @@
 //!
 //! * `client`: the adapter each CLI sits behind: discover, observe, control (#428).
 //! * `codex`: Codex CLI behind that adapter: the running app-server daemon and its hooks.
-//! * `agents`: the list, from `claude agents --json` (the one process this crate starts).
+//! * `others`: Gemini, Antigravity, Kimi, Copilot, Cursor and Qwen, watch only at most (#348).
+//! * `agents`: the list, from `claude agents --json` (`others` runs Gemini's and Qwen's list commands too).
 //! * `hooks`: the settings entries that make a session post its events to aibus, shown as a diff.
 //! * `tap`: those events through the supervisor's `Normalizer` into a tap run directory.
 //! * `intent`: plan and task files, shown as intent.
@@ -21,6 +22,7 @@ pub mod control;
 pub mod fork;
 pub mod hooks;
 pub mod intent;
+pub mod others;
 pub mod show;
 pub mod tap;
 pub mod transcript;
