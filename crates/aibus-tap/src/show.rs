@@ -1,5 +1,7 @@
 //! The two texts: the list and one tapped session. The CLI and the TUI both print these.
+//! `list` and `tap` are Claude Code's; `list_with` and `tap_with` add Codex to them.
 
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aibus_core::Redactor;
@@ -7,6 +9,7 @@ use aibus_trace::view::{self, clean, Filter, Recorded};
 
 use crate::agents::{self, Session};
 use crate::client::{Claude, Client};
+use crate::codex::Codex;
 use crate::{intent, tap, transcript, Env};
 
 fn now_ms() -> i64 {
@@ -24,19 +27,37 @@ fn live(
         config: &env.config,
         lister,
     };
-    let mut list = claude
-        .discover()
-        .unwrap_or_else(|| Ok(Vec::new()))?;
-    // Registered secrets go before anything is laid out; the ids stay as they are.
-    for s in &mut list {
-        s.name = redactor.redact(&s.name).into_owned();
-        s.cwd = redactor.redact(&s.cwd).into_owned();
-    }
+    let mut list = claude.discover().unwrap_or_else(|| Ok(Vec::new()))?;
+    redact(&mut list, redactor);
     Ok(list)
 }
 
-fn has_tap(env: &Env, id: &str) -> bool {
-    tap::valid_id(id) && env.taps().join(id).join("events.jsonl").is_file()
+/// Registered secrets go before anything is laid out; the ids stay as they are.
+fn redact(list: &mut [Session], redactor: &Redactor) {
+    for s in list {
+        s.name = redactor.redact(&s.name).into_owned();
+        s.cwd = redactor.redact(&s.cwd).into_owned();
+    }
+}
+
+fn has_tap(root: &Path, id: &str) -> bool {
+    tap::valid_id(id) && root.join(id).join("events.jsonl").is_file()
+}
+
+/// A session that is not listed any more (or cannot be) but has a tap run on disk.
+fn unlisted(id: &str, state: &str) -> Session {
+    Session {
+        session_id: id.to_owned(),
+        job_id: None,
+        name: String::new(),
+        cwd: String::new(),
+        kind: "unknown".into(),
+        started_ms: None,
+        state: state.into(),
+        pid: None,
+        version: None,
+        socket: None,
+    }
 }
 
 pub fn list(
@@ -47,7 +68,7 @@ pub fn list(
     let sessions = live(env, lister, redactor)?;
     let tapped: Vec<String> = sessions
         .iter()
-        .filter(|s| has_tap(env, &s.session_id))
+        .filter(|s| has_tap(&env.taps(), &s.session_id))
         .map(|s| s.session_id.clone())
         .collect();
     Ok(agents::render_list(&sessions, &tapped, now_ms()))
@@ -66,25 +87,14 @@ pub fn tap(
     let s = match agents::resolve(&sessions, arg) {
         Ok(s) => s,
         // No longer listed, but a tap run of that exact id is on disk: show it as gone.
-        Err(_) if has_tap(env, arg) => {
-            gone = Session {
-                session_id: arg.to_owned(),
-                job_id: None,
-                name: String::new(),
-                cwd: String::new(),
-                kind: "unknown".into(),
-                started_ms: None,
-                state: "gone".into(),
-                pid: None,
-                version: None,
-                socket: None,
-            };
+        Err(_) if has_tap(&env.taps(), arg) => {
+            gone = unlisted(arg, "gone");
             &gone
         }
         Err(e) => return Err(e),
     };
     let dir = env.taps().join(&s.session_id);
-    let rec = has_tap(env, &s.session_id)
+    let rec = has_tap(&env.taps(), &s.session_id)
         .then(|| Recorded::load(&dir).ok())
         .flatten();
     let short: String = s.session_id.chars().take(8).collect();
@@ -135,7 +145,7 @@ pub fn tap(
         },
     }
     out.push_str("  plan and task files: intent, not proof of execution\n");
-    let project = std::path::Path::new(&s.cwd);
+    let project = Path::new(&s.cwd);
     let managed = crate::control::managed_path();
     let setting = crate::control::inbound(
         &env.config,
@@ -186,4 +196,119 @@ pub fn tap(
         }
     }
     Ok(out)
+}
+
+/// `list`, with the Codex threads under it when Codex is on this machine. A client that cannot be
+/// asked gets one line saying why; it does not hide the other one's rows.
+pub fn list_with(
+    env: &Env,
+    lister: &dyn Fn() -> Result<Vec<u8>, String>,
+    codex: Option<&Codex>,
+    redactor: &Redactor,
+) -> Result<String, String> {
+    let claude = list(env, lister, redactor);
+    let Some(codex) = codex.filter(|c| c.home.is_dir()) else {
+        return claude;
+    };
+    match codex.discover().unwrap_or_else(|| Ok(Vec::new())) {
+        Ok(mut threads) if !threads.is_empty() => {
+            redact(&mut threads, redactor);
+            let root = env.state.join("taps").join("codex");
+            let mut out = claude.unwrap_or_else(|why| format!("claude: {why}\n"));
+            out.push('\n');
+            // 13 characters: a Codex id starts with its time, so 8 are often the same.
+            out.push_str(&agents::table("codex", &threads, 13, now_ms(), |s| {
+                if has_tap(&root, &s.session_id) {
+                    "watch (tapped)"
+                } else {
+                    "watch"
+                }
+            }));
+            Ok(out)
+        }
+        Ok(_) => claude.map(|t| t + "no live Codex sessions\n"),
+        Err(why) => claude.map(|t| format!("{t}{why}\n")),
+    }
+}
+
+/// `tap`, and when no Claude Code session answers to `arg`, the Codex thread that does.
+pub fn tap_with(
+    env: &Env,
+    lister: &dyn Fn() -> Result<Vec<u8>, String>,
+    codex: Option<&Codex>,
+    redactor: &Redactor,
+    arg: &str,
+) -> Result<String, String> {
+    let claude = tap(env, lister, redactor, arg);
+    let (Err(_), Some(codex)) = (&claude, codex) else {
+        return claude;
+    };
+    let threads = codex.discover().and_then(Result::ok);
+    codex_tap(env, threads.as_deref(), redactor, arg).map_or(claude, Ok)
+}
+
+/// One Codex thread. `threads` is `None` when the daemon could not be asked. `None` back means no
+/// thread and no tap run answers to `arg`.
+pub fn codex_tap(
+    env: &Env,
+    threads: Option<&[Session]>,
+    redactor: &Redactor,
+    arg: &str,
+) -> Option<String> {
+    let root = env.state.join("taps").join("codex");
+    let mut s = match threads.and_then(|l| agents::resolve(l, arg).ok()) {
+        Some(s) => s.clone(),
+        None if has_tap(&root, arg) => unlisted(
+            arg,
+            if threads.is_some() {
+                "gone"
+            } else {
+                "no live view"
+            },
+        ),
+        None => return None,
+    };
+    redact(std::slice::from_mut(&mut s), redactor);
+    let dir = root.join(&s.session_id);
+    let rec = has_tap(&root, &s.session_id)
+        .then(|| Recorded::load(&dir).ok())
+        .flatten();
+    let mut out = format!(
+        "tap codex {} ({})\nclient: codex   version: {}   state: {}   kind: {}\ncwd: {}\nsources:\n",
+        clean(&s.name, 80),
+        clean(&s.session_id, 13),
+        s.version
+            .as_deref()
+            .map_or_else(|| "unavailable".to_owned(), |v| clean(v, 40)),
+        clean(&s.state, 20),
+        clean(&s.kind, 20),
+        clean(&s.cwd, 160),
+    );
+    out.push_str(
+        "  app-server: the list and status only, from a daemon that is already running; busfactory does not subscribe to the thread\n",
+    );
+    match &rec {
+        Some(r) => out.push_str(&format!(
+            "  hooks: {} events, observed (the session posted them; only what happened since the hooks were trusted)\n",
+            r.events.len()
+        )),
+        None => out.push_str(
+            "  hooks: unavailable (no hook event received for this session; `busfactory sessions hooks install --client codex`, trust them with `/hooks` in Codex, then keep `busfactory sessions tap <id> --follow` running)\n",
+        ),
+    }
+    out.push_str(
+        "  transcripts: unavailable (the rollout format is not documented, so busfactory does not read it)\n",
+    );
+    out.push_str(
+        "control: watch only (codex steer and interrupt are unverified until a live check); busfactory never answers a permission prompt, changes a setting or types a key\n\n",
+    );
+    match &rec {
+        Some(r) => {
+            out.push_str(&view::graph(r, &s.session_id));
+            out.push_str(&view::timeline(r, &Filter::default()));
+        }
+        None => out.push_str("graph and timeline: unavailable (no events yet)\n"),
+    }
+    out.push_str("\nintent: unavailable (Codex writes no plan or task file busfactory reads)\n");
+    Some(out)
 }

@@ -61,7 +61,12 @@ impl Tap {
                 workflow_run_id: uuid_of("tap-run", session_id),
                 attempt_id: uuid_of("tap-attempt", session_id),
                 parent_attempt_id: None,
-                provider_extension: "aibus.tap.claude".into(),
+                // The root is `<state>/taps/<client>`.
+                provider_extension: if root.ends_with("codex") {
+                    "aibus.tap.codex".into()
+                } else {
+                    "aibus.tap.claude".into()
+                },
             },
             store.ids(),
         );

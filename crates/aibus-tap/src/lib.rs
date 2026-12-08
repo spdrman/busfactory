@@ -1,6 +1,7 @@
 //! Tap in to Claude Code sessions that are already open (#348 phases 1 and 2, #355, #373).
 //!
 //! * `client`: the adapter each CLI sits behind: discover, observe, control (#428).
+//! * `codex`: Codex CLI behind that adapter: the running app-server daemon and its hooks.
 //! * `agents`: the list, from `claude agents --json` (the one process this crate starts).
 //! * `hooks`: the settings entries that make a session post its events to aibus, shown as a diff.
 //! * `tap`: those events through the supervisor's `Normalizer` into a tap run directory.
@@ -14,6 +15,7 @@
 
 pub mod agents;
 pub mod client;
+pub mod codex;
 pub mod control;
 pub mod hooks;
 pub mod intent;

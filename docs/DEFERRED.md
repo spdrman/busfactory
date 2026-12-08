@@ -259,3 +259,11 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #428 Codex sessions (phase 3a of #348)
+
+* **No live check.** Everything about Codex comes from its docs and source and a fake daemon in the tests. Not run against a real Codex: the socket path and upgrade, the `thread/read` fields (`cwd`, `source`, `cliVersion`), that the hook `session_id` is the thread id (a fork may differ), and that trusted hooks reach the receiver.
+* **Steer and interrupt are off.** Turning them on needs the live check that a second client can act on a terminal's thread, and then the same confirm, one-controller lock, audit row and rate limit that `control::send` gives Claude Code.
+* **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
+* **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
+* **`codex queue`** is not used: it is in `--help` but not in the docs.

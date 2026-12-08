@@ -33,7 +33,14 @@ fn line(r: &mut Rig, state: &Path, text: &str) {
     r.type_text(text);
     for m in r.key(K::Enter) {
         if let Msg::Command(Command::Sessions(q)) = m {
-            for a in apply(&q, state, &state.join("cfg"), &lister, &Redactor::new()) {
+            for a in apply(
+                &q,
+                state,
+                &state.join("cfg"),
+                None,
+                &lister,
+                &Redactor::new(),
+            ) {
                 r.app.step(a).unwrap();
             }
         }
@@ -105,6 +112,7 @@ fn without_a_claude_config_directory_nothing_is_read_relative_to_the_cwd() {
         &SessionsQuery::List,
         tmp.path(),
         Path::new(""),
+        None,
         &lister,
         &Redactor::new(),
     );
@@ -115,6 +123,7 @@ fn without_a_claude_config_directory_nothing_is_read_relative_to_the_cwd() {
     let setup = Setup {
         state: tmp.path().into(),
         config: None,
+        codex: None,
         redactor: Redactor::new(),
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -134,6 +143,7 @@ fn a_slow_claude_agents_json_does_not_hold_the_caller() {
     let setup = Setup {
         state: tmp.path().into(),
         config: Some(tmp.path().join("cfg")),
+        codex: None,
         redactor: Redactor::new(),
     };
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -164,6 +174,7 @@ fn the_session_redactor_reaches_the_screen_text() {
         &SessionsQuery::List,
         tmp.path(),
         &tmp.path().join("cfg"),
+        None,
         &lister,
         &r,
     );
