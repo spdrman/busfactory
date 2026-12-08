@@ -71,6 +71,6 @@ The jobs stayed under their limits here because the lab caps each node container
 
 * One coordinator per pool, no failover. The lock stops a second one on the same machine, nothing stops one elsewhere with its own state directory.
 * A manager that accepts connections and never answers holds each coordinator pass until the Docker client's request timeout (two minutes by default). `workers` waits the same way. Submissions are still accepted.
-* An `outcome_unknown` job can't be cancelled. If its worker never comes back, it stays unknown, and counts against `pool.max_outstanding_services`, until you retry it.
+* An `outcome_unknown` job can't be cancelled: `cancelled` would read as "it stopped" and let a retry run it again without asking. Once the manager has nothing of it (no service, no task record) it stops counting against `pool.max_outstanding_services` and `pool.max_accepted_jobs`, and stays listed as unknown. While the manager still holds its service, say because the worker is unreachable, it keeps its slot. If that worker is never coming back, retry the job, or `docker service rm` its service yourself.
 * The memory that an unreachable worker made a removal doubtful is lost with the coordinator process (see SWARM.md).
 * Only tried on a lab of two Docker-in-Docker nodes on one x86_64 host, Engine 29.10.1. No physical multi-host network, no arm64.
