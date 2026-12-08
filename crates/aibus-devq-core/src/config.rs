@@ -175,16 +175,6 @@ fn cpu_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     })
 }
 
-/// The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
-const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
-    ("lint", "1", "2GiB", 10),
-    ("unit-test", "2", "4GiB", 30),
-    ("build", "4", "8GiB", 45),
-    ("integration", "4", "8GiB", 45),
-    ("e2e", "4", "16GiB", 60),
-    ("release-build", "8", "16GiB", 90),
-];
-
 /// A job as a person or an agent describes it, before the profile is applied.
 #[derive(Clone, Debug, Default)]
 pub struct JobSpec {
@@ -371,6 +361,15 @@ impl DevqConfig {
 
     /// A profile of this config, else the built-in one.
     pub fn profile(&self, name: &str) -> Result<Profile, DevqError> {
+        // The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
+        const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
+            ("lint", "1", "2GiB", 10),
+            ("unit-test", "2", "4GiB", 30),
+            ("build", "4", "8GiB", 45),
+            ("integration", "4", "8GiB", 45),
+            ("e2e", "4", "16GiB", 60),
+            ("release-build", "8", "16GiB", 90),
+        ];
         if let Some(p) = self.profiles.get(name) {
             return Ok(p.clone());
         }
