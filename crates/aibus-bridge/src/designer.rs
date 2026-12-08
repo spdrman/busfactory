@@ -13,6 +13,7 @@ use aibus_core::workflow::compile::{capability_problems, compile, content_hash};
 use aibus_core::workflow::edit::{self, Draft};
 use aibus_core::workflow::{self, bundle, Problem, Workflow};
 use aibus_core::Redactor;
+use aibus_trace::view::clean;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -188,11 +189,22 @@ fn io(message: impl Into<String>) -> BridgeError {
     }
 }
 
+/// `s` with its control, bidi and zero-width characters written out. Line breaks and tabs stay, and
+/// nothing is cut: the diff and the gate commands are what a person says yes to (#317). A draft
+/// does not go through here, because it is the text being edited.
+fn shown(s: &str) -> String {
+    let line = |l: &str| {
+        let parts: Vec<String> = l.split('\t').map(|p| clean(p, p.len())).collect();
+        parts.join("\t")
+    };
+    s.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
 fn finding(p: Problem) -> FindingDto {
     FindingDto {
         step: p.step.and_then(|n| u32::try_from(n).ok()),
-        field: p.field,
-        message: p.message,
+        field: p.field.map(|f| shown(&f)),
+        message: shown(&p.message),
     }
 }
 
@@ -209,7 +221,7 @@ fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     let (x, y) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
     let line = |change, text: &str| DiffLine {
         change,
-        text: text.to_owned(),
+        text: shown(text),
     };
     let mut out: Vec<DiffLine> = a[..head]
         .iter()
@@ -277,21 +289,27 @@ impl Designer {
                 reply: Box::new(reply),
             },
             Err(mut error) => {
-                // A message may name a file; the UI gets where it is, never its path.
-                for (dir, label) in [
-                    (self.project.as_deref(), "<project>"),
-                    (Some(self.config.as_path()), "<config>"),
-                ] {
-                    if let Some(dir) = dir.and_then(Path::to_str) {
-                        error.message = error.message.replace(dir, label);
-                    }
-                }
+                error.message = self.pathless(&error.message);
                 DesignerResponse::Error { error }
             }
         };
         serde_json::to_string(&response).unwrap_or_else(|e| {
             format!(r#"{{"status":"error","error":{{"code":"io","message":"{e}"}}}}"#)
         })
+    }
+
+    /// A message may name a file; the UI gets where it is, never its path.
+    fn pathless(&self, message: &str) -> String {
+        let mut message = message.to_owned();
+        for (dir, label) in [
+            (self.project.as_deref(), "<project>"),
+            (Some(self.config.as_path()), "<config>"),
+        ] {
+            if let Some(dir) = dir.and_then(Path::to_str) {
+                message = message.replace(dir, label);
+            }
+        }
+        shown(&message)
     }
 
     pub fn handle(&self, req: &DesignerRequest) -> Result<DesignerReply, BridgeError> {
@@ -320,7 +338,7 @@ impl Designer {
                 Ok(DesignerReply::Checked {
                     diff: diff(old, &text),
                     check: self.check(&to.name, &text)?,
-                    new_gates: new_gates(old, &text),
+                    new_gates: new_gates(old, &text).iter().map(|g| shown(g)).collect(),
                     current: current.as_deref().map(content_hash),
                 })
             }
@@ -424,11 +442,15 @@ impl Designer {
                 workflows.push(WorkflowEntry {
                     at: WorkflowRef {
                         scope,
-                        name: found.name,
+                        name: shown(&found.name),
                     },
-                    bundle: found.bundle,
-                    description: aibus_core::text::strip_ansi(&description).into_owned(),
-                    error: error.map(|e| aibus_core::text::strip_ansi(&e).into_owned()),
+                    bundle: found.bundle.map(|b| shown(&b)),
+                    description: shown(
+                        &self
+                            .redactor
+                            .redact(&aibus_core::text::strip_ansi(&description)),
+                    ),
+                    error: error.map(|e| self.pathless(&aibus_core::text::strip_ansi(&e))),
                 });
             }
         }
@@ -438,8 +460,8 @@ impl Designer {
             .into_iter()
             .map(|(name, def)| AgentChoice {
                 name: name.to_string(),
-                description: def.description.clone(),
-                model: model_str(&def.model).to_owned(),
+                description: shown(&def.description),
+                model: shown(model_str(&def.model)),
             })
             .collect();
         Ok(DesignerReply::Listing {
@@ -449,7 +471,7 @@ impl Designer {
                 .project
                 .as_deref()
                 .and_then(Path::file_name)
-                .map(|n| n.to_string_lossy().into_owned()),
+                .map(|n| shown(&n.to_string_lossy())),
         })
     }
 
@@ -521,7 +543,7 @@ impl Designer {
                 out.errors.push(p);
             }
         }
-        out.plan_only_because = wf.plan_only();
+        out.plan_only_because = wf.plan_only().map(|why| shown(&why));
         out.runnable_now = out.errors.is_empty() && out.plan_only_because.is_none();
         let plan = plan.ok();
         let words = |v: &serde_json::Value| -> Vec<String> {
@@ -546,7 +568,7 @@ impl Designer {
             })
             .collect();
         if let Some(plan) = &plan {
-            out.notes = words(&plan["notes"]);
+            out.notes = words(&plan["notes"]).iter().map(|n| shown(n)).collect();
             out.plan_hash = plan["plan_hash"].as_str().map(str::to_owned);
         }
         Ok(out)
@@ -597,7 +619,7 @@ impl Designer {
             files: written
                 .iter()
                 .filter_map(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
+                .map(|n| shown(&n.to_string_lossy()))
                 .collect(),
         })
     }

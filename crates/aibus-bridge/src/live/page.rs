@@ -57,11 +57,16 @@ fn failed(e: &TraceEvent) -> bool {
 }
 
 fn matches(e: &TraceEvent, f: &RowFilter, needle: &str) -> bool {
+    // The webview filters by the cleaned ids it was given.
+    let other = |want: &Option<String>, have: Option<&str>| {
+        want.as_deref()
+            .is_some_and(|w| have.map(|h| clean(h, TEXT)).as_deref() != Some(w))
+    };
     if f.attempt_id
         .as_ref()
         .is_some_and(|a| e.attempt_id.to_string() != *a)
-        || (f.agent_id.is_some() && e.agent_id != f.agent_id)
-        || (f.tool_use_id.is_some() && e.native.tool_use_id != f.tool_use_id)
+        || other(&f.agent_id, e.agent_id.as_deref())
+        || other(&f.tool_use_id, e.native.tool_use_id.as_deref())
         || f.kind.as_ref().is_some_and(|k| wire(e.kind) != *k)
         || f.level.is_some_and(|l| Visibility::from(e.visibility) != l)
         || (f.failures && !failed(e))
@@ -244,7 +249,8 @@ impl Run {
                 }
                 rows.push((item, depth, under[i].len() as u32));
                 let a = &p.agents[i];
-                if folded.contains(format!("{}/{}", a.attempt_id, a.agent_id).as_str()) {
+                let key = format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT));
+                if folded.contains(key.as_str()) {
                     // Folded away, not lost: nothing below may come back as a root.
                     let mut below = vec![i];
                     while let Some(k) = below.pop() {
@@ -356,13 +362,13 @@ impl Run {
         let end_ms = end.and_then(at);
         let collapsed = matches!(item, Item::Agent(i) if w.collapsed.iter().any(|k| {
             let a = &p.agents[i];
-            *k == format!("{}/{}", a.attempt_id, a.agent_id)
+            *k == format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT))
         }));
         SpanDto {
             kind,
             attempt_id: attempt.to_string(),
-            agent_id: agent,
-            tool_use_id: tool,
+            agent_id: agent.map(|a| clean(&a, TEXT)),
+            tool_use_id: tool.map(|t| clean(&t, TEXT)),
             event_id: first.map(|e| e.event_id.to_string()),
             depth,
             label: redacted(&label),
@@ -398,8 +404,10 @@ impl Run {
         let p = self.projector.so_far();
         let reveal = reveal.and_then(|key| {
             w.rows.iter().position(|(item, ..)| {
-                matches!(item, Item::Agent(i)
-                    if format!("{}/{}", p.agents[*i].attempt_id, p.agents[*i].agent_id) == key)
+                matches!(item, Item::Agent(i) if {
+                    let a = &p.agents[*i];
+                    format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT)) == key
+                })
             })
         });
         let reply = Reply::Spans {
@@ -429,12 +437,14 @@ impl Run {
             .parse()
             .map_err(|_| err(ErrorCode::BadRequest, format!("{run} has no such attempt")))?;
         let p = self.projector.so_far();
+        // `agent_id` is the cleaned id the webview was given.
+        let asked = |id: Option<&str>| {
+            agent_id.is_none_or(|a| id.map(|id| clean(id, TEXT)).as_deref() == Some(a))
+        };
         let mine: Vec<&TraceEvent> = self
             .events
             .iter()
-            .filter(|e| {
-                e.attempt_id == attempt && agent_id.is_none_or(|a| e.agent_id.as_deref() == Some(a))
-            })
+            .filter(|e| e.attempt_id == attempt && asked(e.agent_id.as_deref()))
             .collect();
         let (status, used): (Option<String>, Vec<Metric>) = match agent_id {
             Some(id) => {
@@ -476,9 +486,10 @@ impl Run {
                 });
             }
         }
-        let tools = p.tools.iter().filter(|t| {
-            t.attempt_id == attempt && agent_id.is_none_or(|a| t.agent_id.as_deref() == Some(a))
-        });
+        let tools = p
+            .tools
+            .iter()
+            .filter(|t| t.attempt_id == attempt && asked(t.agent_id.as_deref()));
         let (mut calls, mut bad) = (0, 0);
         for t in tools {
             calls += 1;

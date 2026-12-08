@@ -1,14 +1,20 @@
 # Desktop security review and compliance checklist (#317)
 
-Date: 2026-12-08. Reviewed with the live graph (#310) and the runtime controls (#312) in.
+Date: 2026-12-08. Reviewed with the live graph (#310), the timeline and artifacts (#311), the
+workflow designer (#309) and the runtime controls (#312) in. **Not covered:** the replay, compare and
+diagnostics replies of #314 and #315, which merge after this. They need the same treatment as the
+other replies, with `clean_317` cases, before the next release.
 
 ## What the webview can do
 
-Eight commands, each granted by name. No argument is a path, a program, an argument vector or a URL.
+Ten commands, each granted by name. No argument is a path, a program, an argument vector or a URL.
+`designer` does take the bytes of a bundle to import and the full text of a workflow to save.
 
 | Command | The webview sends | What the host does |
 |---|---|---|
 | `bridge` | `runs` or `fixture`, and one typed request | Read only. A run id is letters, digits, `.`, `_`, `-` |
+| `artifact_open` | `runs` or `fixture`, a run id, an event id, `reveal` or `open`, and `confirmed` | Finds the file the `artifact_created` event names, inside that run's directory after resolving links. Reveal runs `open -R` on macOS, or `xdg-open` on the file's folder. Open runs `open`/`xdg-open` on it, only for text, images and PDF judged by extension and first bytes, never an executable |
+| `designer` | one typed request: list, open, check, save, export or import, naming a workflow by scope and name | Reads workflow and agent files. Save writes `<scope>/workflows/<name>.toml` only over the revision that was checked, refuses what looks like a credential, and refuses a new gate unless `allow_gates`. Export writes into `exports/`. Import writes new workflow **and agent** files from a bundle, never over one, and refuses gates, built-in agent names and agents with hooks, `done_when`, a permission mode, an account or an initial prompt |
 | `fixture_start` | nothing | Writes the compiled-in capture into the app's cache |
 | `provider_overview`, `run_overview` | nothing | Reads the extension store, workflows, run journals and worktree names |
 | `provider_probe` | an installed extension id | Runs that extension's CLI with `--version` and `--help` through the extension sandbox |
@@ -16,22 +22,30 @@ Eight commands, each granted by name. No argument is a path, a program, an argum
 | `workflow_resume` | a run id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory workflow resume` |
 | `run_cancel` | a run id | SIGTERM to a process this app started, nothing else |
 
-`workflow_start` and `workflow_resume` are the powerful ones: a script running in the page could start
-a listed workflow with any task, or approve a held step by repeating the holds the overview shows it.
-The page loads only the app's own code (below), and that is what stands between the two. There is no
-native confirmation dialog (finding D6).
+**Every confirmation here is one the page sends** (finding D6). A script running in the page could:
+
+- save a workflow with a shell gate by sending `allow_gates: true`, then start it with
+  `workflow_start`. That is a shell command of the script's choosing, run as you;
+- save over a workflow without its `[approvals]`, or with more capabilities, which asks nothing at all;
+- approve a held step by repeating the holds the overview shows it;
+- import agent definitions, which carry prompts and tool lists;
+- open an artifact by sending `confirmed: true`. In today's UI the Open button sends it directly,
+  with no second question.
+
+The page loads only the app's own code (below), and that is what stands between a script and all of
+this. There is no native confirmation dialog.
 
 | Surface | State | Held by |
 |---|---|---|
-| Commands | the table above | `boundary_317::capability_grants_exactly_the_listed_commands_and_nothing_from_tauri_or_a_plugin`, `commands_310`, `controls_312` |
+| Commands | the table above | `boundary_317::capability_grants_exactly_the_listed_commands_and_nothing_from_tauri_or_a_plugin`, `commands_310`, `controls_312`, `artifacts_311`, `designer_309` |
 | Plugins | None. No shell, fs, http, opener, process or updater plugin on either side | `boundary_317::no_tauri_plugin_is_linked_on_either_side` |
 | Remote origins | No capability names one | the capability test above |
 | CSP | `default-src 'self'`, scripts only from the app, connections only to the app and Tauri IPC, no objects, base, frames around it or form posts. `style-src` keeps `'unsafe-inline'`, which dockview and the graph's inline styles need | `boundary_317::csp_allows_only_the_apps_own_content` |
 | Navigation | **Fixed here.** The window could navigate anywhere: a CSP does not cover that. It now stays on the app's own origin (plus Vite under `tauri dev`) | `boundary_317::the_window_only_navigates_to_the_app_itself` |
 | Which `busfactory` runs | Next to the app, else `PATH`; absolute directories, a file others can't write. **Fixed here:** a file in a world-writable directory is refused too | `boundary_317::the_command_is_not_taken_from_a_directory_others_can_write` |
 | External links | Extension manifests now bring links. `ExternalLink` accepts plain https only, without credentials, control or bidi characters. There is no host command to open one, so in the app a click may do nothing | `desktop/src/shell/ExternalLink.test.tsx`, manifest validation |
-| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, and extension summaries and link labels | `aibus-bridge/tests/clean_317.rs`; the rest read by hand |
-| Paths | **Fixed here:** asking for an unknown run answered with the full trace directory. Control errors strip the app's own directories (`Dirs::scrub`) | `clean_317::an_unknown_run_is_refused_without_naming_the_directory_317` |
+| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, extension summaries and link labels, the waterfall's agent and tool ids, and the designer's listing, findings, diff, gate commands and refusals. The cleaned ids still filter and expand. **One exception:** the designer's draft is the text being edited, so its fields arrive as written | `aibus-bridge/tests/clean_317.rs`; the rest read by hand |
+| Paths | **Fixed here:** asking for an unknown run answered with the full trace directory. Control errors strip the app's own directories (`Dirs::scrub`), the designer's strip the project and config directories, and artifacts never cross as paths | `clean_317`, `designer_309` |
 | Stored state | `localStorage` holds theme, workspace and dock layout only | `desktop/src/shell/prefs.ts` |
 | Logs | The host prints its Tauri and webview versions. A launched run's stderr goes to a file in a private cache directory; its last line, redacted, is shown when it fails | `src-tauri/src/controls.rs` |
 
@@ -42,7 +56,9 @@ native confirmation dialog (finding D6).
   the fixture carries one. The first is a check on field names, not on values.
 - The trace store redacts before it writes (`aibus-trace/src/store.rs`), and control messages go through
   the redactor again. Redaction is best effort for a secret nobody registered.
-- The desktop app has no trace export.
+- A kept payload crosses only a page at a time, redacted again, with private reasoning left out (#311).
+- The designer neither opens nor saves a workflow that looks like it holds a credential.
+- The desktop app has no trace export. Its one export is a workflow bundle.
 - Vendor sign-in stays with the vendor CLI. The app shows the status and sign-in commands and runs
   neither.
 
@@ -64,23 +80,27 @@ accepts `[a-z0-9_-]` names for them.)
 | D3 | On Linux, Tauri itself links the system's WebKitGTK and GTK (LGPL), dynamically. There is no Tauri app on Linux without them | owner to accept as a platform dependency |
 | D4 | The AppImage build downloads packaging tools that no lockfile pins | their hashes are recorded in `provenance.json` |
 | D5 | `freezePrototype` is off: I have not checked that dockview or the graph work with it | follow-up |
-| D6 | Starting and approving a run need no confirmation outside the page | follow-up |
+| D6 | No confirmation exists outside the page: starting and approving runs, saving gates (`allow_gates`), dropping approvals or adding capabilities in the designer, importing agents, and opening artifacts (`confirmed`). Together they reach "run any shell command" from a compromised page | **owner decision**: a native dialog needs a Tauri dialog plugin or a host window, both of which the host refuses today |
 | D7 | The last line of a failed run's stderr can name a file outside the directories that are stripped | follow-up |
 | D8 | `provider_probe` has no limit on how many run at once | follow-up |
+| D9 | `artifact_open` finds `open`/`xdg-open` on `PATH` without the directory check `busfactory` gets, and checks the file before the other program opens it, so it can change in between | follow-up |
+| D10 | The designer refuses a workflow file that is a link, but by reading the code it follows a linked `.aibus/workflows` or `exports` directory, so a project could redirect a save. Not tested | follow-up |
+| D11 | Draft fields show hidden characters as they are in the editor. The diff and gate list a person reviews before saving write them out | accepted: escaping them would change the file |
 
 ## Dependencies fixed here
 
 `desktop/src-tauri/Cargo.lock` was stale (`cargo build --locked` failed), and `cargo deny` found
 `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650), `cookie` 0.18.2 (RUSTSEC-2026-0594) and a yanked
-`pin-project-lite`. All are updated, and the root `Cargo.lock` has the same `serde_json` fix with a
-floor in `aibus-testkit/tests/workspace.rs`. `proc-macro-error` (unmaintained, build time, through
+`pin-project-lite`. All are updated. The root `Cargo.lock` has the same `serde_json` and
+`pin-project-lite` fixes, and `wasmtime` moved from 36.0.21 to 36.0.24 (RUSTSEC-2026-0633 to -0648),
+with floors in `aibus-testkit/tests/workspace.rs`. `proc-macro-error` (unmaintained, build time, through
 Tauri's GTK3 bindings) is ignored until 2027-03-08.
 
 ## Compliance checklist
 
 | Item | How | State |
 |---|---|---|
-| Rust licences, advisories, sources | `cargo deny --locked check` in `desktop/src-tauri` (`deny.toml` there) | ok, with the exceptions below |
+| Rust licences, advisories, sources | `cargo deny --locked check` at the root and in `desktop/src-tauri` (a `deny.toml` each) | ok, with the exceptions below |
 | npm licences, `desktop` and `shared-ui` | `node tools/desktop/licences.mjs` after `npm ci` in both | ok, with the exceptions below |
 | No GPL, AGPL, proprietary or per-seat dependency | the two checks above | ok for crates and npm; see D2 and D3 for system libraries |
 | Third party notices in every package | `tools/desktop/notices.mjs`, bundled by `tauri.bundle.conf.json` | ok |
