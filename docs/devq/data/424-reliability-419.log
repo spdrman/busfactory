@@ -1,0 +1,57 @@
+slot-run: running on mars slot 1
+16:57:39 devq reliability (#419), lab i14, docker:29.10.1-dind
+16:58:03 lab i14 is up: job image 10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME       STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+imvpzg6eybs0qzkca7ns2enj0 *   bf-lab-i14-a   Ready     Active         Leader           29.10.1
+axf68vqcnaoaxutyekl959ouf     bf-lab-i14-b   Ready     Active                          29.10.1
+16:58:08 
+16:58:08 ==== r10_flood
+16:58:12 $ nb stats --no-stream --format {{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}
+c3.axf68vqcnaoaxutyekl959ouf.g03k6lkfuz4t8ftzh77ir0hwz cpu=0.00% mem=524KiB / 256MiB
+c9.axf68vqcnaoaxutyekl959ouf.1rzppakgc4v80n1986tzc7ouy cpu=0.00% mem=532KiB / 256MiB
+c13.axf68vqcnaoaxutyekl959ouf.lbu14ijpe13lqqn43vaeabvaa cpu=0.00% mem=528KiB / 256MiB
+c7.axf68vqcnaoaxutyekl959ouf.4e2tcerdrjjoh72lvsvogb7ao cpu=0.00% mem=528KiB / 256MiB
+devq-guard-b.1.ht5vk224nsdk1z0q3nhaympac cpu=0.00% mem=404KiB / 31.18GiB
+16:59:27 completed 20/20, most job containers seen at once: 6
+CHECK AC1   PASS all 20 queued jobs completed
+CHECK AC1   PASS no sample had a node past its declared CPU or memory (peak 6 containers, 6 CPUs)
+CHECK AC2   PASS every job has exactly one task
+16:59:38 
+16:59:38 ==== r20_partition
+17:00:10 $ worker_partition
+17:00:33 cut: state=running node=bf-lab-i14-b exit=0 tasks=1
+17:00:35 cut: message='started' err=''
+CHECK AC3   SEEN cut off worker: node down, its task reads running, containers still on it: 'dced6b370292'
+CHECK AC3   PASS partition: no replacement started elsewhere
+17:00:58 $ worker_heal
+CHECK AC3   PASS healed: same task, one container, ended complete
+17:01:25 
+17:01:25 ==== r30_cancel_unheard
+17:01:58 $ worker_partition
+17:02:17 $ na service rm held
+held
+CHECK AC3   SEEN cancel while unheard: task record 'running desired=remove ', container still running: '5978d4adafc1'
+CHECK AC3   PASS an accepted service rm does not mean the job stopped
+17:02:34 $ worker_heal
+CHECK AC3   PASS the removed job stops once the worker is heard again
+CHECK AC4   PASS the foreign service survived all of it, cleanup included
+17:03:15 
+17:03:15 ==== summary
+CHECK AC1   PASS all 20 queued jobs completed
+CHECK AC1   PASS no sample had a node past its declared CPU or memory (peak 6 containers, 6 CPUs)
+CHECK AC2   PASS every job has exactly one task
+CHECK AC3   SEEN cut off worker: node down, its task reads running, containers still on it: 'dced6b370292'
+CHECK AC3   PASS partition: no replacement started elsewhere
+CHECK AC3   PASS healed: same task, one container, ended complete
+CHECK AC3   SEEN cancel while unheard: task record 'running desired=remove ', container still running: '5978d4adafc1'
+CHECK AC3   PASS an accepted service rm does not mean the job stopped
+CHECK AC3   PASS the removed job stops once the worker is heard again
+CHECK AC4   PASS the foreign service survived all of it, cleanup included
+17:06:48 removed bf-lab-i14-b
+17:07:22 removed bf-lab-i14-a
+17:13:52 removed bf-lab-i14-reg
+17:15:09 removed bf-lab-i14-a-hold
+17:15:09 removed volume bf-lab-i14-a-data
+17:15:16 removed bf-lab-i14-b-hold
+17:15:17 removed volume bf-lab-i14-b-data
+17:15:19 removed bf-lab-i14-net

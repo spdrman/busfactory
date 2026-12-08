@@ -160,7 +160,9 @@ impl Coordinator {
                 Ok(response) if response.status().is_success() => return Ok(()),
                 Ok(response) => {
                     last = format!("{path}: HTTP {}", response.status().as_u16());
-                    if !response.status().is_server_error() {
+                    // 429: the coordinator still counts an earlier try of this attempt's as open.
+                    let busy = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+                    if !busy && !response.status().is_server_error() {
                         break;
                     }
                 }

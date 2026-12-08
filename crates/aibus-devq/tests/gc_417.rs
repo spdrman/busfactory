@@ -111,7 +111,9 @@ async fn only_what_is_over_and_old_is_deleted() {
     // The record stays, and a retry without its source is refused.
     assert_eq!(rig.state(old.job), JobState::Succeeded);
     let retry = rig.coordinator.retry(&operator(), old.job, false);
-    assert_eq!(retry.unwrap_err().code, ErrorCode::SnapshotInvalid);
+    let refused = retry.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::SnapshotExpired, "{refused}");
+    assert_eq!(refused.code.as_str(), "snapshot_expired");
 
     assert_eq!(kept(unknown.job).await, (1, false));
     assert!(state

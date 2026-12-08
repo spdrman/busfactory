@@ -297,24 +297,49 @@ fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
         // not an advisory: 0.2.18 and older are yanked, which deny.toml refuses (#457)
         ("pin-project-lite", [0, 2, 19]),
     ];
-    let lock = std::fs::read_to_string(root().join("Cargo.lock")).expect("read Cargo.lock");
-    let mut name = "";
-    for line in lock.lines() {
-        if let Some(n) = line.strip_prefix("name = \"") {
-            name = n.trim_end_matches('"');
-        } else if let Some(v) = line.strip_prefix("version = \"") {
-            let Some((_, floor)) = floors.iter().find(|(n, _)| *n == name) else {
-                continue;
-            };
-            let v = v.trim_end_matches('"');
-            let have: Vec<u32> = v
-                .split('.')
-                .map(|p| p.parse().expect("numeric version"))
-                .collect();
-            assert!(
-                have.as_slice() >= floor.as_slice(),
-                "{name} {v} in Cargo.lock is below {floor:?}, the lowest version cargo deny accepts"
-            );
+    // Every lock in the tree, not just the workspace's (#424): the crates outside it ship or run too.
+    let mut dirs = vec![root()];
+    let mut locks = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).expect("read the tree").flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type().expect("file type").is_dir() {
+                if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                    dirs.push(entry.path());
+                }
+            } else if name == "Cargo.lock" {
+                locks.push(entry.path());
+            }
         }
     }
+    assert!(locks.len() >= 5, "found only {locks:?}");
+    let mut below = Vec::new();
+    for path in locks {
+        let lock = std::fs::read_to_string(&path).expect("read Cargo.lock");
+        let mut name = "";
+        for line in lock.lines() {
+            if let Some(n) = line.strip_prefix("name = \"") {
+                name = n.trim_end_matches('"');
+            } else if let Some(v) = line.strip_prefix("version = \"") {
+                let Some((_, floor)) = floors.iter().find(|(n, _)| *n == name) else {
+                    continue;
+                };
+                let v = v.trim_end_matches('"');
+                let have: Vec<u32> = v
+                    .split('.')
+                    .map(|p| p.parse().expect("numeric version"))
+                    .collect();
+                if have.as_slice() < floor.as_slice() {
+                    below.push(format!(
+                        "{name} {v} in {} is below {floor:?}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        below.is_empty(),
+        "below the lowest version cargo deny accepts: {below:#?}"
+    );
 }

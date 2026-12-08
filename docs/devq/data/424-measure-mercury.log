@@ -1,0 +1,15 @@
+MEASURE host: aarch64, 6 CPUs visible, kernel 6.8.0-117-generic, 2026-12-08T16:44Z
+MEASURE cgroup: cpu.max=400000 100000 memory.max=6442450944
+MEASURE pool: 10 workers of 2 CPU, 120 jobs, 20 running, 100 not running yet
+MEASURE reservations: no worker above its declared CPU or memory
+MEASURE status API, loopback: n=1000 p50=0.15ms p95=0.16ms p99=0.18ms max=0.47ms
+MEASURE list API (default page), loopback: n=1000 p50=0.44ms p95=0.46ms p99=0.49ms max=0.91ms
+MEASURE freed capacity to next job running: n=30 p50=1027.02ms p95=1037.98ms p99=1039.72ms max=1039.72ms
+MEASURE restart: open, reconcile and list every job: n=5 p50=29.14ms p95=31.09ms p99=31.09ms max=31.09ms
+MEASURE restart: services created by the five restarts: 0
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.93s
+MEASURE rss, serving with no jobs: 11.7 MiB
+MEASURE rss, idle with 100 queued jobs (30 s after the last submit): 12.5 MiB, peak 12.5 MiB
+MEASURE upload: 512 MiB of random bytes packed, sent and checked in 12.2 s; coordinator peak rss 15.4 MiB, rss after 13.9 MiB
+MEASURE list API during that submit: n=112 p95=0.72ms max=1.93ms
+MEASURE binary restart to all 101 jobs listed: 0.01 s
