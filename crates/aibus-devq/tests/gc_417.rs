@@ -195,4 +195,19 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
     );
     backend.remove(&spec.name()).await.unwrap();
     assert_eq!(api.lock().unwrap().secrets, others);
+    // The task record can outlive the service for a while, and once the job is journalled as over
+    // nobody asks again. The token must not stay behind for that.
+    backend.create(&spec).await.unwrap();
+    {
+        let mut api = api.lock().unwrap();
+        let service = api.services[0].clone();
+        api.tasks = vec![docker_api::task(&service, "running", "n1", "")];
+        api.keep_tasks_on_delete = true;
+    }
+    let unconfirmed = backend.remove(&spec.name()).await.unwrap_err();
+    assert_eq!(
+        unconfirmed.kind,
+        aibus_devq_core::backend::BackendErrorKind::Ambiguous
+    );
+    assert_eq!(api.lock().unwrap().secrets, others);
 }
