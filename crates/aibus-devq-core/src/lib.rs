@@ -1,0 +1,32 @@
+//! devq's shared contracts (#411): what a job is, how it moves, and the two traits everything else
+//! is written against. [`backend::Backend`] is what the coordinator drives (Swarm, or
+//! [`fake::FakeBackend`]); [`client::DevqClient`] is what the CLI, the MCP tools and the screen call
+//! (HTTP, or [`fake_client::FakeClient`]).
+#![forbid(unsafe_code)]
+
+pub mod api;
+pub mod backend;
+pub mod client;
+pub mod clock;
+pub mod config;
+pub mod error;
+pub mod fake;
+pub mod fake_client;
+pub mod id;
+pub mod job;
+pub mod outcome;
+pub mod report;
+pub mod request;
+pub mod resources;
+pub mod snapshot;
+pub mod state;
+pub mod worker;
+
+pub use error::{DevqError, ErrorCode};
+pub use id::{AttemptId, JobId};
+pub use job::{AttemptStatus, JobStatus};
+pub use outcome::{JobOutcome, OomEvidence, OutcomeKind};
+pub use request::{ArtifactPattern, JobRequest};
+pub use resources::ResourceRequest;
+pub use state::JobState;
+pub use worker::{Arch, Availability, Platform, WorkerInfo};

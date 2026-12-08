@@ -1,0 +1,270 @@
+//! A pool in memory. Placement is first fit by reservation, enough to exercise queueing; it makes
+//! no claim about how Swarm picks a node. Nothing moves unless a call or a test moves it.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+
+use crate::backend::{
+    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec, TaskState,
+};
+use crate::clock::{Clock, FakeClock};
+use crate::report::{LogChunk, LogStream};
+use crate::resources::ResourceRequest;
+use crate::worker::{Availability, Platform, WorkerInfo};
+
+pub struct FakeBackend {
+    clock: Arc<FakeClock>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    workers: Vec<WorkerInfo>,
+    services: BTreeMap<String, Service>,
+    unavailable: bool,
+    next_create: Option<BackendErrorKind>,
+    creates: usize,
+}
+
+struct Service {
+    spec: ServiceSpec,
+    task: TaskState,
+    worker: Option<String>,
+    exit_code: Option<i32>,
+    oom: Option<bool>,
+    logs: Vec<LogChunk>,
+}
+
+impl State {
+    fn reserved(&self, worker: &str) -> ResourceRequest {
+        self.services
+            .values()
+            .filter(|s| s.worker.as_deref() == Some(worker))
+            .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+            .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
+                nano_cpus: sum.nano_cpus + s.spec.resources.nano_cpus,
+                memory_bytes: sum.memory_bytes + s.spec.resources.memory_bytes,
+            })
+    }
+
+    /// Places whatever pending service now fits, in name order.
+    fn place(&mut self) {
+        let pending: Vec<String> = self
+            .services
+            .iter()
+            .filter(|(_, s)| matches!(s.task, TaskState::Pending(_)))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for name in pending {
+            let (want, platform) = {
+                let s = &self.services[&name].spec;
+                (s.resources, s.platform)
+            };
+            let candidates: Vec<&WorkerInfo> = self
+                .workers
+                .iter()
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform))
+                .collect();
+            let chosen = candidates.iter().find(|w| {
+                let used = self.reserved(&w.id);
+                want.fits(&ResourceRequest {
+                    nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
+                    memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
+                })
+            });
+            let (task, worker) = match chosen {
+                Some(w) => (TaskState::Running, Some(w.id.clone())),
+                None if candidates.is_empty() => (TaskState::Pending(PendingReason::NoSuitableNode), None),
+                None => (TaskState::Pending(PendingReason::InsufficientResources), None),
+            };
+            if let Some(s) = self.services.get_mut(&name) {
+                s.task = task;
+                s.worker = worker;
+            }
+        }
+    }
+
+    fn observe(name: &str, s: &Service) -> ServiceObservation {
+        ServiceObservation {
+            name: name.to_string(),
+            labels: s.spec.labels(),
+            task: s.task,
+            worker_id: s.worker.clone(),
+            exit_code: s.exit_code,
+            message: match s.task {
+                TaskState::Pending(PendingReason::InsufficientResources) => {
+                    Some("no suitable node (insufficient resources)".into())
+                }
+                TaskState::Pending(PendingReason::NoSuitableNode) => Some("no suitable node".into()),
+                _ => None,
+            },
+            oom_killed: s.oom,
+        }
+    }
+}
+
+impl FakeBackend {
+    pub fn new(clock: Arc<FakeClock>) -> Self {
+        Self {
+            clock,
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
+        let state = self.lock();
+        if state.unavailable {
+            return Err(BackendError::new(BackendErrorKind::Unavailable, "fake manager is unavailable"));
+        }
+        Ok(state)
+    }
+
+    /// An eligible, ready amd64 worker.
+    pub fn add_worker(&self, id: &str, total: ResourceRequest) {
+        let mut state = self.lock();
+        state.workers.push(WorkerInfo {
+            id: id.into(),
+            hostname: id.into(),
+            platform: Platform::default(),
+            eligible: true,
+            availability: Availability::Ready,
+            total,
+            reserved: None,
+            observed_at_ms: self.clock.now_ms(),
+        });
+        state.place();
+    }
+
+    pub fn set_unavailable(&self, unavailable: bool) {
+        self.lock().unavailable = unavailable;
+    }
+
+    /// The next `create` returns this error. With `Ambiguous` the service is created anyway,
+    /// which is the lost-response case.
+    pub fn fail_next_create(&self, kind: BackendErrorKind) {
+        self.lock().next_create = Some(kind);
+    }
+
+    /// Calls to `create` that made a service.
+    pub fn creates(&self) -> usize {
+        self.lock().creates
+    }
+
+    /// Ends a task with an exit code.
+    pub fn finish(&self, name: &str, exit_code: i32) {
+        let mut state = self.lock();
+        if let Some(s) = state.services.get_mut(name) {
+            s.task = if exit_code == 0 { TaskState::Complete } else { TaskState::Failed };
+            s.exit_code = Some(exit_code);
+        }
+        state.place();
+    }
+
+    /// Puts a task in any state, e.g. `Orphaned` for a lost worker.
+    pub fn set_task(&self, name: &str, task: TaskState, oom_killed: Option<bool>) {
+        let mut state = self.lock();
+        if let Some(s) = state.services.get_mut(name) {
+            s.task = task;
+            s.oom = oom_killed;
+        }
+        state.place();
+    }
+
+    pub fn push_log(&self, name: &str, data: &str) {
+        let at_ms = self.clock.now_ms();
+        if let Some(s) = self.lock().services.get_mut(name) {
+            let seq = s.logs.len() as u64 + 1;
+            s.logs.push(LogChunk {
+                seq,
+                stream: LogStream::Stdout,
+                data: data.into(),
+                at_ms,
+            });
+        }
+    }
+}
+
+#[async_trait]
+impl Backend for FakeBackend {
+    async fn health(&self) -> Result<String, BackendError> {
+        self.up().map(|_| "fake backend".to_string())
+    }
+
+    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        let state = self.up()?;
+        let now = self.clock.now_ms();
+        Ok(state
+            .workers
+            .iter()
+            .map(|w| WorkerInfo {
+                reserved: Some(state.reserved(&w.id)),
+                observed_at_ms: now,
+                ..w.clone()
+            })
+            .collect())
+    }
+
+    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+        let mut state = self.up()?;
+        let fail = state.next_create.take();
+        if let Some(kind) = fail.filter(|k| *k != BackendErrorKind::Ambiguous) {
+            return Err(BackendError::new(kind, "injected create failure"));
+        }
+        let name = spec.name();
+        if state.services.contains_key(&name) {
+            return Err(BackendError::new(BackendErrorKind::AlreadyExists, format!("{name} exists")));
+        }
+        state.creates += 1;
+        state.services.insert(
+            name,
+            Service {
+                spec: spec.clone(),
+                task: TaskState::Pending(PendingReason::Other),
+                worker: None,
+                exit_code: None,
+                oom: None,
+                logs: Vec::new(),
+            },
+        );
+        state.place();
+        match fail {
+            Some(kind) => Err(BackendError::new(kind, "injected: the response was lost")),
+            None => Ok(()),
+        }
+    }
+
+    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+        Ok(self.up()?.services.get(name).map(|s| State::observe(name, s)))
+    }
+
+    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+        Ok(self.up()?.services.iter().map(|(n, s)| State::observe(n, s)).collect())
+    }
+
+    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
+        let state = self.up()?;
+        let mut left = max_bytes as usize;
+        Ok(state
+            .services
+            .get(name)
+            .map(|s| s.logs.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .take_while(|c| left.checked_sub(c.data.len()).map(|n| left = n).is_some())
+            .cloned()
+            .collect())
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+        let mut state = self.up()?;
+        state.services.remove(name);
+        state.place();
+        Ok(())
+    }
+}

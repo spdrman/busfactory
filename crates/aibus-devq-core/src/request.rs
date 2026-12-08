@@ -1,0 +1,152 @@
+//! What a client asks for. [`JobRequest::check`] holds every rule that needs no configuration;
+//! [`crate::config::DevqConfig::admit`] adds the operator's caps and image aliases.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{DevqError, ErrorCode};
+use crate::resources::ResourceRequest;
+use crate::worker::Platform;
+
+pub const MAX_ARGV_BYTES: usize = 64 * 1024;
+pub const MAX_ARTIFACT_PATTERNS: usize = 64;
+pub const MAX_ENV_VARS: usize = 64;
+pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
+pub const MAX_PIDS_LIMIT: u32 = 32_768;
+
+/// Files to bring back, as a glob relative to the job's working directory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactPattern {
+    pub glob: String,
+    /// A job whose required pattern matches nothing has not succeeded.
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobRequest {
+    /// Executed directly, never through a shell. Ask for one with `["sh", "-lc", "..."]`.
+    pub argv: Vec<String>,
+    /// Relative to the snapshot root.
+    #[serde(default = "dot")]
+    pub cwd: String,
+    /// An operator-approved image alias, never an image reference.
+    pub image: String,
+    pub resources: ResourceRequest,
+    #[serde(default)]
+    pub platform: Platform,
+    /// How long the job may wait before it starts. `None` takes the pool's default.
+    #[serde(default)]
+    pub queue_timeout_seconds: Option<u64>,
+    /// How long the command may run.
+    pub execution_timeout_seconds: u64,
+    #[serde(default = "pids")]
+    pub pids_limit: u32,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub artifacts: Vec<ArtifactPattern>,
+    /// Scoped to the authenticated principal. The same key with different content is a conflict.
+    pub idempotency_key: String,
+    /// Digest of a staged [`crate::snapshot::SnapshotManifest`]; `None` runs on the image alone.
+    #[serde(default)]
+    pub snapshot: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// Labels for filtering only; they grant nothing.
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+}
+
+fn dot() -> String {
+    ".".into()
+}
+
+fn pids() -> u32 {
+    DEFAULT_PIDS_LIMIT
+}
+
+/// A relative path that stays under its root: no `..`, no leading `/`, no backslash or NUL.
+pub fn is_safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['\\', '\0'])
+        && path.split('/').all(|part| part != "..")
+}
+
+/// Image aliases, profile names: `[a-z0-9][a-z0-9._-]{0,63}`.
+pub fn is_name(s: &str) -> bool {
+    s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+impl JobRequest {
+    pub fn check(&self) -> Result<(), DevqError> {
+        let argv = |m: String| Err(DevqError::new(ErrorCode::InvalidArgv, m));
+        let invalid = |m: String| Err(DevqError::new(ErrorCode::InvalidArgument, m));
+        if self.argv.first().is_none_or(String::is_empty) {
+            return argv("no command: give it after `--`, e.g. `-- cargo test`".into());
+        }
+        if self.argv.iter().any(|a| a.contains('\0')) {
+            return argv("an argument holds a NUL byte".into());
+        }
+        if self.argv.iter().map(|a| a.len() + 1).sum::<usize>() > MAX_ARGV_BYTES {
+            return argv(format!("the command line is over {MAX_ARGV_BYTES} bytes"));
+        }
+        if !is_safe_relative(&self.cwd) {
+            return Err(DevqError::new(
+                ErrorCode::InvalidCwd,
+                format!("cwd {:?} must be a relative path inside the workspace, without `..`", self.cwd),
+            ));
+        }
+        if !is_name(&self.image) {
+            return Err(DevqError::new(
+                ErrorCode::UnknownImageAlias,
+                format!("{:?} is not an image alias (lower case letters, digits, `.`, `_`, `-`); image references are not accepted", self.image),
+            ));
+        }
+        self.resources.check()?;
+        if self.execution_timeout_seconds == 0 {
+            return invalid("the execution timeout must be at least 1 second".into());
+        }
+        if self.queue_timeout_seconds == Some(0) {
+            return invalid("the queue timeout must be at least 1 second".into());
+        }
+        if self.pids_limit == 0 || self.pids_limit > MAX_PIDS_LIMIT {
+            return invalid(format!("the PID limit must be between 1 and {MAX_PIDS_LIMIT}"));
+        }
+        if self.env.len() > MAX_ENV_VARS {
+            return invalid(format!("at most {MAX_ENV_VARS} environment variables"));
+        }
+        for (k, v) in &self.env {
+            let name_ok = k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && k.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+            if !name_ok || k.starts_with("DEVQ_") || v.contains('\0') {
+                return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
+            }
+        }
+        if self.artifacts.len() > MAX_ARTIFACT_PATTERNS {
+            return invalid(format!("at most {MAX_ARTIFACT_PATTERNS} artifact patterns"));
+        }
+        if let Some(a) = self.artifacts.iter().find(|a| !is_safe_relative(&a.glob)) {
+            return invalid(format!("artifact pattern {:?} must be relative and without `..`", a.glob));
+        }
+        let key = &self.idempotency_key;
+        if key.is_empty() || key.len() > 128 || !key.chars().all(|c| c.is_ascii_graphic()) {
+            return invalid("the idempotency key is 1 to 128 printable ASCII characters without spaces".into());
+        }
+        if let Some(d) = &self.snapshot {
+            if !crate::snapshot::is_digest(d) {
+                return Err(DevqError::new(ErrorCode::SnapshotInvalid, format!("{d:?} is not a sha256 digest")));
+            }
+        }
+        Ok(())
+    }
+}

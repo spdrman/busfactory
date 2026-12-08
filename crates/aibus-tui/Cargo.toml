@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 aibus-core.workspace = true
+# The devq screen (#421) reads a pool through this crate's client trait.
+aibus-devq-core.workspace = true
 aibus-graph.workspace = true
 aibus-trace = { path = "../aibus-trace" }
 aibus-tap = { path = "../aibus-tap" }
