@@ -393,10 +393,10 @@ fn array(items: &[String], depth: usize) -> String {
 }
 
 /// The new text of a settings file with aibus's hooks put in (`Some(command)`) or taken out
-/// (`None`), or `None` when nothing changes. Everything aibus does not touch keeps its own text
+/// (`None`) for each of `events`, or `None` when nothing changes. Everything aibus does not touch keeps its own text
 /// and its place: other keys, other events, a user's empty lists. Refuses what it cannot edit.
 /// The text it builds is two-space JSON, so a file written another way shows as reformatted.
-pub fn edit(text: &str, command: Option<&str>) -> Result<Option<String>, String> {
+pub fn edit(text: &str, command: Option<&str>, names: &[&str]) -> Result<Option<String>, String> {
     let src = if text.trim().is_empty() { "{}" } else { text };
     let mut top: IndexMap<String, Raw> = serde_json::from_str(src)
         .map_err(|e| format!("not a JSON object ({e}); aibus will not replace it"))?;
@@ -406,7 +406,7 @@ pub fn edit(text: &str, command: Option<&str>) -> Result<Option<String>, String>
         None => IndexMap::new(),
     };
     let had_events = !events.is_empty();
-    for ev in EVENTS {
+    for ev in names {
         let groups: Vec<Raw> = match events.get(*ev) {
             Some(r) => serde_json::from_str(r.get())
                 .map_err(|_| format!("hooks.{ev} is not a list; aibus will not edit it"))?,
@@ -522,6 +522,7 @@ pub fn diff(before: &str, after: &str) -> String {
 pub fn apply(
     settings_path: &Path,
     command: Option<&str>,
+    events: &[&str],
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Outcome, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -536,7 +537,7 @@ pub fn apply(
         Err(e) => return Err(format!("{}: {e}", target.display())),
     };
     let Some(new_text) =
-        edit(&old_text, command).map_err(|e| format!("{}: {e}", target.display()))?
+        edit(&old_text, command, events).map_err(|e| format!("{}: {e}", target.display()))?
     else {
         return Ok(Outcome::Unchanged);
     };

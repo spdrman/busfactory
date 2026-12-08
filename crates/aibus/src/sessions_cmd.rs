@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use aibus_core::{AibusError, Redactor};
-use aibus_tap::{agents, control, hooks, show, tap, transcript, Env};
+use aibus_tap::client::{Claude, Client};
+use aibus_tap::{agents, hooks, show, tap, transcript, Env};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
@@ -55,9 +56,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
         SessionsCmd::List => {
             let e = env(g, &None)?;
             if g.json {
-                let mut list = agents::parse_agents(&agents::run_agents_json().map_err(usage)?)
-                    .map_err(usage)?;
-                agents::merge_local(&mut list, &e.config.join("sessions"));
+                let list = claude_sessions(&e)?;
                 let rows: Vec<_> = list
                     .iter()
                     .map(|s| {
@@ -95,9 +94,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             config_dir,
         } => {
             let e = env(g, config_dir)?;
-            let mut list =
-                agents::parse_agents(&agents::run_agents_json().map_err(usage)?).map_err(usage)?;
-            agents::merge_local(&mut list, &e.config.join("sessions"));
+            let list = claude_sessions(&e)?;
             let s = agents::resolve(&list, session).map_err(usage)?;
             // No terminal, no send: the confirmation is the consent, and there is no `--yes`.
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -115,8 +112,14 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            let said =
-                control::send(&e, s, text, redactor, None, now, &mut confirm).map_err(usage)?;
+            let claude = Claude {
+                config: &e.config,
+                lister: &agents::run_agents_json,
+            };
+            let said = claude
+                .send(&e, s, text, redactor, now, &mut confirm)
+                .ok_or_else(|| usage("watch only: claude has no documented way in"))?
+                .map_err(usage)?;
             writeln!(out, "{said}")?;
         }
         SessionsCmd::Hooks(h) => {
@@ -134,7 +137,13 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             };
             claude_only(client)?;
             let e = env(g, config_dir)?;
-            let path = e.config.join("settings.json");
+            let observe = Claude {
+                config: &e.config,
+                lister: &agents::run_agents_json,
+            }
+            .observe()
+            .ok_or_else(|| usage("claude has nothing to watch"))?;
+            let path = observe.hooks_file;
             let ep = hooks::Endpoint::load_or_create(&e.state).map_err(usage)?;
             // The script holds no secret, so it is written before the diff names it; the
             // settings change only after the yes.
@@ -156,7 +165,7 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            match hooks::apply(&path, command.as_deref(), &mut confirm).map_err(usage)? {
+            match hooks::apply(&path, command.as_deref(), observe.events, &mut confirm).map_err(usage)? {
                 hooks::Outcome::Changed if cmd => writeln!(
                     out,
                     "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your settings). Claude Code reloads hook edits into sessions that are already open, so they start posting to aibus; if aibus is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client claude` takes them out."
@@ -186,6 +195,16 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
     }
     out.flush()?;
     Ok(0)
+}
+
+fn claude_sessions(e: &Env) -> Result<Vec<agents::Session>, AibusError> {
+    Claude {
+        config: &e.config,
+        lister: &agents::run_agents_json,
+    }
+    .discover()
+    .unwrap_or_else(|| Ok(Vec::new()))
+    .map_err(usage)
 }
 
 /// Listens for the hook events of every session on the install's owner-only unix socket, records the

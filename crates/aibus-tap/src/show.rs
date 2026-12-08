@@ -6,6 +6,7 @@ use aibus_core::Redactor;
 use aibus_trace::view::{self, clean, Filter, Recorded};
 
 use crate::agents::{self, Session};
+use crate::client::{Claude, Client};
 use crate::{intent, tap, transcript, Env};
 
 fn now_ms() -> i64 {
@@ -19,8 +20,13 @@ fn live(
     lister: &dyn Fn() -> Result<Vec<u8>, String>,
     redactor: &Redactor,
 ) -> Result<Vec<Session>, String> {
-    let mut list = agents::parse_agents(&lister()?)?;
-    agents::merge_local(&mut list, &env.config.join("sessions"));
+    let claude = Claude {
+        config: &env.config,
+        lister,
+    };
+    let mut list = claude
+        .discover()
+        .unwrap_or_else(|| Ok(Vec::new()))?;
     // Registered secrets go before anything is laid out; the ids stay as they are.
     for s in &mut list {
         s.name = redactor.redact(&s.name).into_owned();
