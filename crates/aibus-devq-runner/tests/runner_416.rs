@@ -399,6 +399,31 @@ fn a_required_artifact_is_never_silently_a_success() {
     );
 }
 
+// #424: the coordinator takes one upload per attempt at a time, and may still count a try that
+// broke off. The runner asks again instead of losing the artifact.
+#[test]
+fn a_busy_coordinator_is_asked_again_for_an_artifact_424() {
+    let job = Job::new(&["sh", "-c", "echo built > app"], false);
+    job.edit(|m| {
+        m.artifacts = vec![ArtifactPattern {
+            glob: "app".into(),
+            required: true,
+        }]
+    });
+    job.stub
+        .attempts
+        .lock()
+        .unwrap()
+        .get_mut(&job.id)
+        .unwrap()
+        .busy_uploads = 1;
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.collection_error, None);
+    assert_eq!(report.artifacts.len(), 1);
+    assert_eq!(job.stub.attempts.lock().unwrap()[&job.id].uploaded.len(), 1);
+}
+
 #[test]
 fn a_report_that_cannot_be_delivered_is_not_a_zero_exit() {
     let job = Job::new(&["true"], false);

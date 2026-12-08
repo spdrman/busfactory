@@ -1,9 +1,10 @@
 //! The `/v1` HTTP API over a [`Coordinator`]. Every request needs a bearer token; off loopback
 //! the listener speaks TLS only (the configuration refuses anything else).
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aibus_devq_core::api::{ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS};
@@ -49,6 +50,9 @@ struct Api {
     tokens: Tokens,
     staging: Semaphore,
     uploads: Semaphore,
+    /// Attempts with an artifact upload in flight. A job holds its own runner token, so it gets
+    /// one of the shared slots at a time and no more.
+    uploading: Mutex<HashSet<AttemptId>>,
 }
 
 /// The TLS side of the listener, when the configuration names a certificate.
@@ -88,6 +92,7 @@ pub async fn serve(
         staging,
         // Artifact uploads being written at once; more wait.
         uploads: Semaphore::new(8),
+        uploading: Mutex::default(),
     });
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks = tokio::task::JoinSet::new();
@@ -189,7 +194,10 @@ fn status_of(code: ErrorCode) -> StatusCode {
         E::Unauthenticated => StatusCode::UNAUTHORIZED,
         E::PermissionDenied => StatusCode::FORBIDDEN,
         E::NotFound => StatusCode::NOT_FOUND,
-        E::IdempotencyConflict | E::InvalidState | E::RetryNeedsAcknowledge => StatusCode::CONFLICT,
+        E::IdempotencyConflict
+        | E::InvalidState
+        | E::RetryNeedsAcknowledge
+        | E::SnapshotExpired => StatusCode::CONFLICT,
         E::QuotaExceeded => StatusCode::TOO_MANY_REQUESTS,
         E::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         E::CoordinatorUnavailable | E::ManagerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -372,7 +380,8 @@ impl Api {
         }
     }
 
-    /// `PUT .../artifacts/{sha256}`: bounded and hashed while it arrives.
+    /// `PUT .../artifacts/{sha256}`: bounded and hashed while it arrives, one at a time per attempt
+    /// and done within `limits.artifact_upload_timeout_seconds`.
     async fn artifact(
         &self,
         job: &JobStatus,
@@ -382,6 +391,27 @@ impl Api {
         if !is_digest(digest) {
             return Err(bad("the path must name a sha256 digest"));
         }
+        // Frees the attempt again however this ends, a client that hangs up included.
+        struct One<'a>(&'a Mutex<HashSet<AttemptId>>, AttemptId);
+        impl Drop for One<'_> {
+            fn drop(&mut self) {
+                let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                held.remove(&self.1);
+            }
+        }
+        let attempt = job.attempt.id;
+        if !self
+            .uploading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(attempt)
+        {
+            return Err(DevqError::new(
+                ErrorCode::QuotaExceeded,
+                "this attempt is already uploading an artifact",
+            ));
+        }
+        let _one = One(&self.uploading, attempt);
         let _slot = self
             .uploads
             .acquire()
@@ -398,27 +428,41 @@ impl Api {
         };
         let mut file = tokio::fs::File::create(&temp.0).await.map_err(io)?;
         let (mut hash, mut size) = (Sha256::new(), 0u64);
-        loop {
-            let frame = tokio::time::timeout(IDLE, body.frame())
-                .await
-                .map_err(|_| bad("the upload stalled"))?;
-            let Some(frame) = frame else { break };
-            let Ok(data) = frame
-                .map_err(|e| bad(format!("the upload broke off: {e}")))?
-                .into_data()
-            else {
-                continue;
-            };
-            size += data.len() as u64;
-            if size > room {
-                return Err(DevqError::new(
-                    ErrorCode::PayloadTooLarge,
-                    "over limits.max_artifacts_per_job",
-                ));
+        // The idle timeout alone lets a byte a minute hold a slot for ever.
+        let seconds = self
+            .coordinator
+            .config()
+            .limits
+            .artifact_upload_timeout_seconds;
+        let receive = async {
+            loop {
+                let frame = tokio::time::timeout(IDLE, body.frame())
+                    .await
+                    .map_err(|_| bad("the upload stalled"))?;
+                let Some(frame) = frame else { break };
+                let Ok(data) = frame
+                    .map_err(|e| bad(format!("the upload broke off: {e}")))?
+                    .into_data()
+                else {
+                    continue;
+                };
+                size += data.len() as u64;
+                if size > room {
+                    return Err(DevqError::new(
+                        ErrorCode::PayloadTooLarge,
+                        "over limits.max_artifacts_per_job",
+                    ));
+                }
+                hash.update(&data);
+                file.write_all(&data).await.map_err(io)?;
             }
-            hash.update(&data);
-            file.write_all(&data).await.map_err(io)?;
-        }
+            Ok(())
+        };
+        tokio::time::timeout(Duration::from_secs(seconds), receive)
+            .await
+            .map_err(|_| {
+                bad("the upload took longer than limits.artifact_upload_timeout_seconds")
+            })??;
         let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if got != digest {
             return Err(bad("the bytes do not have that digest"));

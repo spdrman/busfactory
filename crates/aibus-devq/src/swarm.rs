@@ -376,9 +376,10 @@ impl SwarmBackend {
                     secret_name: Some(mount.secret.clone()),
                     file: Some(TaskSpecContainerSpecFile {
                         name: Some(mount.target.clone()),
-                        uid: Some("0".into()),
-                        gid: Some("0".into()),
-                        mode: Some(0o444),
+                        // The worker image's user (docs/devq/RUNNER.md); nobody else reads it.
+                        uid: Some("10001".into()),
+                        gid: Some("10001".into()),
+                        mode: Some(0o400),
                     }),
                 })
             })

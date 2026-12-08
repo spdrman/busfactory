@@ -20,6 +20,10 @@ pub struct Attempt {
     pub reports: Vec<FinalReport>,
     /// Answer the report with a 500, as a coordinator that cannot store it.
     pub refuse_report: bool,
+    /// Answer this many artifact uploads with a 429 first.
+    pub busy_uploads: u32,
+    /// Digests of the artifact uploads that were taken.
+    pub uploaded: Vec<String>,
 }
 
 impl Attempt {
@@ -181,6 +185,16 @@ fn route(
         ("POST", "report") if attempt.refuse_report => (500, Vec::new()),
         ("POST", "report") => {
             attempt.reports.push(serde_json::from_slice(body).unwrap());
+            (200, Vec::new())
+        }
+        ("PUT", _) if tail.starts_with("artifacts/") && attempt.busy_uploads > 0 => {
+            attempt.busy_uploads -= 1;
+            (429, Vec::new())
+        }
+        ("PUT", _) if tail.starts_with("artifacts/") => {
+            attempt
+                .uploaded
+                .push(tail["artifacts/".len()..].to_string());
             (200, Vec::new())
         }
         _ => (404, Vec::new()),
