@@ -1,6 +1,7 @@
 import { DockviewReact, type DockviewReadyEvent } from "dockview-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { loadPref, savePref } from "../../shell/prefs";
+import { useOnScreen } from "../../shell/useOnScreen";
 import { GraphView } from "../run/graph/GraphView";
 import { InspectorView } from "./InspectorView";
 import { TimelineView } from "./TimelineView";
@@ -29,21 +30,16 @@ function onReady(e: DockviewReadyEvent) {
   e.api.onDidLayoutChange(() => savePref("trace.layout", e.api.toJSON()));
 }
 
-// Every workspace stays mounted, so this one starts hidden and has no size. A dock built then keeps
-// the sizes of nothing (the graph came out 100px high), so it is built the first time it is seen.
+// The dock is built the first time the workspace is seen: built while hidden it has no size, and the
+// graph panel ends up at its minimum height.
 export function TraceWorkspace() {
-  const box = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(typeof ResizeObserver === "undefined");
+  const [ref, onScreen] = useOnScreen();
+  const [seen, setSeen] = useState(onScreen);
   useEffect(() => {
-    if (seen) return;
-    const observer = new ResizeObserver((entries) => {
-      if (entries.some((e) => e.contentRect.height > 0)) setSeen(true);
-    });
-    observer.observe(box.current!);
-    return () => observer.disconnect();
-  }, [seen]);
+    if (onScreen) setSeen(true);
+  }, [onScreen]);
   return (
-    <div className="dock" ref={box}>
+    <div className="dock" ref={ref}>
       {seen && <DockviewReact className="dock__view dockview-theme-spike" components={components} onReady={onReady} />}
     </div>
   );

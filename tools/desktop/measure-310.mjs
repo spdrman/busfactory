@@ -4,7 +4,7 @@ import fs from "node:fs";
 
 const [dataset, agents, runsDir, app] = process.argv.slice(2);
 const want = Math.min(Number(agents), 200);
-const base = "http://127.0.0.1:4444";
+const base = `http://127.0.0.1:${process.env.DRIVER_PORT ?? 4444}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function wd(method, path, body) {
@@ -38,6 +38,18 @@ const median = (v) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)];
 const p95 = (v) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.ceil(v.length * 0.95) - 1)];
 const round = (v) => Math.round(v);
 
+// What the window showed when a step failed.
+process.on("uncaughtException", async (e) => {
+  console.log(`${dataset}: ${e.stack}`);
+  try {
+    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ agents: T.querySelectorAll(".agent").length, rows: T.querySelectorAll("tr[aria-label]").length, banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
+  } catch (again) {
+    console.log(`no page state: ${again.message}`);
+  }
+  process.exit(1);
+});
+
+const step = (name) => console.log(`${dataset}: ${name}`);
 await sleep(3000);
 await wd("POST", `${session}/execute/sync`, { script: `document.getElementById("ws-nav-trace").click()`, args: [] });
 await page(`await until(() => document.querySelector('select[aria-label="Recorded runs"]').options.length > 1, "run list");`);
@@ -45,6 +57,7 @@ await page(`await until(() => document.querySelector('select[aria-label="Recorde
 const events = fs.readFileSync(`${runsDir}/run-1/events.jsonl`, "utf8").trimEnd().split("\n");
 const total = events.length;
 
+step("first render");
 // First render: five runs, each opened for the first time.
 const first = [];
 const skeleton = [];
@@ -69,6 +82,7 @@ const t0 = Date.now();
 await page(`await until(() => lastPosition() >= arguments[0], "tail");`, total);
 const tailMs = Date.now() - t0;
 
+step("selection");
 const selections = await page(`
   const out = [];
   const n = T.querySelectorAll(".agent__main").length;
@@ -88,6 +102,7 @@ const selections = await page(`
   }
   return out;`);
 
+step("pan and zoom");
 const frames = await page(`
   const pane = T.querySelector(".react-flow__pane");
   const box = pane.getBoundingClientRect();
@@ -142,6 +157,7 @@ async function stream(perSecond, seconds) {
   }
 }
 
+step("live append");
 const liveFrom = written;
 await stream(50, 60);
 await page(`await until(() => window.__painted[arguments[0]], "live rows");`, total + written);
@@ -155,6 +171,7 @@ for (let k = liveFrom; k < written; k++) {
   else missed++;
 }
 
+step("burst");
 await page(`window.__gap = 0;`);
 await stream(500, 10);
 const burstEnd = Date.now();
