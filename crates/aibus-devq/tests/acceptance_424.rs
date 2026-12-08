@@ -111,3 +111,46 @@ async fn a_job_that_fits_only_the_sum_of_two_workers_waits() {
     rig.finish(&second, 0).await;
     assert_eq!(rig.state(split.job), JobState::Running);
 }
+
+// #424, found by the lab run: five clients sending their source at once is the normal case, and the
+// pool takes only `limits.max_concurrent_staging` uploads. The refusal says it can be retried, so
+// the client does, instead of failing the submission.
+#[tokio::test]
+async fn a_source_upload_waits_for_a_free_staging_slot() {
+    let rig = rig_with(|config, _| config.limits.max_concurrent_staging = 1).await;
+    let token = std::fs::read_to_string(rig.dir.path().join("state").join("client.token")).unwrap();
+    // The only slot: a manifest of 1 MiB announced, then a byte at a time.
+    let bytes = futures_util::stream::unfold(true, |first| async move {
+        if first {
+            return Some((
+                Ok::<_, std::io::Error>((1u64 << 20).to_be_bytes().to_vec()),
+                false,
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Some((Ok(vec![b' ']), false))
+    });
+    let slow = rig
+        .http
+        .put(format!("{}/v1/snapshots/{}", rig.url, digest(b"slow")))
+        .bearer_auth(token.trim())
+        .body(reqwest::Body::wrap_stream(bytes));
+    let held = tokio::spawn(async move { slow.send().await.map(|r| r.status()) });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let released = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        held.abort();
+    });
+
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("main.rs"), "fn main() {}").unwrap();
+    let sent = aibus_devq::commands::stage_workspace(
+        &rig.client(),
+        rig.coordinator.config(),
+        source.path().to_path_buf(),
+    )
+    .await;
+    released.await.unwrap();
+    let digest = sent.expect("the upload gave up while the pool was only busy");
+    assert!(rig.coordinator.has_snapshot(&digest).unwrap());
+}

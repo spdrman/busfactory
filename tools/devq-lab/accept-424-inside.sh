@@ -110,11 +110,15 @@ mcp_send '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersi
 mcp_read 0
 mcp_send '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 
+pids=()
+wait_jobs() { local p; for p in "${pids[@]}"; do wait "$p" || fail "a submit failed: $(cat ./*.err)"; done; pids=(); }
+
 step "five clients submit ten 2 CPU jobs into 6 CPUs (AT-01, AT-02, AT-05, AT-11, AT-15)"
 work='cat who extra; sleep 15; mkdir -p out; cat who extra > out/result'
 for a in agent1 agent2 agent3 agent4; do
   for n in 1 2; do
     as $a submit --cpu 2 --memory 256MiB --idempotency-key $a-$n --require-artifact out/result -- sh -c "$work" >$a-$n.id 2>$a-$n.err &
+    pids+=($!)
   done
 done
 for n in 1 2; do
@@ -122,7 +126,6 @@ for n in 1 2; do
   printf '%s' "$answer" | field job_id >agent5-$n.id
   [ -s agent5-$n.id ] || fail "MCP submit: $answer"
 done
-wait_jobs() { local j; for j in $(jobs -p); do [ "$j" = "$SERVE" ] || [ "$j" = "$MCP_PID" ] || wait "$j" || fail "a submit failed: $(cat ./*.err)"; done; }
 wait_jobs
 for _ in $(seq 240); do [ "$(count running)" -ge 3 ] && break; sleep 0.5; done
 running=$(count running); pending=$(count pending_capacity)
@@ -192,7 +195,7 @@ job=$(as agent1 submit --cpu 1 --memory 128MiB -- sh -c 'exit 7'); exits 7 as ag
 job=$(as agent1 submit --cpu 1 --memory 128MiB --require-artifact nothing -- true); exits 1 as agent1 wait "$job" --timeout 3m
 as agent1 status "$job" --json | grep -q '"error_code":"artifact_missing"' || fail "no artifact_missing: $(as agent1 status "$job" --json)"
 job=$(as agent1 submit --cpu 12 --memory 128MiB -- true); exits 206 as agent1 wait "$job" --timeout 3m
-for i in 1 2 3 4 5; do as agent2 submit --cpu 1 --memory 128MiB --idempotency-key same -- true >same-$i.id 2>same-$i.err & done
+for i in 1 2 3 4 5; do as agent2 submit --cpu 1 --memory 128MiB --idempotency-key same -- true >same-$i.id 2>same-$i.err & pids+=($!); done
 wait_jobs
 [ "$(cat same-*.id | sort -u | wc -l)" -eq 1 ] || fail "one key made several jobs: $(cat same-*.id)"
 exits 0 as agent2 wait "$(cat same-1.id)" --timeout 3m
