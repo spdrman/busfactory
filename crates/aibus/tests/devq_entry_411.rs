@@ -19,9 +19,38 @@ fn every_devq_action_parses_and_says_it_is_not_built() {
     let lines: &[&[&str]] = &[
         &["--devq"],
         &["--devq", "serve", "--config", "x.toml"],
-        &["--devq", "run", "--profile", "build", "--", "cargo", "build", "--workspace"],
-        &["--devq", "run", "--cpu", "2", "--memory", "4GiB", "--cancel-on-interrupt", "--", "cargo", "test"],
-        &["--devq", "submit", "--profile", "unit-test", "--", "cargo", "test", "--workspace"],
+        &[
+            "--devq",
+            "run",
+            "--profile",
+            "build",
+            "--",
+            "cargo",
+            "build",
+            "--workspace",
+        ],
+        &[
+            "--devq",
+            "run",
+            "--cpu",
+            "2",
+            "--memory",
+            "4GiB",
+            "--cancel-on-interrupt",
+            "--",
+            "cargo",
+            "test",
+        ],
+        &[
+            "--devq",
+            "submit",
+            "--profile",
+            "unit-test",
+            "--",
+            "cargo",
+            "test",
+            "--workspace",
+        ],
         &["--devq", "list", "--state", "queued", "--json"],
         &["--devq", "status", job, "--json"],
         &["--devq", "wait", job, "--timeout", "30m", "--json"],
@@ -55,8 +84,23 @@ fn devq_usage_errors_are_exit_2() {
     }
     let (code, help, _) = run(&["--devq", "--help"]);
     assert_eq!(code, Some(0));
-    for action in ["serve", "run", "submit", "list", "status", "wait", "logs", "artifacts", "cancel", "retry", "workers"] {
-        assert!(help.contains(action), "--devq --help does not list {action}: {help}");
+    for action in [
+        "serve",
+        "run",
+        "submit",
+        "list",
+        "status",
+        "wait",
+        "logs",
+        "artifacts",
+        "cancel",
+        "retry",
+        "workers",
+    ] {
+        assert!(
+            help.contains(action),
+            "--devq --help does not list {action}: {help}"
+        );
     }
 }
 
@@ -67,7 +111,10 @@ fn the_prompt_and_the_other_commands_are_unchanged() {
     assert_eq!(code, Some(2), "{stderr}");
     let (code, help, _) = run(&["--help"]);
     assert_eq!(code, Some(0));
-    assert!(help.contains("Usage: busfactory [OPTIONS] [PROMPT]"), "{help}");
+    assert!(
+        help.contains("Usage: busfactory [OPTIONS] [PROMPT]"),
+        "{help}"
+    );
     let (code, _, stderr) = run(&["doctor", "--devq", "--session", "x"]);
     assert_eq!(code, Some(2), "{stderr}");
 }

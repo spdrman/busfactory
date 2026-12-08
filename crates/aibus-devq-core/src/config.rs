@@ -221,13 +221,20 @@ pub fn parse_duration_seconds(text: &str) -> Result<u64, DevqError> {
         .filter(|_| number.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|n| n.checked_mul(unit))
         .ok_or_else(|| {
-            DevqError::new(ErrorCode::InvalidArgument, format!("duration {text:?} is not like 90, 45s, 30m or 2h"))
+            DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("duration {text:?} is not like 90, 45s, 30m or 2h"),
+            )
         })
 }
 
 /// The config file to read: the flag, else `DEVQ_CONFIG`, else `<config home>/devq/config.toml`
 /// if it exists. A path named by the flag or the variable must exist; `load` reports it if not.
-pub fn config_path(flag: Option<&Path>, env: Option<&Path>, config_home: Option<&Path>) -> Option<PathBuf> {
+pub fn config_path(
+    flag: Option<&Path>,
+    env: Option<&Path>,
+    config_home: Option<&Path>,
+) -> Option<PathBuf> {
     flag.or(env.filter(|p| !p.as_os_str().is_empty()))
         .map(Path::to_path_buf)
         .or_else(|| {
@@ -239,7 +246,11 @@ pub fn config_path(flag: Option<&Path>, env: Option<&Path>, config_home: Option<
 
 /// [`config_path`] with this process's environment.
 pub fn discover(flag: Option<&Path>) -> Option<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let var = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     let home = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")));
     config_path(flag, var(CONFIG_ENV).as_deref(), home.as_deref())
 }
@@ -273,19 +284,32 @@ impl DevqConfig {
                 "pool.name {pool:?} must be 1 to {MAX_POOL_NAME} lower case letters, digits or `-` (it goes into service names)"
             )));
         }
-        if !self.pool.node_label.split_once('=').is_some_and(|(k, v)| !k.is_empty() && !v.is_empty()) {
-            return Err(invalid(format!("pool.node_label {:?} must be `key=value`", self.pool.node_label)));
+        if !self
+            .pool
+            .node_label
+            .split_once('=')
+            .is_some_and(|(k, v)| !k.is_empty() && !v.is_empty())
+        {
+            return Err(invalid(format!(
+                "pool.node_label {:?} must be `key=value`",
+                self.pool.node_label
+            )));
         }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
-            return Err(invalid("pool.max_outstanding_services and max_accepted_jobs must be at least 1".into()));
+            return Err(invalid(
+                "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
+            ));
         }
-        let listen: SocketAddr = self
-            .server
-            .listen
-            .parse()
-            .map_err(|_| invalid(format!("server.listen {:?} must be `IP:PORT`", self.server.listen)))?;
+        let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
+            invalid(format!(
+                "server.listen {:?} must be `IP:PORT`",
+                self.server.listen
+            ))
+        })?;
         if self.server.tls_cert.is_some() != self.server.tls_key.is_some() {
-            return Err(invalid("server.tls_cert and server.tls_key go together".into()));
+            return Err(invalid(
+                "server.tls_cert and server.tls_key go together".into(),
+            ));
         }
         if !listen.ip().is_loopback() && self.server.tls_cert.is_none() {
             return Err(invalid(format!(
@@ -304,13 +328,17 @@ impl DevqConfig {
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
         {
-            return Err(invalid("limits: timeouts and max_concurrent_staging must be at least 1".into()));
+            return Err(invalid(
+                "limits: timeouts and max_concurrent_staging must be at least 1".into(),
+            ));
         }
         for (name, image) in &self.images {
             let pinned = image
                 .reference
                 .split_once("@sha256:")
-                .is_some_and(|(repo, digest)| !repo.is_empty() && crate::snapshot::is_digest(digest));
+                .is_some_and(|(repo, digest)| {
+                    !repo.is_empty() && crate::snapshot::is_digest(digest)
+                });
             if !is_name(name) || !pinned {
                 return Err(invalid(format!(
                     "images.{name}: the alias must be lower case and the reference `repository@sha256:<64 hex digits>`, got {:?}",
@@ -323,7 +351,9 @@ impl DevqConfig {
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
-                return Err(invalid(format!("profiles.{name}: needs a lower case name and a positive timeout")));
+                return Err(invalid(format!(
+                    "profiles.{name}: needs a lower case name and a positive timeout"
+                )));
             }
         }
         Ok(())
@@ -332,7 +362,8 @@ impl DevqConfig {
     /// The per-job resource ceiling.
     pub fn cap(&self) -> Result<ResourceRequest, DevqError> {
         Ok(ResourceRequest {
-            nano_cpus: parse_cpu(&self.limits.max_cpu).map_err(|e| invalid(format!("limits.max_cpu: {e}")))?,
+            nano_cpus: parse_cpu(&self.limits.max_cpu)
+                .map_err(|e| invalid(format!("limits.max_cpu: {e}")))?,
             memory_bytes: parse_bytes(&self.limits.max_memory)
                 .map_err(|e| invalid(format!("limits.max_memory: {e}")))?,
         })
@@ -366,12 +397,18 @@ impl DevqConfig {
 
     /// What a client sends: the profile with the flags laid over it, then checked.
     pub fn request(&self, spec: JobSpec) -> Result<JobRequest, DevqError> {
-        let profile = spec.profile.as_deref().map(|n| self.profile(n)).transpose()?;
+        let profile = spec
+            .profile
+            .as_deref()
+            .map(|n| self.profile(n))
+            .transpose()?;
         let pick = |flag: Option<String>, from: Option<&String>, what: &str| {
             flag.or_else(|| from.cloned()).ok_or_else(|| {
                 DevqError::new(
                     ErrorCode::InvalidResourceRequest,
-                    format!("no {what}: give --{what}, or a --profile; jobs never run without a limit"),
+                    format!(
+                        "no {what}: give --{what}, or a --profile; jobs never run without a limit"
+                    ),
                 )
             })
         };
@@ -394,7 +431,9 @@ impl DevqConfig {
             pids_limit: DEFAULT_PIDS_LIMIT,
             env: spec.env,
             artifacts: spec.artifacts,
-            idempotency_key: spec.idempotency_key.unwrap_or_else(|| JobId::new().to_string()),
+            idempotency_key: spec
+                .idempotency_key
+                .unwrap_or_else(|| JobId::new().to_string()),
             snapshot: spec.snapshot,
             profile: spec.profile,
             project: spec.project,
@@ -414,14 +453,21 @@ impl DevqConfig {
                 format!(
                     "unknown image alias {:?}; this pool approves: {}",
                     request.image,
-                    if known.is_empty() { "none (add [images.<alias>])".to_string() } else { known.join(", ") }
+                    if known.is_empty() {
+                        "none (add [images.<alias>])".to_string()
+                    } else {
+                        known.join(", ")
+                    }
                 ),
             )
         })?;
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
-                format!("image {:?} is built for {:?}, the job asks for {:?}", request.image, image.platform.arch, request.platform.arch),
+                format!(
+                    "image {:?} is built for {:?}, the job asks for {:?}",
+                    request.image, image.platform.arch, request.platform.arch
+                ),
             ));
         }
         request.resources.check_cap(&self.cap()?)?;

@@ -114,7 +114,9 @@ impl TaskState {
             Self::Pending(PendingReason::InsufficientResources | PendingReason::NoSuitableNode) => {
                 JobState::PendingCapacity
             }
-            Self::Pending(PendingReason::ImagePull | PendingReason::Other) | Self::Starting => JobState::Starting,
+            Self::Pending(PendingReason::ImagePull | PendingReason::Other) | Self::Starting => {
+                JobState::Starting
+            }
             Self::Running => JobState::Running,
             Self::Complete | Self::Failed => JobState::Collecting,
             Self::Rejected => JobState::InfrastructureFailed,

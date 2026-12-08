@@ -10,21 +10,29 @@ use aibus_devq_core::api::{
 use aibus_devq_core::report::{FinalReport, LogChunk, LogStream, RunnerManifest, Termination};
 use aibus_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
 use aibus_devq_core::{
-    Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DevqError, ErrorCode, JobId, JobOutcome,
-    JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
+    Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DevqError, ErrorCode, JobId,
+    JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform,
+    ResourceRequest, WorkerInfo,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 fn golden<T: Serialize + DeserializeOwned + PartialEq + Debug>(name: &str, value: &T) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.json"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden")
+        .join(format!("{name}.json"));
     let text = serde_json::to_string_pretty(value).unwrap() + "\n";
     if std::env::var_os("DEVQ_BLESS").is_some() {
         std::fs::write(&path, &text).unwrap();
     }
-    let on_disk = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let on_disk =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert_eq!(text, on_disk, "{name} changed on the wire");
-    assert_eq!(&serde_json::from_str::<T>(&on_disk).unwrap(), value, "{name} does not read back");
+    assert_eq!(
+        &serde_json::from_str::<T>(&on_disk).unwrap(),
+        value,
+        "{name} does not read back"
+    );
 }
 
 fn job_id() -> JobId {
@@ -245,6 +253,12 @@ fn every_state_and_error_code_keeps_its_name() {
     for state in JobState::ALL {
         assert_eq!(serde_json::to_value(state).unwrap(), state.as_str());
     }
-    assert_eq!(ErrorCode::IdempotencyConflict.as_str(), "idempotency_conflict");
-    assert_eq!(ErrorCode::RetryNeedsAcknowledge.as_str(), "retry_needs_acknowledge");
+    assert_eq!(
+        ErrorCode::IdempotencyConflict.as_str(),
+        "idempotency_conflict"
+    );
+    assert_eq!(
+        ErrorCode::RetryNeedsAcknowledge.as_str(),
+        "retry_needs_acknowledge"
+    );
 }

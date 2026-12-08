@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec, TaskState,
+    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
+    TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -76,8 +77,13 @@ impl State {
             });
             let (task, worker) = match chosen {
                 Some(w) => (TaskState::Running, Some(w.id.clone())),
-                None if candidates.is_empty() => (TaskState::Pending(PendingReason::NoSuitableNode), None),
-                None => (TaskState::Pending(PendingReason::InsufficientResources), None),
+                None if candidates.is_empty() => {
+                    (TaskState::Pending(PendingReason::NoSuitableNode), None)
+                }
+                None => (
+                    TaskState::Pending(PendingReason::InsufficientResources),
+                    None,
+                ),
             };
             if let Some(s) = self.services.get_mut(&name) {
                 s.task = task;
@@ -97,7 +103,9 @@ impl State {
                 TaskState::Pending(PendingReason::InsufficientResources) => {
                     Some("no suitable node (insufficient resources)".into())
                 }
-                TaskState::Pending(PendingReason::NoSuitableNode) => Some("no suitable node".into()),
+                TaskState::Pending(PendingReason::NoSuitableNode) => {
+                    Some("no suitable node".into())
+                }
                 _ => None,
             },
             oom_killed: s.oom,
@@ -114,13 +122,18 @@ impl FakeBackend {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
         let state = self.lock();
         if state.unavailable {
-            return Err(BackendError::new(BackendErrorKind::Unavailable, "fake manager is unavailable"));
+            return Err(BackendError::new(
+                BackendErrorKind::Unavailable,
+                "fake manager is unavailable",
+            ));
         }
         Ok(state)
     }
@@ -160,7 +173,11 @@ impl FakeBackend {
     pub fn finish(&self, name: &str, exit_code: i32) {
         let mut state = self.lock();
         if let Some(s) = state.services.get_mut(name) {
-            s.task = if exit_code == 0 { TaskState::Complete } else { TaskState::Failed };
+            s.task = if exit_code == 0 {
+                TaskState::Complete
+            } else {
+                TaskState::Failed
+            };
             s.exit_code = Some(exit_code);
         }
         state.place();
@@ -218,7 +235,10 @@ impl Backend for FakeBackend {
         }
         let name = spec.name();
         if state.services.contains_key(&name) {
-            return Err(BackendError::new(BackendErrorKind::AlreadyExists, format!("{name} exists")));
+            return Err(BackendError::new(
+                BackendErrorKind::AlreadyExists,
+                format!("{name} exists"),
+            ));
         }
         state.creates += 1;
         state.services.insert(
@@ -240,11 +260,20 @@ impl Backend for FakeBackend {
     }
 
     async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
-        Ok(self.up()?.services.get(name).map(|s| State::observe(name, s)))
+        Ok(self
+            .up()?
+            .services
+            .get(name)
+            .map(|s| State::observe(name, s)))
     }
 
     async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
-        Ok(self.up()?.services.iter().map(|(n, s)| State::observe(n, s)).collect())
+        Ok(self
+            .up()?
+            .services
+            .iter()
+            .map(|(n, s)| State::observe(n, s))
+            .collect())
     }
 
     async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {

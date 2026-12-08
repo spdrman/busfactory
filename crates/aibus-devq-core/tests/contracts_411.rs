@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use aibus_devq_core::api::ListQuery;
 use aibus_devq_core::backend::{
-    service_name, Backend, BackendErrorKind, PendingReason, ServiceSpec, TaskState, MAX_ATTEMPTS, MAX_POOL_NAME,
+    service_name, Backend, BackendErrorKind, PendingReason, ServiceSpec, TaskState, MAX_ATTEMPTS,
+    MAX_POOL_NAME,
 };
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::clock::FakeClock;
@@ -17,8 +18,8 @@ use aibus_devq_core::fake_client::FakeClient;
 use aibus_devq_core::report::LogStream;
 use aibus_devq_core::resources::{format_bytes, format_cpu, parse_bytes, parse_cpu};
 use aibus_devq_core::{
-    ArtifactPattern, AttemptId, ErrorCode, JobId, JobOutcome, JobRequest, JobState, OomEvidence, OutcomeKind,
-    ResourceRequest,
+    ArtifactPattern, AttemptId, ErrorCode, JobId, JobOutcome, JobRequest, JobState, OomEvidence,
+    OutcomeKind, ResourceRequest,
 };
 
 const GIB: u64 = 1 << 30;
@@ -32,7 +33,9 @@ fn spec(argv: &[&str]) -> JobSpec {
 }
 
 fn request() -> JobRequest {
-    DevqConfig::default().request(spec(&["cargo", "test"])).unwrap()
+    DevqConfig::default()
+        .request(spec(&["cargo", "test"]))
+        .unwrap()
 }
 
 fn code<T: std::fmt::Debug>(r: Result<T, aibus_devq_core::DevqError>) -> ErrorCode {
@@ -48,27 +51,60 @@ fn cpu_and_memory_convert_exactly_or_not_at_all() {
     assert_eq!(parse_bytes("1.5GiB").unwrap(), 3 * GIB / 2);
     assert_eq!(parse_bytes("512MiB").unwrap(), 512 << 20);
     assert_eq!(parse_bytes("1048576").unwrap(), 1 << 20);
-    for bad in ["0", "0.0", "-1", "+1", "1e3", "inf", "NaN", "", ".5", "2.", "0.0000000001", "99999999999"] {
-        assert_eq!(code(parse_cpu(bad)), ErrorCode::InvalidResourceRequest, "cpu {bad:?}");
+    for bad in [
+        "0",
+        "0.0",
+        "-1",
+        "+1",
+        "1e3",
+        "inf",
+        "NaN",
+        "",
+        ".5",
+        "2.",
+        "0.0000000001",
+        "99999999999",
+    ] {
+        assert_eq!(
+            code(parse_cpu(bad)),
+            ErrorCode::InvalidResourceRequest,
+            "cpu {bad:?}"
+        );
     }
     // Decimal units are refused rather than guessed at, and so is a fraction of a byte.
     for bad in ["4GB", "4g", "0MiB", "GiB", "-1GiB", "0.3B", "99999999TiB"] {
-        assert_eq!(code(parse_bytes(bad)), ErrorCode::InvalidResourceRequest, "memory {bad:?}");
+        assert_eq!(
+            code(parse_bytes(bad)),
+            ErrorCode::InvalidResourceRequest,
+            "memory {bad:?}"
+        );
     }
     assert_eq!(format_cpu(2_500_000_000), "2.5");
     assert_eq!(format_cpu(4_000_000_000), "4");
     assert_eq!(format_bytes(1536 << 20), "1536MiB");
-    assert_eq!(code(ResourceRequest::parse("1", "1MiB")), ErrorCode::InvalidResourceRequest);
+    assert_eq!(
+        code(ResourceRequest::parse("1", "1MiB")),
+        ErrorCode::InvalidResourceRequest
+    );
 }
 
 #[test]
 fn the_operator_cap_is_enforced_per_dimension() {
     let cap = ResourceRequest::parse("8", "16GiB").unwrap();
-    ResourceRequest::parse("8", "16GiB").unwrap().check_cap(&cap).unwrap();
-    let e = ResourceRequest::parse("8.5", "1GiB").unwrap().check_cap(&cap).unwrap_err();
+    ResourceRequest::parse("8", "16GiB")
+        .unwrap()
+        .check_cap(&cap)
+        .unwrap();
+    let e = ResourceRequest::parse("8.5", "1GiB")
+        .unwrap()
+        .check_cap(&cap)
+        .unwrap_err();
     assert_eq!(e.code, ErrorCode::ResourceCapExceeded);
     assert!(e.message.contains("8.5") && e.message.contains('8'), "{e}");
-    let e = ResourceRequest::parse("1", "17GiB").unwrap().check_cap(&cap).unwrap_err();
+    let e = ResourceRequest::parse("1", "17GiB")
+        .unwrap()
+        .check_cap(&cap)
+        .unwrap_err();
     assert!(e.message.contains("17GiB"), "{e}");
 }
 
@@ -77,7 +113,14 @@ fn a_profile_fills_the_request_and_flags_win() {
     let config = DevqConfig::default();
     let r = config.request(spec(&["cargo", "test"])).unwrap();
     assert_eq!(r.resources, ResourceRequest::parse("2", "4GiB").unwrap());
-    assert_eq!((r.execution_timeout_seconds, r.image.as_str(), r.cwd.as_str()), (1800, "rust", "."));
+    assert_eq!(
+        (
+            r.execution_timeout_seconds,
+            r.image.as_str(),
+            r.cwd.as_str()
+        ),
+        (1800, "rust", ".")
+    );
     let r = config
         .request(JobSpec {
             cpu: Some("3".into()),
@@ -116,13 +159,21 @@ fn invalid_requests_say_what_is_wrong() {
         (ErrorCode::InvalidArgv, |r| r.argv.clear()),
         (ErrorCode::InvalidArgv, |r| r.argv = vec![String::new()]),
         (ErrorCode::InvalidArgv, |r| r.argv = vec!["a\0b".into()]),
-        (ErrorCode::InvalidArgv, |r| r.argv = vec!["x".repeat(70_000)]),
+        (ErrorCode::InvalidArgv, |r| {
+            r.argv = vec!["x".repeat(70_000)]
+        }),
         (ErrorCode::InvalidCwd, |r| r.cwd = "/etc".into()),
         (ErrorCode::InvalidCwd, |r| r.cwd = "a/../../b".into()),
         (ErrorCode::InvalidCwd, |r| r.cwd = String::new()),
-        (ErrorCode::UnknownImageAlias, |r| r.image = "registry.local/x:latest".into()),
-        (ErrorCode::InvalidResourceRequest, |r| r.resources.nano_cpus = 0),
-        (ErrorCode::InvalidArgument, |r| r.execution_timeout_seconds = 0),
+        (ErrorCode::UnknownImageAlias, |r| {
+            r.image = "registry.local/x:latest".into()
+        }),
+        (ErrorCode::InvalidResourceRequest, |r| {
+            r.resources.nano_cpus = 0
+        }),
+        (ErrorCode::InvalidArgument, |r| {
+            r.execution_timeout_seconds = 0
+        }),
         (ErrorCode::InvalidArgument, |r| r.pids_limit = 0),
         (ErrorCode::InvalidArgument, |r| {
             r.env.insert("DEVQ_TOKEN".into(), "x".into());
@@ -136,8 +187,12 @@ fn invalid_requests_say_what_is_wrong() {
                 required: false,
             }]
         }),
-        (ErrorCode::InvalidArgument, |r| r.idempotency_key = "has space".into()),
-        (ErrorCode::SnapshotInvalid, |r| r.snapshot = Some("abc".into())),
+        (ErrorCode::InvalidArgument, |r| {
+            r.idempotency_key = "has space".into()
+        }),
+        (ErrorCode::SnapshotInvalid, |r| {
+            r.snapshot = Some("abc".into())
+        }),
     ];
     for (i, (want, break_it)) in cases.into_iter().enumerate() {
         let mut r = request();
@@ -159,7 +214,11 @@ fn admission_needs_an_approved_image_and_stays_under_the_caps() {
         "a".repeat(64)
     );
     let config = DevqConfig::parse(&text).unwrap();
-    assert!(config.admit(&request()).unwrap().reference.starts_with("registry.local/"));
+    assert!(config
+        .admit(&request())
+        .unwrap()
+        .reference
+        .starts_with("registry.local/"));
     let mut r = request();
     r.image = "node".into();
     let e = config.admit(&r).unwrap_err();
@@ -182,7 +241,10 @@ fn a_bad_config_is_refused_with_the_key_that_is_wrong() {
         ("[pool]\nname = \"Has Space\"", "pool.name"),
         ("[pool]\nname = \"a-pool-name-far-too-long\"", "pool.name"),
         ("[pool]\nnode_label = \"devq\"", "node_label"),
-        ("[pool]\nmax_outstanding_services = 0", "max_outstanding_services"),
+        (
+            "[pool]\nmax_outstanding_services = 0",
+            "max_outstanding_services",
+        ),
         ("[pool]\nmax_servces = 4", "max_servces"),
         ("[server]\nlisten = \"0.0.0.0:8787\"", "tls_cert"),
         ("[server]\nlisten = \"localhost\"", "IP:PORT"),
@@ -190,7 +252,10 @@ fn a_bad_config_is_refused_with_the_key_that_is_wrong() {
         ("[limits]\nmax_memory = \"64GB\"", "max_memory"),
         ("[limits]\nmax_snapshot = \"big\"", "max_snapshot"),
         ("[images.rust]\nreference = \"rust:latest\"", "sha256"),
-        ("[profiles.huge]\ncpu = 64\nmemory = \"1GiB\"\nexecution_timeout_seconds = 1", "profiles.huge"),
+        (
+            "[profiles.huge]\ncpu = 64\nmemory = \"1GiB\"\nexecution_timeout_seconds = 1",
+            "profiles.huge",
+        ),
     ] {
         let e = DevqConfig::parse(text).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidConfig, "{text}");
@@ -205,13 +270,22 @@ fn a_bad_config_is_refused_with_the_key_that_is_wrong() {
 fn the_flag_beats_the_variable_which_beats_the_default_file() {
     let home = tempfile::tempdir().unwrap();
     let (flag, env) = (Path::new("/f.toml"), Path::new("/e.toml"));
-    assert_eq!(config_path(Some(flag), Some(env), Some(home.path())).unwrap(), flag);
-    assert_eq!(config_path(None, Some(env), Some(home.path())).unwrap(), env);
+    assert_eq!(
+        config_path(Some(flag), Some(env), Some(home.path())).unwrap(),
+        flag
+    );
+    assert_eq!(
+        config_path(None, Some(env), Some(home.path())).unwrap(),
+        env
+    );
     assert_eq!(config_path(None, None, Some(home.path())), None);
     let file = home.path().join("devq/config.toml");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "[pool]\nname = \"lab\"\n").unwrap();
-    assert_eq!(config_path(None, Some(Path::new("")), Some(home.path())).unwrap(), file);
+    assert_eq!(
+        config_path(None, Some(Path::new("")), Some(home.path())).unwrap(),
+        file
+    );
     assert_eq!(DevqConfig::load(Some(&file)).unwrap().pool.name, "lab");
 }
 
@@ -221,7 +295,11 @@ fn durations() {
         assert_eq!(parse_duration_seconds(text).unwrap(), want);
     }
     for bad in ["", "m", "-1s", "+1s", "1.5h", "1d"] {
-        assert_eq!(code(parse_duration_seconds(bad)), ErrorCode::InvalidArgument, "{bad:?}");
+        assert_eq!(
+            code(parse_duration_seconds(bad)),
+            ErrorCode::InvalidArgument,
+            "{bad:?}"
+        );
     }
 }
 
@@ -236,7 +314,11 @@ fn the_lifecycle_moves_only_along_the_table() {
         }
         // No false success: a result only comes out of collecting.
         for end in [S::Succeeded, S::Failed] {
-            assert_eq!(from.can_become(end), from == S::Collecting, "{from:?} -> {end:?}");
+            assert_eq!(
+                from.can_become(end),
+                from == S::Collecting,
+                "{from:?} -> {end:?}"
+            );
         }
         if !from.is_terminal() {
             for any in [S::TimedOut, S::InfrastructureFailed] {
@@ -252,7 +334,10 @@ fn the_lifecycle_moves_only_along_the_table() {
     // A task can finish between two polls.
     assert!(S::Submitted.can_become(S::Collecting));
     assert!(S::CancelRequested.can_become(S::Cancelled));
-    assert!(!S::Running.can_become(S::Cancelled), "cancelled only after cancel_requested or reconciliation");
+    assert!(
+        !S::Running.can_become(S::Cancelled),
+        "cancelled only after cancel_requested or reconciliation"
+    );
     assert!(S::OutcomeUnknown.is_settled() && !S::OutcomeUnknown.is_terminal());
     assert!(!S::OutcomeUnknown.can_become(S::Queued));
 }
@@ -277,7 +362,10 @@ fn exit_codes_never_turn_a_failure_into_zero() {
         oom: OomEvidence::None,
     };
     assert_eq!(outcome(OutcomeKind::Succeeded, Some(0)).exit_code(), 0);
-    assert_eq!(outcome(OutcomeKind::CommandFailed, Some(101)).exit_code(), 101);
+    assert_eq!(
+        outcome(OutcomeKind::CommandFailed, Some(101)).exit_code(),
+        101
+    );
     for code in [None, Some(0), Some(-1), Some(512)] {
         assert_eq!(outcome(OutcomeKind::CommandFailed, code).exit_code(), 1);
     }
@@ -297,7 +385,10 @@ fn service_names_fit_swarm() {
     let job = JobId::new();
     let name = service_name(&"p".repeat(MAX_POOL_NAME), job, MAX_ATTEMPTS);
     assert!(name.len() <= 63, "{} {name}", name.len());
-    assert_eq!(service_name("local", job, 1), format!("devq-local-{job}-a1"));
+    assert_eq!(
+        service_name("local", job, 1),
+        format!("devq-local-{job}-a1")
+    );
     assert_eq!(job.to_string().parse::<JobId>().unwrap(), job);
     assert_eq!(code("x".parse::<JobId>()), ErrorCode::InvalidArgument);
     assert!(JobId::new() > job, "ids sort by creation");
@@ -337,11 +428,19 @@ async fn the_fake_pool_queues_by_reservation_and_places_when_room_frees() {
     };
     assert_eq!(task(0).await.worker_id.as_deref(), Some("a"));
     assert_eq!(task(1).await.worker_id.as_deref(), Some("b"));
-    assert_eq!(task(2).await.task, TaskState::Pending(PendingReason::InsufficientResources));
-    assert_eq!(task(3).await.task, TaskState::Pending(PendingReason::NoSuitableNode));
+    assert_eq!(
+        task(2).await.task,
+        TaskState::Pending(PendingReason::InsufficientResources)
+    );
+    assert_eq!(
+        task(3).await.task,
+        TaskState::Pending(PendingReason::NoSuitableNode)
+    );
     let workers = pool.workers().await.unwrap();
     assert_eq!(workers[0].reserved, Some(specs[0].resources));
-    assert!(!workers.iter().any(|w| w.could_fit(&specs[3].resources, Default::default())));
+    assert!(!workers
+        .iter()
+        .any(|w| w.could_fit(&specs[3].resources, Default::default())));
     pool.finish(&specs[0].name(), 0);
     assert_eq!(task(2).await.task, TaskState::Running);
     assert_eq!(task(0).await.task.job_state(), JobState::Collecting);
@@ -359,12 +458,24 @@ async fn the_fake_pool_can_lose_a_response_and_its_manager() {
     let pool = FakeBackend::new(Arc::new(FakeClock::default()));
     let s = service(JobId::new(), "1", "1GiB");
     pool.fail_next_create(BackendErrorKind::Ambiguous);
-    assert_eq!(pool.create(&s).await.unwrap_err().kind, BackendErrorKind::Ambiguous);
-    assert!(pool.inspect(&s.name()).await.unwrap().is_some(), "created, response lost");
+    assert_eq!(
+        pool.create(&s).await.unwrap_err().kind,
+        BackendErrorKind::Ambiguous
+    );
+    assert!(
+        pool.inspect(&s.name()).await.unwrap().is_some(),
+        "created, response lost"
+    );
     assert_eq!(pool.creates(), 1);
     pool.set_unavailable(true);
-    assert_eq!(pool.health().await.unwrap_err().kind, BackendErrorKind::Unavailable);
-    assert_eq!(pool.remove(&s.name()).await.unwrap_err().kind, BackendErrorKind::Unavailable);
+    assert_eq!(
+        pool.health().await.unwrap_err().kind,
+        BackendErrorKind::Unavailable
+    );
+    assert_eq!(
+        pool.remove(&s.name()).await.unwrap_err().kind,
+        BackendErrorKind::Unavailable
+    );
     pool.set_unavailable(false);
     pool.push_log(&s.name(), "one");
     pool.push_log(&s.name(), "two");
@@ -383,10 +494,16 @@ async fn the_fake_client_deduplicates_by_key_and_refuses_a_changed_request() {
     assert_eq!((again.job_id, again.deduplicated), (first.job_id, true));
     let mut changed = r.clone();
     changed.argv.push("--release".into());
-    assert_eq!(code(client.submit(&changed).await), ErrorCode::IdempotencyConflict);
+    assert_eq!(
+        code(client.submit(&changed).await),
+        ErrorCode::IdempotencyConflict
+    );
     let mut unstaged = request();
     unstaged.snapshot = Some("b".repeat(64));
-    assert_eq!(code(client.submit(&unstaged).await), ErrorCode::SnapshotInvalid);
+    assert_eq!(
+        code(client.submit(&unstaged).await),
+        ErrorCode::SnapshotInvalid
+    );
 }
 
 #[tokio::test]
@@ -396,23 +513,49 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
     for s in [JobState::Submitted, JobState::Running] {
         client.set_state(job, s, None).unwrap();
     }
-    assert_eq!(code(client.set_state(job, JobState::Succeeded, None)), ErrorCode::InvalidState);
+    assert_eq!(
+        code(client.set_state(job, JobState::Succeeded, None)),
+        ErrorCode::InvalidState
+    );
     client.push_log(job, LogStream::Stdout, "aaaa").unwrap();
     client.push_log(job, LogStream::Stderr, "bbbb").unwrap();
     let page = client.logs(job, 0, 1).await.unwrap();
-    assert_eq!((page.chunks.len(), page.next_cursor, page.eof), (1, 1, false));
+    assert_eq!(
+        (page.chunks.len(), page.next_cursor, page.eof),
+        (1, 1, false)
+    );
     let page = client.logs(job, page.next_cursor, 100).await.unwrap();
-    assert_eq!((page.chunks[0].data.as_str(), page.next_cursor), ("bbbb", 2));
+    assert_eq!(
+        (page.chunks[0].data.as_str(), page.next_cursor),
+        ("bbbb", 2)
+    );
     // A wait that gives up leaves the job alone.
     assert!(!client.wait(job, 1).await.unwrap().terminal);
-    assert_eq!(code(client.retry(job, false).await), ErrorCode::InvalidState);
-    assert_eq!(client.cancel(job).await.unwrap().state, JobState::CancelRequested);
-    assert_eq!(client.cancel(job).await.unwrap().state, JobState::CancelRequested);
-    client.set_state(job, JobState::OutcomeUnknown, Some("worker lost")).unwrap();
+    assert_eq!(
+        code(client.retry(job, false).await),
+        ErrorCode::InvalidState
+    );
+    assert_eq!(
+        client.cancel(job).await.unwrap().state,
+        JobState::CancelRequested
+    );
+    assert_eq!(
+        client.cancel(job).await.unwrap().state,
+        JobState::CancelRequested
+    );
+    client
+        .set_state(job, JobState::OutcomeUnknown, Some("worker lost"))
+        .unwrap();
     assert!(client.wait(job, 1).await.unwrap().terminal);
-    assert_eq!(code(client.retry(job, false).await), ErrorCode::RetryNeedsAcknowledge);
+    assert_eq!(
+        code(client.retry(job, false).await),
+        ErrorCode::RetryNeedsAcknowledge
+    );
     let retry = client.retry(job, true).await.unwrap();
-    assert_eq!((retry.attempt_number, retry.previous_outcome_unknown), (2, true));
+    assert_eq!(
+        (retry.attempt_number, retry.previous_outcome_unknown),
+        (2, true)
+    );
     assert_eq!(client.status(job).await.unwrap().state, JobState::Queued);
 
     let other = client.submit(&request()).await.unwrap().job_id;
@@ -431,13 +574,19 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
         })
         .await
         .unwrap();
-    assert_eq!((page.jobs.len(), page.jobs[0].id, page.next_cursor), (1, job, None));
+    assert_eq!(
+        (page.jobs.len(), page.jobs[0].id, page.next_cursor),
+        (1, job, None)
+    );
 
     client.add_artifact(job, "target/app", b"abc").unwrap();
     let artifact = client.artifacts(job).await.unwrap().artifacts.remove(0);
     assert!(artifact.sha256.starts_with("ba7816bf"));
     let mut out = Vec::new();
-    client.fetch_artifact(job, &artifact.id, &mut out).await.unwrap();
+    client
+        .fetch_artifact(job, &artifact.id, &mut out)
+        .await
+        .unwrap();
     assert_eq!(out, b"abc");
 
     client.set_unavailable(true);

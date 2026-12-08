@@ -84,7 +84,8 @@ pub fn is_safe_relative(path: &str) -> bool {
 pub fn is_name(s: &str) -> bool {
     s.len() <= 64
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
 }
 
 impl JobRequest {
@@ -103,7 +104,10 @@ impl JobRequest {
         if !is_safe_relative(&self.cwd) {
             return Err(DevqError::new(
                 ErrorCode::InvalidCwd,
-                format!("cwd {:?} must be a relative path inside the workspace, without `..`", self.cwd),
+                format!(
+                    "cwd {:?} must be a relative path inside the workspace, without `..`",
+                    self.cwd
+                ),
             ));
         }
         if !is_name(&self.image) {
@@ -120,7 +124,9 @@ impl JobRequest {
             return invalid("the queue timeout must be at least 1 second".into());
         }
         if self.pids_limit == 0 || self.pids_limit > MAX_PIDS_LIMIT {
-            return invalid(format!("the PID limit must be between 1 and {MAX_PIDS_LIMIT}"));
+            return invalid(format!(
+                "the PID limit must be between 1 and {MAX_PIDS_LIMIT}"
+            ));
         }
         if self.env.len() > MAX_ENV_VARS {
             return invalid(format!("at most {MAX_ENV_VARS} environment variables"));
@@ -136,15 +142,23 @@ impl JobRequest {
             return invalid(format!("at most {MAX_ARTIFACT_PATTERNS} artifact patterns"));
         }
         if let Some(a) = self.artifacts.iter().find(|a| !is_safe_relative(&a.glob)) {
-            return invalid(format!("artifact pattern {:?} must be relative and without `..`", a.glob));
+            return invalid(format!(
+                "artifact pattern {:?} must be relative and without `..`",
+                a.glob
+            ));
         }
         let key = &self.idempotency_key;
         if key.is_empty() || key.len() > 128 || !key.chars().all(|c| c.is_ascii_graphic()) {
-            return invalid("the idempotency key is 1 to 128 printable ASCII characters without spaces".into());
+            return invalid(
+                "the idempotency key is 1 to 128 printable ASCII characters without spaces".into(),
+            );
         }
         if let Some(d) = &self.snapshot {
             if !crate::snapshot::is_digest(d) {
-                return Err(DevqError::new(ErrorCode::SnapshotInvalid, format!("{d:?} is not a sha256 digest")));
+                return Err(DevqError::new(
+                    ErrorCode::SnapshotInvalid,
+                    format!("{d:?} is not a sha256 digest"),
+                ));
             }
         }
         Ok(())

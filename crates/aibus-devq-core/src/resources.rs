@@ -36,10 +36,16 @@ impl ResourceRequest {
     /// Positive and large enough for Docker to accept.
     pub fn check(&self) -> Result<(), DevqError> {
         if self.nano_cpus < MIN_NANO_CPUS {
-            return Err(bad(format!("cpu must be at least 0.001, got {} NanoCPUs", self.nano_cpus)));
+            return Err(bad(format!(
+                "cpu must be at least 0.001, got {} NanoCPUs",
+                self.nano_cpus
+            )));
         }
         if self.memory_bytes < MIN_MEMORY_BYTES {
-            return Err(bad(format!("memory must be at least 6MiB, got {} bytes", self.memory_bytes)));
+            return Err(bad(format!(
+                "memory must be at least 6MiB, got {} bytes",
+                self.memory_bytes
+            )));
         }
         Ok(())
     }
@@ -49,7 +55,11 @@ impl ResourceRequest {
         if self.nano_cpus > cap.nano_cpus {
             return Err(DevqError::new(
                 ErrorCode::ResourceCapExceeded,
-                format!("cpu {} is over this pool's limit of {}", format_cpu(self.nano_cpus), format_cpu(cap.nano_cpus)),
+                format!(
+                    "cpu {} is over this pool's limit of {}",
+                    format_cpu(self.nano_cpus),
+                    format_cpu(cap.nano_cpus)
+                ),
             ));
         }
         if self.memory_bytes > cap.memory_bytes {
@@ -79,7 +89,8 @@ fn bad(message: String) -> DevqError {
 fn scaled(number: &str, unit: u64) -> Option<u64> {
     let (int, frac) = number.split_once('.').unwrap_or((number, ""));
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    if int.is_empty() || !digits(int) || !digits(frac) || (number.contains('.') && frac.is_empty()) {
+    if int.is_empty() || !digits(int) || !digits(frac) || (number.contains('.') && frac.is_empty())
+    {
         return None;
     }
     let mut total = u128::from(int.parse::<u64>().ok()?) * u128::from(unit);
@@ -99,7 +110,11 @@ fn scaled(number: &str, unit: u64) -> Option<u64> {
 pub fn parse_cpu(text: &str) -> Result<u64, DevqError> {
     scaled(text.trim(), NANOS_PER_CPU)
         .filter(|n| *n > 0)
-        .ok_or_else(|| bad(format!("cpu {text:?} is not a positive number such as 2 or 2.5 (at most 9 decimals)")))
+        .ok_or_else(|| {
+            bad(format!(
+                "cpu {text:?} is not a positive number such as 2 or 2.5 (at most 9 decimals)"
+            ))
+        })
 }
 
 /// `512MiB`, `4GiB`, `1.5GiB`, `1048576` into bytes. Binary units only, so nothing is ambiguous.
@@ -132,7 +147,12 @@ pub fn format_cpu(nano_cpus: u64) -> String {
 
 /// The largest binary unit that divides exactly, e.g. `1536MiB`.
 pub fn format_bytes(bytes: u64) -> String {
-    for (unit, size) in [("TiB", 1u64 << 40), ("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)] {
+    for (unit, size) in [
+        ("TiB", 1u64 << 40),
+        ("GiB", 1 << 30),
+        ("MiB", 1 << 20),
+        ("KiB", 1 << 10),
+    ] {
         if bytes >= size && bytes % size == 0 {
             return format!("{}{unit}", bytes / size);
         }
