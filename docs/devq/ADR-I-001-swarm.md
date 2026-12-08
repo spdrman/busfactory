@@ -1,6 +1,7 @@
 # ADR-I-001: devq places jobs with Docker Swarm replicated jobs (#410)
 
-Status: **proposed, no verdict yet.** The lab has not run, so nothing below counts as confirmed.
+Status: **proposed, no verdict yet.** The first lab run was only good for part of the list (see below). Nothing
+in it rules the design out.
 
 ## Context
 
@@ -24,15 +25,28 @@ actually do it, and know where it does not.
 
 | Invariant | Experiment | Result |
 |---|---|---|
-| Nothing is placed beyond a node's declared capacity; the rest waits | `e20`, `e30` | not run |
-| A waiting job starts when capacity frees up, with no resubmission | `e20` | not run |
-| CPU, memory and PID limits are enforced | `e40`, `e50` | not run |
-| Exit codes and failures are visible from the manager | `e50` | not run |
-| Logs can be read from the manager before removal | `e60` | not run |
-| A job is never run twice on its own (failure, manager restart, worker loss) | `e50`, `e80`, `e85` | not run |
-| Cancellation can be confirmed, or honestly reported as uncertain | `e70` | not run |
-| A reservation-only guard limits what lands on a node | `e10` | not run |
-| bollard builds on Rust 1.89 and drives a replicated job | `build-probe.sh`, `e95` | 0.22.0 builds on 1.89.0 (clippy clean); driving a job not run |
+| Nothing is placed beyond a node's declared capacity; the rest waits | `e20`, `e30` | held |
+| A waiting job starts when capacity frees up, with no resubmission | `e20` | held |
+| CPU, memory and PID limits are enforced | `e40`, `e50` | held, but a job also gets swap equal to its limit; `--memory-swap 0` not tried yet |
+| Exit codes and failures are visible from the manager | `e50` | held (the OOM flag itself is only on the worker) |
+| Logs can be read from the manager before removal | `e60` | held; log rotation not measured yet |
+| A job is never run twice on its own (failure, manager restart, worker loss) | `e50`, `e80`, `e85` | held for a failing job; **restart and loss not answered yet** |
+| Cancellation can be confirmed, or honestly reported as uncertain | `e70` | removing a pending job works; **running job not answered yet** |
+| A reservation-only guard limits what lands on a node | `e10` | held |
+| bollard builds on Rust 1.89 and drives a replicated job | `build-probe.sh`, `e45` | 0.22.0 builds on 1.89.0; **driving a job not answered yet** |
+
+## What devq has to do, from what held so far
+
+* Set swap to zero on every service, or require swapless workers. By default a 128 MiB job had another
+  128 MiB of swap, which breaks the "no memory overcommit" rule. Engine 29.10.1 lists `--memory-swap`.
+* Never update a service. A label-only update ran a finished job a second time.
+* Treat a create error as "unknown". A create came back `DeadlineExceeded` and the service existed and ran.
+  Look it up by its deterministic name before doing anything else.
+* Work out `unschedulable` itself. "Full right now" and "never fits" both read
+  `no suitable node (insufficient resources on 2 nodes)`.
+* Collect logs and the outcome before `service rm`; both go with it.
+* Cancel means `service rm`: `--replicas` is refused on a job.
+* Expect slow state changes. On a loaded host a task sat in `preparing` for well over a minute.
 
 ## Consequences
 
@@ -50,5 +64,6 @@ To be written from the results.
 
 ## Verdict
 
-**GO / NO-GO: pending.** A GO needs every row above to pass or to have a named workaround that does not need a
+**GO / NO-GO: pending.** Nothing seen so far is a NO-GO. The answers that could still make it one are in the
+bold cells above. A GO needs every row above to pass or to have a named workaround that does not need a
 scheduler of our own. A conditional result or a NO-GO stops the Swarm-specific work until it is settled.
