@@ -35,7 +35,11 @@ const WAIT_DEFAULT_MS: u64 = 15_000;
 const LIST_MAX: u64 = 100;
 
 /// Packs the workspace at the given root, uploads it and returns the snapshot's digest.
-pub type Stage = Box<dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = Result<String, DevqError>> + Send>> + Send + Sync>;
+pub type Stage = Box<
+    dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = Result<String, DevqError>> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// The pool a server was started for.
 pub struct Devq {
@@ -95,7 +99,10 @@ fn input_schema(tool: &str) -> Value {
             }),
             &["job_id"],
         ),
-        "devq_retry" => (json!({ "job_id": string, "acknowledge_unknown": boolean }), &["job_id"]),
+        "devq_retry" => (
+            json!({ "job_id": string, "acknowledge_unknown": boolean }),
+            &["job_id"],
+        ),
         "devq_workers" => (
             json!({ "eligible_only": boolean, "arch": { "type": "string", "enum": ["amd64", "arm64"] } }),
             &[],
@@ -121,9 +128,15 @@ fn input_schema(tool: &str) -> Value {
 pub(crate) fn tools() -> impl Iterator<Item = Tool> {
     TOOLS.iter().map(|&(name, reads, destroys, about)| {
         Tool::new(name, about, schema(input_schema(name)))
-            .with_raw_output_schema(schema(json!({ "$schema": DRAFT_2020_12, "type": "object" })))
+            .with_raw_output_schema(schema(
+                json!({ "$schema": DRAFT_2020_12, "type": "object" }),
+            ))
             .with_annotations(
-                ToolAnnotations::new().read_only(reads).destructive(destroys).idempotent(reads).open_world(false),
+                ToolAnnotations::new()
+                    .read_only(reads)
+                    .destructive(destroys)
+                    .idempotent(reads)
+                    .open_world(false),
             )
     })
 }
@@ -152,12 +165,20 @@ fn bad(message: String) -> ErrorData {
 }
 
 /// The optional string at `key`.
-fn string<'a>(tool: &str, map: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>, ErrorData> {
-    map.contains_key(key).then(|| text(tool, map, key)).transpose()
+fn string<'a>(
+    tool: &str,
+    map: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, ErrorData> {
+    map.contains_key(key)
+        .then(|| text(tool, map, key))
+        .transpose()
 }
 
 fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String>, ErrorData> {
-    let Some(value) = map.get(key) else { return Ok(Vec::new()) };
+    let Some(value) = map.get(key) else {
+        return Ok(Vec::new());
+    };
     value
         .as_array()
         .and_then(|a| a.iter().map(|v| v.as_str().map(str::to_owned)).collect())
@@ -165,15 +186,28 @@ fn strings(tool: &str, map: &Map<String, Value>, key: &str) -> Result<Vec<String
 }
 
 fn flag(tool: &str, map: &Map<String, Value>, key: &str) -> Result<bool, ErrorData> {
-    map.get(key).map_or(Ok(false), |v| v.as_bool().ok_or_else(|| bad(format!("{tool}: {key} must be true or false"))))
+    map.get(key).map_or(Ok(false), |v| {
+        v.as_bool()
+            .ok_or_else(|| bad(format!("{tool}: {key} must be true or false")))
+    })
 }
 
-fn number(tool: &str, map: &Map<String, Value>, key: &str, min: u64, max: u64) -> Result<Option<u64>, ErrorData> {
+fn number(
+    tool: &str,
+    map: &Map<String, Value>,
+    key: &str,
+    min: u64,
+    max: u64,
+) -> Result<Option<u64>, ErrorData> {
     map.get(key)
         .map(|v| {
             v.as_u64()
                 .filter(|n| (min..=max).contains(n))
-                .ok_or_else(|| bad(format!("{tool}: {key} must be a whole number from {min} to {max}")))
+                .ok_or_else(|| {
+                    bad(format!(
+                        "{tool}: {key} must be a whole number from {min} to {max}"
+                    ))
+                })
         })
         .transpose()
 }
@@ -185,7 +219,11 @@ fn job_id(tool: &str, map: &Map<String, Value>) -> Result<JobId, Refused> {
 /// The git worktree around `dir`. Outside one there is no default root: a client started in `/` or
 /// in a home directory must not open all of it.
 fn worktree(dir: &Path) -> Option<PathBuf> {
-    dir.canonicalize().ok()?.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
+    dir.canonicalize()
+        .ok()?
+        .ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
 }
 
 fn denied(message: String) -> DevqError {
@@ -208,7 +246,10 @@ fn inside_roots(devq: &Devq, project: &Path, path: &Path) -> Result<PathBuf, Dev
     let roots: Vec<PathBuf> = if configured.is_empty() {
         worktree(project).into_iter().collect()
     } else {
-        configured.iter().filter_map(|r| r.canonicalize().ok()).collect()
+        configured
+            .iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .collect()
     };
     if !roots.iter().any(|r| real.starts_with(r)) {
         return Err(denied(format!(
@@ -228,8 +269,9 @@ struct Checked {
 
 impl Write for Checked {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.left = (self.left.checked_sub(buf.len() as u64))
-            .ok_or_else(|| std::io::Error::other("the artifact is longer than its manifest says"))?;
+        self.left = (self.left.checked_sub(buf.len() as u64)).ok_or_else(|| {
+            std::io::Error::other("the artifact is longer than its manifest says")
+        })?;
         self.file.write_all(buf)?;
         self.hash.update(buf);
         Ok(buf.len())
@@ -240,15 +282,28 @@ impl Write for Checked {
     }
 }
 
-async fn fetch(devq: &Devq, project: &Path, job: JobId, id: &str, destination: &str) -> Result<Value, DevqError> {
+async fn fetch(
+    devq: &Devq,
+    project: &Path,
+    job: JobId,
+    id: &str,
+    destination: &str,
+) -> Result<Value, DevqError> {
     let destination = Path::new(destination);
-    let (Some(Component::Normal(name)), Some(parent)) = (destination.components().next_back(), destination.parent())
+    let (Some(Component::Normal(name)), Some(parent)) =
+        (destination.components().next_back(), destination.parent())
     else {
-        return Err(invalid(format!("{} does not name a file", destination.display())));
+        return Err(invalid(format!(
+            "{} does not name a file",
+            destination.display()
+        )));
     };
     let path = inside_roots(devq, project, parent)?.join(name);
     // A file under .git can be run by the next git command.
-    if path.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
+    if path
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+    {
         return Err(denied("nothing is saved inside a .git directory".into()));
     }
     let info = devq
@@ -258,22 +313,43 @@ async fn fetch(devq: &Devq, project: &Path, job: JobId, id: &str, destination: &
         .artifacts
         .into_iter()
         .find(|a| a.id == id)
-        .ok_or_else(|| DevqError::new(ErrorCode::NotFound, format!("job {job} has no artifact {id:.40}")))?;
+        .ok_or_else(|| {
+            DevqError::new(
+                ErrorCode::NotFound,
+                format!("job {job} has no artifact {id:.40}"),
+            )
+        })?;
     // `create_new` refuses what is already there, a symlink included, so nothing is overwritten.
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
         .map_err(|e| invalid(format!("cannot create {}: {e}", path.display())))?;
-    let mut out = Checked { file, hash: Sha256::new(), left: info.size };
-    let fetched = devq.client.fetch_artifact(job, id, &mut out).await.and_then(|()| {
-        let digest: String = out.hash.finalize_reset().iter().map(|b| format!("{b:02x}")).collect();
-        if out.left == 0 && digest == info.sha256 {
-            Ok(())
-        } else {
-            Err(DevqError::new(ErrorCode::BackendError, "the artifact does not match its size and sha256"))
-        }
-    });
+    let mut out = Checked {
+        file,
+        hash: Sha256::new(),
+        left: info.size,
+    };
+    let fetched = devq
+        .client
+        .fetch_artifact(job, id, &mut out)
+        .await
+        .and_then(|()| {
+            let digest: String = out
+                .hash
+                .finalize_reset()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            if out.left == 0 && digest == info.sha256 {
+                Ok(())
+            } else {
+                Err(DevqError::new(
+                    ErrorCode::BackendError,
+                    "the artifact does not match its size and sha256",
+                ))
+            }
+        });
     if let Err(e) = fetched {
         // The file is ours, made a moment ago: half an artifact is not left behind.
         let _ = std::fs::remove_file(&path);
@@ -282,22 +358,47 @@ async fn fetch(devq: &Devq, project: &Path, job: JobId, id: &str, destination: &
     Ok(json!({ "path": path, "size": info.size, "sha256": info.sha256 }))
 }
 
-async fn answer(devq: &Devq, project: &Path, client: &str, name: &str, args: &Value) -> Result<Value, Refused> {
+async fn answer(
+    devq: &Devq,
+    project: &Path,
+    client: &str,
+    name: &str,
+    args: &Value,
+) -> Result<Value, Refused> {
     Ok(match name {
         "devq_submit" => {
             let m = arguments(
                 name,
                 args,
                 &["workspace", "argv"],
-                &["profile", "cpu", "memory", "cwd", "image", "timeout", "queue_timeout", "artifacts", "required_artifacts", "idempotency_key", "project", "agent"],
+                &[
+                    "profile",
+                    "cpu",
+                    "memory",
+                    "cwd",
+                    "image",
+                    "timeout",
+                    "queue_timeout",
+                    "artifacts",
+                    "required_artifacts",
+                    "idempotency_key",
+                    "project",
+                    "agent",
+                ],
             )?;
             let owned = |key| Ok::<_, ErrorData>(string(name, m, key)?.map(str::to_owned));
             let seconds = |key| -> Result<Option<u64>, Refused> {
-                Ok(string(name, m, key)?.map(parse_duration_seconds).transpose()?)
+                Ok(string(name, m, key)?
+                    .map(parse_duration_seconds)
+                    .transpose()?)
             };
             let mut patterns = Vec::new();
             for (key, required) in [("artifacts", false), ("required_artifacts", true)] {
-                patterns.extend(strings(name, m, key)?.into_iter().map(|glob| ArtifactPattern { glob, required }));
+                patterns.extend(
+                    strings(name, m, key)?
+                        .into_iter()
+                        .map(|glob| ArtifactPattern { glob, required }),
+                );
             }
             let workspace = text(name, m, "workspace")?;
             let mut request = devq.config.request(JobSpec {
@@ -326,7 +427,12 @@ async fn answer(devq: &Devq, project: &Path, client: &str, name: &str, args: &Va
             json!(devq.client.status(job_id(name, m)?).await?)
         }
         "devq_list" => {
-            let m = arguments(name, args, &[], &["state", "project", "agent", "cursor", "limit"])?;
+            let m = arguments(
+                name,
+                args,
+                &[],
+                &["state", "project", "agent", "cursor", "limit"],
+            )?;
             let query = ListQuery {
                 state: string(name, m, "state")?.map(str::parse).transpose()?,
                 project: string(name, m, "project")?.map(str::to_owned),
@@ -343,7 +449,8 @@ async fn answer(devq: &Devq, project: &Path, client: &str, name: &str, args: &Va
         }
         "devq_logs" => {
             let m = arguments(name, args, &["job_id"], &["cursor", "max_bytes"])?;
-            let max = number(name, m, "max_bytes", 1, DEVQ_LOG_MAX_BYTES.into())?.unwrap_or(LOG_DEFAULT_BYTES) as u32;
+            let max = number(name, m, "max_bytes", 1, DEVQ_LOG_MAX_BYTES.into())?
+                .unwrap_or(LOG_DEFAULT_BYTES) as u32;
             let cursor = number(name, m, "cursor", 0, u64::MAX)?.unwrap_or(0);
             let job = job_id(name, m)?;
             let mut page = devq.client.logs(job, cursor, max).await?;
@@ -381,7 +488,9 @@ async fn answer(devq: &Devq, project: &Path, client: &str, name: &str, args: &Va
                 Some(_) => return Err(bad(format!("{name}: arch is amd64 or arm64")).into()),
             };
             let mut all = devq.client.workers().await?;
-            all.workers.retain(|w| (!eligible_only || w.eligible) && arch.is_none_or(|a| w.platform.arch == a));
+            all.workers.retain(|w| {
+                (!eligible_only || w.eligible) && arch.is_none_or(|a| w.platform.arch == a)
+            });
             json!(all)
         }
         "devq_artifacts" => {
@@ -408,17 +517,27 @@ impl Server {
     }
 
     /// One devq tool. Dropping the future detaches: nothing here cancels a job unless asked to.
-    pub(crate) async fn devq_tool(&self, client: &str, name: &str, args: &Value) -> Result<CallToolResult, ErrorData> {
+    pub(crate) async fn devq_tool(
+        &self,
+        client: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<CallToolResult, ErrorData> {
         let Some(devq) = &self.devq else {
             return Err(bad(format!("unknown tool {name}")));
         };
         match answer(devq, &self.project, client, name, args).await {
-            Ok(value) => Ok(self.data_result("what the devq pool answered about jobs, written in part by the jobs themselves", value)),
+            Ok(value) => Ok(self.data_result(
+                "what the devq pool answered about jobs, written in part by the jobs themselves",
+                value,
+            )),
             Err(Refused::Schema(e)) => Err(e),
             Err(Refused::Devq(e)) => {
                 let mut error = json!(e);
                 self.redactor.redact_json(&mut error);
-                Ok(CallToolResult::error(vec![ContentBlock::text(error.to_string())]))
+                Ok(CallToolResult::error(vec![ContentBlock::text(
+                    error.to_string(),
+                )]))
             }
         }
     }

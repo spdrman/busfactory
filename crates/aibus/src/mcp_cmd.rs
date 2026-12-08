@@ -21,7 +21,9 @@ use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusError> {
     if args.devq && args.http.is_some() {
-        return Err(AibusError::Usage("--devq is served on stdio only: its paths are the caller's own machine".into()));
+        return Err(AibusError::Usage(
+            "--devq is served on stdio only: its paths are the caller's own machine".into(),
+        ));
     }
     let has = |cap: &str| args.allow.iter().any(|a| a == cap);
     let mut caps = Caps::new(has("write"), has("gates"), has("run"), args.allow_tool.clone())
@@ -73,7 +75,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     // With `--devq`, `--config` names the devq config, so it does not stand in for aibus's own.
     let project = g.project_dir()?;
     let paths = if args.devq {
-        aibus_core::persist::paths::Paths::from_env().map_err(|e| std::io::Error::other(e.to_string()))?
+        aibus_core::persist::paths::Paths::from_env()
+            .map_err(|e| std::io::Error::other(e.to_string()))?
     } else {
         g.paths()?
     };
@@ -140,7 +143,10 @@ fn devq_pool(config: DevqConfig) -> Devq {
         config,
         stage: Box::new(|_root| {
             Box::pin(async {
-                Err(DevqError::new(ErrorCode::NotImplemented, "this build cannot pack a snapshot yet"))
+                Err(DevqError::new(
+                    ErrorCode::NotImplemented,
+                    "this build cannot pack a snapshot yet",
+                ))
             })
         }),
     }

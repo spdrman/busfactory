@@ -408,7 +408,17 @@ impl Server {
                 Err(e) => Err(e),
             };
             let ok = result.as_ref().is_ok_and(|r| r.is_error != Some(true));
-            self.audit.record(client, addr, "tools/call", Some(name), None, None, &args, ok, started.elapsed());
+            self.audit.record(
+                client,
+                addr,
+                "tools/call",
+                Some(name),
+                None,
+                None,
+                &args,
+                ok,
+                started.elapsed(),
+            );
             return result;
         }
         let id = args.as_ref().and_then(|a| a.get("run")).and_then(Value::as_str).map(str::to_owned);
@@ -436,7 +446,12 @@ impl Server {
     }
 
     /// The checks every call passes before its tool sees it. `Ok(Some(_))` is the refusal to answer.
-    fn admit(&self, name: &str, args: &Value, now: Instant) -> Result<Option<CallToolResult>, ErrorData> {
+    fn admit(
+        &self,
+        name: &str,
+        args: &Value,
+        now: Instant,
+    ) -> Result<Option<CallToolResult>, ErrorData> {
         if args.to_string().len() > MAX_ARGS_BYTES {
             return Err(ErrorData::invalid_params(
                 format!("the arguments are over {} KiB", MAX_ARGS_BYTES / 1024),
@@ -452,9 +467,11 @@ impl Server {
         }
         let limited = self.limiter.lock().unwrap_or_else(|e| e.into_inner()).take(now);
         if let Err(secs) = limited {
-            return Ok(Some(CallToolResult::error(vec![ContentBlock::text(format!(
+            return Ok(Some(CallToolResult::error(vec![ContentBlock::text(
+                format!(
                 "rate limit: at most {CALLS_PER_MINUTE} tool calls a minute, try again in {secs} s"
-            ))])));
+            ),
+            )])));
         }
         Ok(None)
     }
@@ -489,7 +506,9 @@ impl Server {
                 Ok(CallToolResult::structured(found))
             }
             // They talk to a coordinator, so only `call_async` answers them.
-            n if n.starts_with("devq_") => Ok(self.fail(format!("{n} is answered through call_async only"))),
+            n if n.starts_with("devq_") => {
+                Ok(self.fail(format!("{n} is answered through call_async only")))
+            }
             "workflow_create" => self.workflow_write(false, args, now),
             "workflow_update" => self.workflow_write(true, args, now),
             "workflow_run" => self.workflow_run(args, now, run),
