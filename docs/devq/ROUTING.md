@@ -49,6 +49,8 @@ Redirections are fine and stay local: `cargo test > test.log 2>&1` writes the lo
 
 There's no local fallback. If the coordinator is unreachable, your token is refused or the pool can't run the job, the agent gets the exit status and devq's message, plus a note that the command wasn't run on this machine. `bash` shows [devq's exit codes](AGENTS.md#exit-codes); a command can exit with the same numbers itself.
 
+If the connection drops while submitting, the job may have been accepted all the same, so check the list before asking again.
+
 If the wait runs out (`devq_timeout_secs`, or the `timeout` the call asked for), or the run is cancelled, only the client stops. The job keeps going on the pool. Check `busfactory --devq list` before submitting it again, and stop it with `busfactory --devq cancel <id>`.
 
 ## The escape hatch

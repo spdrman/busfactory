@@ -26,9 +26,18 @@ fn a_routed_command_with_no_pool_never_runs_locally() {
         r#"[ToolCall(name: "bash", input: {"command": "touch built > routed.log 2>&1"}), Stop(ToolUse), Text("done")]"#,
     )
     .unwrap();
+    // Nothing listens on port 1, so the test never reaches a pool the machine happens to run.
+    let pool = home.path().join("devq.toml");
+    let token = home.path().join("token");
+    fs::write(&token, "not-a-real-token-0000\n").unwrap();
+    fs::write(
+        &pool,
+        format!("[client]\nurl = \"http://127.0.0.1:1\"\ntoken_file = {token:?}\n"),
+    )
+    .unwrap();
     let out = command(home.path())
         .env("AIBUS_I_KNOW", "1")
-        .env_remove("DEVQ_CONFIG")
+        .env("DEVQ_CONFIG", &pool)
         .args([
             "run",
             "--json",
@@ -46,6 +55,7 @@ fn a_routed_command_with_no_pool_never_runs_locally() {
     // The redirection happened here and caught the devq client's complaint, so the call went to
     // this binary's `--devq run`; `touch` itself never ran.
     let log = fs::read_to_string(home.path().join("proj/routed.log")).unwrap();
-    assert!(log.contains("devq"), "{log}");
+    assert!(log.contains("devq:") && !log.contains("Usage:"), "{log}");
+    println!("{log}");
     assert!(!home.path().join("proj/built").exists());
 }
