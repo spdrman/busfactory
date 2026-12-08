@@ -162,6 +162,7 @@ dependencies = [
  "bollard",
  "bytes",
  "clap",
+ "futures-util",
  "http",
  "http-body-util",
  "hyper",
