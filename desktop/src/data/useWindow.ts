@@ -2,16 +2,17 @@
 import { useEffect, useReducer, useRef } from "react";
 
 export const PAGE = 200;
+/** The most pages held, so scrolling a long run end to end does not keep all of it (#316). */
+export const MAX_PAGES = 8;
 
 interface Store<T> {
   key: string;
   count: number;
   error: string | null;
-  busy: boolean;
   pages: Map<number, { stamp: number; items: T[] }>;
 }
 
-const empty = <T,>(key: string): Store<T> => ({ key, count: 0, error: null, busy: false, pages: new Map() });
+const empty = <T,>(key: string): Store<T> => ({ key, count: 0, error: null, pages: new Map() });
 
 /**
  * The items `first..last` of the list named by `key`, loaded a page at a time. `stamp` grows when
@@ -28,9 +29,12 @@ export function useWindow<T>(
   const ref = useRef<Store<T>>(empty(key));
   if (ref.current.key !== key) ref.current = empty(key);
   const store = ref.current;
+  // One load out at a time, whatever the list is called by then: typing in a search box or a fast
+  // run must not queue requests faster than the host answers them.
+  const busy = useRef(false);
   // After every render: whatever changed while a load was out is picked up when it lands.
   useEffect(() => {
-    if (store.busy || key === "") return;
+    if (busy.current || key === "") return;
     const want = new Set<number>();
     for (let p = Math.floor(first / PAGE); p <= Math.floor(Math.max(first, last) / PAGE); p++) want.add(p);
     // The page the next event lands in, which is how an append-only list learns that it grew.
@@ -40,7 +44,7 @@ export function useWindow<T>(
       return !held || (held.stamp !== stamp && (!appendOnly || held.items.length < PAGE));
     });
     if (!need.length) return;
-    store.busy = true;
+    busy.current = true;
     void Promise.all(
       need.map((p) =>
         load(p * PAGE, PAGE).then(
@@ -56,8 +60,15 @@ export function useWindow<T>(
         ),
       ),
     ).then(() => {
-      store.busy = false;
-      if (ref.current === store) arrived();
+      busy.current = false;
+      // Pages furthest from what is on screen go first. The last one asked for is the newest tail.
+      const middle = (first + last) / 2 / PAGE;
+      const far = [...store.pages.keys()].sort((a, b) => Math.abs(b - middle) - Math.abs(a - middle));
+      for (const p of far) {
+        if (store.pages.size <= MAX_PAGES) break;
+        if (!want.has(p)) store.pages.delete(p);
+      }
+      arrived();
     });
   });
   return {

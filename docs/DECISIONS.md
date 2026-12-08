@@ -987,3 +987,19 @@ I keep one rule set. The desktop sends a draft, and Rust applies it to the file 
 **Decision.** (1) Linux ships as a .deb, which depends on the distribution's own libraries. `tools/desktop/package.sh` can build the AppImage and `install-test.sh` covers it, but it is not published until the owner says the bundled libraries are fine. (2) Packaging settings live in `tauri.bundle.conf.json`, passed with `--config`, so a plain `cargo build` needs no generated files. (3) Provenance is a checksum list and `provenance.json` carrying the source tree id the release attestation signs; `release.yml` is not changed. (4) The licence gates allow anything outside #317's list by package name only.
 
 **Alternatives.** Publishing the AppImage with the LGPL notices and a source offer: it runs on more distributions, but it makes me the distributor of those libraries. Adding desktop jobs to `release.yml`: automatic provenance, but it ties every CLI release to a WebKitGTK build and a Mac runner for a preview.
+
+## D-314: replay reads, a rerun executes, and the comparison is worded in Rust (#314, B3.1)
+
+Replay is the projection of a run's first N events. `aibus-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `run-manifest.json` (`busfactory workflow manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
+
+**Alternatives.** Snapshots written beside the trace would make the first seek cheap, but they are a second file format to version and to keep from going stale. Shipping `Comparison` to React and formatting it there would put the unknown-versus-zero rule in two languages.
+
+## Desktop diagnostics (#315)
+
+I show #293's suggestions as they are, from the same Rust, and added one there: tool calls with no result in an attempt that ended. A run's evaluation result is read from `evaluation.json` in its directory, only when its run ids match. Without one, a suggestion isn't marked safe to copy and a comparison says nothing about correctness. Rejecting is kept in the view only.
+
+## D-316: bounds over bigger caps (#316, B3.3)
+
+I kept the canvas at 200 agents although #316 floats 500 visible nodes: the responsiveness targets say about 200, everything past it stays reachable by search, focus or expand, and nothing measured says 500 stays interactive. The bridge holds at most 4 runs and 200,000 events and drops the one left longest. Lists in the window keep 8 pages and have one request out. Long traces are parsed on several threads inside `aibus-trace`, which is the one place off-thread work paid for itself.
+
+**Alternatives.** Raising the cap with `onlyRenderVisibleElements` draws less but still lays out and holds every node, and needs its own webview measurement. A second on-disk index of the trace would make the first load cheaper still, at the price of a file to keep in step with `events.jsonl`.

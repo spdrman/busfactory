@@ -55,7 +55,7 @@ pub struct Recorded {
 /// Opens `path` for reading only when it is a regular file inside its directory: a symbolic link
 /// is refused (`O_NOFOLLOW`), the open of a FIFO or a device returns at once (`O_NONBLOCK`) and is
 /// then refused, so a hostile run directory cannot hang or redirect a view.
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut o = fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -127,12 +127,24 @@ impl Recorded {
 
     /// The events of `bytes`, read the way `TraceStore::read` reads a file, keeping each line.
     pub fn from_bytes(dir: &Path, bytes: &[u8]) -> Self {
-        let mut report = ReadReport::default();
-        let mut rows: Vec<(TraceEvent, Vec<u8>)> = Vec::new();
-        for line in bytes.split_inclusive(|b| *b == b'\n') {
-            if !line.ends_with(b"\n") {
-                report.torn_bytes += line.len() as u64;
-                break;
+        /// One complete line: an event of this schema, one of another schema, or neither.
+        // Boxing the event would cost an allocation a line, which is what this loop is saving.
+        #[allow(clippy::large_enum_variant)]
+        enum Line {
+            Event(TraceEvent),
+            Other,
+            Corrupt,
+        }
+        fn read(line: &[u8]) -> Line {
+            // Nearly every line is a current event, read in one pass. A line with a `\u` escape or
+            // bytes that are not UTF-8 goes the long way: the one pass skips unknown fields without
+            // checking them.
+            let fast = std::str::from_utf8(line)
+                .ok()
+                .filter(|l| !l.contains("\\u"))
+                .and_then(|l| serde_json::from_str::<TraceEvent>(l).ok());
+            if let Some(e) = fast.filter(|e| e.schema_version == SCHEMA_VERSION) {
+                return Line::Event(e);
             }
             let v = serde_json::from_slice::<Value>(line).ok();
             match v
@@ -141,13 +153,44 @@ impl Recorded {
                 .and_then(Value::as_u64)
             {
                 Some(s) if s == u64::from(SCHEMA_VERSION) => {
-                    match serde_json::from_value::<TraceEvent>(v.unwrap_or_default()) {
-                        Ok(e) => rows.push((e, line.to_vec())),
-                        Err(_) => report.corrupt_lines += 1,
-                    }
+                    serde_json::from_value(v.unwrap_or_default()).map_or(Line::Corrupt, Line::Event)
                 }
-                Some(_) => report.unsupported_schema += 1,
-                None => report.corrupt_lines += 1,
+                Some(_) => Line::Other,
+                None => Line::Corrupt,
+            }
+        }
+        /// Below this many lines a second thread costs more than it saves.
+        const PER_THREAD: usize = 4096;
+
+        let mut report = ReadReport::default();
+        let mut lines: Vec<&[u8]> = bytes.split_inclusive(|b| *b == b'\n').collect();
+        if let Some(torn) = lines.pop_if(|l| !l.ends_with(b"\n")) {
+            report.torn_bytes += torn.len() as u64;
+        }
+        // A long run is parsed on several threads (#316); the lines stay in file order.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let size = lines.len().div_ceil(threads).max(PER_THREAD);
+        let parse = |part: &[&[u8]]| part.iter().map(|l| read(l)).collect::<Vec<_>>();
+        let parsed: Vec<Vec<Line>> = if lines.len() <= size {
+            vec![parse(&lines)]
+        } else {
+            std::thread::scope(|s| {
+                let parts: Vec<_> = lines
+                    .chunks(size)
+                    .map(|part| s.spawn(move || parse(part)))
+                    .collect();
+                parts
+                    .into_iter()
+                    .map(|t| t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                    .collect()
+            })
+        };
+        let mut rows: Vec<(TraceEvent, Vec<u8>)> = Vec::with_capacity(lines.len());
+        for (line, read) in lines.iter().zip(parsed.into_iter().flatten()) {
+            match read {
+                Line::Event(e) => rows.push((e, line.to_vec())),
+                Line::Other => report.unsupported_schema += 1,
+                Line::Corrupt => report.corrupt_lines += 1,
             }
         }
         // The event id (a uuid v7) is the order; the position is only its rank, for display.
@@ -579,17 +622,24 @@ pub fn resolve(root: &Path, id: &str) -> Result<PathBuf, String> {
 
 /// Every run under `root`, most recently seen first.
 pub fn fleet(root: &Path) -> Vec<RunRow> {
-    let mut rows: Vec<RunRow> = run_dirs(root)
-        .iter()
-        .map(|name| match Recorded::load(&root.join(name)) {
-            Ok(rec) => RunRow::of(name, &rec),
-            Err(e) => {
-                let mut row = RunRow::of(name, &Recorded::from_bytes(&root.join(name), b""));
-                row.error = Some(clean(&e.to_string(), 160));
-                row
-            }
-        })
-        .collect();
+    fleet_by(root, |name| run_row(root, name))
+}
+
+/// The row of run `name`, read from its trace.
+pub fn run_row(root: &Path, name: &str) -> RunRow {
+    match Recorded::load(&root.join(name)) {
+        Ok(rec) => RunRow::of(name, &rec),
+        Err(e) => {
+            let mut row = RunRow::of(name, &Recorded::from_bytes(&root.join(name), b""));
+            row.error = Some(clean(&e.to_string(), 160));
+            row
+        }
+    }
+}
+
+/// `fleet` with the rows from `row`, for a caller that keeps the ones it already has (#316).
+pub fn fleet_by(root: &Path, mut row: impl FnMut(&str) -> RunRow) -> Vec<RunRow> {
+    let mut rows: Vec<RunRow> = run_dirs(root).iter().map(|name| row(name)).collect();
     rows.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then_with(|| a.id.cmp(&b.id)));
     rows
 }

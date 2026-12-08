@@ -324,3 +324,30 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 - **Linux aarch64 packages.** Only x86_64 is built and install-tested.
 - **Desktop in the release workflow.** Packages are built and attached by hand.
 - **A real icon.** The only one is the 64 pixel placeholder.
+
+## #314 recorded replay and comparison
+
+* **Writing `run-manifest.json` beside a trace.** Replay and Compare read it from the run directory, but nothing writes it there yet, so their provenance rows say "missing". The workflow host (#427) is where a run starts and should write it.
+* **Rerunning from the app.** There is no rerun command; `--rerun-of` only records one in the manifest.
+* **Evaluation results** are not picked up by the desktop comparison, so its evaluation row is "missing" for every run.
+* **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
+* **Graphs past 500 agents** show the first 500 at a cursor.
+* **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.
+
+## Desktop diagnostics (#315)
+
+- **Generated workflow diffs.** A #293 suggestion is a sentence, and a trace can't be tied to the workflow file that made it (nothing writes the run manifest next to a trace yet, #427). So I show what to try and let the person change a copy themselves; nothing proposes or applies a diff.
+- **Running the candidate.** The desktop can't start a run, so the evaluator compares two runs that are already recorded. It needs the workflow host (#427) to run a copy itself.
+- **Weak agent assignment and approval waiting.** They need events nothing emits yet, same as under #293.
+- **Writing `evaluation.json`.** I read an `EvaluationResult` from the run's directory, but no command writes one there yet.
+- **Policy evaluation (Jev).** Policy invariant checks count as failed checks in the comparison. I don't show them one by one.
+
+
+## #316 performance and data scale
+
+* **macOS.** Nothing is measured in WKWebView.
+* **Webview gaps.** The small dataset's live append p95 (899 ms in WebKitGTK under Xvfb) is unexplained, medium flat and the large nested live phase have no numbers, and app start and webview memory weren't measured (docs/desktop/PERF-316.md).
+* **Waterfall after an append** rebuilds the row order, so its cost grows with the run (docs/desktop/PERF-316.md). Keeping the order up to date as events arrive would fix it.
+* **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
+* **500 visible graph nodes** were not tried: the cap is 200.
+* **The #310 and #311 notes** about `list_runs` reading every run on each call, and about the first filter on a long run not being timed, are done here.

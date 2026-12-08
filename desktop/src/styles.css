@@ -171,6 +171,24 @@ dd { margin: 0; word-break: break-all; }
   .designer__body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
 }
 
+/* Replay and Compare (#314). */
+.replay { display: flex; flex-direction: column; height: 100%; width: 100%; min-height: 0; background: var(--ui-bg-app); color: var(--ui-text-primary); }
+.replay__body { flex: 1; min-height: 0; }
+.replay__view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.replay__note { margin: 0; padding: var(--ui-space-1) var(--ui-space-2); }
+.replay__graph { flex: 3; min-height: 14rem; }
+.replay__tables { flex: 2; min-height: 0; overflow: auto; padding: var(--ui-space-3); }
+.replay th[scope="row"] { position: static; font-weight: 400; }
+.replay caption { text-align: left; font-weight: 600; padding: var(--ui-space-3) 0 var(--ui-space-1); }
+.replay__cell { white-space: normal; }
+/* Missing is said in words; the italic and the quieter colour only repeat it. */
+.replay__cell[data-missing="true"] { color: var(--ui-text-secondary); font-style: italic; }
+
+/* Diagnostics (#315): existing token pairs only. */
+.diagnosis { margin: var(--ui-space-3) 0; padding: var(--ui-space-3); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.diagnosis h3 { margin: 0 0 var(--ui-space-2); font-size: var(--ui-font-size-md); }
+.diagnosis ul { list-style: none; padding: 0; }
+
 .dockview-theme-spike {
   --dv-group-view-background-color: var(--ui-bg-app);
   --dv-tabs-and-actions-container-background-color: var(--ui-bg-subtle);
