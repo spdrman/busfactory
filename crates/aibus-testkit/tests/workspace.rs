@@ -330,7 +330,10 @@ fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
                     .map(|p| p.parse().expect("numeric version"))
                     .collect();
                 if have.as_slice() < floor.as_slice() {
-                    below.push(format!("{name} {v} in {} is below {floor:?}", path.display()));
+                    below.push(format!(
+                        "{name} {v} in {} is below {floor:?}",
+                        path.display()
+                    ));
                 }
             }
         }
