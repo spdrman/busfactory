@@ -315,6 +315,7 @@ impl Context {
             Some("providers") => Ctx::Providers,
             Some("workflows") => Ctx::Workflows,
             Some("runs") => Ctx::Runs,
+            Some("devq") => Ctx::Devq,
             Some(m) if m.starts_with("models:") => Ctx::Models,
             Some("outcome") => Ctx::Outcome,
             Some(m) if m.starts_with("confirm:") => Ctx::Confirm,

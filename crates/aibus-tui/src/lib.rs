@@ -4,6 +4,8 @@
 pub mod app;
 pub mod commands;
 pub mod demo;
+pub mod devq;
+pub mod devq_detail;
 pub mod diagram;
 pub mod glyphs;
 pub mod hit;

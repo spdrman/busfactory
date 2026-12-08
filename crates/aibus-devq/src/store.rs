@@ -66,6 +66,8 @@ const MIGRATIONS: &[&str] = &["
         sha256 TEXT NOT NULL,
         PRIMARY KEY (attempt_id, id)
     );
+", "
+    ALTER TABLE attempts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -231,12 +233,14 @@ pub fn list(
         .map_err(internal)
 }
 
-/// Current attempts in any of `states`, oldest attempt first: the dispatch order.
+/// Current attempts in any of `states`, oldest attempt first: the dispatch order. One marked `gone`
+/// (unknown, and the pool holds nothing of it any more) is left out: there is nothing to follow and
+/// it takes no slot.
 pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, DevqError> {
     let marks = vec!["?"; states.len()].join(",");
     let mut statement = db
         .prepare(&format!(
-            "{SELECT_JOB} WHERE a.state IN ({marks}) ORDER BY a.id"
+            "{SELECT_JOB} WHERE a.state IN ({marks}) AND a.gone = 0 ORDER BY a.id"
         ))
         .map_err(internal)?;
     let rows = statement

@@ -504,22 +504,32 @@ pub enum SessionsCmd {
         #[arg(long, value_name = "DIR")]
         config_dir: Option<PathBuf>,
     },
-    /// Put aibus's hooks in your Claude Code settings, or take them out again
+    /// Put aibus's hooks in your Claude Code or Codex config, or take them out again
     #[command(subcommand)]
     Hooks(SessionsHooksCmd),
     /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
     AllowTranscripts {
-        /// The client; only `claude` exists in phase 1
+        /// The client; transcripts are read for `claude` only
         client: String,
         /// Switch it off again
         #[arg(long)]
         revoke: bool,
     },
+    /// Start a run busfactory owns from a copy of a session, after you confirm the prompt
+    Fork {
+        /// A session id or a unique prefix of one, a background job id or a unique name
+        session: String,
+        /// The prompt for the copy (redacted before it leaves; 8 KiB at most)
+        text: String,
+        /// The Claude Code config directory (default: CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsHooksCmd {
-    /// Show the exact change to `<config>/settings.json` and ask before writing it
+    /// Show the exact change to the client's hooks file and ask before writing it
     Install {
         #[arg(long, value_name = "CLIENT")]
         client: String,
@@ -899,6 +909,7 @@ mod tests {
         "sessions hooks install",
         "sessions hooks uninstall",
         "sessions allow-transcripts",
+        "sessions fork",
         "extensions search",
         "extensions install",
         "extensions verify",
