@@ -1,0 +1,42 @@
+#!/bin/sh
+# The real-webview measurement of #310: the release app in WebKitGTK 4.1 under Xvfb with software
+# rendering, driven through tauri-driver. Run it inside the desktop image (desktop/Dockerfile.linux)
+# with a throwaway copy of the repository as the working directory, on 4 cpus:
+#
+#   docker run --rm --platform linux/amd64 --cpus 4 -v <copy>:/work -w /work <image> sh tools/desktop/measure-310.sh
+#
+# It installs the WebKit driver into the container, so use --rm. The Xvfb numbers get twice every
+# primary target and track regressions only: they cannot pass or fail the gate on their own.
+set -eu
+root=$(pwd)
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/target}
+apt-get update >/dev/null && apt-get install -y --no-install-recommends webkit2gtk-driver >/dev/null
+command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --locked --root /tmp/tauri-driver >/dev/null 2>&1
+export PATH="/tmp/tauri-driver/bin:$PATH" RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
+( cd shared-ui && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null )
+( cd desktop && npm ci --no-audit --no-fund >/dev/null && npx tauri build --no-bundle -- --locked )
+rm -rf /tmp/data /tmp/state
+BUSFACTORY_DATASETS=/tmp/data cargo +1.89 test -p aibus-bridge --locked --release --test deltas_310 -- --ignored write_measurement_datasets_310
+mkdir -p /tmp/data/small && cp fixtures/claude-code/traces-284/07-deleg/events.jsonl /tmp/data/small/
+
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+  LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1 DISPLAY=:99
+Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+sleep 2
+echo "host: $(uname -m), $(nproc) cpus visible, $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+echo "webview: webkit2gtk-4.1 $(dpkg-query -W -f='${Version}' libwebkit2gtk-4.1-0), Xvfb, software rendering"
+echo "commit: ${COMMIT:-unknown}, $(date -u +%FT%TZ)"
+
+for spec in small:3 medium-flat:50 medium-nested:50 large-flat:500 large-nested:500; do
+  name=${spec%:*} agents=${spec#*:}
+  runs=/tmp/state/$name/aibus/traces
+  for i in 1 2 3 4 5; do mkdir -p "$runs/run-$i" && cp "/tmp/data/$name/events.jsonl" "$runs/run-$i/"; done
+  XDG_STATE_HOME=/tmp/state/$name XDG_CACHE_HOME=/tmp/cache dbus-run-session -- tauri-driver --port 4444 >/tmp/driver-$name.log 2>&1 &
+  driver=$!
+  sleep 2
+  node "$root/tools/desktop/measure-310.mjs" "$name" "$agents" "$runs" "$CARGO_TARGET_DIR/release/aibus-desktop" ||
+    { echo "$name: failed"; tail -20 /tmp/driver-$name.log; }
+  kill $driver 2>/dev/null || true
+  pkill -x aibus-desktop 2>/dev/null || true
+  sleep 2
+done
