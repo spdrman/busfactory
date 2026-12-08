@@ -65,8 +65,11 @@ pub struct Server {
     pub tls_key: Option<PathBuf>,
     /// Client tokens and their principals; readable by the coordinator's account only.
     pub tokens_file: Option<PathBuf>,
-    /// How worker containers reach the coordinator.
+    /// How worker containers reach the coordinator. With it the pool's images run `devq-runner`,
+    /// which reports back here; without it a job's argv is the container's command.
     pub worker_url: Option<String>,
+    /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
+    pub worker_ca: Option<PathBuf>,
 }
 
 impl Default for Server {
@@ -78,6 +81,7 @@ impl Default for Server {
             tls_key: None,
             tokens_file: None,
             worker_url: None,
+            worker_ca: None,
         }
     }
 }
@@ -174,16 +178,6 @@ fn cpu_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         Cpu::Text(s) => s,
     })
 }
-
-/// The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
-const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
-    ("lint", "1", "2GiB", 10),
-    ("unit-test", "2", "4GiB", 30),
-    ("build", "4", "8GiB", 45),
-    ("integration", "4", "8GiB", 45),
-    ("e2e", "4", "16GiB", 60),
-    ("release-build", "8", "16GiB", 90),
-];
 
 /// A job as a person or an agent describes it, before the profile is applied.
 #[derive(Clone, Debug, Default)]
@@ -316,6 +310,14 @@ impl DevqConfig {
                 "server.listen {listen} is not loopback, so server.tls_cert and server.tls_key are required"
             )));
         }
+        if let Some(url) = &self.server.worker_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.worker_url {url:?} must be https, so a job's token is not sent in the clear"
+                )));
+            }
+        }
         let cap = self.cap()?;
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
@@ -371,6 +373,15 @@ impl DevqConfig {
 
     /// A profile of this config, else the built-in one.
     pub fn profile(&self, name: &str) -> Result<Profile, DevqError> {
+        // The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
+        const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
+            ("lint", "1", "2GiB", 10),
+            ("unit-test", "2", "4GiB", 30),
+            ("build", "4", "8GiB", 45),
+            ("integration", "4", "8GiB", 45),
+            ("e2e", "4", "16GiB", 60),
+            ("release-build", "8", "16GiB", 90),
+        ];
         if let Some(p) = self.profiles.get(name) {
             return Ok(p.clone());
         }

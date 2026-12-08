@@ -159,9 +159,11 @@ version = "0.2.1"
 dependencies = [
  "aibus-devq-core",
  "async-trait",
+ "base64 0.22.1",
  "bollard",
  "bytes",
  "clap",
+ "futures-util",
  "http",
  "http-body-util",
  "hyper",
@@ -213,9 +215,13 @@ dependencies = [
 name = "aibus-devq-runner"
 version = "0.2.1"
 dependencies = [
+ "aibus-devq",
  "aibus-devq-core",
+ "rcgen",
  "reqwest",
  "rustix 1.1.6",
+ "rustls",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tar",

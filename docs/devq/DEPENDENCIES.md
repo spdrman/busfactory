@@ -10,7 +10,7 @@ devq follows the workspace: Rust 1.89, `deny.toml` as it is, one `Cargo.lock`. I
 | `aibus-devq` | CLI, and later the coordinator, store, Swarm backend and HTTP client | yes |
 | `aibus-devq-runner` | the `devq-runner` binary in worker images | yes |
 
-The names follow the repo's `aibus-*` convention (the command is `busfactory`, crate names stayed). There is no `devq` executable.
+The crates keep the `aibus-` prefix like the rest of the repo. There is no `devq` executable.
 
 `aibus-tui` and `aibus-mcp` depend on `aibus-devq-core` only. The workspace tests ban a network stack under both, so the screen and the MCP tools get a `DevqClient` handed to them.
 

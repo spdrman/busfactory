@@ -208,8 +208,8 @@ fn a_job_made_by_another_client_is_the_same_job_here() {
         .to_string();
     let listed = r.ok("devq_list", json!({"state": "queued", "limit": 5}));
     assert_eq!(
-        listed["jobs"][0]["id"].as_str().unwrap().replace('-', ""),
-        theirs
+        listed["jobs"][0]["id"].as_str().unwrap().parse::<JobId>(),
+        theirs.parse::<JobId>()
     );
     assert_eq!(
         r.ok("devq_cancel", json!({"job_id": theirs}))["state"],
