@@ -11,12 +11,14 @@
 //!
 //! * `control`: guidance to a session (#373), over the documented inbox socket only, with consent
 //!   at both ends. Nothing here types a key, answers a permission prompt or changes a setting.
+//! * `fork`: a copy of a session as a run busfactory owns (#429); the open one is not touched.
 #![forbid(unsafe_code)]
 
 pub mod agents;
 pub mod client;
 pub mod codex;
 pub mod control;
+pub mod fork;
 pub mod hooks;
 pub mod intent;
 pub mod show;

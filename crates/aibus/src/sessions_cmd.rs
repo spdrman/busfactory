@@ -2,7 +2,8 @@
 //! threads, #428) open in other terminals and tap in to one, read-only. The texts come from `aibus_tap::show`, which builds on
 //! `aibus_trace::view`, so this prints what `/sessions` and `/tap` show and what `aibus runs
 //! inspect` prints for the graph and timeline. `send` (#373) is the one way to reach a Claude Code session:
-//! the inbox socket, a keyboard confirmation each time, never a permission answer.
+//! the inbox socket, a keyboard confirmation each time, never a permission answer. `fork` (#429)
+//! leaves the session alone and runs a copy of it under the supervisor.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::MetadataExt;
@@ -12,9 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use aibus_core::{AibusError, Redactor};
+use aibus_supervisor::cli::{bounded_env, capture, discover, probe};
+use aibus_supervisor::{supervise, Normalizer};
 use aibus_tap::client::{Claude, Client};
 use aibus_tap::codex::Codex;
-use aibus_tap::{agents, hooks, show, tap, transcript, Env};
+use aibus_tap::{agents, fork, hooks, show, tap, transcript, Env};
+use aibus_trace::{AttemptStatus, PayloadPolicy, StoreLimits, TraceStore};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
@@ -22,8 +26,10 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use crate::cli::{Global, SessionsArgs, SessionsCmd, SessionsHooksCmd};
+use crate::signals::{Signal, Signals};
 
 fn usage(s: impl Into<String>) -> AibusError {
     AibusError::Usage(s.into())
@@ -148,6 +154,124 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 .ok_or_else(|| usage("watch only: claude has no documented way in"))?
                 .map_err(usage)?;
             writeln!(out, "{said}")?;
+        }
+        SessionsCmd::Fork {
+            session,
+            text,
+            config_dir,
+        } => {
+            let e = env(g, config_dir)?;
+            let mut list =
+                agents::parse_agents(&agents::run_agents_json().map_err(usage)?).map_err(usage)?;
+            agents::merge_local(&mut list, &e.config.join("sessions"));
+            let s = agents::resolve(&list, session).map_err(usage)?;
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err(usage(
+                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no fork",
+                ));
+            }
+            let set: Vec<(&str, &str)> = config_dir
+                .as_deref()
+                .and_then(std::path::Path::to_str)
+                .map(|d| ("CLAUDE_CONFIG_DIR", d))
+                .into_iter()
+                .collect();
+            let child_env =
+                bounded_env(std::env::vars_os(), &[], &set).map_err(|e| usage(e.to_string()))?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            // The official CLI from PATH, held to the supervisor's rules, and what it can do.
+            let (exe, probed) = rt.block_on(async {
+                let path = std::env::var_os("PATH").unwrap_or_default();
+                let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+                let found = discover(&dirs, "claude", &child_env).await;
+                let exe = found
+                    .chosen
+                    .and_then(|i| found.candidates[i].resolved.clone())
+                    .ok_or_else(|| usage("no usable `claude` on PATH"))?;
+                let wait = Duration::from_secs(10);
+                let version = capture(&exe, &["--version"], &child_env, wait, 4096).await?;
+                let help = capture(&exe, &["--help"], &child_env, wait, 1 << 20).await?;
+                let probed = probe(
+                    &String::from_utf8_lossy(&version),
+                    &String::from_utf8_lossy(&help),
+                )
+                .map_err(|e| usage(e.to_string()))?;
+                Ok::<_, AibusError>((exe, probed))
+            })?;
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            let mut confirm = |p: &str| {
+                let _ = write!(out, "{p}\nstart it? [y/N] ");
+                let _ = out.flush();
+                let mut line = String::new();
+                std::io::stdin().lock().read_line(&mut line).is_ok()
+                    && matches!(line.trim(), "y" | "Y" | "yes")
+            };
+            let (mut launch, attempt) = fork::launch(
+                &e,
+                s,
+                text,
+                (exe, &probed, child_env),
+                redactor,
+                now,
+                &mut confirm,
+            )
+            .map_err(usage)?;
+            if cfg!(target_os = "linux") {
+                launch.helper = Some("/proc/self/exe".into());
+            }
+            let run = attempt.workflow_run_id.to_string();
+            let dir = g.paths()?.state.join("traces").join(&run);
+            let (mut store, _) = TraceStore::open(
+                &dir,
+                redactor.clone(),
+                PayloadPolicy::MetadataOnly,
+                StoreLimits::default(),
+            )
+            .map_err(|e| usage(format!("run {run}: {e}")))?;
+            let mut norm = Normalizer::with_ids(attempt, store.ids());
+            writeln!(out, "run {run}: started; Ctrl-C stops it")?;
+            out.flush()?;
+            let outcome = rt.block_on(async {
+                let mut signals = Signals::new()?;
+                let cancel = CancellationToken::new();
+                let work = supervise(launch, &mut norm, &mut store, cancel.clone());
+                tokio::pin!(work);
+                let done = loop {
+                    tokio::select! {
+                        done = &mut work => break done,
+                        s = signals.recv() => if s == Signal::Stop { cancel.cancel() },
+                    }
+                };
+                done.map_err(|e| usage(e.to_string()))
+            })?;
+            drop(store);
+            let completed = outcome.status == AttemptStatus::Completed;
+            writeln!(
+                out,
+                "run {run}: {}; `busfactory runs inspect {run}` shows it",
+                if completed {
+                    "completed"
+                } else {
+                    "did not complete"
+                }
+            )?;
+            let new_session = TraceStore::read(&dir)?
+                .0
+                .into_iter()
+                .filter_map(|ev| ev.native.session_id)
+                .find(|id| id != &s.session_id && tap::valid_id(id));
+            if let Some(id) = new_session {
+                writeln!(
+                    out,
+                    "the new session is {id}: `claude --resume {id}` opens it"
+                )?;
+            }
+            out.flush()?;
+            return Ok(u8::from(!completed));
         }
         SessionsCmd::Hooks(h) => {
             let (cmd, client, config_dir, yes) = match h {

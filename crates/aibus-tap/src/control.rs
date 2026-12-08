@@ -43,29 +43,11 @@ impl Inbound {
     }
 }
 
-/// The value one settings file holds, if it holds the key. An unrecognised value is not guessed
+const MAX_SETTINGS: u64 = 1 << 20;
+
+/// The value a settings object holds, if it holds the key. An unrecognised value is not guessed
 /// at: `unknown` is what to use for it.
-fn read_value(path: &Path, own_only: bool, unknown: Inbound) -> Option<Inbound> {
-    const MAX_SETTINGS: u64 = 1 << 20;
-    let buf = if own_only {
-        crate::read_own(path, MAX_SETTINGS)?
-    } else {
-        // Managed settings are usually owned by root, so no ownership check; no link either.
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
-            )
-            .open(path)
-            .ok()?;
-        if !f.metadata().ok()?.is_file() {
-            return None;
-        }
-        let mut b = Vec::new();
-        f.take(MAX_SETTINGS).read_to_end(&mut b).ok()?;
-        b
-    };
-    let v: Value = serde_json::from_slice(&buf).ok()?;
+fn value_in(v: &Value, unknown: Inbound) -> Option<Inbound> {
     let raw = v.get("crossSessionInbound")?;
     Some(match raw.as_str() {
         Some("accept") => Inbound::Accept,
@@ -73,6 +55,36 @@ fn read_value(path: &Path, own_only: bool, unknown: Inbound) -> Option<Inbound> 
         Some("refuse") => Inbound::Refuse,
         _ => unknown,
     })
+}
+
+/// One of the user's own settings files. One that cannot be read says nothing.
+fn read_value(path: &Path) -> Option<Inbound> {
+    let buf = crate::read_own(path, MAX_SETTINGS)?;
+    value_in(&serde_json::from_slice(&buf).ok()?, Inbound::Hold)
+}
+
+/// The managed settings fail closed: only a file that is not there says nothing. One that is
+/// there but cannot be read (no permission, a link, not a file, over 1 MiB, not a JSON object)
+/// might say `refuse`, so it counts as that.
+fn read_managed(path: &Path) -> Option<Inbound> {
+    // Managed settings are usually owned by root, so no ownership check; no link either.
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path);
+    let f = match opened {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(Inbound::Refuse),
+    };
+    let mut buf = Vec::new();
+    let read = f.metadata().is_ok_and(|m| m.is_file())
+        && f.take(MAX_SETTINGS + 1).read_to_end(&mut buf).is_ok()
+        && buf.len() as u64 <= MAX_SETTINGS;
+    match serde_json::from_slice::<Value>(&buf) {
+        Ok(v) if read && v.is_object() => value_in(&v, Inbound::Refuse),
+        _ => Some(Inbound::Refuse),
+    }
 }
 
 /// Where the vendor puts managed settings on this OS.
@@ -87,14 +99,15 @@ pub fn managed_path() -> PathBuf {
 /// `crossSessionInbound` with the vendor's precedence: managed settings win over the user's, and
 /// a project or local value counts only when it is stricter than what is already in force (so a
 /// repository can never loosen what the user or the administrator set). An unrecognised value
-/// holds in user, project and local settings and refuses in managed settings.
+/// holds in user, project and local settings and refuses in managed settings, and so does a
+/// managed file that exists and cannot be read.
 pub fn inbound(config: &Path, project: &Path, managed: Option<&Path>) -> Inbound {
-    let managed = managed.and_then(|p| read_value(p, false, Inbound::Refuse));
-    let user = read_value(&config.join("settings.json"), true, Inbound::Hold);
+    let managed = managed.and_then(read_managed);
+    let user = read_value(&config.join("settings.json"));
     let mut now = managed.or(user).unwrap_or(Inbound::Unset);
     for f in ["settings.json", "settings.local.json"] {
         let p = project.join(".claude").join(f);
-        if let Some(v) = read_value(&p, true, Inbound::Hold) {
+        if let Some(v) = read_value(&p) {
             if v.rank() > now.rank() {
                 now = v;
             }
@@ -104,7 +117,8 @@ pub fn inbound(config: &Path, project: &Path, managed: Option<&Path>) -> Inbound
 }
 
 /// The inbox socket, only when it is a socket (not a link to one) of this user that nobody else
-/// can write to.
+/// can write to, in a directory of this user that nobody else can write to (so nobody else can
+/// swap the socket).
 fn trusted_socket(p: &Path) -> Result<(), String> {
     let m = std::fs::symlink_metadata(p).map_err(|e| format!("inbox socket: {e}"))?;
     if !m.file_type().is_socket() {
@@ -118,6 +132,81 @@ fn trusted_socket(p: &Path) -> Result<(), String> {
             "inbox socket is group or world writable, so other users could write to it".into(),
         );
     }
+    let parent = p
+        .parent()
+        .ok_or_else(|| "inbox socket has no directory".to_string())?;
+    let d =
+        std::fs::symlink_metadata(parent).map_err(|e| format!("inbox socket directory: {e}"))?;
+    if !d.is_dir() || d.uid() != rustix::process::getuid().as_raw() || d.mode() & 0o022 != 0 {
+        return Err(
+            "inbox socket directory is not a directory of yours that only you can write to".into(),
+        );
+    }
+    Ok(())
+}
+
+/// `text` trimmed, when it is something to send: no character a terminal would interpret (ESC,
+/// CR, C1, bidi, zero-width; newlines are fine), so what the operator sees at the prompt is
+/// exactly what leaves, not empty, and at most `MAX_TEXT`.
+pub(crate) fn plain_text(text: &str) -> Result<&str, String> {
+    if text.chars().any(|c| {
+        c != '\n' && {
+            let mut b = [0u8; 4];
+            let one: &str = c.encode_utf8(&mut b);
+            aibus_trace::view::clean(one, 1) != one
+        }
+    }) {
+        return Err("the text has control characters a terminal would interpret (escape, carriage return, bidi and the like); remove them".into());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("nothing to send".into());
+    }
+    if text.len() > MAX_TEXT {
+        return Err("the text is capped at 8 KiB".into());
+    }
+    Ok(text)
+}
+
+/// The control state directory (locks and the audit log), made owner-only.
+pub(crate) fn control_dir(env: &Env) -> Result<PathBuf, String> {
+    let dir = env.state.join("taps").join("control");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("control dir: {e}"))?;
+    Ok(dir)
+}
+
+/// An exclusive `flock` on the control directory's guard file, held until the file is dropped.
+fn guard(dir: &Path) -> Result<std::fs::File, String> {
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join(".guard"))
+        .map_err(|e| format!("control lock: {e}"))?;
+    rustix::fs::flock(&f, rustix::fs::FlockOperation::LockExclusive)
+        .map_err(|e| format!("control lock: {e}"))?;
+    Ok(f)
+}
+
+/// Refuses an eleventh send inside a minute, counted from the audit rows of every session.
+fn under_rate(audit: &Path, now_ms: i64) -> Result<(), String> {
+    let sent = std::fs::read_to_string(audit)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["via"] == "tap" && v["outcome"] == "sent")
+        .filter_map(|v| v["ts_ms"].as_i64())
+        // A row stamped a moment after this caller read its clock still counts.
+        .filter(|t| *t > now_ms - 60_000 && *t <= now_ms + 60_000)
+        .count();
+    if sent >= 10 {
+        return Err("more than 10 a minute: wait a little before sending again".into());
+    }
     Ok(())
 }
 
@@ -125,15 +214,7 @@ fn trusted_socket(p: &Path) -> Result<(), String> {
 /// and the takeover of a dead holder's lock run under an exclusive `flock` on a guard file, so
 /// two callers cannot both take over, and nobody reads a pid that is half written.
 fn lock(dir: &Path, path: &Path) -> Result<(), String> {
-    let guard = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(dir.join(".guard"))
-        .map_err(|e| format!("control lock: {e}"))?;
-    rustix::fs::flock(&guard, rustix::fs::FlockOperation::LockExclusive)
-        .map_err(|e| format!("control lock: {e}"))?;
+    let _guard = guard(dir)?;
     let held = std::fs::read_to_string(path)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok());
@@ -148,10 +229,10 @@ fn lock(dir: &Path, path: &Path) -> Result<(), String> {
         .open(path)
         .and_then(|mut f| writeln!(f, "{}", std::process::id()))
         .map_err(|e| format!("control lock: {e}"))
-    // `guard` closes here and releases the flock.
+    // `_guard` closes here and releases the flock.
 }
 
-fn audit_append(path: &Path, row: &Value) -> Result<(), String> {
+pub(crate) fn audit_append(path: &Path, row: &Value) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -186,24 +267,7 @@ pub fn send(
     if !crate::tap::valid_id(&session.session_id) {
         return Err("not a plain session id".into());
     }
-    // What the terminal would interpret (ESC, CR, C1, bidi, zero-width) is refused outright, so
-    // what the operator sees at the prompt is exactly what leaves. Newlines are fine.
-    if text.chars().any(|c| {
-        c != '\n' && {
-            let mut b = [0u8; 4];
-            let one: &str = c.encode_utf8(&mut b);
-            aibus_trace::view::clean(one, 1) != one
-        }
-    }) {
-        return Err("guidance has control characters a terminal would interpret (escape, carriage return, bidi and the like); remove them".into());
-    }
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("nothing to send".into());
-    }
-    if text.len() > MAX_TEXT {
-        return Err("guidance is capped at 8 KiB".into());
-    }
+    let text = plain_text(text)?;
     let project = Path::new(&session.cwd);
     let default_managed = managed_path();
     let setting = inbound(
@@ -213,41 +277,21 @@ pub fn send(
         } else {
             Path::new("/nonexistent")
         },
-        managed.or_else(|| {
-            default_managed
-                .exists()
-                .then_some(default_managed.as_path())
-        }),
+        Some(managed.unwrap_or(&default_managed)),
     );
     if setting == Inbound::Refuse {
-        return Err("the session's crossSessionInbound is `refuse`, so nothing is sent; aibus never changes that setting".into());
+        return Err("the session's crossSessionInbound is `refuse` (managed settings that cannot be read count as that), so nothing is sent; aibus never changes that setting".into());
     }
     trusted_socket(sock)?;
 
-    let dir = env.state.join("taps").join("control");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .map_err(|e| format!("control dir: {e}"))?;
+    let dir = control_dir(env)?;
     let audit = dir.join("audit.jsonl");
     let lock_path = dir.join(format!("{}.lock", session.session_id));
     lock(&dir, &lock_path)?;
     // The lock is released on every exit from this block.
     let result = (|| -> Result<String, String> {
-        // Counted from the audit rows once the session's lock is held (the count is still
-        // global, so two sessions sent to at the same instant can each see 9: docs/DEFERRED.md).
-        let sent = std::fs::read_to_string(&audit)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .filter(|v| v["via"] == "tap" && v["outcome"] == "sent")
-            .filter_map(|v| v["ts_ms"].as_i64())
-            .filter(|t| *t > now_ms - 60_000 && *t <= now_ms)
-            .count();
-        if sent >= 10 {
-            return Err("more than 10 a minute: wait a little before sending again".into());
-        }
+        // A first count, so nobody is asked to confirm something that cannot go.
+        under_rate(&audit, now_ms)?;
         let clean = redactor.redact(text);
         let message = format!(
             "[aibus] guidance sent from aibus by the person at the keyboard, not a permission answer: {clean}"
@@ -267,8 +311,31 @@ pub fn send(
                 "sha256": aibus_trace::sha256_hex(clean.as_bytes()),
             })
         };
+        // The count and the new row are one step under the control directory's lock, so two
+        // sessions sent to at once cannot both take the last slot. It is taken only after the
+        // yes, never while a person is deciding.
+        let _guard = guard(&dir)?;
+        under_rate(&audit, now_ms)?;
+        // Checked again: the socket may have changed while I was reading the prompt.
+        trusted_socket(sock)?;
         let wrote = (|| -> std::io::Result<()> {
             let mut c = UnixStream::connect(sock)?;
+            // Whoever is listening has to be this user too, whatever the file system said.
+            let probe = c.try_clone()?;
+            probe.set_nonblocking(true)?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()?;
+            let peer = {
+                let _in = rt.enter();
+                tokio::net::UnixStream::from_std(probe)?.peer_cred()?
+            };
+            if peer.uid() != rustix::process::getuid().as_raw() {
+                return Err(std::io::Error::other(
+                    "the process listening on it belongs to another user",
+                ));
+            }
+            c.set_nonblocking(false)?;
             c.set_write_timeout(Some(Duration::from_secs(3)))?;
             let line = format!("{}\n", json!({"text": message}));
             c.write_all(line.as_bytes())?;
@@ -308,6 +375,6 @@ pub fn status_lines(session: &Session, setting: Inbound) -> String {
         ""
     };
     format!(
-        "control: send guidance{held} with `busfactory sessions send <session> <text>`, confirmed each time; change the plan: guidance that asks for it; cancel: not available for this client; {never}\n"
+        "control: send guidance{held} with `busfactory sessions send <session> <text>`, confirmed each time; change the plan: guidance that asks for it; cancel: not available for this client; or work on a copy with `busfactory sessions fork <session> <text>`; {never}\n"
     )
 }
