@@ -48,19 +48,49 @@ th, td { text-align: left; padding: var(--ui-space-1) var(--ui-space-2); border-
 th { color: var(--ui-text-secondary); font-weight: 600; position: sticky; top: calc(-1 * var(--ui-space-3)); z-index: 1; background: var(--ui-bg-app); }
 tr[data-selected="true"] td { background: var(--ui-surface-selected); }
 tr[tabindex]:focus-visible { outline: 2px solid var(--ui-focus-ring); outline-offset: -2px; }
-.node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
-.node[data-selected="true"] rect { stroke: var(--accent); stroke-width: 3; }
-.node text { fill: var(--text); }
-.node .sub { fill: var(--muted); font-size: 11px; }
-.node[data-status="completed"] rect, .node[data-status="stopped"] rect { stroke: var(--ok); }
-.node[data-status="failed"] rect { stroke: var(--fail); }
-.node[data-status="running"] rect { stroke: var(--accent); stroke-dasharray: 5 3; }
-.link { stroke: var(--border); stroke-width: 1.5; fill: none; }
-.link.delegation { stroke: var(--accent); stroke-width: 2; }
-.node { cursor: pointer; }
+.run { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); height: 100%; min-height: 0; position: relative; }
+.run__error { position: absolute; z-index: 5; margin: var(--ui-space-2); color: var(--ui-text-danger); background: var(--ui-surface-raised); }
+.graph { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--ui-bg-app); }
+.graph__bar { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: center; padding: var(--ui-space-2); border-bottom: 1px solid var(--ui-divider); }
+.graph__bar input, .graph__bar select, .banner select { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }
+.graph__legend { margin: 0; padding: var(--ui-space-1) var(--ui-space-2); }
+.graph__canvas { flex: 1; min-height: 0; }
+.graph__canvas .react-flow { --xy-background-color: var(--ui-bg-app); --xy-controls-button-background-color: var(--ui-surface-raised); --xy-controls-button-background-color-hover: var(--ui-surface-selected); --xy-controls-button-color: var(--ui-text-primary); --xy-controls-button-color-hover: var(--ui-text-primary); --xy-controls-button-border-color: var(--ui-border); --xy-attribution-background-color: var(--ui-bg-app); }
+.react-flow__attribution a { color: var(--ui-text-secondary); }
+.react-flow__handle { visibility: hidden; }
+.agent { display: flex; width: 230px; height: 84px; box-sizing: border-box; overflow: hidden; background: var(--ui-surface-raised); color: var(--ui-text-primary); border: 2px solid var(--ui-border); border-radius: var(--ui-radius-md); }
+.agent[data-status="completed"], .agent[data-status="stopped"] { border-color: var(--ui-text-success); }
+.agent[data-status="failed"] { border-color: var(--ui-text-danger); }
+.agent[data-status="running"] { border-color: var(--ui-text-link); border-style: dashed; }
+.agent[data-selected="true"] { outline: 3px solid var(--ui-focus-ring); }
+.agent[data-match="false"] { border-style: dotted; background: var(--ui-bg-app); }
+.agent__main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: var(--ui-space-1) var(--ui-space-2); background: none; border: 0; color: inherit; font: inherit; line-height: 1.25; cursor: pointer; text-align: left; }
+.agent__main > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent__main .sub { color: var(--ui-text-secondary); font-size: 11px; }
+.agent__side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: var(--ui-space-1); }
+.chip { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); font: inherit; font-size: 11px; cursor: pointer; }
+.chip:disabled { color: var(--ui-text-secondary); cursor: default; }
+.chip[aria-pressed="true"] { background: var(--ui-surface-selected); }
+.agent__side .chip[data-level="unavailable"] { max-width: 5.5rem; }
+.edge-label { position: absolute; pointer-events: all; }
+/* An evidence level is a line style and a word, never colour alone. */
+.chip[data-level="observed"] { border-style: solid; border-color: var(--ui-text-primary); }
+.chip[data-level="correlated"] { border-style: dashed; border-color: var(--ui-text-link); }
+.chip[data-level="inferred"] { border-style: dotted; border-width: 2px; border-color: var(--ui-text-warning); }
+.chip[data-level="unavailable"] { border-style: double; border-width: 3px; border-color: var(--ui-text-danger); }
+.react-flow__edge-path.delegation { stroke-width: 2; }
+.react-flow__edge-path.delegation--observed { stroke: var(--ui-text-primary); }
+.react-flow__edge-path.delegation--correlated { stroke: var(--ui-text-link); stroke-dasharray: 10 5; }
+.react-flow__edge-path.delegation--inferred { stroke: var(--ui-text-warning); stroke-dasharray: 2 5; }
+.react-flow__edge-path.delegation--unavailable { stroke: var(--ui-text-danger); stroke-dasharray: 12 4 2 4; }
+.react-flow__edge-path.delegation--selected { stroke-width: 4; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--ui-space-1) var(--ui-space-3); }
 dt { color: var(--ui-text-secondary); }
 dd { margin: 0; word-break: break-all; }
+
+@media (max-width: 900px) {
+  .run { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(18rem, 2fr) minmax(0, 1fr); }
+}
 
 .dockview-theme-spike {
   --dv-group-view-background-color: var(--ui-bg-app);

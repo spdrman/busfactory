@@ -1,38 +1,38 @@
 import { Button } from "@sharedui/react-primitives";
-import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
-import type { Snapshot, StackInfo } from "../../ipc";
-import { inTauri } from "./useFixtureReplay";
+import type { RunSource } from "./useRunSource";
 
-// Always on screen: says whether what is shown is a recorded fixture or a live run. The spike only
-// ever gets a fixture, and there is deliberately no control that pretends to start a live one.
-export function ProvenanceBanner({ snap, error, onReplay }: { snap: Snapshot | null; error: string | null; onReplay: () => void }) {
-  const [stack, setStack] = useState<StackInfo | null>(null);
-  useEffect(() => {
-    if (inTauri) invoke<StackInfo>("stack_info").then(setStack).catch(() => {});
-  }, []);
-  const prov = snap?.provenance;
+// Always on screen: says whether what is shown is the recorded fixture or a run from this machine.
+// There is deliberately no control that pretends to start a live one.
+export function ProvenanceBanner({ from }: { from: RunSource }) {
+  const { source, run, replay, runs, error } = from;
   return (
-    <div className="banner" role="status">
-      {prov?.kind === "fixture" ? (
-        <>
-          <strong>Fixture</strong>
-          <span>
-            {prov.label}. Capture {prov.capture}, Claude Code {prov.cli_version}. Step {snap!.step}/{snap!.steps}.
-          </span>
-        </>
-      ) : prov?.kind === "live" ? (
-        <strong>Live</strong>
-      ) : (
-        <span>{error ?? "Starting..."}</span>
-      )}
-      <Button variant="primary" size="sm" onClick={onReplay}>Replay</Button>
-      {stack && (
-        <span className="stack">
-          Tauri {stack.tauri}, {stack.os}/{stack.arch}, webview {stack.webview ?? "unknown"}
-        </span>
-      )}
-      {error && prov && <span>{error}</span>}
+    <div className="banner">
+      <span role="status">
+        {source === "fixture" && replay ? (
+          <>
+            <strong>Fixture</strong> {replay.label}. Capture {replay.capture}, Claude Code {replay.cli_version}.
+          </>
+        ) : source === "runs" ? (
+          <>
+            <strong>Recorded run</strong> {run}, read from this machine's traces.
+          </>
+        ) : (
+          (error ?? "Starting...")
+        )}
+      </span>
+      <label>
+        Run{" "}
+        <select aria-label="Recorded runs" value={source === "runs" ? (run ?? "") : ""} onFocus={() => void from.refresh()} onChange={(e) => e.target.value && from.open(e.target.value)}>
+          <option value="">{runs.length ? "pick a recorded run" : "no recorded runs"}</option>
+          {runs.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.id} ({r.state}, {r.agents} agents)
+            </option>
+          ))}
+        </select>
+      </label>
+      <Button variant="primary" size="sm" onClick={() => void from.replayFixture()}>Replay fixture</Button>
+      {error && source && <span>{error}</span>}
     </div>
   );
 }

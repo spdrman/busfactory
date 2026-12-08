@@ -214,20 +214,124 @@ fn text(v: &Value, key: &str) -> Option<String> {
 pub fn project(events: &[TraceEvent]) -> Projection {
     let mut sorted: Vec<&TraceEvent> = events.iter().collect();
     sorted.sort_by_key(|e| e.event_id);
+    let mut projector = Projector::default();
+    for e in sorted {
+        projector.push(e);
+    }
+    projector.finish()
+}
 
-    let mut p = Projection::default();
-    let mut attempts: HashMap<Uuid, usize> = HashMap::new();
-    let mut agents: HashMap<(Uuid, String), usize> = HashMap::new();
-    let mut tools: HashMap<(Uuid, String), usize> = HashMap::new();
+/// Which nodes of the projection one event changed, as indexes into `agents` and `tools`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Touched {
+    pub agents: Vec<usize>,
+    pub tool: Option<usize>,
+}
+
+/// `project` one event at a time, so a reader that follows a growing trace (the desktop bridge,
+/// #310) never replays what it already has. Events have to arrive in event id order. This is the
+/// only lineage code: `project` is this plus `finish`.
+#[derive(Default)]
+pub struct Projector {
+    /// Everything but `edges`, which `edge` derives per agent.
+    p: Projection,
+    attempts: HashMap<Uuid, usize>,
+    agents: HashMap<(Uuid, String), usize>,
+    tools: HashMap<(Uuid, String), usize>,
     // (attempt, child) -> (parent tool use, parent agent), first one that names them.
-    let mut parent_of: HashMap<(Uuid, String), (Option<String>, Option<String>)> = HashMap::new();
+    parent_of: HashMap<(Uuid, String), (Option<String>, Option<String>)>,
     // (attempt, tool use) -> (delegating agent, evidence)
-    let mut delegations: HashMap<(Uuid, String), (Option<String>, Vec<Evidence>)> = HashMap::new();
+    delegations: HashMap<(Uuid, String), (Option<String>, Vec<Evidence>)>,
     // (attempt, child) -> its agent_started evidence
-    let mut started: HashMap<(Uuid, String), Vec<Evidence>> = HashMap::new();
+    started: HashMap<(Uuid, String), Vec<Evidence>>,
+    // (attempt, parent tool use) -> the children that name it
+    children_via: HashMap<(Uuid, String), Vec<usize>>,
+}
 
-    for (rank, e) in sorted.into_iter().enumerate() {
-        let position = rank as u64 + 1;
+impl Projector {
+    /// The projection so far. Its `edges` stay empty (see `edge`) and its `gaps` hold only the
+    /// reported ones.
+    pub fn so_far(&self) -> &Projection {
+        &self.p
+    }
+
+    pub fn agent_index(&self, attempt: Uuid, agent: &str) -> Option<usize> {
+        self.agents.get(&(attempt, agent.to_owned())).copied()
+    }
+
+    /// The delegation edge into agent `index`, as far as the events so far say. `None` for the
+    /// lead. A parent nothing names gives an `Unavailable` edge.
+    pub fn edge(&self, index: usize) -> Option<Edge> {
+        let a = self.p.agents.get(index)?;
+        if a.role.as_deref() == Some("lead") {
+            return None;
+        }
+        let key = (a.attempt_id, a.agent_id.clone());
+        let (via, named_parent) = self.parent_of.get(&key).cloned().unwrap_or_default();
+        let deleg = via
+            .as_ref()
+            .and_then(|tu| self.delegations.get(&(a.attempt_id, tu.clone())));
+        let parent = named_parent.or_else(|| deleg.and_then(|d| d.0.clone()));
+        let mut sources: Vec<Evidence> = deleg.map(|d| d.1.clone()).unwrap_or_default();
+        sources.extend(self.started.get(&key).cloned().unwrap_or_default());
+        if sources.is_empty() {
+            sources.extend(a.evidence.iter().cloned());
+        }
+        sources.sort_by_key(|s| s.position);
+        let origins: BTreeSet<Origin> = sources.iter().map(|s| s.origin).collect();
+        let level = if parent.is_some() {
+            sources
+                .iter()
+                .map(|s| s.visibility)
+                .min()
+                .unwrap_or(Visibility::Unavailable)
+        } else {
+            Visibility::Unavailable
+        };
+        Some(Edge {
+            attempt_id: a.attempt_id,
+            parent,
+            child: a.agent_id.clone(),
+            via_tool_use_id: via,
+            level,
+            cross_checked: origins.len() > 1,
+            sources,
+        })
+    }
+
+    /// The whole projection: the edges, and a gap for every child whose parent nothing names.
+    pub fn finish(mut self) -> Projection {
+        let edges: Vec<Edge> = (0..self.p.agents.len())
+            .filter_map(|i| self.edge(i))
+            .collect();
+        for e in &edges {
+            if e.parent.is_none() {
+                self.p.gaps.push(GapRow {
+                    position: e.sources.first().map_or(0, |s| s.position),
+                    attempt_id: e.attempt_id,
+                    reason: "parent_unavailable".into(),
+                });
+            }
+        }
+        self.p.edges = edges;
+        self.p.gaps.sort_by_key(|g| g.position);
+        self.p
+    }
+
+    /// Applies the next event.
+    pub fn push(&mut self, e: &TraceEvent) -> Touched {
+        let Self {
+            p,
+            attempts,
+            agents,
+            tools,
+            parent_of,
+            delegations,
+            started,
+            children_via,
+        } = self;
+        let mut touched = Touched::default();
+        let position = p.timeline.len() as u64 + 1;
         let ev = Evidence {
             event_id: e.event_id,
             position,
@@ -259,7 +363,7 @@ pub fn project(events: &[TraceEvent]) -> Projection {
         };
         match e.kind {
             EventKind::AttemptStarted | EventKind::AttemptCompleted | EventKind::AttemptFailed => {
-                let i = attempt(&mut p);
+                let i = attempt(p);
                 let a = &mut p.attempts[i];
                 a.evidence.push(ev);
                 if e.kind != EventKind::AttemptStarted {
@@ -271,13 +375,13 @@ pub fn project(events: &[TraceEvent]) -> Projection {
             EventKind::UsageReported
                 if e.data["scope"] == "attempt" && e.corroborates.is_none() =>
             {
-                let i = attempt(&mut p);
+                let i = attempt(p);
                 p.attempts[i].usage =
                     serde_json::from_value(e.data["metrics"].clone()).unwrap_or_default();
             }
             EventKind::AgentStarted | EventKind::AgentStopped => {
                 let Some(id) = e.agent_id.clone() else {
-                    continue;
+                    return touched;
                 };
                 let key = (att, id.clone());
                 let i = *agents.entry(key.clone()).or_insert_with(|| {
@@ -290,6 +394,7 @@ pub fn project(events: &[TraceEvent]) -> Projection {
                     });
                     p.agents.len() - 1
                 });
+                touched.agents.push(i);
                 let node = &mut p.agents[i];
                 node.evidence.push(ev.clone());
                 if e.kind == EventKind::AgentStarted {
@@ -298,10 +403,16 @@ pub fn project(events: &[TraceEvent]) -> Projection {
                             text(&e.data, "role").or_else(|| text(&e.data, "subagent_type"));
                     }
                     started.entry(key.clone()).or_default().push(ev);
-                    if e.parent_tool_use_id.is_some() || e.parent_agent_id.is_some() {
-                        parent_of
-                            .entry(key)
-                            .or_insert((e.parent_tool_use_id.clone(), e.parent_agent_id.clone()));
+                    if (e.parent_tool_use_id.is_some() || e.parent_agent_id.is_some())
+                        && !parent_of.contains_key(&key)
+                    {
+                        if let Some(tu) = &e.parent_tool_use_id {
+                            children_via.entry((att, tu.clone())).or_default().push(i);
+                        }
+                        parent_of.insert(
+                            key,
+                            (e.parent_tool_use_id.clone(), e.parent_agent_id.clone()),
+                        );
                     }
                 } else if let Some(status) = text(&e.data, "status") {
                     // A stop the vendor reported beats one aibus inferred from the process ending.
@@ -315,8 +426,11 @@ pub fn project(events: &[TraceEvent]) -> Projection {
             }
             EventKind::TaskDelegated => {
                 let Some(tu) = e.native.tool_use_id.clone() else {
-                    continue;
+                    return touched;
                 };
+                touched
+                    .agents
+                    .extend(children_via.get(&(att, tu.clone())).into_iter().flatten());
                 let d = delegations.entry((att, tu)).or_insert((None, Vec::new()));
                 if d.0.is_none() {
                     d.0.clone_from(&e.agent_id);
@@ -325,7 +439,7 @@ pub fn project(events: &[TraceEvent]) -> Projection {
             }
             EventKind::ToolStarted | EventKind::ToolCompleted | EventKind::ToolFailed => {
                 let Some(tu) = e.native.tool_use_id.clone() else {
-                    continue;
+                    return touched;
                 };
                 let i = *tools.entry((att, tu.clone())).or_insert_with(|| {
                     p.tools.push(ToolNode {
@@ -338,6 +452,7 @@ pub fn project(events: &[TraceEvent]) -> Projection {
                     });
                     p.tools.len() - 1
                 });
+                touched.tool = Some(i);
                 let t = &mut p.tools[i];
                 t.evidence.push(ev);
                 if t.agent_id.is_none() {
@@ -363,50 +478,6 @@ pub fn project(events: &[TraceEvent]) -> Projection {
             }
             _ => {}
         }
+        touched
     }
-
-    for a in &p.agents {
-        if a.role.as_deref() == Some("lead") {
-            continue;
-        }
-        let key = (a.attempt_id, a.agent_id.clone());
-        let (via, named_parent) = parent_of.get(&key).cloned().unwrap_or_default();
-        let deleg = via
-            .as_ref()
-            .and_then(|tu| delegations.get(&(a.attempt_id, tu.clone())));
-        let parent = named_parent.or_else(|| deleg.and_then(|d| d.0.clone()));
-        let mut sources: Vec<Evidence> = deleg.map(|d| d.1.clone()).unwrap_or_default();
-        sources.extend(started.get(&key).cloned().unwrap_or_default());
-        if sources.is_empty() {
-            sources.extend(a.evidence.iter().cloned());
-        }
-        sources.sort_by_key(|s| s.position);
-        let origins: BTreeSet<Origin> = sources.iter().map(|s| s.origin).collect();
-        let level = if parent.is_some() {
-            sources
-                .iter()
-                .map(|s| s.visibility)
-                .min()
-                .unwrap_or(Visibility::Unavailable)
-        } else {
-            let first = sources.first().map_or(0, |s| s.position);
-            p.gaps.push(GapRow {
-                position: first,
-                attempt_id: a.attempt_id,
-                reason: "parent_unavailable".into(),
-            });
-            Visibility::Unavailable
-        };
-        p.edges.push(Edge {
-            attempt_id: a.attempt_id,
-            parent,
-            child: a.agent_id.clone(),
-            via_tool_use_id: via,
-            level,
-            cross_checked: origins.len() > 1,
-            sources,
-        });
-    }
-    p.gaps.sort_by_key(|g| g.position);
-    p
 }

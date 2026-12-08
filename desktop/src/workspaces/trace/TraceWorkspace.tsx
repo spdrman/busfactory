@@ -1,6 +1,6 @@
 import { DockviewReact, type DockviewReadyEvent } from "dockview-react";
 import { loadPref, savePref } from "../../shell/prefs";
-import { GraphView } from "./GraphView";
+import { GraphView } from "../run/graph/GraphView";
 import { InspectorView } from "./InspectorView";
 import { TimelineView } from "./TimelineView";
 
