@@ -1,5 +1,6 @@
-//! #424: what the final acceptance pass found on the artifact upload path. A job's runner token is
-//! in the hands of the job, so one hostile job must not be able to hold up everybody else's results.
+//! #424, the final acceptance pass. The artifact upload path: a job's runner token is in the hands
+//! of the job, so one hostile job must not be able to hold up everybody else's results. And AT-03
+//! of the EPIC's matrix, which no earlier test covered.
 #![cfg(unix)]
 
 #[path = "common/runner_rig.rs"]
@@ -7,6 +8,7 @@ mod rig;
 
 use std::time::Duration;
 
+use aibus_devq_core::{JobState, ResourceRequest};
 use reqwest::StatusCode;
 use rig::{digest, request, rig, rig_with, Attempt, Rig};
 use tokio::task::JoinHandle;
@@ -78,4 +80,34 @@ async fn an_artifact_upload_that_drips_is_cut_at_its_deadline() {
     taken(&rig, &a, b"after").await;
     let staging = rig.dir.path().join("state").join("staging");
     assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
+}
+
+// AT-03: free capacity in pieces is not capacity. The lab does the same on a real Swarm.
+#[tokio::test]
+async fn a_job_that_fits_only_the_sum_of_two_workers_waits() {
+    let rig = rig_with(|_, _| {}).await;
+    // The rig has one 8 CPU worker; a second one of 4 makes the pieces.
+    rig.backend.add_worker(
+        "w2",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 16 << 30,
+        },
+    );
+    let wants = |key: &str, nano: u64| {
+        let mut wanted = request(key, &[]);
+        wanted.resources.nano_cpus = nano;
+        wanted
+    };
+    // 1 CPU is left on one worker and 0.5 on the other.
+    let first = rig.start(wants("first", 7_000_000_000)).await;
+    let second = rig.start(wants("second", 3_500_000_000)).await;
+    assert_eq!(rig.state(first.job), JobState::Running);
+    assert_eq!(rig.state(second.job), JobState::Running);
+    let split = rig.start(wants("split", 1_250_000_000)).await;
+    assert_eq!(rig.state(split.job), JobState::PendingCapacity);
+    assert_eq!(rig.status(split.job).attempt.worker_id, None);
+
+    rig.finish(&second, 0).await;
+    assert_eq!(rig.state(split.job), JobState::Running);
 }

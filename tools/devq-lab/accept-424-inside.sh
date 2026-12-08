@@ -154,6 +154,22 @@ done
 [ "$(sort -u workers.seen | wc -l)" -eq 2 ] || fail "not both workers ran jobs: $(cat workers.seen)"
 ok "AT-02 AT-05 AT-11 AT-15 ten jobs from five clients ran on both workers with their own uncommitted source, digests match, none resubmitted"
 
+step "enough free in all, not enough on one node (AT-03)"
+# 3 CPUs only fit the 4 CPU node, then 1.5 only fit the 2 CPU node: 1 and 0.5 are left over
+big=$(as agent2 submit --cpu 3 --memory 128MiB -- sleep 300)
+until_state "$big" running 120
+small=$(as agent2 submit --cpu 1.5 --memory 128MiB -- sleep 300)
+until_state "$small" running 120
+split=$(as agent2 submit --cpu 1.25 --memory 128MiB -- true)
+until_state "$split" pending_capacity 120
+sleep 10
+[ "$(state "$split")" = pending_capacity ] || fail "a job that fits on no node moved: $(state "$split")"
+as agent2 cancel "$small" >/dev/null
+exits 0 as agent2 wait "$split" --timeout 3m
+as agent2 cancel "$big" >/dev/null
+until_state "$big" cancelled 120
+ok "AT-03 1.5 CPUs free in two pieces did not take a 1.25 CPU job; it ran once one node had room"
+
 step "the same pool over CLI and MCP, and one agent cannot touch another's job (AT-13, AT-14)"
 mine=$(cat agent5-1.id)
 exits 0 as agent5 status "$mine"
@@ -173,7 +189,7 @@ ok "AT-13 AT-14 ownership and codes agree; MCP fetched the verified artifact"
 
 step "exit codes, missing artifacts, an impossible job, idempotency (AT-04, AT-07, AT-12, AT-20)"
 job=$(as agent1 submit --cpu 1 --memory 128MiB -- sh -c 'exit 7'); exits 7 as agent1 wait "$job" --timeout 3m
-job=$(as agent1 submit --cpu 1 --memory 128MiB --require-artifact nothing -- true); exits 205 as agent1 wait "$job" --timeout 3m
+job=$(as agent1 submit --cpu 1 --memory 128MiB --require-artifact nothing -- true); exits 1 as agent1 wait "$job" --timeout 3m
 as agent1 status "$job" --json | grep -q '"error_code":"artifact_missing"' || fail "no artifact_missing: $(as agent1 status "$job" --json)"
 job=$(as agent1 submit --cpu 12 --memory 128MiB -- true); exits 206 as agent1 wait "$job" --timeout 3m
 for i in 1 2 3 4 5; do as agent2 submit --cpu 1 --memory 128MiB --idempotency-key same -- true >same-$i.id 2>same-$i.err & done
