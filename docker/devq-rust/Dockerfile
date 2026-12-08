@@ -18,8 +18,6 @@ RUN rustup toolchain install 1.89 --profile minimal -c clippy,rustfmt \
  && groupadd --gid 10001 devq \
  && useradd --uid 10001 --gid 10001 --create-home devq \
  && install -d -o devq -g devq /home/devq/.cargo
-# The toolchain stays root's and read-only to jobs; only the registry and git caches are theirs.
-RUN chmod -R go-w /usr/local/cargo /usr/local/rustup
 ENV CARGO_HOME=/home/devq/.cargo
 COPY --from=build /src/target/release/devq-runner /usr/local/bin/devq-runner
 USER 10001:10001

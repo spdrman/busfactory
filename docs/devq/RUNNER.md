@@ -44,7 +44,8 @@ from the container's cgroup, so it also covers a child that was killed while the
 ## What the container may do
 
 The reference image (`docker/devq-rust/Dockerfile`) runs as uid 10001 with no capabilities. The
-toolchain is read-only to jobs. The service gets no Docker socket, no privileged mode and no host
+toolchain directories stay writable, as in the upstream Rust image: a container runs one attempt, so
+whatever a job changes there goes with it. The service gets no Docker socket, no privileged mode and no host
 mounts; the only mounts are its two secrets. It has the network its Swarm node gives it, so a job can
 reach whatever that node can reach unless the operator restricts it.
 
