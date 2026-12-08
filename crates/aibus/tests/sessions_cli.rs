@@ -229,6 +229,68 @@ fn codex_hooks_go_into_hooks_json_and_come_out_again() {
     assert!(!file.contains("aibus-tap-hook.sh"), "{file}");
 }
 
+/// #348: the other clients, through the binary. A stand-in `qwen` prints one synthetic row.
+#[test]
+fn another_client_is_listed_watch_only_and_refuses_a_send() {
+    const Q: &str = "bbbbbbbb-2222-4222-8222-222222222222";
+    let home = aibus_testkit::xdg_temp();
+    let bin = fake_claude(home.path());
+    let qwen = bin.join("qwen");
+    fs::write(
+        &qwen,
+        format!("#!/bin/sh\necho '{{\"sessionId\":\"{Q}\",\"cwd\":\"/w\"}}'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&qwen, fs::Permissions::from_mode(0o755)).unwrap();
+    let o = sessions(home.path(), &[]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = out(&o);
+    assert!(
+        text.contains("refactor parser")
+            && text.contains("watch only: qwen has no documented way in"),
+        "{text}"
+    );
+    let o = sessions(home.path(), &["send", Q, "hello"]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("watch only: qwen has no documented way in"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
+fn kimi_hooks_go_into_config_toml_and_come_out_again() {
+    let home = aibus_testkit::xdg_temp();
+    let kimi = home.path().join("kimi");
+    fs::create_dir_all(&kimi).unwrap();
+    let dir = kimi.to_str().unwrap();
+    let run = |verb: &str| {
+        sessions(
+            home.path(),
+            &[
+                "hooks",
+                verb,
+                "--client",
+                "kimi",
+                "--config-dir",
+                dir,
+                "--yes",
+            ],
+        )
+    };
+    let o = run("install");
+    assert!(o.status.success(), "{}", stderr(&o));
+    let file = fs::read_to_string(kimi.join("config.toml")).unwrap();
+    assert!(
+        file.contains("[[hooks]]") && file.contains("aibus-tap-hook.sh"),
+        "{file}"
+    );
+    let o = run("uninstall");
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(fs::read_to_string(kimi.join("config.toml")).unwrap(), "");
+}
+
 #[test]
 fn allow_transcripts_is_a_per_client_switch_that_starts_off() {
     let home = aibus_testkit::xdg_temp();
