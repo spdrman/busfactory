@@ -11,7 +11,7 @@ use aibus_core::{KeyCode, KeyEvent};
 use aibus_devq_core::api::{ListQuery, WorkersResponse, MAX_LIST_LIMIT};
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::resources::{format_bytes, format_cpu};
-use aibus_devq_core::{Availability, DevqError, JobId, JobState, JobStatus, WorkerInfo};
+use aibus_devq_core::{AttemptId, Availability, DevqError, JobId, JobState, JobStatus, WorkerInfo};
 use aibus_trace::view::clean;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -19,6 +19,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
+use crate::devq_detail::{self, Pressed};
+pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
@@ -51,6 +53,14 @@ pub struct Pool {
 #[derive(Debug)]
 pub enum Update {
     Pool(Result<Pool, DevqError>),
+    /// A look at the watched job.
+    Job {
+        job: JobId,
+        generation: u32,
+        result: Result<Box<JobView>, DevqError>,
+    },
+    /// What a cancel or a retry came to.
+    Acted(JobId, Result<String, DevqError>),
 }
 
 /// What a key asks of the loop.
@@ -60,6 +70,11 @@ pub enum Effect {
     Close,
     /// Ask the pool again now.
     Refresh,
+    /// Follow this job from its first line, or stop following.
+    Watch(Option<(JobId, u32)>),
+    Cancel(JobId),
+    /// A new attempt; `true` accepts that the previous one may already have had effects.
+    Retry(JobId, bool),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,6 +140,9 @@ pub struct Devq {
     filter: String,
     typing: bool,
     help: bool,
+    /// The job that is open, over the lists.
+    detail: Option<Detail>,
+    watches: u32,
     /// Goes up with every change, so the draw gate knows the frame is old.
     rev: u64,
 }
@@ -142,6 +160,17 @@ impl Devq {
 
     pub fn selected(&self) -> Option<JobId> {
         self.selected
+    }
+
+    /// The open job, if one is.
+    pub fn detail(&self) -> Option<&Detail> {
+        self.detail.as_ref()
+    }
+
+    /// The coordinator's clock as of now.
+    fn pool_now(&self) -> u64 {
+        self.pool.as_ref().map_or(0, |p| p.observed_at_ms)
+            + self.now_ms.saturating_sub(self.received_ms)
     }
 
     /// Moves the clock the ages are measured against.
@@ -164,6 +193,21 @@ impl Devq {
                 }
             }
             Update::Pool(Err(e)) => self.error = Some(e),
+            Update::Job {
+                job,
+                generation,
+                result,
+            } => {
+                let open = self.detail.as_mut();
+                if let Some(d) = open.filter(|d| d.job == job && d.generation == generation) {
+                    d.apply(result.map(|v| *v));
+                }
+            }
+            Update::Acted(job, result) => {
+                if let Some(d) = self.detail.as_mut().filter(|d| d.job == job) {
+                    d.acted(result);
+                }
+            }
         }
         self.rev += 1;
     }
@@ -213,7 +257,7 @@ impl Devq {
     }
 
     /// The host a job is on, the worker's id when the pool does not list it, `-` for none.
-    fn worker_name(&self, j: &JobStatus) -> String {
+    pub(crate) fn worker_name(&self, j: &JobStatus) -> String {
         match &j.attempt.worker_id {
             None => "-".into(),
             Some(id) => clean(
@@ -293,6 +337,19 @@ impl Devq {
             self.help = false;
             return None;
         }
+        if let Some(d) = &mut self.detail {
+            if ev.code == KeyCode::Char('?') {
+                self.help = true;
+                return None;
+            }
+            return match d.key(ev) {
+                Pressed::Stay(effect) => effect,
+                Pressed::Back => {
+                    self.detail = None;
+                    Some(Effect::Watch(None))
+                }
+            };
+        }
         if self.typing {
             match ev.code {
                 KeyCode::Enter => self.typing = false,
@@ -344,6 +401,20 @@ impl Devq {
                 self.focus = Focus::Jobs;
             }
             KeyCode::Char('?') => self.help = true,
+            // Only a job that is selected and listed can be opened, and acted on from there.
+            KeyCode::Enter if self.focus == Focus::Jobs => {
+                let job = self
+                    .visible()
+                    .into_iter()
+                    .find(|j| Some(j.id) == self.selected)
+                    .cloned();
+                if let Some(job) = job {
+                    self.watches += 1;
+                    let watch = (job.id, self.watches);
+                    self.detail = Some(Detail::new(job, self.watches));
+                    return Some(Effect::Watch(Some(watch)));
+                }
+            }
             KeyCode::Char('r') => return Some(Effect::Refresh),
             _ => {}
         }
@@ -352,7 +423,7 @@ impl Devq {
 }
 
 /// `45s`, `3m`, `2h`, `4d`.
-fn ago(ms: u64) -> String {
+pub(crate) fn ago(ms: u64) -> String {
     match ms / 1000 {
         s @ 0..60 => format!("{s}s"),
         s @ 60..3600 => format!("{}m", s / 60),
@@ -367,7 +438,7 @@ pub fn short_id(id: JobId) -> String {
     full[full.len() - 8..].to_owned()
 }
 
-fn state_colour(s: JobState, th: &Theme) -> Color {
+pub(crate) fn state_colour(s: JobState, th: &Theme) -> Color {
     match s {
         JobState::Succeeded => th.ok,
         JobState::Failed
@@ -407,12 +478,12 @@ fn cells(buf: &mut Buffer, row: Rect, parts: &[(u16, &str, Style)]) {
 }
 
 /// The lines of an area handed out from the top.
-struct Lines {
-    left: Rect,
+pub(crate) struct Lines {
+    pub(crate) left: Rect,
 }
 
 impl Lines {
-    fn next(&mut self) -> Rect {
+    pub(crate) fn next(&mut self) -> Rect {
         let row = Rect {
             height: self.left.height.min(1),
             ..self.left
@@ -422,7 +493,7 @@ impl Lines {
         row
     }
 
-    fn line(&mut self, buf: &mut Buffer, text: &str, style: Style) {
+    pub(crate) fn line(&mut self, buf: &mut Buffer, text: &str, style: Style) {
         let row = self.next();
         put(buf, row, 0, 0, &clip(text, usize::from(row.width)), style);
     }
@@ -436,12 +507,13 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
         full.height.saturating_sub(2).max(8),
     );
     Clear.render(area, buf);
-    let title = match &d.pool {
-        Some(_) if d.help => "devq: keys",
-        _ => "devq",
+    let title = match &d.detail {
+        _ if d.help => "devq: keys".to_owned(),
+        Some(open) => format!("devq: job {}", short_id(open.job)),
+        None => "devq".to_owned(),
     };
     let inner = {
-        let i = panel(buf, area, title, th.swarm, th);
+        let i = panel(buf, area, &title, th.swarm, th);
         Rect {
             x: i.x + 1,
             width: i.width.saturating_sub(2),
@@ -465,7 +537,12 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
     };
 
     if d.help {
-        for l in HELP {
+        let help: &[&str] = if d.detail.is_some() {
+            &devq_detail::HELP
+        } else {
+            &HELP
+        };
+        for l in help {
             body.line(buf, l, fg);
         }
         bottom.line(buf, "", dim);
@@ -473,13 +550,29 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
         return;
     }
 
-    let (said, bad) = d.connection();
+    let (said, bad) = match d.detail.as_ref().and_then(Detail::error) {
+        Some(e) => (
+            format!(
+                "DISCONNECTED, showing what arrived: {}",
+                clean(&e.message, 200)
+            ),
+            true,
+        ),
+        None => d.connection(),
+    };
     let style = if bad {
         Style::new().fg(th.error).add_modifier(Modifier::BOLD)
     } else {
         dim
     };
     body.line(buf, &said, style);
+    if let Some(open) = &d.detail {
+        let worker = open
+            .status()
+            .map_or_else(|| "-".into(), |s| d.worker_name(s));
+        devq_detail::render(buf, &mut body, &mut bottom, open, &worker, d.pool_now(), th);
+        return;
+    }
     if d.pool.is_some() {
         summary(buf, &mut body, d, th);
         workers(buf, &mut body, d, th);
@@ -490,14 +583,15 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
     let keys = if d.typing {
         "type to filter, Enter keeps it, Esc drops it"
     } else if inner.width >= 76 {
-        "Tab pane  j/k move  s sort  f show  / filter  r refresh  ? keys  Esc close"
+        "Enter open  Tab pane  s sort  f show  / filter  r refresh  ? keys  Esc close"
     } else {
-        "j/k  Tab  s  f  /  r  ? keys  Esc"
+        "Enter  Tab  s  f  /  r  ? keys  Esc"
     };
     bottom.line(buf, keys, dim);
 }
 
-const HELP: [&str; 9] = [
+const HELP: [&str; 10] = [
+    "Enter             open the selected job: output, artifacts, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the workers",
     "PgUp/PgDn, g/G    a page, the first, the last",
     "Tab               switch between workers and jobs",
@@ -723,8 +817,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     if list.is_empty() {
         body.line(buf, "  no jobs to show", dim);
     }
-    let now =
-        d.pool.as_ref().map_or(0, |p| p.observed_at_ms) + d.now_ms.saturating_sub(d.received_ms);
+    let now = d.pool_now();
     for (i, j) in list.iter().enumerate().skip(first).take(room) {
         let row = body.next();
         let selected = at == Some(i);
@@ -793,16 +886,10 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     body.line(buf, &format!("reason: {why}"), fg);
 }
 
-/// What the screen asks the I/O task for.
-#[derive(Debug)]
-pub enum Request {
-    Refresh,
-}
-
 /// The I/O side of the screen. Dropping it stops the task; no job is touched.
 pub struct Link {
     pub updates: mpsc::Receiver<Update>,
-    requests: mpsc::Sender<Request>,
+    requests: mpsc::UnboundedSender<Effect>,
     open: watch::Sender<bool>,
 }
 
@@ -813,11 +900,9 @@ impl Link {
             .send_if_modified(|v| std::mem::replace(v, open) != open);
     }
 
-    /// Never waits: a request the task has no room for is one it is already behind on.
+    /// Never waits and never drops: what is sent is what a person's keys asked for.
     pub fn send(&self, effect: Effect) {
-        if effect == Effect::Refresh {
-            let _ = self.requests.try_send(Request::Refresh);
-        }
+        let _ = self.requests.send(effect);
     }
 }
 
@@ -837,30 +922,128 @@ pub async fn fetch(client: &dyn DevqClient) -> Result<Pool, DevqError> {
     })
 }
 
+/// Where the watched job's output has been read to.
+struct Watched {
+    job: JobId,
+    generation: u32,
+    attempt: Option<AttemptId>,
+    cursor: u64,
+}
+
+/// One look at the watched job: its status, what its output added, its artifacts. The place in
+/// the output only moves when the look is handed back, so a failed call loses nothing.
+async fn look(client: &dyn DevqClient, w: &mut Watched) -> Result<JobView, DevqError> {
+    /// Pages read in one look; a faster job is caught up on over the next ones.
+    const PAGES: usize = 16;
+    let status = client.status(w.job).await?;
+    let restarted = w.attempt.is_some_and(|a| a != status.attempt.id);
+    let mut cursor = if restarted { 0 } else { w.cursor };
+    let (mut chunks, mut truncated, mut eof) = (Vec::new(), false, false);
+    for _ in 0..PAGES {
+        let page = match client.logs(w.job, cursor, 64 * 1024).await {
+            Ok(page) => page,
+            Err(e) if chunks.is_empty() => return Err(e),
+            Err(_) => break,
+        };
+        truncated |= page.truncated;
+        eof = page.eof;
+        cursor = page.next_cursor;
+        let nothing = page.chunks.is_empty();
+        chunks.extend(page.chunks);
+        if eof || nothing {
+            break;
+        }
+    }
+    let artifacts = client.artifacts(w.job).await.ok().map(|a| a.artifacts);
+    w.attempt = Some(status.attempt.id);
+    w.cursor = cursor;
+    Ok(JobView {
+        status,
+        restarted,
+        chunks,
+        truncated,
+        eof,
+        artifacts,
+    })
+}
+
+/// Does what a key asked; a cancel or a retry answers with what came of it.
+async fn act(
+    client: &dyn DevqClient,
+    effect: Effect,
+    watched: &mut Option<Watched>,
+) -> Option<Update> {
+    match effect {
+        Effect::Close | Effect::Refresh => None,
+        Effect::Watch(job) => {
+            *watched = job.map(|(job, generation)| Watched {
+                job,
+                generation,
+                attempt: None,
+                cursor: 0,
+            });
+            None
+        }
+        Effect::Cancel(job) => {
+            let said = client.cancel(job).await;
+            let said = said.map(|r| format!("cancel asked, the job is {}", r.state.as_str()));
+            Some(Update::Acted(job, said))
+        }
+        Effect::Retry(job, acknowledge) => {
+            let said = client.retry(job, acknowledge).await;
+            let said = said.map(|r| format!("retry accepted: attempt {}", r.attempt_number));
+            Some(Update::Acted(job, said))
+        }
+    }
+}
+
 /// Starts the I/O task, closed. Call it inside a tokio runtime.
 pub fn spawn(client: Arc<dyn DevqClient>, every: Duration) -> Link {
     let (updates_tx, updates) = mpsc::channel(8);
-    let (requests, mut requests_rx) = mpsc::channel(8);
+    let (requests, mut requests_rx) = mpsc::unbounded_channel();
     let (open, mut open_rx) = watch::channel(false);
     tokio::spawn(async move {
+        let mut watched = None;
         loop {
-            if !*open_rx.borrow_and_update() {
-                if open_rx.changed().await.is_err() {
+            // What was asked for happens even if the screen closed right after.
+            let mut said = Vec::new();
+            while let Ok(effect) = requests_rx.try_recv() {
+                said.extend(act(&*client, effect, &mut watched).await);
+            }
+            let is_open = *open_rx.borrow_and_update();
+            if is_open {
+                said.push(Update::Pool(fetch(&*client).await));
+                if let Some(w) = &mut watched {
+                    let result = look(&*client, w).await.map(Box::new);
+                    said.push(Update::Job {
+                        job: w.job,
+                        generation: w.generation,
+                        result,
+                    });
+                }
+            }
+            for update in said {
+                if updates_tx.send(update).await.is_err() {
                     return;
                 }
-                continue;
             }
-            if updates_tx
-                .send(Update::Pool(fetch(&*client).await))
-                .await
-                .is_err()
-            {
-                return;
-            }
-            tokio::select! {
-                () = tokio::time::sleep(every) => {}
-                r = requests_rx.recv() => if r.is_none() { return },
-                r = open_rx.changed() => if r.is_err() { return },
+            let next = tokio::select! {
+                () = tokio::time::sleep(every), if is_open => None,
+                r = requests_rx.recv() => match r {
+                    Some(effect) => Some(effect),
+                    None => return,
+                },
+                r = open_rx.changed() => match r {
+                    Ok(()) => None,
+                    Err(_) => return,
+                },
+            };
+            if let Some(effect) = next {
+                if let Some(update) = act(&*client, effect, &mut watched).await {
+                    if updates_tx.send(update).await.is_err() {
+                        return;
+                    }
+                }
             }
         }
     });

@@ -19,6 +19,6 @@
 │ │ 00000005 created 1h ago, started -, finished -                           │ │
 │ │ reason: no worker has 2 cpu free                                         │ │
 │ │ bars are declared reservations, not measured use                         │ │
-└─│ j/k  Tab  s  f  /  r  ? keys  Esc                                        │─┘
+└─│ Enter  Tab  s  f  /  r  ? keys  Esc                                      │─┘
  ~└──────────────────────────────────────────────────────────────────────────┘
  swarm [idle]  subagents [0/0]  opus [on call]  jev [ 0 forks]

@@ -160,9 +160,13 @@ fn the_screen_shows_a_real_pool_and_leaving_restores_the_terminal() {
 
     wait_for("kestrel");
     wait_for("zanzibar");
-    // Out of the screen; the Escape goes alone, so it reads as the key.
-    keys.write_all(b"\x1b").unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    keys.write_all(b"\r").unwrap();
+    wait_for("leaving");
+    // Back to the list, then out of the screen; each Escape alone, so it reads as the key.
+    for _ in 0..2 {
+        keys.write_all(b"\x1b").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    }
     keys.write_all(b"\x03").unwrap();
     std::thread::sleep(Duration::from_millis(200));
     keys.write_all(b"\x03").unwrap();
