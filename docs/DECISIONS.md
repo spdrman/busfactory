@@ -1041,7 +1041,8 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 ## #420: devq over MCP
 
-- `mcp --devq` is the opt-in: it lists all ten devq tools, no `--allow` needed, next to the tools the server already had.
+- `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
+- I didn't limit them to jobs this server submitted instead: that list would be gone on restart and would be a second ownership rule next to the coordinator's. It can still be added later.
 - The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
 - An artifact is saved to a path the caller names, never to the name the job gave it.
 - Stdio only: `--devq` with `--http` is refused.
