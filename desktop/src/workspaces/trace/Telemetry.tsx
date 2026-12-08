@@ -1,10 +1,13 @@
 // The numbers of a node and the kept text of an event, for the inspector (#311). Every label of a
 // missing number comes from Rust, so it reads as the TUI does.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MetricsDto } from "../../../../crates/aibus-bridge/bindings/MetricsDto";
 import type { TranscriptDto } from "../../../../crates/aibus-bridge/bindings/TranscriptDto";
 import { loadMetrics, loadTranscript } from "../../../../crates/aibus-bridge/ts/bridge";
 import { useTrace } from "./context";
+
+/** Rust walks the run for these, so a busy run is asked at most this often. */
+const REFRESH_MS = 1000;
 
 export function Metrics({ title, attempt, agent }: { title: string; attempt: string; agent: string | null }) {
   const { run, invoke, graph } = useTrace();
@@ -13,14 +16,23 @@ export function Metrics({ title, attempt, agent }: { title: string; attempt: str
   const stamp = node ?? graph?.events;
   const id = JSON.stringify([run, attempt, agent]);
   const [found, setFound] = useState<{ id: string; metrics: MetricsDto } | { id: string; error: string } | null>(null);
+  const asked = useRef({ id: "", at: 0 });
   useEffect(() => {
     if (!run || !invoke) return;
     let stop = false;
-    loadMetrics(invoke, run, attempt, agent).then(
-      (metrics) => !stop && setFound({ id, metrics }),
-      (e) => !stop && setFound({ id, error: String(e) }),
-    );
-    return () => void (stop = true);
+    // The same due time however often the run changes meanwhile, so it cannot be put off forever.
+    const wait = asked.current.id === id ? Math.max(0, asked.current.at + REFRESH_MS - Date.now()) : 0;
+    const timer = setTimeout(() => {
+      asked.current = { id, at: Date.now() };
+      loadMetrics(invoke, run, attempt, agent).then(
+        (metrics) => !stop && setFound({ id, metrics }),
+        (e) => !stop && setFound({ id, error: String(e) }),
+      );
+    }, wait);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
   }, [run, invoke, attempt, agent, id, stamp]);
   const now = found?.id === id ? found : null;
   return (
