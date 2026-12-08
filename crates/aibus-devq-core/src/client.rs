@@ -7,8 +7,8 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse, SubmitResponse,
-    WaitResponse, WorkersResponse,
+    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
+    SubmitResponse, WaitResponse, WorkersResponse,
 };
 use crate::error::DevqError;
 use crate::id::JobId;
@@ -19,7 +19,11 @@ use crate::snapshot::SnapshotManifest;
 #[async_trait]
 pub trait DevqClient: Send + Sync {
     /// Uploads a packed snapshot. Do this before `submit`; a failed upload leaves no job.
-    async fn stage(&self, manifest: &SnapshotManifest, archive: &Path) -> Result<StageResponse, DevqError>;
+    async fn stage(
+        &self,
+        manifest: &SnapshotManifest,
+        archive: &Path,
+    ) -> Result<StageResponse, DevqError>;
 
     async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DevqError>;
 
@@ -36,12 +40,21 @@ pub trait DevqClient: Send + Sync {
 
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError>;
 
-    async fn retry(&self, job: JobId, acknowledge_unknown: bool) -> Result<RetryResponse, DevqError>;
+    async fn retry(
+        &self,
+        job: JobId,
+        acknowledge_unknown: bool,
+    ) -> Result<RetryResponse, DevqError>;
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError>;
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError>;
 
     /// Streams one artifact into `out`. The caller checks the digest and owns the destination.
-    async fn fetch_artifact(&self, job: JobId, artifact: &str, out: &mut (dyn Write + Send)) -> Result<(), DevqError>;
+    async fn fetch_artifact(
+        &self,
+        job: JobId,
+        artifact: &str,
+        out: &mut (dyn Write + Send),
+    ) -> Result<(), DevqError>;
 }

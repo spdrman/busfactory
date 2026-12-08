@@ -97,14 +97,24 @@ impl JobState {
             // Polling can miss steps: a task may finish between two looks.
             S::Submitted | S::PendingCapacity | S::Starting => matches!(
                 next,
-                S::PendingCapacity | S::Starting | S::Running | S::Collecting | S::Unschedulable | S::OutcomeUnknown
+                S::PendingCapacity
+                    | S::Starting
+                    | S::Running
+                    | S::Collecting
+                    | S::Unschedulable
+                    | S::OutcomeUnknown
             ),
             S::Running => matches!(next, S::Collecting | S::OutcomeUnknown),
             S::Collecting => matches!(next, S::Succeeded | S::Failed | S::OutcomeUnknown),
             // Best effort until verified: the command may have finished first.
             S::CancelRequested => matches!(next, S::Cancelled | S::Collecting | S::OutcomeUnknown),
             S::OutcomeUnknown => matches!(next, S::Running | S::Collecting | S::Cancelled),
-            S::Succeeded | S::Failed | S::Cancelled | S::TimedOut | S::InfrastructureFailed | S::Unschedulable => false,
+            S::Succeeded
+            | S::Failed
+            | S::Cancelled
+            | S::TimedOut
+            | S::InfrastructureFailed
+            | S::Unschedulable => false,
         }
     }
 
@@ -133,11 +143,17 @@ impl JobState {
 impl std::str::FromStr for JobState {
     type Err = crate::DevqError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL.into_iter().find(|v| v.as_str() == s).ok_or_else(|| {
-            crate::DevqError::new(
-                crate::ErrorCode::InvalidArgument,
-                format!("unknown state {s:?}; one of: {}", Self::ALL.map(Self::as_str).join(", ")),
-            )
-        })
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str() == s)
+            .ok_or_else(|| {
+                crate::DevqError::new(
+                    crate::ErrorCode::InvalidArgument,
+                    format!(
+                        "unknown state {s:?}; one of: {}",
+                        Self::ALL.map(Self::as_str).join(", ")
+                    ),
+                )
+            })
     }
 }

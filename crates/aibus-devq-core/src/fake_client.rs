@@ -10,8 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
+    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -76,13 +77,18 @@ impl FakeClient {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn up(&self) -> Result<MutexGuard<'_, State>, DevqError> {
         let state = self.lock();
         if state.down {
-            return Err(DevqError::new(ErrorCode::CoordinatorUnavailable, "cannot reach the coordinator"));
+            return Err(DevqError::new(
+                ErrorCode::CoordinatorUnavailable,
+                "cannot reach the coordinator",
+            ));
         }
         Ok(state)
     }
@@ -104,7 +110,12 @@ impl FakeClient {
     }
 
     /// Moves a job along the transition table; a move the table forbids is an error.
-    pub fn set_state(&self, job: JobId, next: JobState, reason: Option<&str>) -> Result<(), DevqError> {
+    pub fn set_state(
+        &self,
+        job: JobId,
+        next: JobState,
+        reason: Option<&str>,
+    ) -> Result<(), DevqError> {
         self.change(job, |j, now| {
             let s = &mut j.status;
             if !s.state.can_become(next) {
@@ -154,7 +165,10 @@ impl FakeClient {
                 id: (j.artifacts.len() + 1).to_string(),
                 name: name.into(),
                 size: bytes.len() as u64,
-                sha256: Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect(),
+                sha256: Sha256::digest(bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
             };
             j.artifacts.push((info, bytes.to_vec()));
         })
@@ -176,14 +190,21 @@ impl FakeClient {
 
 #[async_trait]
 impl DevqClient for FakeClient {
-    async fn stage(&self, manifest: &SnapshotManifest, _archive: &Path) -> Result<StageResponse, DevqError> {
+    async fn stage(
+        &self,
+        manifest: &SnapshotManifest,
+        _archive: &Path,
+    ) -> Result<StageResponse, DevqError> {
         let digest = manifest.digest();
         let mut state = self.up()?;
         let already_present = state.snapshots.contains(&digest);
         if !already_present {
             state.snapshots.push(digest.clone());
         }
-        Ok(StageResponse { digest, already_present })
+        Ok(StageResponse {
+            digest,
+            already_present,
+        })
     }
 
     async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DevqError> {
@@ -195,7 +216,10 @@ impl DevqClient for FakeClient {
             if s.request != *request {
                 return Err(DevqError::new(
                     ErrorCode::IdempotencyConflict,
-                    format!("idempotency key {:?} was used for a different request (job {id})", request.idempotency_key),
+                    format!(
+                        "idempotency key {:?} was used for a different request (job {id})",
+                        request.idempotency_key
+                    ),
                 ));
             }
             return Ok(SubmitResponse {
@@ -206,11 +230,21 @@ impl DevqClient for FakeClient {
                 deduplicated: true,
             });
         }
-        if request.snapshot.as_ref().is_some_and(|d| !state.snapshots.contains(d)) {
-            return Err(DevqError::new(ErrorCode::SnapshotInvalid, "that snapshot was never staged"));
+        if request
+            .snapshot
+            .as_ref()
+            .is_some_and(|d| !state.snapshots.contains(d))
+        {
+            return Err(DevqError::new(
+                ErrorCode::SnapshotInvalid,
+                "that snapshot was never staged",
+            ));
         }
         if state.jobs.len() >= self.config.pool.max_accepted_jobs as usize {
-            return Err(DevqError::new(ErrorCode::QuotaExceeded, "the pool's job limit is reached"));
+            return Err(DevqError::new(
+                ErrorCode::QuotaExceeded,
+                "the pool's job limit is reached",
+            ));
         }
         let id = JobId::new();
         let attempt = Self::attempt(1, now);
@@ -243,12 +277,19 @@ impl DevqClient for FakeClient {
     }
 
     async fn status(&self, job: JobId) -> Result<JobStatus, DevqError> {
-        self.up()?.jobs.get(&job).map(|j| j.status.clone()).ok_or_else(|| not_found(job))
+        self.up()?
+            .jobs
+            .get(&job)
+            .map(|j| j.status.clone())
+            .ok_or_else(|| not_found(job))
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DevqError> {
         let state = self.up()?;
-        let limit = query.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT) as usize;
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_LIST_LIMIT)
+            .clamp(1, MAX_LIST_LIMIT) as usize;
         let mut matches = state
             .jobs
             .values()
@@ -310,12 +351,19 @@ impl DevqClient for FakeClient {
         })
     }
 
-    async fn retry(&self, job: JobId, acknowledge_unknown: bool) -> Result<RetryResponse, DevqError> {
+    async fn retry(
+        &self,
+        job: JobId,
+        acknowledge_unknown: bool,
+    ) -> Result<RetryResponse, DevqError> {
         let status = self.status(job).await?;
         if !status.state.is_settled() {
             return Err(DevqError::new(
                 ErrorCode::InvalidState,
-                format!("job {job} is still {}; cancel it or wait for it before a retry", status.state.as_str()),
+                format!(
+                    "job {job} is still {}; cancel it or wait for it before a retry",
+                    status.state.as_str()
+                ),
             ));
         }
         let unknown = status.state == JobState::OutcomeUnknown;
@@ -360,7 +408,12 @@ impl DevqClient for FakeClient {
         })
     }
 
-    async fn fetch_artifact(&self, job: JobId, artifact: &str, out: &mut (dyn Write + Send)) -> Result<(), DevqError> {
+    async fn fetch_artifact(
+        &self,
+        job: JobId,
+        artifact: &str,
+        out: &mut (dyn Write + Send),
+    ) -> Result<(), DevqError> {
         let bytes = {
             let state = self.up()?;
             let j = state.jobs.get(&job).ok_or_else(|| not_found(job))?;
@@ -368,7 +421,12 @@ impl DevqClient for FakeClient {
                 .iter()
                 .find(|a| a.0.id == artifact)
                 .map(|a| a.1.clone())
-                .ok_or_else(|| DevqError::new(ErrorCode::NotFound, format!("job {job} has no artifact {artifact:?}")))?
+                .ok_or_else(|| {
+                    DevqError::new(
+                        ErrorCode::NotFound,
+                        format!("job {job} has no artifact {artifact:?}"),
+                    )
+                })?
         };
         out.write_all(&bytes)
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("writing the artifact: {e}")))
