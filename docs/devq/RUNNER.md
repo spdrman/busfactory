@@ -39,7 +39,7 @@ the coordinator in numbered chunks, up to the job's limit, and to the container'
 
 An image the registry can't serve never starts a runner, so there is no report. A missing image ends
 `rejected`. A registry address that drops packets didn't reach any final state in ten minutes in the
-lab, so only the queue timeout ends such a job. No report means no success, whatever the container says. `oom_killed` in the report comes
+lab, so only the queue timeout ends such a job (see [SWARM.md](SWARM.md)). No report means no success, whatever the container says. `oom_killed` in the report comes
 from the container's cgroup, so it also covers a child that was killed while the command carried on.
 
 ## What the container may do
@@ -48,7 +48,7 @@ The reference image (`docker/devq-rust/Dockerfile`) runs as uid 10001 with no ca
 toolchain directories stay writable, as in the upstream Rust image: a container runs one attempt, so
 whatever a job changes there goes with it. The service gets no Docker socket, no privileged mode and no host
 mounts; the only things mounted in from outside are its two secrets. The default seccomp profile is on
-(in the lab). `no-new-privileges` is not set, so the setuid programs of the base image keep their bit. It has the network its Swarm node gives it, so a job can
+(in the lab). The service sets `no-new-privileges`, so the setuid programs in the base image gain nothing. It has the network its Swarm node gives it, so a job can
 reach whatever that node can reach unless the operator restricts it.
 
 The command runs as the same user as the runner, so it can read the job token. The token is good for
