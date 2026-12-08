@@ -1,6 +1,6 @@
 [package]
 name = "aibus-desktop"
-version = "0.0.1"
+version = "0.3.0"
 edition = "2021"
 # tauri 2.12 and tauri-build 2.7 need Rust 1.90 themselves, so this crate carries its own toolchain
 # pin and lockfile, outside the repository workspace (which stays at 1.89 and never sees WebKitGTK).

@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-graph",
  "aibus-provider",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-graph"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64",
  "indexmap",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-supervisor"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-trace",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-tap"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-supervisor",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-testkit"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-graph",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-trace"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "fs4",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-tui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-graph",

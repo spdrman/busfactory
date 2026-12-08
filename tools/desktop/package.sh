@@ -32,11 +32,14 @@ target=${CARGO_TARGET_DIR:-$root/desktop/src-tauri/target}
 rm -rf "$target/release/bundle"
 ( cd desktop && CARGO_TARGET_DIR="$target" npx tauri build --config src-tauri/tauri.bundle.conf.json --bundles "$bundles" -- --locked )
 
-find "$target/release/bundle" -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \) -exec cp {} "$out/" \;
+# Nothing here is signed, so every file name says what it is.
+find "$target/release/bundle" -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' \) -exec sh -c '
+  out=$1; shift
+  for f; do name=${f##*/}; cp "$f" "$out/${name%.*}_unsigned-preview.${name##*.}"; done' sh "$out" {} +
 # A .app is a directory, so it travels as a tarball.
 for app in "$target"/release/bundle/macos/*.app; do
   [ -d "$app" ] || continue
-  tar -czf "$out/$(basename "$app" .app | tr ' ' '_').app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
+  tar -czf "$out/$(basename "$app" .app | tr ' ' '_')_unsigned-preview.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
 done
 cp desktop/THIRD-PARTY-NOTICES.txt "$out/"
 
