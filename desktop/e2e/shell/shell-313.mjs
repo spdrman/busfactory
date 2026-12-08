@@ -68,6 +68,8 @@ after(async () => {
 
 test("the built app starts on the labelled fixture and draws its agents", async () => {
   await until("the fixture banner", `return document.body.innerText.includes("Recorded fixture, not a live run")`);
+  // The graph is drawn once its workspace is on screen.
+  await page(`[...document.querySelectorAll('nav[aria-label="Workspaces"] button')].find((b) => b.textContent === "Run").click();`);
   await until("three agents", `return document.querySelectorAll('section[aria-label="Run"] .agent').length === 3`);
 });
 
