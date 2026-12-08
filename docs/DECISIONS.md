@@ -962,3 +962,10 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Decision.** (1) `aibus-devq-core` owns the types, the transition table, the config and the two traits, `Backend` and `DevqClient`, each with an in-memory fake. (2) `busfactory --devq` hands the rest of the line to devq's own parser before clap sees it, so nothing collides with the prompt argument; `--devq` anywhere else but first is a usage error. `doctor --devq` and `mcp --devq` are flags, and with them `--config` names the devq config. (3) A job's state is the state of its latest attempt; a retry is a new attempt of the same job, starting at `queued`. `succeeded` and `failed` are reachable only through `collecting`. `outcome_unknown` ends a wait but reconciliation may still resolve it to `running`, `collecting` or `cancelled`. `unschedulable` applies only before a command runs. (4) One CPU and memory pair is both reservation and limit. CPU is NanoCPUs, memory bytes, parsed with decimal arithmetic; only binary units. (5) Pool names stop at 20 characters, because `devq-<pool>-<job>-a<n>` has to fit Swarm's 63. (6) Wrapper exit codes are 201 to 208 (`aibus_devq_core::outcome::exit`); a command's own code passes through. (7) Config precedence: flags, then `DEVQ_CONFIG`, then `<config home>/devq/config.toml`, then defaults; unknown keys are errors.
 
 **Alternatives.** Putting the types next to the coordinator would give the TUI and the MCP crate hyper and rustls, which the workspace tests ban. A `devq` subcommand instead of `--devq` would be simpler for clap, but the issue asks for the flag.
+
+## #420: devq over MCP
+
+- `mcp --devq` is the opt-in: it lists all ten devq tools, no `--allow` needed, next to the tools the server already had.
+- The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
+- An artifact is saved to a path the caller names, never to the name the job gave it.
+- Stdio only: `--devq` with `--http` is refused.

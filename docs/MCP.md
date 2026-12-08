@@ -304,7 +304,32 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 
 ## devq (`--devq`)
 
-`busfactory mcp --devq` is where the tools of the local build and test queue (#409) will be served. The flag parses today and the command says `devq: mcp is not built yet` on stderr and exits 208. With it, `--config` names the devq config rather than the busfactory one.
+`busfactory mcp --devq` adds the tools of the local build and test queue (#409) to the server. They talk to the pool through the same client the command line uses, so a job submitted in one shows up in the other. With the flag, `--config` names the devq config rather than the busfactory one (without it: `$DEVQ_CONFIG`, then `<config home>/devq/config.toml`), and the server is stdio only (`--http` is refused).
+
+```json
+{"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
+```
+
+This build has no coordinator client yet, so every call that needs the pool answers `coordinator_unavailable` and nothing runs locally instead.
+
+| Tool | Takes | Gives |
+|---|---|---|
+| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
+| `devq_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
+| `devq_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
+| `devq_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |
+| `devq_logs` | `job_id`, `cursor`, `max_bytes` (16 KiB, up to 64 KiB) | `chunks`, `next_cursor`, `eof`, `truncated` |
+| `devq_cancel` | `job_id` | the cancellation state |
+| `devq_retry` | `job_id`, `acknowledge_unknown` | the new attempt |
+| `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability, when seen |
+| `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
+| `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
+
+* `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
+* `devq_wait` returning, timing out or being abandoned never cancels the job. Only `devq_cancel` does.
+* Job output, names and reasons are data. The text block of every answer says so.
+* A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
+* No tool touches Docker, mounts a host path or asks for privileges.
 
 ## Streamable HTTP (`--http`)
 
