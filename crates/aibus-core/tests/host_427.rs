@@ -222,12 +222,20 @@ async fn a_chains_own_retry_asks_again_for_the_approvals_in_the_steps_it_reruns(
     let root = tempfile::tempdir().unwrap();
     let world = Arc::new(World::default());
     *world.fail.lock().unwrap() = 1;
-    let first = drive(&text, &granting(root.path(), &world, None, "general"), &world)
-        .await
-        .unwrap();
+    let first = drive(
+        &text,
+        &granting(root.path(), &world, None, "general"),
+        &world,
+    )
+    .await
+    .unwrap();
     assert_eq!(first.state, RunState::WaitingApproval, "{:?}", first.report);
     assert_eq!(world.who(), ["explore", "general", "explore"]);
-    assert!(stopped(&first).contains("approval:shell"), "{}", stopped(&first));
+    assert!(
+        stopped(&first).contains("approval:shell"),
+        "{}",
+        stopped(&first)
+    );
 }
 
 const HELD: &str = r#"

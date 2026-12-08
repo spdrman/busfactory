@@ -265,6 +265,7 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 I wired `workflow run` onto the scheduler. These parts are not in it...
 
 * **One step at a time.** `max_parallel` is accepted and not used.
+* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a step with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
 * **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
 * **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
 * **MCP `workflow_run`** still refuses what the chain runner could not run.
