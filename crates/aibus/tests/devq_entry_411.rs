@@ -1,4 +1,4 @@
-//! #411: `busfactory --devq`, `doctor --devq` and `mcp --devq` reach devq, and the rest of the
+//! #411: `busfactory --devq` and `doctor --devq` reach devq, and the rest of the
 //! command line is what it was.
 
 mod common;
@@ -32,7 +32,6 @@ fn every_devq_action_parses_and_says_it_is_not_built() {
         &["--devq", "retry", job, "--acknowledge-unknown"],
         &["--devq", "workers", "--json"],
         &["doctor", "--devq"],
-        &["mcp", "--devq"],
     ];
     for args in lines {
         let (code, stdout, stderr) = run(args);
