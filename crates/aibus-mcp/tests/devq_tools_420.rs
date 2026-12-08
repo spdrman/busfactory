@@ -200,10 +200,7 @@ fn the_start_line_of_the_audit_log_says_whether_control_is_on() {
         let r = rig_with(allow);
         let lines = common::audit_lines(&r.home);
         let start = lines[0].to_string();
-        assert!(
-            start.contains(&format!("\"devq_control\":{on}")),
-            "{start}"
-        );
+        assert!(start.contains(&format!("\"devq_control\":{on}")), "{start}");
     }
 }
 
