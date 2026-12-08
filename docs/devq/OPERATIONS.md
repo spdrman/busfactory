@@ -45,6 +45,28 @@ Keep `server.state_dir` private and back it up as one piece: the journal, `token
 
 A service is removed after its output and result are journalled, and its secrets with it. Half uploads go when the coordinator starts. Output, reports and artifacts expire after `limits.retention_days`; job records stay.
 
+## What the lab showed
+
+`tools/devq-lab/crash-419.sh` on 2026-12-08, host MARS (x86_64), two Docker-in-Docker nodes on Engine 29.10.1, Swarm sees 2 and 4 CPUs ([transcript](data/419-crash-20261208T065537Z.log)). All of it passed:
+
+* The real coordinator was killed with SIGKILL while source was uploading, with 7 of 12 services created, while a job ran, while a job ended without it and during collection. No job was lost or made twice, and output showed up once.
+* Twenty one-CPU jobs submitted at once all succeeded. The nodes' own events never showed more than 2 containers on the 2 CPU node or 4 on the 4 CPU node.
+* A cut off worker's job read `outcome_unknown` and stayed there until an acknowledged retry. That retry started 0.4 s after the old container died, not next to it.
+* A cancel the worker couldn't hear stayed `cancel_requested` until it could.
+* With the manager paused for about 50 s a submission was accepted and held, and nothing was concluded.
+* 48 containers started over the run, no attempt twice, no devq service left behind, and a service that wasn't devq's was still there.
+
+### Baseline use
+
+One `docker stats` sample while the twenty jobs spun a shell loop. These are observations on one busy host, not benchmarks.
+
+| Node | Jobs sampled | CPU per job (limit 1 CPU) | Memory per job (limit 128 MiB) |
+|---|---|---|---|
+| 2 CPU | 2 | 69 to 72 % | 832 KiB |
+| 4 CPU | 4 | 61 to 65 % | 832 to 836 KiB |
+
+The jobs stayed under their limits here because the lab caps each node container below what Swarm sees (1.5 and 2.5 real CPUs), and the totals sit at those caps. So this shows that declared CPUs are not measured CPUs: a node that advertises more than it can deliver makes every job slower, and devq can't tell. How close a job gets to its own limit on an uncapped worker I haven't measured, and a shell loop says nothing about memory pressure.
+
 ## Known limits
 
 * One coordinator per pool, no failover. The lock stops a second one on the same machine, nothing stops one elsewhere with its own state directory.
