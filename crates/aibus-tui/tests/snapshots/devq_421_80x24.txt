@@ -1,12 +1,13 @@
                           AIBUS   ·   SONNET 5.5 LEADS
 ──┌ devq ────────────────────────────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                │
-  │ eligible 16 cpu 32GiB on 2 of 3 workers; reserved 6 cpu 8GiB (+ 1 unkno… │
+  │ eligible 16 cpu 32GiB on 2 of 3 workers                                  │
+  │ reserved there 6 cpu 8GiB (+ 1 unknown)                                  │
   │ jobs: 1 waiting, 1 running, 3 settled                                    │
   │   workers                                                                │
-  │   mars           ready      6/8 cpu   8GiB/16GiB rsvd                    │
-  │   nas            ready      ?/8 cpu   ?/16GiB rsvd                       │
-  │   mercury        down       0.001/8 … 6MiB/16GiB rsvd                    │
+  │   mars           ready      6/8cpu    8GiB/16GiB rsvd                    │
+  │   nas            ready      ?/8cpu    ?/16GiB rsvd                       │
+  │   mercury        down       0.001/8c… 6MiB/16GiB rsvd                    │
   │ > jobs  sort: newest  show: all                                          │
   │   job      state             age  worker       command                   │
   │ > 00000005 pending_capacity  1h   -            cargo test --workspace    │
@@ -14,7 +15,6 @@
   │   00000003 outcome_unknown   1h   nas          make e2e                  │
   │   00000002 failed            1h   mars         cargo clippy              │
   │   00000001 succeeded         1h   nas          cargo fmt --check         │
-  │                                                                          │
 ┌ │                                                                          │─┐
 │ │ 00000005 created 1h ago, started -, finished -                           │ │
 │ │ reason: no worker has 2 cpu free                                         │ │

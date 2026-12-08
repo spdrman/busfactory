@@ -14,7 +14,9 @@ use aibus_core::{
     AibusError, App, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker, UiIntent, MSG_CAPACITY,
 };
 use aibus_graph::{Graph, Value};
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseEventKind,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
@@ -256,7 +258,12 @@ pub fn terminal_events<G: Graph>(
                     MouseEventKind::ScrollDown => KeyCode::Down,
                     _ => continue,
                 };
-                let _ = ui.devq.key(KeyEvent { code, ctrl: false, alt: false, shift: false });
+                let _ = ui.devq.key(KeyEvent {
+                    code,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                });
                 continue;
             }
             Event::Key(k) => {
@@ -286,7 +293,9 @@ pub fn terminal_events<G: Graph>(
                 // The devq screen reads its own keys (#421); Ctrl+C keeps its meaning above.
                 if cx.keys() == Ctx::Devq && !key.ctrl {
                     match ui.devq.key(key) {
-                        Some(crate::devq::Effect::Close) => step(app, Msg::Command(Command::CloseModal))?,
+                        Some(crate::devq::Effect::Close) => {
+                            step(app, Msg::Command(Command::CloseModal))?
+                        }
                         Some(effect) => done.devq.push(effect),
                         None => {}
                     }
@@ -481,10 +490,13 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Aib
             }
             devq_open = setup.open;
         }
-        None => ui.devq.apply(crate::devq::Update::Pool(Err(aibus_devq_core::DevqError::new(
-            aibus_devq_core::ErrorCode::CoordinatorUnavailable,
-            "this session has no devq pool set up",
-        )))),
+        None => {
+            let why = aibus_devq_core::DevqError::new(
+                aibus_devq_core::ErrorCode::CoordinatorUnavailable,
+                "this session has no devq pool set up",
+            );
+            ui.devq.apply(crate::devq::Update::Pool(Err(why)));
+        }
     }
     // Ages and staleness on the devq screen move with the clock, not with the graph.
     let mut devq_clock = tokio::time::interval(Duration::from_secs(1));

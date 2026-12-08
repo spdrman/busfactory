@@ -763,7 +763,7 @@ impl Ui {
             note: self.note.clone(),
             remote: self.remote.clone(),
             presented: self.presented.clone(),
-            devq: if chrome.modal.as_deref() == Some("devq") { self.devq.rev() } else { 0 },
+            devq: chrome.modal.as_deref().filter(|m| *m == "devq").map_or(0, |_| self.devq.rev()),
         };
         if !self.animating {
             state.chrome.tick = chrome.tick / crate::prompt::BLINK_TICKS;

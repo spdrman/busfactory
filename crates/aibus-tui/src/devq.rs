@@ -612,7 +612,7 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         |f: fn(&WorkerInfo) -> u64| open.iter().map(|w| f(w)).fold(0u64, u64::saturating_add);
     let unknown = open.iter().filter(|w| w.reserved.is_none()).count();
     let mut reserved = format!(
-        "reserved there {} cpu {}",
+        "reserved on them: {} cpu {}",
         format_cpu(total(|w| w.reserved.map_or(0, |r| r.nano_cpus))),
         format_bytes(total(|w| w.reserved.map_or(0, |r| r.memory_bytes))),
     );
