@@ -246,6 +246,16 @@ fn journal(dirs: &Dirs, name: &str) -> Run {
         aibus_core::workflow::compile::compile(&wf, &source, &agents, &aibus_core::Redactor::new())
             .unwrap();
     let mut run = Run::create(&dirs.runs, &plan).unwrap();
+    // The host names each step's account before it can be started or held.
+    let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
+    for step in keys {
+        run.apply(Input::SetAccount {
+            step,
+            provider: "anthropic".into(),
+            account: "main".into(),
+        })
+        .unwrap();
+    }
     run.apply(Input::Advance).unwrap();
     fs::write(
         dirs.runs.join(run.run_id().to_string()).join("input.txt"),
@@ -285,7 +295,7 @@ fn controlling(root: &Path, project: &Path) -> Value {
     fs::write(
         &cli,
         format!(
-            "#!/bin/sh\n[ -f '{claim}' ] && printf %s $ > \"$(cat '{claim}')/pid\" && rm '{claim}'\nif [ -f '{stay}' ]; then trap 'exit 130' TERM; sleep 30 & wait; fi\n",
+            "#!/bin/sh\n[ -f '{claim}' ] && printf %s $$ > \"$(cat '{claim}')/pid\" && rm '{claim}'\nif [ -f '{stay}' ]; then trap 'exit 130' TERM; sleep 30 & wait; fi\n",
             claim = claim.display(),
             stay = stay.display(),
         ),
