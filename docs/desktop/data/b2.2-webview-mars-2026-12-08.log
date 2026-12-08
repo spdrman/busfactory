@@ -1,0 +1,18 @@
+# tools/desktop/measure-310.sh on MARS, in bf-desktop (Debian 12), container limited to 4 cpus and 6 GB, shared host.
+
+## all five datasets
+host: x86_64, 28 cpus visible,  Intel(R) Core(TM) i7-14700F
+webview: webkit2gtk-4.1 2.50.6-1~deb12u2, Xvfb, software rendering
+commit: 191bdd75, 2026-12-08T05:56:31Z
+{"dataset":"small","agents":3,"events":29,"first_render_ms":{"median":46,"all":[98,47,26,46,30]},"first_state_painted_ms":58,"tail_shown_after_ms":50,"selection_ms":{"p95":48,"median":24,"max":49},"pan_zoom_frame_ms":{"p95":12},"live_append_ms":{"p95":488,"median":58,"p95_first_third":488,"p95_last_third":77,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":22,"longest_frame_gap_ms":35}}
+{"dataset":"medium-flat","agents":50,"events":9900,"first_render_ms":{"median":99,"all":[99,103,95,95,110]},"first_state_painted_ms":18,"tail_shown_after_ms":48,"selection_ms":{"p95":48,"median":34,"max":50},"pan_zoom_frame_ms":{"p95":16},"live_append_ms":{"p95":79,"median":52,"p95_first_third":79,"p95_last_third":80,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":110,"longest_frame_gap_ms":44}}
+{"dataset":"medium-nested","agents":50,"events":9900,"first_render_ms":{"median":106,"all":[106,148,96,93,111]},"first_state_painted_ms":16,"tail_shown_after_ms":54,"selection_ms":{"p95":49,"median":33,"max":55},"pan_zoom_frame_ms":{"p95":17},"live_append_ms":{"p95":80,"median":53,"p95_first_third":81,"p95_last_third":80,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":124,"longest_frame_gap_ms":34}}
+{"dataset":"large-flat","agents":500,"events":99000,"first_render_ms":{"median":497,"all":[444,484,497,513,642]},"first_state_painted_ms":17,"tail_shown_after_ms":360,"selection_ms":{"p95":65,"median":55,"max":70},"pan_zoom_frame_ms":{"p95":25},"live_append_ms":{"p95":88,"median":61,"p95_first_third":87,"p95_last_third":90,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":40,"longest_frame_gap_ms":67}}
+{"dataset":"large-nested","agents":500,"events":99000,"first_render_ms":{"median":480,"all":[468,468,480,513,610]},"first_state_painted_ms":17,"tail_shown_after_ms":320,"selection_ms":{"p95":59,"median":43,"max":65},"pan_zoom_frame_ms":{"p95":17},"live_append_ms":{"p95":89,"median":56,"p95_first_third":86,"p95_last_third":90,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":67,"longest_frame_gap_ms":33}}
+
+## small again, after the inspector stopped refetching on every event
+host: x86_64, 28 cpus visible,  Intel(R) Core(TM) i7-14700F
+webview: webkit2gtk-4.1 2.50.6-1~deb12u2, Xvfb, software rendering
+commit: c58ce299, 2026-12-08T06:15:51Z
+small: p95 per 250 appends: 135 135 177 177 79 270 79 122 122 74 74 74
+{"dataset":"small","agents":3,"events":29,"first_render_ms":{"median":30,"all":[90,28,30,46,28]},"first_state_painted_ms":34,"tail_shown_after_ms":3,"selection_ms":{"p95":49,"median":32,"max":49},"pan_zoom_frame_ms":{"p95":13},"live_append_ms":{"p95":177,"median":75,"p95_first_third":177,"p95_last_third":122,"samples":2994,"missed":6},"burst":{"caught_up_after_ms":53,"longest_frame_gap_ms":38}}

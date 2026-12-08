@@ -6,9 +6,11 @@ import { applyDelta, type Graph } from "./graph";
 
 /** The newest events kept for the timeline. */
 export const TAIL = 500;
-/** Wait between looks at a run with an attempt still open, and at one that has ended. */
+/** Wait between looks at a run that is still going, and at one that has ended and gone quiet. */
 const OPEN_MS = 50;
 const ENDED_MS = 1000;
+/** How long an ended run has to bring nothing new before it is looked at less often. */
+const QUIET_MS = 2000;
 
 export interface RunData {
   graph: Graph | null;
@@ -27,6 +29,7 @@ export function useRunData(invoke: Invoke | null, run: string | null): RunData {
     let graph: Graph | null = null;
     let events: EventDto[] = [];
     let sub = new Subscriber(run);
+    let changedAt = Date.now();
     const publish = (error: string | null = null) => setState({ run, data: { graph, events, error } });
     const tick = async () => {
       let wait = ENDED_MS;
@@ -48,7 +51,8 @@ export function useRunData(invoke: Invoke | null, run: string | null): RunData {
           changed = true;
         }
         const open = graph.attempts.length === 0 || graph.attempts.some((a) => a.status === null);
-        wait = delta.more || batch.more ? 0 : open || changed ? OPEN_MS : ENDED_MS;
+        if (changed) changedAt = Date.now();
+        wait = delta.more || batch.more ? 0 : open || Date.now() - changedAt < QUIET_MS ? OPEN_MS : ENDED_MS;
       } catch (e) {
         if (stop) return;
         if (e instanceof BridgeFailure && e.error.code === "cursor_unknown") {
