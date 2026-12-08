@@ -1030,3 +1030,11 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 - When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
 - Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
 - `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.
+
+## D-418: `run` behaves like running the command here, and stopping to watch never stops the job (#418, I2.4)
+
+**Context.** A person or an agent wants one command that behaves like running the build locally, and must never lose or double a job by accident.
+
+**Decision.** (1) `run` and `submit` send what D-415 says, and a command started from a subdirectory of the worktree starts in that subdirectory on the worker. (2) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (3) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (4) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
+
+**Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
