@@ -16,7 +16,7 @@ use aibus_devq::auth::Tokens;
 use aibus_devq::coordinator::Coordinator;
 use aibus_devq::server;
 use aibus_devq_core::api::ArtifactInfo;
-use aibus_devq_core::backend::{service_name, Backend};
+use aibus_devq_core::backend::service_name;
 use aibus_devq_core::clock::FakeClock;
 use aibus_devq_core::config::{DevqConfig, Image};
 use aibus_devq_core::fake::FakeBackend;
@@ -64,22 +64,45 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     backend.add_worker(
         "w1",
-        ResourceRequest { nano_cpus: 8_000_000_000, memory_bytes: 16 << 30 },
+        ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 16 << 30,
+        },
     );
     let image = format!("registry.local/devq@sha256:{}", "a".repeat(64));
     let tokens = dir.join("tokens.json");
-    std::fs::write(&tokens, format!(r#"{{"tokens":[{{"principal":"alice","token":"{TOKEN}"}}]}}"#)).unwrap();
+    std::fs::write(
+        &tokens,
+        format!(r#"{{"tokens":[{{"principal":"alice","token":"{TOKEN}"}}]}}"#),
+    )
+    .unwrap();
     std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o600)).unwrap();
     let tokens = Tokens::load(&tokens).unwrap();
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.join("state");
     config.server.worker_url = Some(format!("http://{address}"));
-    config.images.insert("rust".into(), Image { reference: image.clone(), platform: Default::default() });
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: image.clone(),
+            platform: Default::default(),
+        },
+    );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
-    runtime.spawn(server::serve(coordinator.clone(), tokens, listener, std::future::pending()));
+    runtime.spawn(server::serve(
+        coordinator.clone(),
+        tokens,
+        listener,
+        std::future::pending(),
+    ));
     let running = coordinator.clone();
     runtime.spawn(async move { running.run().await });
 
@@ -87,7 +110,13 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let git = |args: &[&str]| {
-        assert!(Command::new("git").arg("-C").arg(&work).args(args).status().unwrap().success());
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
     };
     git(&["init", "-q"]);
     std::fs::write(work.join("tracked.txt"), "tracked").unwrap();
@@ -96,7 +125,11 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
     std::fs::write(work.join(".env"), "SECRET=1").unwrap();
 
     let config = client_config(dir, &address, &image);
-    let mut c = McpClient::spawn(devq_command(dir, &work, &config), Protocol::V2026_07_28, dir);
+    let mut c = McpClient::spawn(
+        devq_command(dir, &work, &config),
+        Protocol::V2026_07_28,
+        dir,
+    );
     let submit = json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "lint", "image": "rust", "idempotency_key": "once"});
     let made = ok(&mut c, "devq_submit", submit.clone());
     assert_eq!(made["snapshot"].as_str().unwrap().len(), 64, "{made}");
@@ -116,22 +149,45 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
         std::thread::sleep(Duration::from_millis(50));
     };
     let authorization = format!("Bearer {}", spec.secrets[0].data.as_ref().unwrap());
-    let status = coordinator.runner(&spec.env[ATTEMPT_ENV], Some(&authorization)).unwrap();
+    let status = coordinator
+        .runner(&spec.env[ATTEMPT_ENV], Some(&authorization))
+        .unwrap();
     let manifest = coordinator.runner_snapshot(&status, "json").unwrap();
-    let manifest: SnapshotManifest = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    let manifest: SnapshotManifest =
+        serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(paths, ["new.txt", "tracked.txt"]);
 
-    assert_eq!(ok(&mut c, "devq_wait", json!({"job_id": job, "timeout_ms": 100}))["terminal"], false);
+    assert_eq!(
+        ok(
+            &mut c,
+            "devq_wait",
+            json!({"job_id": job, "timeout_ms": 100})
+        )["terminal"],
+        false
+    );
 
     coordinator
-        .runner_logs(&status, &[LogChunk { seq: 1, stream: LogStream::Stdout, data: "1 test passed\n".into(), at_ms: 1 }])
+        .runner_logs(
+            &status,
+            &[LogChunk {
+                seq: 1,
+                stream: LogStream::Stdout,
+                data: "1 test passed\n".into(),
+                at_ms: 1,
+            }],
+        )
         .unwrap();
     let built = b"binary";
-    let sha256: String = Sha256::digest(built).iter().map(|b| format!("{b:02x}")).collect();
+    let sha256: String = Sha256::digest(built)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let upload = dir.join("upload");
     std::fs::write(&upload, built).unwrap();
-    coordinator.runner_artifact(&status, &sha256, &upload, built.len() as u64).unwrap();
+    coordinator
+        .runner_artifact(&status, &sha256, &upload, built.len() as u64)
+        .unwrap();
     coordinator
         .runner_report(
             &status,
@@ -145,7 +201,12 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
                 finished_at_ms: 2,
                 last_log_seq: 1,
                 logs_truncated: false,
-                artifacts: vec![ArtifactInfo { id: "a0".into(), name: "out/app.bin".into(), size: built.len() as u64, sha256: sha256.clone() }],
+                artifacts: vec![ArtifactInfo {
+                    id: "a0".into(),
+                    name: "out/app.bin".into(),
+                    size: built.len() as u64,
+                    sha256: sha256.clone(),
+                }],
                 missing_artifacts: Vec::new(),
                 oom_killed: false,
                 message: None,
@@ -155,22 +216,42 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
         .unwrap();
     backend.finish(&name, 0);
 
-    let waited = ok(&mut c, "devq_wait", json!({"job_id": job, "timeout_ms": 30000}));
+    let waited = ok(
+        &mut c,
+        "devq_wait",
+        json!({"job_id": job, "timeout_ms": 30000}),
+    );
     assert_eq!(waited["terminal"], true, "{waited}");
     assert_eq!(waited["job"]["state"], "succeeded", "{waited}");
     let logs = ok(&mut c, "devq_logs", json!({"job_id": job}));
     assert_eq!(logs["chunks"][0]["data"], "1 test passed\n", "{logs}");
     let listed = ok(&mut c, "devq_artifacts", json!({"job_id": job}));
     let artifact = &listed["artifacts"][0];
-    let saved = ok(&mut c, "devq_fetch_artifact", json!({"job_id": job, "artifact_id": artifact["id"], "destination": "app.bin"}));
+    let saved = ok(
+        &mut c,
+        "devq_fetch_artifact",
+        json!({"job_id": job, "artifact_id": artifact["id"], "destination": "app.bin"}),
+    );
     assert_eq!(saved["sha256"], sha256.as_str());
     assert_eq!(std::fs::read(work.join("app.bin")).unwrap(), built);
-    assert_eq!(ok(&mut c, "devq_workers", json!({}))["workers"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&mut c, "devq_workers", json!({}))["workers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // The command line sees the same job.
     let cli = common::command(dir)
         .env_remove("DEVQ_CONFIG")
-        .args(["--devq", "--config", config.to_str().unwrap(), "list", "--json"])
+        .args([
+            "--devq",
+            "--config",
+            config.to_str().unwrap(),
+            "list",
+            "--json",
+        ])
         .output()
         .unwrap();
     let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
@@ -189,7 +270,15 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
         // Nothing listens on port 1.
         let config = client_config(home.path(), "127.0.0.1:1", "x");
         // The image is never read here, but the config has to parse.
-        std::fs::write(&config, std::fs::read_to_string(&config).unwrap().split("[images").next().unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            std::fs::read_to_string(&config)
+                .unwrap()
+                .split("[images")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
         let mut cmd = devq_command(home.path(), home.path(), &config);
         cmd.env("AIBUS_LOG", "trace");
         let mut c = McpClient::spawn(cmd, p, home.path());
@@ -198,13 +287,28 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
         }
         let tools = c.list_tools();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert!(names.contains(&"workflow_list"), "devq adds to the server: {names:?}");
-        assert_eq!(names.iter().filter(|n| n.starts_with("devq_")).count(), 10, "{names:?}");
+        assert!(
+            names.contains(&"workflow_list"),
+            "devq adds to the server: {names:?}"
+        );
+        assert_eq!(
+            names.iter().filter(|n| n.starts_with("devq_")).count(),
+            10,
+            "{names:?}"
+        );
 
         let down = c.call("devq_list", json!({})).expect("devq_list");
         assert_eq!(down["isError"], true, "{down}");
-        assert!(down["content"][0]["text"].as_str().unwrap().contains("coordinator_unavailable"), "{down}");
-        let bad = c.call("devq_wait", json!({"job_id": "x", "timeout_ms": 60000})).unwrap_err();
+        assert!(
+            down["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("coordinator_unavailable"),
+            "{down}"
+        );
+        let bad = c
+            .call("devq_wait", json!({"job_id": "x", "timeout_ms": 60000}))
+            .unwrap_err();
         assert_eq!(bad.code, -32602);
 
         let (done, lines) = c.finish();
@@ -218,19 +322,32 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
 fn without_the_flag_there_is_no_devq_tool() {
     let home = xdg_temp();
     let mut c = McpClient::v2026_07_28(home.path(), &[]);
-    assert!(!c.list_tools().iter().any(|t| t["name"].as_str().unwrap().starts_with("devq_")));
+    assert!(!c
+        .list_tools()
+        .iter()
+        .any(|t| t["name"].as_str().unwrap().starts_with("devq_")));
 }
 
 #[test]
 fn the_config_flag_names_the_devq_config_and_a_bad_one_stops_the_start() {
     let home = xdg_temp();
     let config = home.path().join("devq.toml");
-    for (text, said) in [("[client]\nnope = 1\n", "nope"), ("[client]\n", "token_file")] {
+    for (text, said) in [
+        ("[client]\nnope = 1\n", "nope"),
+        ("[client]\n", "token_file"),
+    ] {
         std::fs::write(&config, text).unwrap();
-        let out = common::aibus(home.path(), &["mcp", "--devq", "--config", config.to_str().unwrap()]);
+        let out = common::aibus(
+            home.path(),
+            &["mcp", "--devq", "--config", config.to_str().unwrap()],
+        );
         assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
         assert!(out.stdout.is_empty());
-        assert!(common::stderr(&out).contains(said), "{}", common::stderr(&out));
+        assert!(
+            common::stderr(&out).contains(said),
+            "{}",
+            common::stderr(&out)
+        );
     }
 }
 
@@ -239,5 +356,9 @@ fn devq_is_stdio_only() {
     let home = xdg_temp();
     let out = common::aibus(home.path(), &["mcp", "--devq", "--http", "127.0.0.1:0"]);
     assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
-    assert!(common::stderr(&out).contains("stdio"), "{}", common::stderr(&out));
+    assert!(
+        common::stderr(&out).contains("stdio"),
+        "{}",
+        common::stderr(&out)
+    );
 }
