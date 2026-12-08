@@ -284,3 +284,16 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
 - **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
 
+## #312 runtime controls and provider UI
+
+I built the Providers workspace and the start, resume, approve and cancel commands. Left for later...
+
+- **Cancel only reaches runs this app started.** There is no command that cancels another process's run, so the button says so.
+- **No deny and no retry.** The command line has neither, so a held step stays held and a failed run is started again.
+- **No worktree review.** Kept worktrees are listed. Nothing in the product calls `worktree::approve` or `reject` yet, so the app doesn't either.
+- **No sign-in state.** The manifest records who owns sign-in and the command that checks it. The app shows those and doesn't run them.
+- **Policies are read only.** The routing policy is code, and `extension-policy.toml` is edited by hand.
+- **The project is the directory the app was started in.** There is no project picker, and a run doesn't record its directory, so resuming from another project is refused by the plan hash.
+- **No installing or enabling extensions from the app.**
+- **A run outlives the app.** Closing the window doesn't stop it, and the next start can't cancel it.
+- **Real vendor CLIs and a live run from the window** were not tried. The tests use a stand-in `busfactory`.

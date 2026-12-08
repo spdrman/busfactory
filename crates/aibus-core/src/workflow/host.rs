@@ -191,6 +191,8 @@ pub async fn run(
         None => Run::create(&schedule.root, &plan).map_err(says)?,
     };
     let dir = schedule.root.join(run.run_id().to_string());
+    // Which process is on the run, so whoever started it can tell it is this one (#312).
+    write_private(dir.join("pid"), std::process::id().to_string()).map_err(io)?;
     if grants.resume.is_none() {
         write_private(dir.join("input.txt"), input).map_err(io)?;
     }

@@ -14,6 +14,7 @@
 //! `tests/contract.rs` fails when it drifts from the Rust.
 #![forbid(unsafe_code)]
 
+pub mod controls;
 mod live;
 pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE};
 

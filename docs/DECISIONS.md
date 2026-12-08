@@ -961,3 +961,9 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 * **A chain's `on_fail = "retry:N"` still reruns the pair over a step with side effects.** The scheduler refuses that for loops it decides on its own, but `on_fail` is the file asking for exactly that re-run, and the shipped `fix` and `build` examples depend on it.
 * **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
 * **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
+
+## #312 the desktop app starts runs through the busfactory command
+
+The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
+
+Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.

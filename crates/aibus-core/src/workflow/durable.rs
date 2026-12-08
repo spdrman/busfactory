@@ -246,6 +246,87 @@ pub fn trace(root: &Path, run_id: Uuid, attempt: Uuid) -> Result<Vec<Record>, Du
     Ok(records(&path, &mut file)?.0)
 }
 
+/// Replays one attempt's records on a fresh scheduler of the pinned plan and checks that it
+/// decides what was recorded. Returns the hash chain after the last record.
+fn replay(
+    path: &Path,
+    recs: &[Record],
+    run_id: Uuid,
+    attempt_id: Uuid,
+    sched: &mut Scheduler,
+) -> Result<String, DurableError> {
+    let mut chain_now = String::new();
+    for (i, r) in recs.iter().enumerate() {
+        let why = |w: &str| journal_error(path, format!("record {}: {w}", i + 1));
+        if r.seq != i as u64 + 1 {
+            return Err(why("sequence numbers are not contiguous"));
+        }
+        match (&r.input, i) {
+            (
+                Input::Begin {
+                    run_id: rid,
+                    attempt_id: aid,
+                    plan_hash,
+                    ..
+                },
+                0,
+            ) if *rid == run_id && *aid == attempt_id && plan_hash == sched.plan_hash() => {}
+            (Input::Begin { .. }, _) => return Err(why("not the Begin of this attempt")),
+            (_, 0) => return Err(why("an attempt starts with its Begin")),
+            _ => {}
+        }
+        let before = sched.events().len();
+        step(sched, &r.input).map_err(|e| why(&format!("replay refused it: {e}")))?;
+        chain_now = chain(&chain_now, r, sched, before)?;
+        if sched.events().len() as u64 != r.events || chain_now != r.chain {
+            return Err(why(
+                "replaying it does not give the decisions recorded (edited, or another build)",
+            ));
+        }
+    }
+    Ok(chain_now)
+}
+
+/// A run as its journal has it, for a viewer (#312).
+pub struct Peek {
+    pub scheduler: Scheduler,
+    /// The latest attempt's records.
+    pub records: Vec<Record>,
+    /// A process holds the run.
+    pub live: bool,
+}
+
+/// Reads run `run_id` without changing it: nothing is written, truncated or marked interrupted,
+/// and a run a process is working on can be read at any time.
+pub fn peek(root: &Path, run_id: Uuid) -> Result<Peek, DurableError> {
+    use fs4::fs_std::FileExt;
+    let dir = root.join(run_id.to_string());
+    let plan_path = dir.join("plan.json");
+    let mut text = String::new();
+    open_private(&plan_path, OpenOptions::new().read(true))?.read_to_string(&mut text)?;
+    let plan: Value =
+        serde_json::from_str(&text).map_err(|e| journal_error(&plan_path, e.to_string()))?;
+    let mut scheduler = Scheduler::new(&plan).map_err(DurableError::Plan)?;
+    // A shared lock is refused while a writer has the exclusive one, and goes with the handle.
+    let lock = open_private(&dir.join("lock"), OpenOptions::new().read(true))?;
+    let live = !matches!(FileExt::try_lock_shared(&lock), Ok(()));
+    drop(lock);
+    for attempt_id in attempts(root, run_id)?.into_iter().rev() {
+        let records = trace(root, run_id, attempt_id)?;
+        if records.is_empty() {
+            continue;
+        }
+        let path = dir.join(format!("{attempt_id}.jsonl"));
+        replay(&path, &records, run_id, attempt_id, &mut scheduler)?;
+        return Ok(Peek {
+            scheduler,
+            records,
+            live,
+        });
+    }
+    Err(journal_error(&dir, "no attempt has begun"))
+}
+
 /// A run open for writing. It holds the run's lock for as long as it lives, so a second process
 /// (or a second `open` in this one) gets `Live` and a restart can tell an orphan from a live run.
 pub struct Run {
@@ -393,35 +474,7 @@ impl Run {
             journal.set_len(len)?;
             journal.sync_all()?;
         }
-        let mut chain_now = String::new();
-        for (i, r) in recs.iter().enumerate() {
-            let why = |w: &str| journal_error(&path, format!("record {}: {w}", i + 1));
-            if r.seq != i as u64 + 1 {
-                return Err(why("sequence numbers are not contiguous"));
-            }
-            match (&r.input, i) {
-                (
-                    Input::Begin {
-                        run_id: rid,
-                        attempt_id: aid,
-                        plan_hash,
-                        ..
-                    },
-                    0,
-                ) if *rid == run_id && *aid == attempt_id && plan_hash == sched.plan_hash() => {}
-                (Input::Begin { .. }, _) => return Err(why("not the Begin of this attempt")),
-                (_, 0) => return Err(why("an attempt starts with its Begin")),
-                _ => {}
-            }
-            let before = sched.events().len();
-            step(&mut sched, &r.input).map_err(|e| why(&format!("replay refused it: {e}")))?;
-            chain_now = chain(&chain_now, r, &sched, before)?;
-            if sched.events().len() as u64 != r.events || chain_now != r.chain {
-                return Err(why(
-                    "replaying it does not give the decisions recorded (edited, or another build)",
-                ));
-            }
-        }
+        let chain_now = replay(&path, &recs, run_id, attempt_id, &mut sched)?;
         let mut run = Run {
             dir,
             run_id,

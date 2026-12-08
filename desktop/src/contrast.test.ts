@@ -35,6 +35,8 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-danger", "surface-raised", 3, "failed node edge"],
   ["focus-ring", "bg-app", 3, "focus ring"],
   ["focus-ring", "bg-subtle", 3, "focus ring on the nav bar"],
+  ["text-danger", "bg-app", 4.5, "providers: error line"],
+  ["text-warning", "surface-raised", 3, "providers: held step edge"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

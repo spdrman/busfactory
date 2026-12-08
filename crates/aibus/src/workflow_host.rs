@@ -11,6 +11,7 @@ use aibus_core::run::result::escape_markers;
 use aibus_core::workflow::host::{SchedulePort, VendorStep};
 use aibus_core::workflow::{HostError, Runtime, StepOutcome};
 use aibus_core::{expand, AgentDef, AgentName, Redactor, RunStatus, SelectHints};
+use aibus_extension::extension_id;
 use aibus_extension::policy::Policy;
 use aibus_extension::sandbox::{engine_for, prepare, Agent, Grant, TypedValue};
 use aibus_extension::store::Store;
@@ -39,16 +40,6 @@ pub struct Port {
     /// `<state>/traces`, where `busfactory runs` looks.
     pub traces: PathBuf,
     pub redactor: Redactor,
-}
-
-/// The extension that runs `runtime`'s CLI.
-fn extension_id(runtime: Runtime) -> Option<&'static str> {
-    match runtime {
-        Runtime::ClaudeCli => Some(aibus_supervisor::claude::EXTENSION_ID),
-        Runtime::CodexCli => Some("org.devshell.aibus.codex-cli"),
-        Runtime::GeminiCli => Some("org.devshell.aibus.gemini-cli"),
-        Runtime::Aibus | Runtime::Attached | Runtime::OpenRouter => None,
-    }
 }
 
 /// The extension's engine, with the CLI's answer kept on the side. The trace itself stays
