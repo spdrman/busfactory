@@ -23,7 +23,8 @@ use serde::Serialize;
 use crate::cli::{Action, ArtifactsAction, JobArgs};
 use crate::client::{download_artifact, HttpClient};
 
-/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart.
+/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart,
+/// and how long an upload waits for a free slot.
 const RECONNECT: Duration = Duration::from_secs(60);
 /// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
@@ -444,7 +445,22 @@ pub async fn stage_workspace(
             )
         );
     }
-    let staged = client.stage(&packed.manifest, &archive).await?;
+    // The pool takes a few uploads at a time and refuses the rest as retryable. With several agents
+    // sending at once that is ordinary, so wait for a slot.
+    let asked = tokio::time::Instant::now();
+    let mut pause = Duration::from_millis(250);
+    let staged = loop {
+        match client.stage(&packed.manifest, &archive).await {
+            Err(e) if e.code == ErrorCode::QuotaExceeded && asked.elapsed() < RECONNECT => {
+                if pause == Duration::from_millis(250) {
+                    eprintln!("devq: waiting to send the source: {}", plain(&e.message));
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(4));
+            }
+            reply => break reply?,
+        }
+    };
     eprintln!(
         "devq: source: {} files, snapshot {}{}",
         packed.manifest.entries.len(),
