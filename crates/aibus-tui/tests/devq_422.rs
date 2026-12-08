@@ -61,7 +61,10 @@ impl Screen {
                 ..JobSpec::default()
             })
             .unwrap();
-        self.rt.block_on(self.client.submit(&request)).unwrap().job_id
+        self.rt
+            .block_on(self.client.submit(&request))
+            .unwrap()
+            .job_id
     }
 
     fn running(&self, job: JobId) {
@@ -75,16 +78,23 @@ impl Screen {
     }
 
     fn attempt(&self, job: JobId) -> u32 {
-        self.rt.block_on(self.client.status(job)).unwrap().attempt.number
+        self.rt
+            .block_on(self.client.status(job))
+            .unwrap()
+            .attempt
+            .number
     }
 
     /// Lets the I/O task run until it has nothing left to say, for a couple of refreshes.
     fn pump(&mut self) {
-        self.link.set_open(modal(&self.r).as_deref() == Some("devq"));
+        self.link
+            .set_open(modal(&self.r).as_deref() == Some("devq"));
         let (link, ui) = (&mut self.link, &mut self.r.ui);
         self.rt.block_on(async {
             for _ in 0..12 {
-                let Ok(Some(u)) = tokio::time::timeout(Duration::from_secs(3), link.updates.recv()).await else {
+                let Ok(Some(u)) =
+                    tokio::time::timeout(Duration::from_secs(3), link.updates.recv()).await
+                else {
                     break;
                 };
                 ui.devq.apply(u);
@@ -134,20 +144,35 @@ fn a_live_job_follows_pauses_and_resumes() {
     let job = s.submit(&["cargo", "test"]);
     s.running(job);
     for n in 0..60 {
-        s.client.push_log(job, LogStream::Stdout, &format!("line {n}\n")).unwrap();
+        s.client
+            .push_log(job, LogStream::Stdout, &format!("line {n}\n"))
+            .unwrap();
     }
     s.open_job();
-    assert!(s.text().contains("line 59") && s.text().contains("following"), "{}", s.text());
+    assert!(
+        s.text().contains("line 59") && s.text().contains("following"),
+        "{}",
+        s.text()
+    );
 
     s.press(K::Char(' '));
     s.press(K::PageUp);
-    s.client.push_log(job, LogStream::Stderr, "later warning\n").unwrap();
+    s.client
+        .push_log(job, LogStream::Stderr, "later warning\n")
+        .unwrap();
     s.pump();
     let text = s.text();
-    assert!(text.contains("PAUSED") && !text.contains("later warning"), "{text}");
+    assert!(
+        text.contains("PAUSED") && !text.contains("later warning"),
+        "{text}"
+    );
 
     s.press(K::Char(' '));
-    assert!(s.text().contains("! later warning"), "stderr has a mark:\n{}", s.text());
+    assert!(
+        s.text().contains("! later warning"),
+        "stderr has a mark:\n{}",
+        s.text()
+    );
 }
 
 #[test]
@@ -155,15 +180,22 @@ fn a_lost_connection_keeps_the_output_and_resumes_at_the_cursor() {
     let mut s = Screen::new((100, 30));
     let job = s.submit(&["make"]);
     s.running(job);
-    s.client.push_log(job, LogStream::Stdout, "before the cut\n").unwrap();
+    s.client
+        .push_log(job, LogStream::Stdout, "before the cut\n")
+        .unwrap();
     s.open_job();
     s.client.set_unavailable(true);
     s.pump();
     let text = s.text();
-    assert!(text.contains("DISCONNECTED") && text.contains("before the cut"), "{text}");
+    assert!(
+        text.contains("DISCONNECTED") && text.contains("before the cut"),
+        "{text}"
+    );
 
     s.client.set_unavailable(false);
-    s.client.push_log(job, LogStream::Stdout, "after the cut\n").unwrap();
+    s.client
+        .push_log(job, LogStream::Stdout, "after the cut\n")
+        .unwrap();
     s.pump();
     let text = s.text();
     assert!(!text.contains("DISCONNECTED"), "{text}");
@@ -176,7 +208,9 @@ fn a_finished_job_shows_its_result_output_and_artifacts() {
     let mut s = Screen::new((100, 30));
     let job = s.submit(&["cargo", "build"]);
     s.running(job);
-    s.client.push_log(job, LogStream::Stdout, "Finished\n").unwrap();
+    s.client
+        .push_log(job, LogStream::Stdout, "Finished\n")
+        .unwrap();
     s.client.add_artifact(job, "target/app", b"binary").unwrap();
     s.client
         .set_outcome(
@@ -191,15 +225,26 @@ fn a_finished_job_shows_its_result_output_and_artifacts() {
         )
         .unwrap();
     s.client.set_state(job, JobState::Collecting, None).unwrap();
-    s.client.set_state(job, JobState::Failed, Some("exit status 101")).unwrap();
+    s.client
+        .set_state(job, JobState::Failed, Some("exit status 101"))
+        .unwrap();
     s.open_job();
     let text = s.text();
-    for want in ["failed", "exit code 101", "Finished", "end of output", "artifacts(1)"] {
+    for want in [
+        "failed",
+        "exit code 101",
+        "Finished",
+        "end of output",
+        "artifacts(1)",
+    ] {
         assert!(text.contains(want), "{want:?}:\n{text}");
     }
     s.press(K::Char('a'));
     let text = s.text();
-    assert!(text.contains("target/app") && text.contains("6B") && text.contains("sha256 "), "{text}");
+    assert!(
+        text.contains("target/app") && text.contains("6B") && text.contains("sha256 "),
+        "{text}"
+    );
 }
 
 #[test]
@@ -221,7 +266,12 @@ fn cancel_asks_first_and_only_y_says_yes() {
     assert_eq!(s.press(K::Char('y')), [Effect::Cancel(job)]);
     s.pump();
     assert_eq!(s.state(job), JobState::CancelRequested);
-    assert!(s.text().contains("cancel asked, the job is cancel_requested"), "{}", s.text());
+    assert!(
+        s.text()
+            .contains("cancel asked, the job is cancel_requested"),
+        "{}",
+        s.text()
+    );
 }
 
 #[test]
@@ -235,7 +285,11 @@ fn nothing_is_done_when_the_job_changed_under_the_question_or_nothing_is_selecte
     s.client.set_state(job, JobState::Succeeded, None).unwrap();
     s.pump();
     assert!(s.press(K::Char('y')).is_empty());
-    assert!(s.text().contains("changed while you were asked"), "{}", s.text());
+    assert!(
+        s.text().contains("changed while you were asked"),
+        "{}",
+        s.text()
+    );
     s.press(K::Char('c'));
     assert!(s.text().contains("nothing to cancel"), "{}", s.text());
 
@@ -255,17 +309,27 @@ fn retry_of_an_unknown_outcome_needs_the_acknowledgement() {
     let mut s = Screen::new((100, 30));
     let job = s.submit(&["make", "deploy"]);
     s.running(job);
-    s.client.push_log(job, LogStream::Stdout, "first attempt\n").unwrap();
-    s.client.set_state(job, JobState::OutcomeUnknown, Some("worker lost")).unwrap();
+    s.client
+        .push_log(job, LogStream::Stdout, "first attempt\n")
+        .unwrap();
+    s.client
+        .set_state(job, JobState::OutcomeUnknown, Some("worker lost"))
+        .unwrap();
     s.open_job();
     s.press(K::Char('R'));
     assert!(s.text().contains("outcome unknown"), "{}", s.text());
-    assert!(s.press(K::Char('y')).is_empty(), "y alone does not accept it");
+    assert!(
+        s.press(K::Char('y')).is_empty(),
+        "y alone does not accept it"
+    );
     assert_eq!(s.press(K::Char('a')), [Effect::Retry(job, true)]);
     s.pump();
     assert_eq!(s.attempt(job), 2);
     let text = s.text();
-    assert!(text.contains("attempt 2") && !text.contains("first attempt"), "the output starts over:\n{text}");
+    assert!(
+        text.contains("attempt 2") && !text.contains("first attempt"),
+        "the output starts over:\n{text}"
+    );
 }
 
 #[test]
@@ -290,10 +354,17 @@ fn job_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
     let job = s.submit(&["noisy"]);
     s.running(job);
     for n in 0..(MAX_LINES + 100) {
-        s.client.push_log(job, LogStream::Stdout, &format!("n{n}\n")).unwrap();
+        s.client
+            .push_log(job, LogStream::Stdout, &format!("n{n}\n"))
+            .unwrap();
     }
     // An escape cut in half by the chunking, an OSC title, a progress bar and a bidi override.
-    for part in ["red \u{1b}[3", "1mtext\u{1b}]0;pwned\u{7}\n", "10%\r99%\n", "a\u{202e}b\u{7}\n"] {
+    for part in [
+        "red \u{1b}[3",
+        "1mtext\u{1b}]0;pwned\u{7}\n",
+        "10%\r99%\n",
+        "a\u{202e}b\u{7}\n",
+    ] {
         s.client.push_log(job, LogStream::Stdout, part).unwrap();
     }
     s.open_job();
@@ -303,10 +374,19 @@ fn job_output_cannot_drive_the_terminal_and_the_buffer_is_bounded() {
     let text = s.text();
     assert_eq!(s.r.ui.devq.detail().unwrap().len(), MAX_LINES, "{text}");
     assert!(text.contains("older lines not kept"), "{text}");
-    assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
-    assert!(text.contains("red text") && !text.contains("pwned") && !text.contains("[31m"), "{text}");
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
+    assert!(
+        text.contains("red text") && !text.contains("pwned") && !text.contains("[31m"),
+        "{text}"
+    );
     assert!(text.contains("99%") && !text.contains("10%"), "{text}");
-    assert!(!text.contains('\u{202e}') && text.contains("a\\u{202e}b"), "{text}");
+    assert!(
+        !text.contains('\u{202e}') && text.contains("a\\u{202e}b"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -318,7 +398,10 @@ fn a_late_answer_to_an_earlier_look_is_ignored() {
     s.r.ui.devq.apply(Update::Job {
         job,
         generation: generation + 1,
-        result: Err(aibus_devq_core::DevqError::new(aibus_devq_core::ErrorCode::Internal, "stale")),
+        result: Err(aibus_devq_core::DevqError::new(
+            aibus_devq_core::ErrorCode::Internal,
+            "stale",
+        )),
     });
     assert!(s.r.ui.devq.detail().unwrap().error().is_none());
 }
@@ -329,8 +412,12 @@ fn the_job_view_at_80x24_and_narrow() {
         let mut s = Screen::new(size);
         let job = s.submit(&["cargo", "test", "--workspace"]);
         s.running(job);
-        s.client.push_log(job, LogStream::Stdout, "running 3 tests\ntest a ... ok\n").unwrap();
-        s.client.push_log(job, LogStream::Stderr, "warning: unused\n").unwrap();
+        s.client
+            .push_log(job, LogStream::Stdout, "running 3 tests\ntest a ... ok\n")
+            .unwrap();
+        s.client
+            .push_log(job, LogStream::Stderr, "warning: unused\n")
+            .unwrap();
         s.open_job();
         // The fake's ids and clock are not fixed; blank what moves.
         let id = aibus_tui::devq::short_id(job);

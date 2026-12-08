@@ -11,9 +11,7 @@ use aibus_core::{KeyCode, KeyEvent};
 use aibus_devq_core::api::{ListQuery, WorkersResponse, MAX_LIST_LIMIT};
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::resources::{format_bytes, format_cpu};
-use aibus_devq_core::{
-    AttemptId, Availability, DevqError, JobId, JobState, JobStatus, WorkerInfo,
-};
+use aibus_devq_core::{AttemptId, Availability, DevqError, JobId, JobState, JobStatus, WorkerInfo};
 use aibus_trace::view::clean;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -171,7 +169,8 @@ impl Devq {
 
     /// The coordinator's clock as of now.
     fn pool_now(&self) -> u64 {
-        self.pool.as_ref().map_or(0, |p| p.observed_at_ms) + self.now_ms.saturating_sub(self.received_ms)
+        self.pool.as_ref().map_or(0, |p| p.observed_at_ms)
+            + self.now_ms.saturating_sub(self.received_ms)
     }
 
     /// Moves the clock the ages are measured against.
@@ -404,7 +403,11 @@ impl Devq {
             KeyCode::Char('?') => self.help = true,
             // Only a job that is selected and listed can be opened, and acted on from there.
             KeyCode::Enter if self.focus == Focus::Jobs => {
-                let job = self.visible().into_iter().find(|j| Some(j.id) == self.selected).cloned();
+                let job = self
+                    .visible()
+                    .into_iter()
+                    .find(|j| Some(j.id) == self.selected)
+                    .cloned();
                 if let Some(job) = job {
                     self.watches += 1;
                     let watch = (job.id, self.watches);
@@ -534,10 +537,10 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
     };
 
     if d.help {
-        let help = if d.detail.is_some() {
-            devq_detail::HELP
+        let help: &[&str] = if d.detail.is_some() {
+            &devq_detail::HELP
         } else {
-            HELP
+            &HELP
         };
         for l in help {
             body.line(buf, l, fg);

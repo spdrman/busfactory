@@ -209,7 +209,10 @@ impl Detail {
             self.follow = false;
             self.bottom = end;
         }
-        self.bottom = self.bottom.saturating_add_signed(by).clamp(self.dropped, end);
+        self.bottom = self
+            .bottom
+            .saturating_add_signed(by)
+            .clamp(self.dropped, end);
     }
 
     fn ask(&mut self, action: Action) {
@@ -217,7 +220,10 @@ impl Detail {
         if !can(action, s.state) {
             let why = match action {
                 Action::Cancel => format!("nothing to cancel: the job is {}", s.state.as_str()),
-                Action::Retry => format!("no retry yet: the job is {}; cancel it or wait", s.state.as_str()),
+                Action::Retry => format!(
+                    "no retry yet: the job is {}; cancel it or wait",
+                    s.state.as_str()
+                ),
             };
             self.message = Some((why, true));
             return;
@@ -231,7 +237,11 @@ impl Detail {
     }
 
     fn answer(&mut self, c: Confirm, code: KeyCode) -> Option<Effect> {
-        let yes = if c.unknown { KeyCode::Char('a') } else { KeyCode::Char('y') };
+        let yes = if c.unknown {
+            KeyCode::Char('a')
+        } else {
+            KeyCode::Char('y')
+        };
         if matches!(code, KeyCode::Esc | KeyCode::Char('n')) {
             self.confirm = None;
             self.message = Some(("nothing was done".into(), false));
@@ -242,9 +252,15 @@ impl Detail {
             return None;
         }
         self.confirm = None;
-        let still = self.status.as_ref().is_some_and(|s| s.attempt.id == c.attempt && can(c.action, s.state));
+        let still = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.attempt.id == c.attempt && can(c.action, s.state));
         if !still {
-            self.message = Some(("the job changed while you were asked; nothing was done".into(), true));
+            self.message = Some((
+                "the job changed while you were asked; nothing was done".into(),
+                true,
+            ));
             return None;
         }
         self.message = Some(("asking the pool...".into(), false));
@@ -302,9 +318,23 @@ pub(crate) const HELP: [&str; 9] = [
 /// What is known of the job, above its output.
 fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u64, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
-    let head = format!("{}  attempt {}  worker {worker}", s.state.as_str(), s.attempt.number);
-    body.line(buf, &head, Style::new().fg(state_colour(s.state, th)).add_modifier(Modifier::BOLD));
-    body.line(buf, &format!("command: {}", clean(&s.request.argv.join(" "), 300)), fg);
+    let head = format!(
+        "{}  attempt {}  worker {worker}",
+        s.state.as_str(),
+        s.attempt.number
+    );
+    body.line(
+        buf,
+        &head,
+        Style::new()
+            .fg(state_colour(s.state, th))
+            .add_modifier(Modifier::BOLD),
+    );
+    body.line(
+        buf,
+        &format!("command: {}", clean(&s.request.argv.join(" "), 300)),
+        fg,
+    );
     let r = &s.request;
     body.line(
         buf,
@@ -317,7 +347,12 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u
         ),
         dim,
     );
-    let since = |t: Option<u64>| t.map_or_else(|| "-".into(), |t| format!("{} ago", ago(now.saturating_sub(t))));
+    let since = |t: Option<u64>| {
+        t.map_or_else(
+            || "-".into(),
+            |t| format!("{} ago", ago(now.saturating_sub(t))),
+        )
+    };
     body.line(
         buf,
         &format!(
@@ -368,7 +403,11 @@ pub(crate) fn render(
     let tab = match d.tab {
         Tab::Output => {
             let mut t = format!("[output] artifacts({})", d.artifacts.len());
-            t.push_str(if d.follow { "  following" } else { "  PAUSED, space resumes" });
+            t.push_str(if d.follow {
+                "  following"
+            } else {
+                "  PAUSED, space resumes"
+            });
             if d.truncated {
                 t.push_str("  (pool dropped output)");
             }
@@ -382,7 +421,11 @@ pub(crate) fn render(
         }
         Tab::Artifacts => format!("output [artifacts({})]", d.artifacts.len()),
     };
-    body.line(buf, &tab, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+    body.line(
+        buf,
+        &tab,
+        Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+    );
 
     // The question or the last answer takes the line under the output.
     let room = usize::from(body.left.height.saturating_sub(1));
@@ -390,7 +433,11 @@ pub(crate) fn render(
         Tab::Output => {
             let end = d.lines.len();
             // Scrolled to the very top, the window is still full.
-            let last = if d.follow { end } else { d.bottom.saturating_sub(d.dropped).clamp(end.min(room), end) };
+            let last = if d.follow {
+                end
+            } else {
+                d.bottom.saturating_sub(d.dropped).clamp(end.min(room), end)
+            };
             let first = last.saturating_sub(room);
             if end == 0 {
                 body.line(buf, "  no output yet", dim);
@@ -414,7 +461,12 @@ pub(crate) fn render(
                 let digest: String = a.sha256.chars().take(12).collect();
                 body.line(
                     buf,
-                    &format!("  {}  {}  sha256 {}", clean(&a.name, 120), format_bytes(a.size), clean(&digest, 12)),
+                    &format!(
+                        "  {}  {}  sha256 {}",
+                        clean(&a.name, 120),
+                        format_bytes(a.size),
+                        clean(&digest, 12)
+                    ),
                     fg,
                 );
             }
@@ -434,7 +486,11 @@ pub(crate) fn render(
                     format!("{id}: outcome unknown, it may have run. a accept and retry, n no")
                 }
             };
-            body.line(buf, &ask, Style::new().fg(th.warn).add_modifier(Modifier::BOLD));
+            body.line(
+                buf,
+                &ask,
+                Style::new().fg(th.warn).add_modifier(Modifier::BOLD),
+            );
         }
         (None, Some((said, is_bad))) => body.line(buf, said, if *is_bad { bad } else { fg }),
         (None, None) => {}
