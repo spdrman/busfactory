@@ -1,7 +1,7 @@
 # #410 spike: Swarm batch jobs and resource reservations
 
-The lab starts privileged containers, so it only runs where the host owner has agreed to that. One run so far,
-partly usable (see Results).
+The lab starts privileged containers, so it only runs where the host owner has agreed to that. Verdict: **GO**,
+see [ADR-I-001](ADR-I-001-swarm.md).
 
 ## The lab
 
@@ -91,6 +91,26 @@ The script's own part in it: it carried on after a wait timed out, so unmet prec
 FAIL and SEEN lines, and leftovers from one experiment blocked the next. Now a missed precondition is
 `INCONC`, an unhealthy lab stops the run, every experiment starts with a load and pressure snapshot, waits are
 240 s, the run refuses to start on a host that needs more than 20 s for an empty container, and each node's `/var/lib/docker` is a tmpfs volume (not a host path) so disk stalls stay out of raft.
+
+### Runs 2 and 3: 2026-12-08 03:17 and 03:46 UTC, same host and versions
+
+[Run 2](data/410-spike-docker-29.10.1-dind-20261208T031741Z.log) is `e40 e45 e55 e60 e70`, [run 3](data/410-spike-docker-29.10.1-dind-20261208T034628Z.log) is `e80 e85` (`e00` and `e10` ran in both). Every
+check passed, with no `INCONC`. The host was still busy (load 5 to 29, I/O `full` up to 80% over ten
+seconds), the nodes' own memory never went past a quarter of their limit. `e20`, `e30` and `e50` were not
+rerun: their results come from run 1, from before it fell apart.
+
+Beyond the checks:
+
+* `--memory-swap 0` gave a job no swap;
+* bollard: create, 409 on a second create with the same name, exit 4 and logs read back, 404 after delete;
+* a missing image ends `rejected` with `failed to resolve reference ... not found`;
+* a job with no `--network` reached an address outside its node, and read its secret from `/run/secrets`;
+* log rotation at 2 x 64 KiB kept lines 19045 to 19999 of 20000;
+* a removed job that ignored SIGTERM got SIGKILL 30 s later and died 38 s after the first signal. Its task
+  record lasted as long as the container, and the next job started about 2 s after it died;
+* manager restart and a 60 s manager outage: same task ids, right outcomes, nothing ran twice;
+* worker paused: node down, task still `running`, no replacement, still one task when it came back;
+* worker restart: one task, `failed`, exit code 0, `No such container`, no replacement.
 
 ## Not covered by a dind lab
 

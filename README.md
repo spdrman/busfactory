@@ -153,6 +153,7 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/runs` | `[inspect <run> [<node>] \| replay <run>]` | recorded runs of an external CLI: the list, one run's graph and timeline, a node's inspector, the offline replay | no |
 | `/sessions` |  | the Claude Code sessions open in other terminals (read-only) | no |
 | `/tap` | `<session>` | watch one open Claude Code session: its graph, timeline and plan; no control in this phase | no |
+| `/devq` |  | the devq pool: workers, reservations and the job queue | no |
 <!-- aibus:commands:end -->
 
 The ones that act on a run take an optional `@target` first: `@lead`, `@advisor` or `@router`, an agent name for its newest run (`@grep`), or a prefix of a run id. With no target they act on the focused card, and on the lead when no card is focused.

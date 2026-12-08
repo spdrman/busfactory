@@ -26,7 +26,8 @@ and `TMPDIR`, and whatever the job asked for. No `DEVQ_` variable reaches it.
 
 The command leads its own process group. On the deadline or on TERM the group gets TERM, then KILL
 five seconds later, and anything still in the group is killed when the command ends. Output goes to
-the coordinator in numbered chunks, up to the job's limit, and to the container's own streams.
+the coordinator in numbered chunks, up to the job's limit, and to the container's own streams. Each
+stream keeps its own order; stdout and stderr are read apart, so one can cut into the other's line.
 
 | Ended by | `termination` in the report | Runner's exit code |
 |---|---|---|
@@ -39,7 +40,7 @@ the coordinator in numbered chunks, up to the job's limit, and to the container'
 | no coordinator, bad token, report refused | no report | 205 |
 
 An image the registry can't serve never starts a runner, so there is no report. A missing image ends
-`rejected`. A registry address that drops packets didn't reach any final state in ten minutes in the
+`rejected`, and so does a registry that refuses the connection. A registry address that drops packets didn't reach any final state in ten minutes in the
 lab, so only the queue timeout ends such a job (see [SWARM.md](SWARM.md)). No report means no success, whatever the container says. `oom_killed` in the report comes
 from the container's cgroup, so it also covers a child that was killed while the command carried on.
 
@@ -49,7 +50,7 @@ The reference image (`docker/devq-rust/Dockerfile`) runs as uid 10001 with no ca
 toolchain directories stay writable, as in the upstream Rust image: a container runs one attempt, so
 whatever a job changes there goes with it. The service gets no Docker socket, no privileged mode and no host
 mounts; the only things mounted in from outside are its two secrets. The default seccomp profile is on
-(in the lab). The service sets `no-new-privileges`, so the setuid programs in the base image gain nothing. It has the network its Swarm node gives it, so a job can
+(in the lab). devq's Swarm backend sets `no-new-privileges` on its services, so the setuid programs in the base image gain nothing. It has the network its Swarm node gives it, so a job can
 reach whatever that node can reach unless the operator restricts it.
 
 The command runs as the same user as the runner, so it can read the job token. The token is good for
