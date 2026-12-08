@@ -2,6 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -48,6 +49,8 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    /// Attempts past their start deadline whose stop is not confirmed yet.
+    expiring: Mutex<HashSet<AttemptId>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -159,6 +162,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            expiring: Default::default(),
             _locks: locks,
         }))
     }
@@ -722,6 +726,22 @@ impl Coordinator {
         self.finish(attempt, state, reason, outcome)
     }
 
+    /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
+    /// is remembered until the stop is confirmed, which can take several passes.
+    async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
+        lock(&self.expiring).insert(attempt);
+        let message = "did not start within its queue timeout";
+        let outcome = ended(
+            OutcomeKind::TimedOut,
+            Some(ErrorCode::QueueTimeout),
+            message,
+        );
+        self.stop(name, attempt, JobState::TimedOut, message, outcome)
+            .await?;
+        lock(&self.expiring).remove(&attempt);
+        Ok(())
+    }
+
     /// Brings one outstanding attempt up to date with the backend.
     async fn follow(&self, record: &Record) -> Result<(), DevqError> {
         let job = &record.job;
@@ -758,6 +778,11 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
+        }
+
+        // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
+        if lock(&self.expiring).contains(&attempt) && !finished {
+            return self.give_up_starting(&name, attempt).await;
         }
 
         let Some(seen) = seen else {
@@ -807,15 +832,7 @@ impl Coordinator {
                 && !matches!(seen.task, TaskState::Running)
                 && self.queue_expired(job)
             {
-                let message = "did not start within its queue timeout";
-                let outcome = ended(
-                    OutcomeKind::TimedOut,
-                    Some(ErrorCode::QueueTimeout),
-                    message,
-                );
-                return self
-                    .stop(&name, attempt, JobState::TimedOut, message, outcome)
-                    .await;
+                return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
                 let workers = self.backend.workers().await.map_err(backend_error)?;
