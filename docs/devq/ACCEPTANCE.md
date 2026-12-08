@@ -14,8 +14,8 @@ devq is a **preview**. Everything that needed a real Swarm ran on a two node lab
 | lab, `reliability-419` | the Swarm's own behaviour under flood and partition | passed ([output](data/424-reliability-419.log)) |
 | lab, `crash-419` | the coordinator killed at every stage, a worker and the manager lost | passed ([transcript](data/419-crash-20261208T171519Z.log)) |
 | lab, `runner-416` | the reference image building real source | passed |
-| lab, `logs-417` | logs, results and artifacts end to end | **not passed yet**: the lab's own swarm init timed out |
-| lab, `accept-424` | five clients over CLI and MCP, and the screen, with runners | **not passed yet**: its first full run found the staging refusal (fixed since), rerun owed |
+| lab, `logs-417` | logs, results and artifacts end to end, a proven memory kill included | passed |
+| lab, `accept-424` | five clients over CLI and MCP, and the screen, with runners | **not passed yet**: one run found the staging refusal (fixed since), the next stopped while a node was still pulling the image; rerun owed |
 
 ## The acceptance matrix (#409, section 8)
 
@@ -28,7 +28,7 @@ Test names are files under a crate's `tests/`. "lab" is `tools/devq-lab/accept-4
 | AT-03 | Fragmentation | `acceptance_424`; lab | tests passed; lab run owed |
 | AT-04 | Impossible request | `coordinator_412`; lab, `demo-414` | tests passed; lab run owed |
 | AT-05 | Uncommitted worktrees | `devq_snapshot_415`, `runner_416`; lab: five trees, five results | tests passed; lab run owed |
-| AT-06 | Resource hard limits | `swarm_mapping_413`; `test-413` (cgroup), `logs-417` (memory kill) | passed (tests, `test-413`); memory kill in `logs-417` owed |
+| AT-06 | Resource hard limits | `swarm_mapping_413`; `test-413` (cgroup), `logs-417` (memory kill) | passed (tests, `test-413`, `logs-417`) |
 | AT-07 | Exit propagation | `logs_417`, `runner_416`; lab | tests passed; lab run owed |
 | AT-08 | Queued and running cancel | `coordinator_412`, `swarm_mapping_413`; lab over CLI, MCP and the screen | tests passed; lab run owed |
 | AT-09 | Coordinator crash | `reliability_419`; lab, `crash-419` | passed (tests, `crash-419`) |
