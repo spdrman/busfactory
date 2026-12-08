@@ -131,7 +131,7 @@ pub fn plan(
     locked: Option<&Path>,
     redactor: &Redactor,
 ) -> Result<u8, AibusError> {
-    fn print_plan(path: &Path, plan: &Value) {
+    fn print_plan(path: &Path, plan: &Value, unhosted: Option<&str>) {
         let w = &plan["workflow"];
         let revision = w["revision"]
             .as_str()
@@ -139,9 +139,10 @@ pub fn plan(
             .unwrap_or_default();
         println!("{}{revision}  ({})", short(&w["name"]), path.display());
         println!("plan_hash {}", short(&plan["plan_hash"]));
-        match plan["plan_only_because"].as_str() {
-            None => println!("runs now: yes, as a chain"),
+        match unhosted {
             Some(why) => println!("runs now: no: {}", strip_ansi(why)),
+            None if plan["plan_only_because"].is_null() => println!("runs now: yes, as a chain"),
+            None => println!("runs now: yes, on the scheduler (busfactory workflow run)"),
         }
         println!("\nsteps:");
         for s in plan["steps"].as_array().into_iter().flatten() {
@@ -323,7 +324,7 @@ pub fn plan(
         ));
     }
     let agents = agents(g)?;
-    let (path, _, plan) = match plan_of(g, target, &agents, redactor)? {
+    let (path, wf, plan) = match plan_of(g, target, &agents, redactor)? {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
@@ -347,7 +348,11 @@ pub fn plan(
             serde_json::to_string_pretty(&plan).unwrap_or_default()
         );
     } else {
-        print_plan(&path, &plan);
+        print_plan(
+            &path,
+            &plan,
+            aibus_core::workflow::host::unhosted(&wf).as_deref(),
+        );
     }
     Ok(0)
 }

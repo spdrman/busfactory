@@ -259,3 +259,16 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #427 Scheduler, journal and extension host on `workflow run`
+
+I wired `workflow run` onto the scheduler. These parts are not in it...
+
+* **One step at a time.** `max_parallel` is accepted and not used.
+* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
+* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
+* **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
+* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.

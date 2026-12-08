@@ -954,3 +954,10 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 **Reopen when** there is a trigger cron cannot express, the scheduler host is wired up, #352 has landed, and there is a written threat model for an unattended lead.
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
+
+## #427 Host for the scheduler
+
+* **Approvals come from the command line only.** The `workflow` tool is called by a model, so nothing in its input can say yes. A held step stops the run and `workflow resume --approve <step>` answers it, once per request. A prompt inside the session is later work (#312).
+* **A chain's `on_fail = "retry:N"` still reruns the pair over a step with side effects.** The scheduler refuses that for loops it decides on its own, but `on_fail` is the file asking for exactly that re-run, and the shipped `fix` and `build` examples depend on it.
+* **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
+* **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
