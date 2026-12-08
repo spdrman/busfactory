@@ -8,8 +8,14 @@ devq is a **preview**. Everything that needed a real Swarm ran on a two node lab
 
 | Kind | What | Result |
 |---|---|---|
-| tests, fake backend and mock Docker API | every devq test target of `aibus-devq-core`, `aibus-devq`, `aibus-devq-runner`, the devq tests of `aibus`, `aibus-mcp`, `aibus-tui` and `aibus-core`, and the lock floor test | 211 passed, 0 failed, on x86_64 in a container |
-@@LABTABLE@@
+| tests, fake backend and mock Docker API | every devq test target of `aibus-devq-core`, `aibus-devq`, `aibus-devq-runner`, the devq tests of `aibus`, `aibus-mcp`, `aibus-tui` and `aibus-core`, and the lock floor test | 211 passed, 0 failed on x86_64 in a container, before the staging fix; its own test and the CLI, snapshot and MCP targets passed again after it |
+| lab, `test-413` | the Swarm backend on a real Swarm | passed, 8 of 8 ([transcript](data/413-lab-20261208T162711Z.log)) |
+| lab, `demo-414` | two clients, queueing, restart, cancel | passed ([transcript](data/414-demo-20261208T164313Z.log)) |
+| lab, `reliability-419` | the Swarm's own behaviour under flood and partition | passed ([output](data/424-reliability-419.log)) |
+| lab, `crash-419` | the coordinator killed at every stage, a worker and the manager lost | passed ([transcript](data/419-crash-20261208T171519Z.log)) |
+| lab, `runner-416` | the reference image building real source | passed |
+| lab, `logs-417` | logs, results and artifacts end to end | **not passed yet**: the lab's own swarm init timed out |
+| lab, `accept-424` | five clients over CLI and MCP, and the screen, with runners | **not passed yet**: its first full run found the staging refusal (fixed since), rerun owed |
 
 ## The acceptance matrix (#409, section 8)
 
@@ -17,34 +23,43 @@ Test names are files under a crate's `tests/`. "lab" is `tools/devq-lab/accept-4
 
 | ID | Test | Checked by | Result |
 |---|---|---|---|
-| AT-01 | Two worker capacity saturation | `devq_cli_414`, `reliability_419`; lab: ten 2 CPU jobs on 6 CPUs, and `crash-419` from the nodes' own events | @@01@@ |
-| AT-02 | Capacity release | `devq_cli_414`; lab | @@01@@ |
-| AT-03 | Fragmentation | `acceptance_424`; lab | @@01@@ |
-| AT-04 | Impossible request | `coordinator_412`; lab, `demo-414` | @@01@@ |
-| AT-05 | Uncommitted worktrees | `devq_snapshot_415`, `runner_416`; lab: five trees, five results | @@01@@ |
-| AT-06 | Resource hard limits | `swarm_mapping_413`; `test-413` (cgroup), `logs-417` (memory kill) | @@06@@ |
-| AT-07 | Exit propagation | `logs_417`, `runner_416`; lab | @@01@@ |
-| AT-08 | Queued and running cancel | `coordinator_412`, `swarm_mapping_413`; lab over CLI, MCP and the screen | @@01@@ |
-| AT-09 | Coordinator crash | `reliability_419`; lab, `crash-419` | @@09@@ |
-| AT-10 | Worker or manager loss | `coordinator_412`, `reliability_419`; `crash-419`, `reliability-419` | @@10@@ |
-| AT-11 | Logs and artifacts | `artifacts_417`, `logs_417`, `extract_safety_415`; lab: digests, `logs-417` | @@01@@ |
-| AT-12 | Idempotency | `coordinator_412`, `reliability_419`; lab: five submits at once | @@01@@ |
-| AT-13 | Quotas and access | `coordinator_412`, `reliability_419`, `acceptance_424`; lab: refusals, secret modes, no Docker socket | @@01@@ |
-| AT-14 | Client parity | `mcp_devq_420`, `devq_tools_420`, `devq_421`, `devq_422`; lab: CLI, MCP and screen on one pool | @@01@@ |
-| AT-15 | Local only | `devq_snapshot_415`; lab: no remote in any worktree | @@01@@ |
-| AT-16 | Cleanup | `gc_417`, `reliability_419`; lab: no devq service or secret left, a foreign one untouched | @@01@@ |
+| AT-01 | Two worker capacity saturation | `devq_cli_414`, `reliability_419`; lab: ten 2 CPU jobs on 6 CPUs, and `crash-419` from the nodes' own events | tests passed; lab run owed |
+| AT-02 | Capacity release | `devq_cli_414`; lab | tests passed; lab run owed |
+| AT-03 | Fragmentation | `acceptance_424`; lab | tests passed; lab run owed |
+| AT-04 | Impossible request | `coordinator_412`; lab, `demo-414` | tests passed; lab run owed |
+| AT-05 | Uncommitted worktrees | `devq_snapshot_415`, `runner_416`; lab: five trees, five results | tests passed; lab run owed |
+| AT-06 | Resource hard limits | `swarm_mapping_413`; `test-413` (cgroup), `logs-417` (memory kill) | passed (tests, `test-413`); memory kill in `logs-417` owed |
+| AT-07 | Exit propagation | `logs_417`, `runner_416`; lab | tests passed; lab run owed |
+| AT-08 | Queued and running cancel | `coordinator_412`, `swarm_mapping_413`; lab over CLI, MCP and the screen | tests passed; lab run owed |
+| AT-09 | Coordinator crash | `reliability_419`; lab, `crash-419` | passed (tests, `crash-419`) |
+| AT-10 | Worker or manager loss | `coordinator_412`, `reliability_419`; `crash-419`, `reliability-419` | passed (tests, `crash-419`, `reliability-419`) |
+| AT-11 | Logs and artifacts | `artifacts_417`, `logs_417`, `extract_safety_415`; lab: digests, `logs-417` | tests passed; lab run owed |
+| AT-12 | Idempotency | `coordinator_412`, `reliability_419`; lab: five submits at once | tests passed; lab run owed |
+| AT-13 | Quotas and access | `coordinator_412`, `reliability_419`, `acceptance_424`; lab: refusals, secret modes, no Docker socket | tests passed; lab run owed |
+| AT-14 | Client parity | `mcp_devq_420`, `devq_tools_420`, `devq_421`, `devq_422`; lab: CLI, MCP and screen on one pool | tests passed; lab run owed |
+| AT-15 | Local only | `devq_snapshot_415`; lab: no remote in any worktree | tests passed; lab run owed |
+| AT-16 | Cleanup | `gc_417`, `reliability_419`; lab: no devq service or secret left, a foreign one untouched | tests passed; lab run owed |
 | AT-17 | Shared host caveat | `swarm_mapping_413` (guard comes off capacity), `devq_421` (reservations are never shown as use); the guard itself in the #410 spike | passed |
-| AT-18 | Screen recovery | `devq_screen_421`, `devq_421`, `devq_422`; lab: terminal restored | @@01@@ |
-| AT-19 | Long wait | `coordinator_412`, `devq_cli_414`; lab | @@01@@ |
-| AT-20 | No false success | `logs_417`, `artifacts_417`; lab: a missing required artifact | @@01@@ |
+| AT-18 | Screen recovery | `devq_screen_421`, `devq_421`, `devq_422`; lab: terminal restored | tests passed; lab run owed |
+| AT-19 | Long wait | `coordinator_412`, `devq_cli_414`; lab | tests passed; lab run owed |
+| AT-20 | No false success | `logs_417`, `artifacts_417`; lab: a missing required artifact | tests passed; lab run owed |
 
 The five clients are five principals with their own tokens and worktrees, four on the CLI and one on `busfactory mcp --devq`. The MCP one is a script speaking JSON-RPC, not an agent product.
 
+**The five client run isn't done.** Until `accept-424` passes, #424's second and third criteria aren't met and the rows above that say "lab run owed" rest on tests with a fake backend or a mock Docker API.
+
 ## Section 6.1 targets
 
-`tools/devq-measure.sh` on MERCURY (arm64 Linux VM, the container fenced to 4 CPUs and 6 GiB), through the benchmark queue with no other container running. Release build. The coordinator ran over the **fake backend** (or no backend at all) and **loopback**, so there's no Swarm, image pull or network in any of these. They say what the coordinator costs, nothing about a pool.
+`tools/devq-measure.sh` on MERCURY (arm64 Linux VM, the container fenced to 4 CPUs and 6 GiB), through the benchmark queue with no other container running. Release build. The coordinator ran over the **fake backend** (or no backend at all) and **loopback**, so there's no Swarm, image pull or network in any of these. They say what the coordinator costs, nothing about a pool. [Raw output](data/424-measure-mercury.log).
 
-@@MEASURE@@
+| Target | Measured | Verdict |
+|---|---|---|
+| 2 to 10 workers, 20 executing, 100 queued, nothing above reservations | 10 fake workers, 20 running, 100 waiting, none above its reservations | held on the fake pool only |
+| Coordinator idle RSS 64 MiB at most | 11.7 MiB serving, 12.5 MiB with 100 queued jobs | met |
+| Status and list P95 250 ms at most with 100 queued | status 0.16 ms, list 0.46 ms (1000 calls each); list 0.72 ms (112 calls) during a 512 MiB submit | met on loopback, **LAN not measured** |
+| Capacity changes seen within 5 s | job end to the next one running: p50 1.03 s, max 1.04 s (30 rounds) | met on the fake pool |
+| Restart recovers every job within 30 s, no duplicates | open, reconcile and list 120 jobs: max 31 ms (5 restarts), 0 services created by them | met on the fake pool |
+| Bounded memory during snapshot upload | 512 MiB of random bytes: coordinator peak 15.4 MiB, 12.2 s for pack, send and check | met for upload; download and log handling not measured |
 
 Times on the real Swarm (placement, recovery after a kill) are in the lab transcripts. They're observations on a busy host, not benchmarks, and I don't quote them as targets met.
 
