@@ -73,6 +73,7 @@ export function EventList() {
   };
   const scroll = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const top = useRef(0);
   const [range, setRange] = useState<[number, number]>([0, 0]);
   const key = run && invoke ? JSON.stringify([run, filter]) : "";
   const list = useWindow<RowDto>(key, graph?.events ?? 0, range, true, async (offset, limit) => {
@@ -123,7 +124,11 @@ export function EventList() {
         aria-rowcount={list.count}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < ROW;
+          // Only a move up leaves the tail. The event of our own scroll arrives a frame late, and in
+          // a fast run the box is no longer at the end by then.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < ROW) atEnd.current = true;
+          else if (el.scrollTop < top.current) atEnd.current = false;
+          top.current = el.scrollTop;
         }}
       >
         <div className="timeline__space" style={{ height: virtual.getTotalSize() }}>

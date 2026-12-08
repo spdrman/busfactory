@@ -5,21 +5,30 @@
 #
 #   docker run --rm --platform linux/amd64 --cpus 4 -v <copy>:/work -w /work <image> sh tools/desktop/measure-310.sh
 #
+# PHASE=build and then PHASE=measure, with CARGO_TARGET_DIR on a volume both containers mount, keep
+# the compiling out of the timed run. SPECS picks the datasets ("small:3 large-nested:500").
+#
 # It installs the WebKit driver into the container, so use --rm. The Xvfb numbers get twice every
 # primary target and track regressions only: they cannot pass or fail the gate on their own.
 set -eu
 root=$(pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/target}
 apt-get update >/dev/null && apt-get install -y --no-install-recommends webkit2gtk-driver >/dev/null
-command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --version "${TAURI_DRIVER_VERSION:-2.0.5}" --locked --root /tmp/tauri-driver >/tmp/tauri-driver.log 2>&1 ||
+command -v tauri-driver >/dev/null || [ -x "$CARGO_TARGET_DIR/tauri-driver/bin/tauri-driver" ] || cargo +1.90 install tauri-driver --version "${TAURI_DRIVER_VERSION:-2.0.5}" --locked --root "$CARGO_TARGET_DIR/tauri-driver" >/tmp/tauri-driver.log 2>&1 ||
   { tail -20 /tmp/tauri-driver.log; exit 1; }
 echo "tauri-driver installed"
-export PATH="/tmp/tauri-driver/bin:$PATH" RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
+export PATH="$CARGO_TARGET_DIR/tauri-driver/bin:$PATH" RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
+phase=${PHASE:-all}
+data=$CARGO_TARGET_DIR/datasets-310
+if [ "$phase" != measure ]; then
 ( cd shared-ui && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null )
 ( cd desktop && npm ci --no-audit --no-fund >/dev/null && npx tauri build --no-bundle -- --locked )
-rm -rf /tmp/data /tmp/state
-BUSFACTORY_DATASETS=/tmp/data cargo +1.89 test -p aibus-bridge --locked --release --test deltas_310 -- --ignored write_measurement_datasets_310
-mkdir -p /tmp/data/small && cp fixtures/claude-code/traces-284/07-deleg/events.jsonl /tmp/data/small/
+rm -rf "$data"
+BUSFACTORY_DATASETS=$data cargo +1.89 test -p aibus-bridge --locked --release --test deltas_310 -- --ignored write_measurement_datasets_310
+mkdir -p "$data/small" && cp fixtures/claude-code/traces-284/07-deleg/events.jsonl "$data/small/"
+fi
+[ "$phase" = build ] && exit 0
+rm -rf /tmp/state
 
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
   LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1 DISPLAY=:99
@@ -33,7 +42,7 @@ port=4444
 for spec in ${SPECS:-small:3 medium-flat:50 medium-nested:50 large-flat:500 large-nested:500}; do
   name=${spec%:*} agents=${spec#*:}
   runs=/tmp/state/$name/aibus/traces
-  for i in 1 2 3 4 5; do mkdir -p "$runs/run-$i" && cp "/tmp/data/$name/events.jsonl" "$runs/run-$i/"; done
+  for i in 1 2 3 4 5; do mkdir -p "$runs/run-$i" && cp "$data/$name/events.jsonl" "$runs/run-$i/"; done
   # A port pair of its own, so a driver that is slow to die can't be mistaken for the new one.
   port=$((port + 2))
   XDG_STATE_HOME=/tmp/state/$name XDG_CACHE_HOME=/tmp/cache dbus-run-session -- tauri-driver --port $port --native-port $((port + 1000)) >/tmp/driver-$name.log 2>&1 &

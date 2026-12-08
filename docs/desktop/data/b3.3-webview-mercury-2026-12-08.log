@@ -1,0 +1,31 @@
+# tools/desktop/measure-310.sh on Mercury (Apple silicon, Linux aarch64), in bf-desktop (Debian 12),
+# container limited to 4 cpus and 6 GB, through the bench queue. No other container when it started,
+# load average about 2. The tree is base/317-desktop at 14dd0ad plus the event list fix and the
+# harness changes of #316.
+host: aarch64, 6 cpus visible, 
+webview: webkit2gtk-4.1 2.50.6-1~deb12u2, Xvfb, software rendering
+commit: 14dd0ad9+fix, 2026-12-08T16:58:19Z
+small: first render
+small: selection
+small: pan and zoom
+{"partial":"small","first_render_ms":{"median":65,"all":[80,65,62,62,67]},"selection_ms":{"p95":37,"median":30,"max":46},"pan_zoom_frame_ms":{"p95":17}}
+small: live append
+small: burst
+small: p95 per 250 appends: 393 58 63 61 63 60 57 61 61 60 60 59
+{"dataset":"small","agents":3,"events":29,"first_render_ms":{"median":65,"all":[80,65,62,62,67]},"first_state_painted_ms":20,"tail_shown_after_ms":2,"selection_ms":{"p95":37,"median":30,"max":46},"pan_zoom_frame_ms":{"p95":17},"live_append_ms":{"p95":62,"median":34,"p95_first_third":64,"p95_last_third":60,"samples":2990,"missed":10},"burst":{"caught_up_after_ms":29,"longest_frame_gap_ms":25}}
+medium-flat: first render
+medium-flat: selection
+medium-flat: pan and zoom
+{"partial":"medium-flat","first_render_ms":{"median":133,"all":[129,135,133,133,130]},"selection_ms":{"p95":56,"median":50,"max":65},"pan_zoom_frame_ms":{"p95":17}}
+medium-flat: live append
+medium-flat: burst
+medium-flat: p95 per 250 appends: 63 65 63 66 63 65 63 64 62 63 62 63
+{"dataset":"medium-flat","agents":50,"events":9900,"first_render_ms":{"median":133,"all":[129,135,133,133,130]},"first_state_painted_ms":15,"tail_shown_after_ms":2,"selection_ms":{"p95":56,"median":50,"max":65},"pan_zoom_frame_ms":{"p95":17},"live_append_ms":{"p95":64,"median":38,"p95_first_third":65,"p95_last_third":63,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":47,"longest_frame_gap_ms":24}}
+large-nested: first render
+large-nested: selection
+large-nested: pan and zoom
+{"partial":"large-nested","first_render_ms":{"median":750,"all":[793,743,750,706,772]},"selection_ms":{"p95":87,"median":80,"max":98},"pan_zoom_frame_ms":{"p95":22}}
+large-nested: live append
+large-nested: burst
+large-nested: p95 per 250 appends: 68 67 67 66 68 70 67 66 73 69 65 66
+{"dataset":"large-nested","agents":500,"events":99000,"first_render_ms":{"median":750,"all":[793,743,750,706,772]},"first_state_painted_ms":30,"tail_shown_after_ms":3,"selection_ms":{"p95":87,"median":80,"max":98},"pan_zoom_frame_ms":{"p95":22},"live_append_ms":{"p95":67,"median":41,"p95_first_third":67,"p95_last_third":68,"samples":3000,"missed":0},"burst":{"caught_up_after_ms":37,"longest_frame_gap_ms":39}}
