@@ -283,15 +283,19 @@ fn the_causl_crate_lock_and_deny_follow_the_root() {
 }
 
 /// Versions the lock file must not go below, because a RustSec advisory was fixed there (#295):
-/// `cargo deny check advisories` found these four on 2026-11-25. A lock that falls back (a bare
+/// `cargo deny check` found these, the last batch for #457. A lock that falls back (a bare
 /// `cargo update` with an old pin, a merge that takes an old side) fails here without the network.
 #[test]
 fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
     let floors = [
-        // RUSTSEC-2026-0566, -0569 and -0571 (wasmtime, wasmtime-wasi, wasmtime-wasi-http)
-        ("wasmtime", [36, 0, 21]),
+        // RUSTSEC-2026-0633, -0634, -0637 to -0640, -0642, -0646 and -0648 (#457)
+        ("wasmtime", [36, 0, 24]),
         // RUSTSEC-2026-0592 (Url::origin stack overflow on nested blob: URLs)
         ("url", [2, 5, 9]),
+        // RUSTSEC-2026-0649 and -0650 (#457)
+        ("serde_json", [1, 0, 157]),
+        // not an advisory: 0.2.18 and older are yanked, which deny.toml refuses (#457)
+        ("pin-project-lite", [0, 2, 19]),
     ];
     let lock = std::fs::read_to_string(root().join("Cargo.lock")).expect("read Cargo.lock");
     let mut name = "";
@@ -309,7 +313,7 @@ fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
                 .collect();
             assert!(
                 have.as_slice() >= floor.as_slice(),
-                "{name} {v} in Cargo.lock is below {floor:?}, which has the advisory fix"
+                "{name} {v} in Cargo.lock is below {floor:?}, the lowest version cargo deny accepts"
             );
         }
     }
