@@ -25,7 +25,8 @@ and `TMPDIR`, and whatever the job asked for. No `DEVQ_` variable reaches it.
 
 The command leads its own process group. On the deadline or on TERM the group gets TERM, then KILL
 five seconds later, and anything still in the group is killed when the command ends. Output goes to
-the coordinator in numbered chunks, up to the job's limit, and to the container's own streams.
+the coordinator in numbered chunks, up to the job's limit, and to the container's own streams. Each
+stream keeps its own order; stdout and stderr are read apart, so one can cut into the other's line.
 
 | Ended by | `termination` in the report | Runner's exit code |
 |---|---|---|
