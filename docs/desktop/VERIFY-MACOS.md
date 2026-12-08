@@ -1,73 +1,121 @@
-# Verifying the B1.1 desktop spike on macOS
+# Verifying the desktop app on macOS
 
-I built and ran the spike on Linux only (docker, under Xvfb). Nobody has built or opened it on a Mac
-yet, so everything macOS-specific in [B1.1-go-no-go.md](B1.1-go-no-go.md) is unverified until these
-steps are done on the MacBook by the owner... It takes about ten minutes plus the first Rust build.
+I built and ran the desktop app on Linux only (docker, under Xvfb). Nobody has built or opened it on a
+Mac yet, so everything macOS-specific is unverified until these steps are done on the MacBook by the
+owner. One run covers the whole desktop line (#309 to #317), because `feat/313-desktop-e2e` holds all
+of it. Allow half an hour plus the first Rust builds.
 
-Nothing here needs a provider login, an API key or the network beyond npm and crates.io. The app only
-replays the recorded fixture compiled into it.
+Nothing needs the network beyond npm and crates.io. The replayed fixture needs no provider login. The
+one step that starts a real run (6) uses whatever account `busfactory` already has, and you can skip it.
 
 ## Prerequisites
 
 - Xcode command line tools (`xcode-select --install`). WKWebView ships with macOS, so there is no
   webview package to install.
-- Rust 1.90 through rustup. `desktop/src-tauri/rust-toolchain.toml` pins it, so rustup fetches it the
-  first time cargo runs in that folder. The repository workspace stays on 1.89.
+- Rust through rustup. The repository pins 1.89 and `desktop/src-tauri/rust-toolchain.toml` pins 1.90,
+  and rustup fetches each the first time cargo runs there.
 - Node 22 (or 20+), with npm.
 
 This is a deliberate exception to the "no host toolchain on the Mac" habit: a macOS desktop build
-cannot run in a Linux container, so it has to be native. Keep it to this folder.
+cannot run in a Linux container, so it has to be native. Keep it to this checkout.
 
-## Steps
+## Build
+
+From the repository root. `shared-ui` has to be built before anything in `desktop`.
 
 ```sh
-git fetch origin && git switch feat/310-live-graph   # or main once #310 merges
+git fetch origin && git switch feat/313-desktop-e2e && git pull      # or main once the desktop PRs merge
+cargo build --locked -p aibus                                        # the busfactory the app will start
+(cd shared-ui && npm ci && npm run build)
 cd desktop
-npm ci                                  # .npmrc sets ignore-scripts, so no install scripts run
-npx tsc --noEmit && npx vitest run      # same frontend gates as Linux
-(cd ../shared-ui && npm ci && npm run build)
-(cd src-tauri && cargo test --locked)   # command list, IPC boundary, fixture replay
+npm ci                                   # .npmrc sets ignore-scripts, so no install scripts run
+npx tsc --noEmit && npx vitest run       # note the file and test counts
+(cd src-tauri && cargo test --locked)    # command list, IPC boundary, fixture replay, controls
 npx tauri build --no-bundle -- --locked
-./src-tauri/target/release/aibus-desktop
 ```
 
-`npx tauri dev` also works for poking at the UI with hot reload.
+`recordings_313` (one of the host tests) has only run on Linux. If it alone fails here, write that down
+and carry on.
+
+Start the app from a project directory with a `.aibus` folder, with the `busfactory` you just built
+first on `PATH`:
+
+```sh
+repo=$(cd .. && pwd)
+mkdir -p /tmp/bf-verify/.aibus && cd /tmp/bf-verify
+PATH="$repo/target/debug:$PATH" "$repo/desktop/src-tauri/target/release/aibus-desktop"
+```
 
 ## What to check and write down
 
-1. The window opens titled "aibus Desktop".
-2. The banner says **Fixture** with "Recorded fixture, not a live run".
-3. In the Run and Trace workspaces the graph grows over about 5 seconds to one `lead` agent and two
-   subagents (`reader-a`, `reader-b`), each with a tool count, and a labelled delegation edge to each.
-4. The Timeline panel lists the normalised events and scrolls as they arrive; clicking a row, a node or
-   an edge label highlights it and fills Details, with the supporting event ids for an edge.
-5. The terminal you started the app from prints the Tauri and WebKit versions.
-6. Switch System Settings > Appearance between Light and Dark: the panels, banner and tabs follow.
-7. Dockview: drag a tab to split, resize a sash, and check nothing renders blank or flickers.
-8. Measurements, while the app is idle after the replay:
+### Shell and graph (#310, #307)
 
-   ```sh
-   ps -o pid,rss,%cpu,comm -p $(pgrep -f aibus-desktop) ; \
-   ps -o pid,rss,%cpu,comm -p $(pgrep -f 'com.apple.WebKit') 
-   ls -l src-tauri/target/release/aibus-desktop
-   ```
+1. The window opens titled "aibus Desktop", and the banner says **Fixture** with "Recorded fixture, not
+   a live run".
+2. In Run and Trace the graph grows over about 5 seconds to one `lead` agent and two subagents
+   (`reader-a`, `reader-b`), each with a tool count and a labelled delegation edge. Clicking a node or an
+   edge label fills Details, with the supporting event ids for an edge.
+3. The terminal prints the Tauri and WebKit versions.
+4. Switch System Settings > Appearance between Light and Dark: panels, banner and tabs follow, and both
+   read well. Cmd+Shift+L toggles it in the app.
+5. Dockview: drag a tab to split, resize a sash, and check nothing renders blank or flickers.
 
-   Record RSS of the app plus its WebKit WebContent and Networking processes, CPU over 30 s, binary
-   size and how long the first `cargo build` took.
+### Designer and runtime controls (#309, #312)
 
-## Providers and runtime controls (#312)
+6. Workflow: **New**, name it, add a second step, tick `shell` under "Hold for a person's yes",
+   **Review changes**, **Write file**. The Gate field is read only and says how to add one.
+   Providers: start that workflow (this needs an account `busfactory` already has, skip if you would
+   rather not). The held step lists what an approval says yes to. Approve it, start a second run,
+   approve that too and cancel it while it is going. Both states match `busfactory` in the terminal.
+7. Providers lists each installed extension with its version, sign-in commands and publisher, and "Check"
+   shows the CLI version. A control that is off shows its reason as text, in light and dark.
 
-Run this on the branch `feat/312-runtime-controls`, with `busfactory` built from the same tree on PATH and the app started from a project directory.
+### Timeline, replay and diagnostics (#311, #314, #315)
 
-1. Providers lists each installed extension with its version, sign-in commands and publisher. "Check codex" (or claude) shows the CLI version.
-2. Start a workflow of two `busfactory` steps. It shows up under Scheduled runs, and a held step lists what an approval says yes to.
-3. Approve it, and cancel a second run while it is going. Both states match `busfactory` in the terminal.
-4. A control that is off shows its reason as text, in light and dark.
+8. Trace: the timeline lists the events, picking a row moves the graph and the details with it, and the
+   waterfall folds and unfolds. For a run with a file, Reveal shows it in Finder and Open opens it.
+9. Replay & Compare: step back and forward and press Play. Compare two recorded runs: a number nobody
+   recorded says "missing", not zero. Diagnostics: an evidence button jumps the replay to that event.
+
+### Keyboard and reopening (#313)
+
+10. Cmd+K opens the palette, switches workspace and closes with Escape.
+11. Quit and start again: the same run, workspace and theme come back.
+
+### Speed (#316)
+
+12. **Watch the live append.** Replay the fixture a few times and, if you did step 6, watch a real run
+    grow. On Linux under software rendering the newest events showed up well after the 100 ms target
+    ([PERF-316.md](PERF-316.md)). Say whether it feels late in WKWebView, and by roughly how much.
+
+### Measurements
+
+13. While the app is idle after the replay:
+
+    ```sh
+    ps -o pid,rss,%cpu,comm -p $(pgrep -f aibus-desktop) ; \
+    ps -o pid,rss,%cpu,comm -p $(pgrep -f 'com.apple.WebKit')
+    ls -l "$repo/desktop/src-tauri/target/release/aibus-desktop"
+    ```
+
+    Record RSS of the app plus its WebKit WebContent and Networking processes, CPU over 30 s, binary
+    size and how long the first `cargo build` took.
+
+### Package (optional, #317)
+
+14. From the repository root, `sh tools/desktop/package.sh app,dmg out`, then open the result as
+    [INSTALL.md](INSTALL.md) describes. A macOS file only goes into a release if this step produced one
+    and it opened.
+
+## The licence yes (#317)
+
+[SECURITY-317.md](SECURITY-317.md) has three lines under "For the owner", each with what I recommend.
+Tick and date them, or say no, in the same sitting.
 
 ## Recording the result
 
-Add a "macOS (MacBook, YYYY-MM-DD)" section to [B1.1-go-no-go.md](B1.1-go-no-go.md) with the macOS
-version, chip, WebKit version, the numbers from step 8, and any rendering or input difference from
-the Linux run (fonts, scrolling, dockview drag, dark mode). If any step fails, open a bug with the
-four headings and link it from that section. B1.5 (#308) reads that section before it confirms the
-go/no-go.
+Add a "macOS (MacBook, YYYY-MM-DD)" section to [B1.1-go-no-go.md](B1.1-go-no-go.md) with the commit you
+checked (`git rev-parse HEAD`), the macOS version, chip, WebKit version, the numbers from step 13, what
+you saw in step 12, and any rendering or input difference from Linux (fonts, scrolling, dockview drag,
+dark mode). If a step fails, say so there; the fix goes into the open PR it belongs to, red test
+first. B1.5 (#308) reads that section before it confirms the go/no-go.

@@ -8,6 +8,17 @@ I test the desktop app in three layers (decided on #313). Everything below runs 
 | Real shell | The built app under `tauri-driver` and WebKitGTK: it starts, reads runs, and the webview reaches nothing but its granted commands. | `desktop/e2e/shell/`, Linux container |
 | Parity | One run read the way the TUI reads it and the way the desktop reads it. | `crates/aibus/tests/tui_desktop_parity_313.rs` |
 
+The replayed specs are named `*-313.spec.ts`: `inspect`, `author`, `keyboard` and `reconnect`, plus
+`exit-gate` (author, launch, watch, approve, cancel and reopen), `replay` (the Replay and Compare
+workspace) and `diagnostics`. The real shell layer drives the same exit gate (`exit_gate_313`) through
+the real host, the `busfactory` built from the same tree and the installed Codex extension, with a
+stand-in CLI that plays a recorded stream. Its `busfactory` on `PATH` only adds the scripted model
+that stands in for the lead of a workflow run.
+
+**Build `shared-ui` first, and read the counts.** The desktop's tests import it from its `dist`. Without
+that build some files fail to load or, as on one amd64 run, nothing is loaded at all, and a summary
+with fewer files than the folder holds is not a pass.
+
 ## Running them
 
 From the repository root, inside the matching container:
@@ -42,15 +53,9 @@ The recorder makes these runs: the fixture replay, a run with delegations, a den
 
 ## What a person still checks on macOS, per release candidate
 
-There is no WebDriver for WKWebView, so the shell layer is Linux only. On the Mac:
-
-1. Start the app and see the fixture banner and the graph.
-2. Open a recorded run, pick an agent in the timeline and see the same agent in the graph and the details.
-3. Open the command palette with Cmd+K, switch workspace, close it with Escape.
-4. Quit and start again: the same run, workspace and theme come back.
-5. Toggle the theme and read both.
+There is no WebDriver for WKWebView, so the shell layer is Linux only. The Mac steps are in
+[VERIFY-MACOS.md](VERIFY-MACOS.md).
 
 ## Not covered yet
 
-- Starting, cancelling and resuming a run from the app: there are no controls until #312, so a cancelled run is only inspected.
 - A run launched through a real, signed-in provider CLI. That stays a manual, opt-in smoke check and is never part of a default run.

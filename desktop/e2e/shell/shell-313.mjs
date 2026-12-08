@@ -228,7 +228,9 @@ test("exit_gate_313: author, launch, watch, approve, cancel and reopen against t
     if (!o) return false; set(s, o.value); return true;`);
   const opened = await page(`return document.querySelector('select[aria-label="Recorded runs"]').value;`);
   await go("Run");
-  await when("an agent in the graph", `return section("Run").querySelectorAll(".agent").length > 0;`);
+  // A one message Codex turn names no agent, so what fills is the run's own count of events.
+  await when("events in the run", `const dt = [...section("Run").querySelectorAll('[data-testid="inspector"] dt')].find((e) => e.textContent === "events");
+    return Number(dt?.nextElementSibling?.textContent) > 0;`);
   await go("Trace");
   await when("rows in the timeline", `return section("Trace").querySelectorAll('[role="row"]').length > 1;`);
 

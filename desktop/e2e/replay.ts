@@ -19,7 +19,7 @@ const canonical = (v: unknown): string =>
 
 export class Recorded {
   /** The designer exchanges in use: authoring one workflow, or the exit gate's held one. */
-  designs: typeof session.designer = session.designer;
+  designs: { command: object; saved: boolean; response: unknown }[] = session.designer;
   /** How many of the recorded start, resume and cancel calls the app has made. */
   controlled = 0;
   /** Set once the designer has written its file: it answers from then on as after the save. */
