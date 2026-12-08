@@ -1,0 +1,46 @@
+//! #423: the binary wires `[tools] devq_route` into the agents' `bash` tool, and with no pool to
+//! reach the command fails instead of running here.
+
+#![cfg(unix)]
+
+mod common;
+
+use std::fs;
+
+use aibus_testkit::xdg_temp;
+use common::{command, stderr};
+
+#[test]
+fn a_routed_command_with_no_pool_never_runs_locally() {
+    let home = xdg_temp();
+    let config = home.path().join(".config/aibus");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.toml"),
+        "[[tools.devq_route]]\nmatch = \"touch *\"\nprofile = \"unit-test\"\n",
+    )
+    .unwrap();
+    let script = home.path().join("bash.ron");
+    fs::write(
+        &script,
+        r#"[ToolCall(name: "bash", input: {"command": "touch built > routed.log"}), Stop(ToolUse), Text("done")]"#,
+    )
+    .unwrap();
+    let out = command(home.path())
+        .env("AIBUS_I_KNOW", "1")
+        .env_remove("DEVQ_CONFIG")
+        .args(["run", "--json", "--agent", "general", "--permission-mode", "bypass", "--script"])
+        .arg(&script)
+        .arg("hi")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    // The redirection happened here, so the call did run; the command itself did not.
+    assert!(home.path().join("proj/routed.log").exists());
+    assert!(!home.path().join("proj/built").exists());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("not run on this machine"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
