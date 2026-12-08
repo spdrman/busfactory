@@ -329,6 +329,7 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 Exceptions to the acceptance criteria. No follow-up issues for them; the full list with what was checked is in docs/devq/ACCEPTANCE.md.
 
 * **Lab only.** Two nodes in the approved dind lab on MARS; physical hosts not tried (owner's answer, 2026-12-08).
+* **Recovery across CLI, MCP and screen:** after a killed coordinator only the CLI was checked on the lab. The screen's reconnect is covered by tests, the MCP server across a restart is not checked.
 * **No live agent client** against `busfactory mcp --devq`; a scripted stdio client only (owner's answer: fixtures, live checks listed).
 * **One engine.** Docker Engine 29.10.1 on x86_64. Not arm64 workers.
 * **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
