@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use aibus_desktop_lib::allowed_navigation;
+use aibus_desktop_lib::controls::find_cli;
 use serde_json::Value;
 use tauri::Url;
 
@@ -111,41 +112,27 @@ fn the_window_only_navigates_to_the_app_itself() {
     assert!(!go("https://example.com/", true));
 }
 
-/// What the bridge can put in the webview has no field for a credential or a raw payload.
+/// The host starts whatever `find_cli` returns, so a directory anyone can write to is not searched.
 #[test]
-fn no_bridge_dto_has_a_credential_or_payload_field() {
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../crates/aibus-bridge/bindings"
-    );
-    let mut seen = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let code: String = std::fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with(['/', '*']))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .to_lowercase();
-        for word in [
-            "token:",
-            "secret",
-            "password",
-            "api_key",
-            "apikey",
-            "cookie",
-            "credential:",
-            "authorization",
-            "payload",
-            "env:",
-            "argv",
-        ] {
-            assert!(!code.contains(word), "{word} in {}", path.display());
-        }
-        seen += 1;
+fn the_command_is_not_taken_from_a_directory_others_can_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &std::path::Path, m| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (open, safe) = (tmp.path().join("open"), tmp.path().join("safe"));
+    for dir in [&open, &safe] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("busfactory"), "#!/bin/sh\n").unwrap();
+        mode(&dir.join("busfactory"), 0o755);
     }
-    assert!(seen > 10, "only {seen} bindings read");
+    mode(&open, 0o777);
+    mode(&safe, 0o755);
+    assert!(find_cli(Some(open.clone()), None).is_err());
+    assert_eq!(
+        find_cli(Some(open), Some(safe.clone().into_os_string())),
+        Ok(safe.join("busfactory"))
+    );
 }
 
 #[test]

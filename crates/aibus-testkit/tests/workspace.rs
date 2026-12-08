@@ -292,6 +292,8 @@ fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
         ("wasmtime", [36, 0, 21]),
         // RUSTSEC-2026-0592 (Url::origin stack overflow on nested blob: URLs)
         ("url", [2, 5, 9]),
+        // RUSTSEC-2026-0649 and -0650 (#317)
+        ("serde_json", [1, 0, 157]),
     ];
     let lock = std::fs::read_to_string(root().join("Cargo.lock")).expect("read Cargo.lock");
     let mut name = "";
