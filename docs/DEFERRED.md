@@ -259,3 +259,19 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #415 snapshots
+
+* **Case collisions are compared by lower case only**; two names that differ in Unicode normalisation are not caught before extraction.
+* **Sparse checkouts:** a tracked file that is not on disk is sent as deleted.
+* **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
+* **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
+* **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
+
+## #417 logs, results and artifacts
+
+* **No pool-wide disk quota.** Limits are per job; the total is bounded only by retention.
+* **Retention is by age only**, and job records are never deleted.
+* **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
+* **Artifacts are not resumable**: a broken upload starts again from the first byte.
+* **A secret that can't be deleted** is retried when its attempt expires, and not after that.
