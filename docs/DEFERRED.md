@@ -260,6 +260,44 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
 
+## #427 Scheduler, journal and extension host on `workflow run`
+
+I wired `workflow run` onto the scheduler. These parts are not in it...
+
+* **One step at a time.** `max_parallel` is accepted and not used.
+* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
+* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
+* **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
+* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
+
+## #310 live execution graph
+
+I wired the bridge into the desktop host and built the live graph. Left for later...
+
+- **A live supervised run.** The graph follows any trace on disk by cursor, but nothing in the desktop app starts a run, so the start-up view is the labelled fixture replay.
+- **macOS.** No WKWebView build, run or measurement. The steps are in `docs/desktop/VERIFY-MACOS.md`.
+- **The revisit trigger on real hardware.** The numbers I have are from Xvfb with software rendering, which can't pass or fail the gate.
+- **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
+- **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
+- **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
+
+## #312 runtime controls and provider UI
+
+I built the Providers workspace and the start, resume, approve and cancel commands. Left for later...
+
+- **Cancel only reaches runs this app started.** There is no command that cancels another process's run, so the button says so.
+- **No deny and no retry.** The command line has neither, so a held step stays held and a failed run is started again.
+- **No worktree review.** Kept worktrees are listed. Nothing in the product calls `worktree::approve` or `reject` yet, so the app doesn't either.
+- **No sign-in state.** The manifest records who owns sign-in and the command that checks it. The app shows those and doesn't run them.
+- **Policies are read only.** The routing policy is code, and `extension-policy.toml` is edited by hand.
+- **The project is the directory the app was started in.** There is no project picker, and a run doesn't record its directory, so resuming from another project is refused by the plan hash.
+- **No installing or enabling extensions from the app.**
+- **A run outlives the app.** Closing the window doesn't stop it, and the next start can't cancel it.
+- **Real vendor CLIs and a live run from the window** were not tried. The tests use a stand-in `busfactory`.
+
 ## #317 desktop security and packaging
 
 The open findings are D1 to D5 in `docs/desktop/SECURITY-317.md`. Besides those...

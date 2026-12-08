@@ -12,6 +12,13 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-secondary", "bg-app", 4.5, "muted text, table headers"],
   ["text-secondary", "bg-subtle", 4.5, "inactive dock tabs"],
   ["text-secondary", "surface-raised", 4.5, "notice body, graph sub-labels"],
+  ["text-primary", "bg-app", 3, "observed edge (solid)"],
+  ["text-link", "bg-app", 3, "correlated edge (dashed)"],
+  ["text-warning", "bg-app", 3, "inferred edge (dotted)"],
+  ["text-danger", "bg-app", 3, "unavailable edge and chip border"],
+  ["text-link", "surface-raised", 3, "running node edge (dashed)"],
+  ["focus-ring", "surface-raised", 3, "selected node outline"],
+  ["text-secondary", "bg-app", 4.5, "graph legend, disabled chip"],
   ["text-link", "bg-app", 4.5, "links"],
   ["text-link", "bg-subtle", 4.5, "quiet nav buttons"],
   ["text-danger", "surface-raised", 4.5, "error notice title, failed nodes"],
@@ -28,6 +35,8 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-danger", "surface-raised", 3, "failed node edge"],
   ["focus-ring", "bg-app", 3, "focus ring"],
   ["focus-ring", "bg-subtle", 3, "focus ring on the nav bar"],
+  ["text-danger", "bg-app", 4.5, "providers: error line"],
+  ["text-warning", "surface-raised", 3, "providers: held step edge"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

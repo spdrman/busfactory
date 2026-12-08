@@ -167,6 +167,7 @@ fn call(
         hooks,
         aibus_core::workflow::dirs(dir.path(), None),
         bridge,
+        None,
     );
     let cx = ToolCx {
         run: aibus_core::RunId::new(),

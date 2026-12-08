@@ -955,6 +955,19 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## #427 Host for the scheduler
+
+* **Approvals come from the command line only.** The `workflow` tool is called by a model, so nothing in its input can say yes. A held step stops the run and `workflow resume --approve <step>` answers it, once per request. A prompt inside the session is later work (#312).
+* **A chain's `on_fail = "retry:N"` still reruns the pair over a step with side effects.** The scheduler refuses that for loops it decides on its own, but `on_fail` is the file asking for exactly that re-run, and the shipped `fix` and `build` examples depend on it.
+* **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
+* **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
+
+## #312 the desktop app starts runs through the busfactory command
+
+The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
+
+Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.
+
 ## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
 
 **Context.** #317 asks for installable macOS and Linux builds with recorded provenance, no signing, and a licence rule that excludes LGPL linking. An AppImage copies WebKitGTK and GTK, both LGPL, into the file it ships.

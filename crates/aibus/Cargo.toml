@@ -27,6 +27,7 @@ aibus-provider-gemini.workspace = true
 aibus-provider-http.workspace = true
 aibus-provider-openai.workspace = true
 aibus-trace = { path = "../aibus-trace" }
+aibus-supervisor = { path = "../aibus-supervisor" }
 aibus-tap = { path = "../aibus-tap" }
 aibus-tui.workspace = true
 aibus-control.workspace = true
@@ -50,6 +51,7 @@ subtle = "2"
 rpassword = "7"
 serde_json = "1"
 sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "io-util"] }
 tokio-util = "0.7"
 toml = "0.8"
@@ -62,16 +64,10 @@ zeroize = "1"
 rustix = { version = "1", default-features = false, features = ["std", "termios"] }
 signal-hook = "0.3"
 
-# The hidden subreaper helper mode of main.rs (D-352).
-[target.'cfg(target_os = "linux")'.dependencies]
-aibus-supervisor = { path = "../aibus-supervisor" }
-
 [dev-dependencies]
 tempfile = "3"
 aibus-testkit.workspace = true
-aibus-supervisor = { path = "../aibus-supervisor" }
 serde = { version = "1", features = ["derive"] }
-uuid = { version = "1", features = ["v7"] }
 zstd = "0.13"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "io-util", "test-util"] }
 regex = "1"

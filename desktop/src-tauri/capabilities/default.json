@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may call the two aibus commands and nothing else: no shell, fs, opener or http plugin, no core defaults.",
+  "description": "The main window may call the commands listed here and nothing else: no shell, fs, opener or http plugin, no core defaults.",
   "windows": ["main"],
-  "permissions": ["allow-replay-fixture", "allow-stack-info"]
+  "permissions": [
+    "allow-bridge",
+    "allow-fixture-start",
+    "allow-provider-overview",
+    "allow-provider-probe",
+    "allow-run-cancel",
+    "allow-run-overview",
+    "allow-workflow-resume",
+    "allow-workflow-start"
+  ]
 }

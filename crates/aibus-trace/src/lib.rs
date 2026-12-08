@@ -24,8 +24,8 @@ pub mod suggest;
 pub mod view;
 
 pub use project::{
-    project, AgentNode, AttemptView, Edge, Evidence, GapRow, Projection, TimelineRow, ToolNode,
-    ToolOutcome,
+    project, AgentNode, AttemptView, Edge, Evidence, GapRow, Projection, Projector, TimelineRow,
+    ToolNode, ToolOutcome, Touched,
 };
 pub use store::{Batch, PayloadPolicy, ReadReport, Recovery, StoreError, StoreLimits, TraceStore};
 

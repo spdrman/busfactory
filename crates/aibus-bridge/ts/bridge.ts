@@ -1,14 +1,16 @@
 // The hand-written half of the bridge (#306): typed calls and the subscription cursor. The DTOs
 // come from ../bindings, generated from the Rust. `invoke` is injected so this module does not
-// depend on Tauri; the Tauri command that forwards a request to `aibus_bridge::handle_json` lands
-// with the desktop shell (#307).
+// depend on Tauri; the desktop app passes its `bridge` command (#310).
 import type { BridgeError } from "../bindings/BridgeError";
+import type { EdgeDto } from "../bindings/EdgeDto";
 import type { EventBatch } from "../bindings/EventBatch";
+import type { GraphDelta } from "../bindings/GraphDelta";
 import type { ProjectionDto } from "../bindings/ProjectionDto";
 import type { Reply } from "../bindings/Reply";
 import type { Request } from "../bindings/Request";
 import type { Response } from "../bindings/Response";
 import type { RunDto } from "../bindings/RunDto";
+import type { ToolCallDto } from "../bindings/ToolCallDto";
 
 export const BRIDGE_SCHEMA = 1;
 
@@ -37,6 +39,24 @@ export async function loadProjection(invoke: Invoke, run: string): Promise<Proje
   const reply = await call(invoke, { cmd: "projection", run });
   if (reply.kind !== "projection") throw new Error(`unexpected reply ${reply.kind}`);
   return reply.projection;
+}
+
+export async function loadGraph(invoke: Invoke, run: string, after: string | null): Promise<GraphDelta> {
+  const reply = await call(invoke, { cmd: "graph", run, after, limit: null });
+  if (reply.kind !== "graph") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.delta;
+}
+
+export async function loadEdge(invoke: Invoke, run: string, attemptId: string, child: string): Promise<{ edge: EdgeDto; total: number }> {
+  const reply = await call(invoke, { cmd: "edge", run, attempt_id: attemptId, child });
+  if (reply.kind !== "edge") throw new Error(`unexpected reply ${reply.kind}`);
+  return { edge: reply.edge, total: reply.total_sources };
+}
+
+export async function loadAgentTools(invoke: Invoke, run: string, attemptId: string, agentId: string, offset: number): Promise<{ tools: ToolCallDto[]; total: number }> {
+  const reply = await call(invoke, { cmd: "agent_tools", run, attempt_id: attemptId, agent_id: agentId, offset, limit: null });
+  if (reply.kind !== "agent_tools") throw new Error(`unexpected reply ${reply.kind}`);
+  return { tools: reply.tools, total: reply.total };
 }
 
 /** Mirrors `aibus_bridge::Subscriber`: a batch applies only when it continues from the cursor. */
