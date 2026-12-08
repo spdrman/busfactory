@@ -6,6 +6,8 @@
 # The lab is privileged, so it needs DEVQ_LAB_PRIVILEGED_OK=1. Env: see lib.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
+# the 1 GiB tmpfs store lib.sh gives each node cannot hold the Rust worker image
+DEVQ_LAB_TMPFS=${DEVQ_LAB_TMPFS:-0}
 . ./lib.sh
 . ./faults.sh
 [ "${DEVQ_LAB_PRIVILEGED_OK:-}" = 1 ] || die "this starts privileged containers; set DEVQ_LAB_PRIVILEGED_OK=1 once the host's owner has agreed"
