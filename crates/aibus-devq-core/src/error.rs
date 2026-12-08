@@ -24,6 +24,8 @@ pub enum ErrorCode {
     PayloadTooLarge,
     SnapshotInvalid,
     SnapshotChanged,
+    /// The source a retry would need was removed by retention.
+    SnapshotExpired,
     CoordinatorUnavailable,
     ManagerUnavailable,
     BackendError,

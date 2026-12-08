@@ -111,7 +111,11 @@ async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
     assert_eq!(container["Privileges"]["NoNewPrivileges"], true);
     assert_eq!(container["Labels"]["devq.service"], spec.name());
     assert_eq!(container["Secrets"][0]["SecretID"], "right");
-    assert_eq!(container["Secrets"][0]["File"]["Name"], "devq-token");
+    // The runner image's user owns the file and nobody else in the container reads it (#424).
+    assert_eq!(
+        container["Secrets"][0]["File"],
+        json!({"Name": "devq-token", "UID": "10001", "GID": "10001", "Mode": 0o400})
+    );
     let resources = &template["Resources"];
     assert_eq!(
         resources["Limits"],

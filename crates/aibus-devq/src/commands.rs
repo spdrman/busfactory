@@ -23,7 +23,8 @@ use serde::Serialize;
 use crate::cli::{Action, ArtifactsAction, JobArgs};
 use crate::client::{download_artifact, HttpClient};
 
-/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart.
+/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart,
+/// and how long an upload waits for a free slot.
 const RECONNECT: Duration = Duration::from_secs(60);
 /// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
@@ -245,6 +246,20 @@ async fn act(
             }
         }
         Action::Wait { job, timeout } => {
+            // Prints what the wait saw and picks the exit status.
+            let waited_out = |waited: WaitResponse| {
+                if json {
+                    say_json(&waited);
+                } else {
+                    describe(&waited.job);
+                }
+                if !waited.terminal {
+                    eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
+                    return exit::WAIT_EXPIRED;
+                }
+                let outcome = waited.job.attempt.outcome.as_ref();
+                outcome.map_or(exit::UNKNOWN, |o| o.exit_code())
+            };
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
@@ -256,7 +271,7 @@ async fn act(
                     eprintln!("devq: detached; job {job} goes on. Come back with: busfactory --devq wait {job}");
                     Ok(INTERRUPTED)
                 }
-                waited = wait(client, job, limit) => waited.map(|w| waited_out(&w, json)),
+                waited = wait(client, job, limit) => waited.map(waited_out),
             };
         }
         Action::Cancel { job } => {
@@ -430,7 +445,22 @@ pub async fn stage_workspace(
             )
         );
     }
-    let staged = client.stage(&packed.manifest, &archive).await?;
+    // The pool takes a few uploads at a time and refuses the rest as retryable. With several agents
+    // sending at once that is ordinary, so wait for a slot.
+    let asked = tokio::time::Instant::now();
+    let mut pause = Duration::from_millis(250);
+    let staged = loop {
+        match client.stage(&packed.manifest, &archive).await {
+            Err(e) if e.code == ErrorCode::QuotaExceeded && asked.elapsed() < RECONNECT => {
+                if pause == Duration::from_millis(250) {
+                    eprintln!("devq: waiting to send the source: {}", plain(&e.message));
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(Duration::from_secs(4));
+            }
+            reply => break reply?,
+        }
+    };
     eprintln!(
         "devq: source: {} files, snapshot {}{}",
         packed.manifest.entries.len(),
@@ -716,23 +746,4 @@ async fn wait(
             Err(e) => return Err(e),
         }
     }
-}
-
-/// Prints what `wait` saw and picks the exit status.
-fn waited_out(waited: &WaitResponse, json: bool) -> u8 {
-    if json {
-        say_json(waited);
-    } else {
-        describe(&waited.job);
-    }
-    if !waited.terminal {
-        eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
-        return exit::WAIT_EXPIRED;
-    }
-    waited
-        .job
-        .attempt
-        .outcome
-        .as_ref()
-        .map_or(exit::UNKNOWN, |o| o.exit_code())
 }

@@ -14,7 +14,8 @@ ends.
 | Command | `/usr/local/bin/devq-runner`, with `init` on |
 
 The coordinator makes both secrets for each attempt and removes them with the service. They are
-mounted read-only for anybody in the container. The endpoints the runner calls are listed in
+mounted read-only, owned by uid 10001 with mode 0400, so a runner image has to run as uid 10001
+(the reference image does). The job runs as that user too and can read them (see below). The endpoints the runner calls are listed in
 `aibus-devq-core`'s `report` module, and the coordinator serves them (see [RESULTS.md](RESULTS.md)).
 
 ## What it does

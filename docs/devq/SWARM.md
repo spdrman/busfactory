@@ -23,7 +23,7 @@ A stop is `service rm`, confirmed only once the manager has no task record left.
 
 A job that hasn't started by its queue timeout is removed and ends `timed_out` with `queue_timeout`, once the removal is confirmed. That is what ends an image pull from a registry that drops packets, which the engine never gives up on by itself (ten minutes in the lab). The default timeout is long (`limits.queue_timeout_seconds`, 4 hours), so set `--queue-timeout` when that matters.
 
-Every job container runs with `no-new-privileges`. devq doesn't set a user or drop capabilities, so a job runs as whatever the image says with Docker's defaults: images are expected to set a non-root `USER`, as `docker/devq-rust/Dockerfile` does.
+Every job container runs with `no-new-privileges`. devq doesn't set a user or drop capabilities, so a job runs as whatever the image says with Docker's defaults: images are expected to set a non-root `USER`, as `docker/devq-rust/Dockerfile` does. In a pool with runners that user has to be uid 10001, because the attempt's two secrets belong to it and nobody else ([RUNNER.md](RUNNER.md)).
 
 ## Real Swarm tests
 
