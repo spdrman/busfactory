@@ -781,6 +781,11 @@ impl Backend for SwarmBackend {
                     ));
                 }
             }
+            // Now, not only once the task record goes: a job already journalled as over is not
+            // asked about again, and its token would stay. The last step below tries once more.
+            if let Err(e) = self.drop_secrets(name).await {
+                tracing::warn!(service = %name, error = %e, "could not delete its secrets yet");
+            }
         }
         // Short, because the coordinator asks again on its next pass.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
