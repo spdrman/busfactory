@@ -161,3 +161,19 @@ fn packaging_turns_on_no_updater_or_signing_and_ships_the_notices() {
         .to_string()
         .contains("THIRD-PARTY-NOTICES.txt"));
 }
+
+/// VERIFY-MACOS.md runs the plain release build and people install the package, so both have to be
+/// the same app. The names live in the base config only.
+#[test]
+fn the_plain_build_and_the_package_are_the_same_app() {
+    let text = include_str!("../tauri.conf.json");
+    let base = json(text);
+    assert_eq!(base["productName"], "busfactory Desktop");
+    assert_eq!(base["identifier"], "org.devshell.aibus.desktop");
+    assert_eq!(base["mainBinaryName"], "busfactory-desktop");
+    assert_eq!(base["app"]["windows"][0]["title"], "busfactory Desktop");
+    assert!(include_str!("../../index.html").contains("<title>busfactory Desktop</title>"));
+    assert!(!text.contains("spike"));
+    let overlay = json(include_str!("../tauri.bundle.conf.json"));
+    assert!(overlay.get("productName").is_none() && overlay.get("identifier").is_none());
+}
