@@ -27,16 +27,27 @@ pub const MAX_POOL_NAME: usize = 20;
 pub const MAX_ATTEMPTS: u32 = 999;
 
 /// `devq-<pool>-<job>-a<attempt>`. Deterministic, so a crash after create is found again by name.
+/// The job id goes in without hyphens, because Swarm stops service names at 63 characters.
 pub fn service_name(pool: &str, job: JobId, attempt_number: u32) -> String {
-    format!("devq-{pool}-{job}-a{attempt_number}")
+    format!("devq-{pool}-{}-a{attempt_number}", job.0.simple())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretMount {
     /// The Swarm secret's name.
     pub secret: String,
     /// The file name under `/run/secrets`.
     pub target: String,
+    /// What to put in the secret. With it the backend makes the secret and removes it with the
+    /// service; without it the secret has to be there already. Never serialised or printed.
+    #[serde(skip)]
+    pub data: Option<String>,
+}
+
+impl std::fmt::Debug for SecretMount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SecretMount({} -> {})", self.secret, self.target)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

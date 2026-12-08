@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let image = std::env::args()
         .nth(1)
         .ok_or("usage: bollard-probe <image@digest>")?;
-    let docker = Docker::connect_with_http("tcp://127.0.0.1:2375", 60, API_DEFAULT_VERSION)?
+    let docker = Docker::connect_with_http("tcp://127.0.0.1:2375", 240, API_DEFAULT_VERSION)?
         .negotiate_version()
         .await?;
     let version = docker.version().await?;
@@ -101,7 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let filters = HashMap::from([("service", vec![NAME])]);
     let mut finished = None;
-    for _ in 0..60 {
+    for _ in 0..240 {
         let options = ListTasksOptionsBuilder::new().filters(&filters).build();
         if let Some(status) = docker
             .list_tasks(Some(options))

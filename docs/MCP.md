@@ -310,7 +310,7 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 {"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
 ```
 
-This build has no coordinator client yet, so every call that needs the pool answers `coordinator_unavailable` and nothing runs locally instead.
+The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server does not start. A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
 
 | Tool | Takes | Gives |
 |---|---|---|

@@ -7,9 +7,11 @@ use std::sync::Arc;
 use aibus_core::config;
 use aibus_core::persist::paths::project_dir;
 use aibus_core::{AccountName, AibusError, Redactor};
+use aibus_devq::client::HttpClient;
+use aibus_devq::commands::stage_workspace;
+use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::config::{self as devq_config, DevqConfig};
-use aibus_devq_core::fake_client::FakeClient;
-use aibus_devq_core::{DevqError, ErrorCode};
+use aibus_devq_core::DevqError;
 use aibus_mcp::{Caps, ConfirmConfig, Devq, RunConfig, Server};
 use aibus_provider::Secret;
 use tracing_subscriber::layer::SubscriberExt;
@@ -50,10 +52,14 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
         return Err(AibusError::Usage("--max-cost-usd is a positive number".into()));
     }
 
-    // A devq config that does not parse stops the start, like any other usage error.
+    // A devq config that does not parse, or names no token, stops the start like any other usage
+    // error. Nothing connects until the first call.
     let devq = args
         .devq
-        .then(|| DevqConfig::load(devq_config::discover(g.config.as_deref()).as_deref()))
+        .then(|| {
+            DevqConfig::load(devq_config::discover(g.config.as_deref()).as_deref())
+                .and_then(devq_pool)
+        })
         .transpose()
         .map_err(|e| AibusError::Usage(e.message))?;
 
@@ -121,8 +127,8 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
         let dir = aibus_control::default_runtime_dir();
         server = server.with_session(Arc::new(aibus_control::Link::new(dir, args.session.clone())));
     }
-    if let Some(config) = devq {
-        server = server.with_devq(devq_pool(config));
+    if let Some(devq) = devq {
+        server = server.with_devq(devq);
     }
     match http {
         Some((bind, token)) => mcp_http::serve(server, bind, args.origin.clone(), token),
@@ -132,24 +138,19 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     Ok(0)
 }
 
-/// The pool behind `--devq`. This build has no coordinator client and no snapshot packer yet, so
-/// the client is the in-memory one switched to unreachable: every call says so and nothing runs
-/// locally instead.
-fn devq_pool(config: DevqConfig) -> Devq {
-    let client = FakeClient::new(config.clone());
-    client.set_unavailable(true);
-    Devq {
-        client: Arc::new(client),
+/// The pool behind `--devq`: the coordinator over HTTP, and the same snapshot packer
+/// `busfactory --devq submit` uses. The MCP tools check the workspace roots before they call it.
+fn devq_pool(config: DevqConfig) -> Result<Devq, DevqError> {
+    let client: Arc<dyn DevqClient> = Arc::new(HttpClient::connect(&config)?);
+    let (pool, settings) = (client.clone(), config.clone());
+    Ok(Devq {
+        client,
         config,
-        stage: Box::new(|_root| {
-            Box::pin(async {
-                Err(DevqError::new(
-                    ErrorCode::NotImplemented,
-                    "this build cannot pack a snapshot yet",
-                ))
-            })
+        stage: Box::new(move |root| {
+            let (pool, settings) = (pool.clone(), settings.clone());
+            Box::pin(async move { stage_workspace(pool.as_ref(), &settings, root).await })
         }),
-    }
+    })
 }
 
 /// `--http <addr>`: the loopback address (anything else is a usage error, and there is no flag

@@ -168,24 +168,20 @@ pub fn not_built(what: &str) -> u8 {
 
 /// Runs one action. The screen (no action) is opened by the `busfactory` binary, which has the TUI.
 pub fn run(cli: DevqCli) -> u8 {
-    not_built(match cli.action {
-        None => "the devq screen",
-        Some(Action::Serve) => "serve",
-        Some(Action::Run { .. }) => "run",
-        Some(Action::Submit(_)) => "submit",
-        Some(Action::List { .. }) => "list",
-        Some(Action::Status { .. }) => "status",
-        Some(Action::Wait { .. }) => "wait",
-        Some(Action::Logs { .. }) => "logs",
-        Some(Action::Artifacts(ArtifactsAction::List { .. })) => "artifacts list",
-        Some(Action::Artifacts(ArtifactsAction::Fetch { .. })) => "artifacts fetch",
-        Some(Action::Cancel { .. }) => "cancel",
-        Some(Action::Retry { .. }) => "retry",
-        Some(Action::Workers) => "workers",
-    })
+    match cli.action {
+        None => not_built("the devq screen"),
+        Some(Action::Serve) => match crate::serve::serve(cli.config.as_deref()) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("devq: {e}");
+                exit::VALIDATION
+            }
+        },
+        Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
+    }
 }
 
 /// `busfactory doctor --devq`.
-pub fn doctor(_config: Option<&Path>, _json: bool) -> u8 {
-    not_built("doctor")
+pub fn doctor(config: Option<&Path>, json: bool) -> u8 {
+    crate::doctor::run(config, json)
 }

@@ -15,10 +15,11 @@ path = "src/main.rs"
 [dependencies]
 aibus-devq-core.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream"] }
+serde = "1"
 serde_json = "1"
 sha2 = "0.10"
 tar = "0.4"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "fs", "process", "signal"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "io-util", "io-std", "fs", "process", "signal"] }
 tokio-util = { version = "0.7", features = ["io"] }
 zstd = "0.13"
 
@@ -26,4 +27,7 @@ zstd = "0.13"
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
+aibus-devq = { path = "../aibus-devq" }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tempfile = "3"

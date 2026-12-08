@@ -19,6 +19,8 @@ pub mod exit {
     pub const UNKNOWN: u8 = 207;
     /// The action exists on the command line but this build has no body for it.
     pub const NOT_BUILT: u8 = 208;
+    /// `wait` gave up first. The job goes on; this says nothing about how it will end.
+    pub const WAIT_EXPIRED: u8 = 209;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

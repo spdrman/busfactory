@@ -327,7 +327,7 @@ fn the_lifecycle_moves_only_along_the_table() {
         }
         // Nothing goes back to the queue: a retry is a new attempt.
         assert_eq!(from.can_become(S::Queued), from == S::Staging);
-        assert_eq!(S::from_str_checked(from.as_str()), from);
+        assert_eq!(from.as_str().parse::<S>().unwrap(), from);
     }
     // Staging is never dispatched directly.
     assert!(!S::Staging.can_become(S::Submitted));
@@ -340,16 +340,6 @@ fn the_lifecycle_moves_only_along_the_table() {
     );
     assert!(S::OutcomeUnknown.is_settled() && !S::OutcomeUnknown.is_terminal());
     assert!(!S::OutcomeUnknown.can_become(S::Queued));
-}
-
-trait FromStrChecked {
-    fn from_str_checked(s: &str) -> Self;
-}
-
-impl FromStrChecked for JobState {
-    fn from_str_checked(s: &str) -> Self {
-        s.parse().unwrap()
-    }
 }
 
 #[test]
@@ -387,7 +377,7 @@ fn service_names_fit_swarm() {
     assert!(name.len() <= 63, "{} {name}", name.len());
     assert_eq!(
         service_name("local", job, 1),
-        format!("devq-local-{job}-a1")
+        format!("devq-local-{}-a1", job.0.simple())
     );
     assert_eq!(job.to_string().parse::<JobId>().unwrap(), job);
     assert_eq!(code("x".parse::<JobId>()), ErrorCode::InvalidArgument);
