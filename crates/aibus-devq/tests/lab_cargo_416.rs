@@ -154,8 +154,10 @@ impl Lab {
         self.docker.create_service(spec, None).await.unwrap();
 
         let filters = HashMap::from([("service", vec![name.as_str()])]);
-        let end = Instant::now() + Duration::from_secs(600);
-        let task = loop {
+        // A task can stay short of a final state for ever, so the last one seen is what comes back.
+        let end = Instant::now() + Duration::from_secs(timeout + 240);
+        let mut task = TaskStatus::default();
+        loop {
             let options = ListTasksOptionsBuilder::new().filters(&filters).build();
             let status = self
                 .docker
@@ -164,17 +166,16 @@ impl Lab {
                 .unwrap()
                 .into_iter()
                 .find_map(|t| t.status);
-            if let Some(status) = status {
-                if matches!(
-                    status.state,
-                    Some(TaskState::COMPLETE | TaskState::FAILED | TaskState::REJECTED)
-                ) {
-                    break status;
-                }
+            task = status.unwrap_or(task);
+            let over = matches!(
+                task.state,
+                Some(TaskState::COMPLETE | TaskState::FAILED | TaskState::REJECTED)
+            );
+            if over || Instant::now() >= end {
+                break;
             }
-            assert!(Instant::now() < end, "{argv:?} never finished");
             tokio::time::sleep(Duration::from_secs(1)).await;
-        };
+        }
         self.docker.delete_service(&name).await.unwrap();
         // The task still holds the secret for a moment after the service goes.
         for _ in 0..30 {
@@ -338,11 +339,23 @@ async fn cargo_runs_uncommitted_source_on_the_other_node() {
     assert_eq!(exit(&corrupt), Some(205));
     assert_eq!(corrupt.reports[0].termination, Termination::SnapshotInvalid);
 
-    // An image nobody can serve: the manager says so, and there is no report at all.
-    let missing = format!("10.255.255.1:5000/devq-rust@sha256:{}", "0".repeat(64));
-    let unavailable = lab.run(&["true"], None, 60, &missing).await;
-    assert_eq!(unavailable.task.state, Some(TaskState::REJECTED));
-    assert!(unavailable.reports.is_empty());
+    // An image the registry does not have: the manager says so, and there is no report at all.
+    let nothing = "0".repeat(64);
+    let registry = image.split('/').next().unwrap();
+    let missing = format!("{registry}/devq-lab/rust@sha256:{nothing}");
+    let missing = lab.run(&["true"], None, 60, &missing).await;
+    assert_eq!(missing.task.state, Some(TaskState::REJECTED));
+    assert!(missing.reports.is_empty());
+
+    // A registry that is not there (nothing listens on the port). No runner ever starts. Whether
+    // Swarm gives up or keeps the task preparing is printed above, not relied on.
+    let gone = format!("{host}:1/devq-rust@sha256:{nothing}");
+    let gone = lab.run(&["true"], None, 60, &gone).await;
+    assert!(!matches!(
+        gone.task.state,
+        Some(TaskState::STARTING | TaskState::RUNNING | TaskState::COMPLETE | TaskState::FAILED)
+    ));
+    assert!(gone.reports.is_empty());
 
     lab.docker.delete_secret(&lab.ca_secret).await.ok();
 }
