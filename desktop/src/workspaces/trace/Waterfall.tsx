@@ -26,18 +26,21 @@ export function Waterfall() {
   const last = items[items.length - 1]?.index ?? 0;
   useEffect(() => setRange([first, last]), [first, last]);
 
-  // An agent picked elsewhere is scrolled to; a pick in this view is already on screen.
+  // An agent picked elsewhere is scrolled to, once; a pick in this view is already on screen, and
+  // folding a subtree afterwards must not drag the view back.
   const picked = selection?.key || null;
-  const own = useRef<string | null>(null);
+  const shown = useRef<string | null>(null);
+  const folded = useRef(collapsed);
+  folded.current = collapsed;
   const ready = list.count > 0;
   useEffect(() => {
-    if (!picked || !ready || !run || !invoke || own.current === picked) return;
-    let stop = false;
-    void loadSpans(invoke, run, collapsed, 0, 1, picked).then((r) => {
-      if (!stop && r.reveal !== null) virtual.scrollToIndex(r.reveal, { align: "center" });
+    if (!ready || !run || !invoke || shown.current === picked) return;
+    shown.current = picked;
+    if (!picked) return;
+    void loadSpans(invoke, run, folded.current, 0, 1, picked).then((r) => {
+      if (shown.current === picked && r.reveal !== null) virtual.scrollToIndex(r.reveal, { align: "center" });
     }, () => {});
-    return () => void (stop = true);
-  }, [picked, ready, run, invoke, collapsed, virtual]);
+  }, [picked, ready, run, invoke, virtual]);
 
   const share = (ms: number) => (runMs ? (ms / runMs) * 100 : 0);
   return (
@@ -55,7 +58,7 @@ export function Waterfall() {
             const agent = s.agent_id === null ? "" : keyOf(s.attempt_id, s.agent_id);
             const mine = agent !== "" && agent === picked;
             const pick = () => {
-              own.current = agent;
+              shown.current = agent || null;
               // An agent bar picks the agent (the event list narrows to it); the others pick their event.
               select({ kind: "agent", key: agent, event: s.kind === "agent" ? undefined : (s.event_id ?? undefined) });
             };
