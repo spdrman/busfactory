@@ -11,7 +11,9 @@ set -eu
 root=$(pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/target}
 apt-get update >/dev/null && apt-get install -y --no-install-recommends webkit2gtk-driver >/dev/null
-command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --locked --root /tmp/tauri-driver >/dev/null 2>&1
+command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --version "${TAURI_DRIVER_VERSION:-2.0.5}" --locked --root /tmp/tauri-driver >/tmp/tauri-driver.log 2>&1 ||
+  { tail -20 /tmp/tauri-driver.log; exit 1; }
+echo "tauri-driver installed"
 export PATH="/tmp/tauri-driver/bin:$PATH" RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
 ( cd shared-ui && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null )
 ( cd desktop && npm ci --no-audit --no-fund >/dev/null && npx tauri build --no-bundle -- --locked )
@@ -27,16 +29,20 @@ echo "host: $(uname -m), $(nproc) cpus visible, $(grep -m1 'model name' /proc/cp
 echo "webview: webkit2gtk-4.1 $(dpkg-query -W -f='${Version}' libwebkit2gtk-4.1-0), Xvfb, software rendering"
 echo "commit: ${COMMIT:-unknown}, $(date -u +%FT%TZ)"
 
-for spec in small:3 medium-flat:50 medium-nested:50 large-flat:500 large-nested:500; do
+port=4444
+for spec in ${SPECS:-small:3 medium-flat:50 medium-nested:50 large-flat:500 large-nested:500}; do
   name=${spec%:*} agents=${spec#*:}
   runs=/tmp/state/$name/aibus/traces
   for i in 1 2 3 4 5; do mkdir -p "$runs/run-$i" && cp "/tmp/data/$name/events.jsonl" "$runs/run-$i/"; done
-  XDG_STATE_HOME=/tmp/state/$name XDG_CACHE_HOME=/tmp/cache dbus-run-session -- tauri-driver --port 4444 >/tmp/driver-$name.log 2>&1 &
+  # A port pair of its own, so a driver that is slow to die can't be mistaken for the new one.
+  port=$((port + 2))
+  XDG_STATE_HOME=/tmp/state/$name XDG_CACHE_HOME=/tmp/cache dbus-run-session -- tauri-driver --port $port --native-port $((port + 1000)) >/tmp/driver-$name.log 2>&1 &
   driver=$!
-  sleep 2
-  node "$root/tools/desktop/measure-310.mjs" "$name" "$agents" "$runs" "$CARGO_TARGET_DIR/release/aibus-desktop" ||
+  sleep 3
+  DRIVER_PORT=$port node "$root/tools/desktop/measure-310.mjs" "$name" "$agents" "$runs" "$CARGO_TARGET_DIR/release/aibus-desktop" ||
     { echo "$name: failed"; tail -20 /tmp/driver-$name.log; }
   kill $driver 2>/dev/null || true
-  pkill -x aibus-desktop 2>/dev/null || true
+  # By exact name: the driver's own children outlive it.
+  for p in aibus-desktop tauri-driver WebKitWebDriver; do pkill -x "$p" 2>/dev/null || true; done
   sleep 2
 done
