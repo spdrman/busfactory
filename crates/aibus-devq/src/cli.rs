@@ -185,8 +185,3 @@ pub fn run(cli: DevqCli) -> u8 {
 pub fn doctor(config: Option<&Path>, json: bool) -> u8 {
     crate::doctor::run(config, json)
 }
-
-/// `busfactory mcp --devq`.
-pub fn mcp(_config: Option<&Path>) -> u8 {
-    not_built("mcp")
-}

@@ -401,3 +401,13 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
 * **Artifacts are not resumable**: a broken upload starts again from the first byte.
 * **A secret that can't be deleted** is retried when its attempt expires, and not after that.
+
+## #423 agent routing and deployment docs
+
+* **Pipes and chains are refused**, not routed.
+* **Wrappers aren't seen through** (`env`, `sh -c`, full paths, scripts). See docs/devq/ROUTING.md.
+* **Hooks, workflow checks and vendor CLIs** aren't routed.
+* **No per-route queue timeout, environment or artifacts.** They come from the devq config only.
+* **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
+* **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
+* **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.

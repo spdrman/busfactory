@@ -802,7 +802,13 @@ impl Step for EnterLoop {
             .with_sandbox(Sandbox {
                 kind: cfg.tools.sandbox,
                 network: cfg.tools.sandbox_network,
-            }),
+            })
+            // This same binary is the devq client. If it cannot name itself, `busfactory` on
+            // `PATH` is it.
+            .with_devq(
+                std::env::current_exe().unwrap_or_else(|_| "busfactory".into()),
+                &cfg.tools,
+            ),
         );
         let gate = Gate {
             allow: pre_approved,
