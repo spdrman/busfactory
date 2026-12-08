@@ -618,7 +618,10 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             "workflow_show" => screens::workflow_show(buf, full, v.workflows, th, &sc.pointer),
             "runs" => screens::recorded(buf, full, v.workflows, th, &sc.pointer),
             // Drawn by `Ui::draw`, which holds its state (#421).
-            "devq" => Placed { area: full, hits: Vec::new() },
+            "devq" => Placed {
+                area: full,
+                hits: Vec::new(),
+            },
             t if t.starts_with("transcript:") => {
                 let g = transcript::draw(buf, full, v.transcript, th, &sc.pointer, sc.selection, sc.entry, sc.copied);
                 for (id, r, kind) in &g.hits {
@@ -763,7 +766,11 @@ impl Ui {
             note: self.note.clone(),
             remote: self.remote.clone(),
             presented: self.presented.clone(),
-            devq: chrome.modal.as_deref().filter(|m| *m == "devq").map_or(0, |_| self.devq.rev()),
+            devq: chrome
+                .modal
+                .as_deref()
+                .filter(|m| *m == "devq")
+                .map_or(0, |_| self.devq.rev()),
         };
         if !self.animating {
             state.chrome.tick = chrome.tick / crate::prompt::BLINK_TICKS;
