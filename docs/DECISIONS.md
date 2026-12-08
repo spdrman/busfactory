@@ -955,6 +955,30 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## D-429: A fork is a supervised run of a copy, and sends fail closed (#429, of #348)
+
+**Rule.** `busfactory sessions fork <session> <text>` runs the official CLI from PATH under the supervisor with `--resume <id> --fork-session`, never `--resume` alone, so the open session is not written to. A CLI whose `--help` lacks either flag is refused. It needs a terminal and a yes each time (no `--yes`), runs with only the user's settings and `--permission-prompts none`, takes the prompt on stdin after redaction, and records a metadata-only run under `<state>/traces/`, with a `fork` audit row that holds a hash of the prompt.
+
+For `sessions send`: the 10 a minute count and the new audit row happen under one lock for all sessions, the socket is checked again after the yes, its directory has to be the user's and writable by nobody else, the listening process has to be the user's, and managed settings that exist but cannot be read count as `refuse`.
+
+**Alternatives.** An interactive hand-off (exec `claude --resume <id> --fork-session` in my terminal) is simpler but busfactory would own nothing and record nothing. Holding the rate lock across the confirmation would close the same race but let one open prompt block every other send.
+
+## D-428: One adapter per client, and Codex is watch-only until a live check (#428, phase 3a of #348)
+
+**Context.** Tap in only knew Claude Code. Codex has a documented app-server (`thread/loaded/list`, `thread/status/changed`, `turn/steer`, `turn/interrupt`) and `command` hooks, but nothing I read says a second client can act on the thread a terminal is showing.
+
+**Decision.** (1) A `Client` trait with `discover`, `observe` and `send`, each optional; Claude Code moved behind it with no behaviour change. (2) Codex discovery talks only to a daemon that is already running, over `CODEX_HOME/app-server-control/app-server-control.sock` (WebSocket over a unix socket). busfactory never starts it, never subscribes, never resumes, and never answers a request the daemon sends. The socket, the link to it and both directories have to be this user's and closed to others' writes. (3) The WebSocket client is about a hundred lines in the crate instead of a new dependency: one local peer, text frames, small messages. (4) Watching is Codex `command` hooks in `CODEX_HOME/hooks.json` posting to the same receiver and script as Claude Code's; the tap run lives under `taps/codex/`. The rollout files are not read, and a thread's `preview` (the first prompt) is not used as a name. (5) `turn_steer` and `turn_interrupt` are written and tested against a fake daemon, but the adapter refuses to send and nothing else calls them.
+
+**Alternatives.** `tokio-tungstenite`: less code of mine, but a new dependency and an async client for three requests. Reading `~/.codex/sessions`: works with no daemon, but the layout is not documented and it holds the whole conversation. Turning steer on behind a flag: it would ship control nobody has seen work.
+
+## D-348: The other clients are watch only at most (#348, phase 3b)
+
+**Context.** After Claude Code and Codex, #348 still names Gemini CLI, Antigravity, Kimi Code, Copilot, Cursor and Qwen. None of them documents a way for an outside process into a session a terminal has open, and several document very little about finding one.
+
+**Decision.** (1) None implements `send`; every row and tap view says `watch only: <client> has no documented way in`. (2) Gemini is listed with `gemini --list-sessions` and Qwen with `qwen sessions list --json` (seen in its source), so this crate now starts those two besides `claude agents --json`, with ten seconds and 1 MiB at most. Both list saved sessions, so the state is `unknown`. (3) Kimi is read from `session_index.jsonl`; a name under `locks/sessions/` that starts with the session id shows as `locked`. (4) Antigravity, Copilot and Cursor show `nothing` and why. (5) A title or first prompt is message text and is never used as a name; Qwen's user-set title is. (6) Hooks exist for Gemini (`settings.json`, timeout in milliseconds) and Kimi (one marked block of `[[hooks]]` at the end of `config.toml`, so uninstall gives the file back byte for byte). Gemini sends no tool call id, so busfactory pairs a start with an end by tool and input, and says that is inferred. (7) A client shows up only when its program is on `PATH` (or, for Kimi, its data directory exists).
+
+**Alternatives.** Reading the clients' session files directly: works without running anything, but the formats are not documented and hold the whole conversation. `toml_edit` for Kimi: a proper parse, but a marked block needs no new dependency and cannot reformat the user's file. ACP (`gemini --acp`, `agy acp`) and `kimi web`: they drive a new process, not the terminal's session.
+
 ## D-411: devq's contracts live in a crate with no network stack (#411, I1.2)
 
 **Context.** The coordinator, the Swarm backend, the CLI, the MCP tools and the screen of devq (#409) are built separately and have to agree on one lifecycle.

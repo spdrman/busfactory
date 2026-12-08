@@ -28,6 +28,8 @@ aibus-provider-anthropic.workspace = true
 aibus-provider-gemini.workspace = true
 aibus-provider-http.workspace = true
 aibus-provider-openai.workspace = true
+# `sessions fork` (#429) and the hidden subreaper helper mode of main.rs (D-352).
+aibus-supervisor = { path = "../aibus-supervisor" }
 aibus-trace = { path = "../aibus-trace" }
 aibus-tap = { path = "../aibus-tap" }
 aibus-tui.workspace = true
@@ -63,10 +65,6 @@ zeroize = "1"
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "termios"] }
 signal-hook = "0.3"
-
-# The hidden subreaper helper mode of main.rs (D-352).
-[target.'cfg(target_os = "linux")'.dependencies]
-aibus-supervisor = { path = "../aibus-supervisor" }
 
 [dev-dependencies]
 tempfile = "3"

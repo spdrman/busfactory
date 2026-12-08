@@ -99,6 +99,7 @@ dependencies = [
  "regex",
  "rustix 1.1.6",
  "serde_json",
+ "signal-hook",
  "tokio",
  "tokio-util",
  "uuid",
@@ -352,8 +353,8 @@ dependencies = [
 
 [[package]]
 name = "causl-engine-core"
-version = "0.0.0"
-source = "git+https://git.opsite.ca/causl/causl-core-rs.git?rev=afd39707c938772ee3a45dd1714d0d7a8be23747#afd39707c938772ee3a45dd1714d0d7a8be23747"
+version = "0.10.0"
+source = "git+https://git.opsite.ca/causl/causl-core-rs.git?rev=c858413dbae5ae5bdff189ab6160a9150f855be3#c858413dbae5ae5bdff189ab6160a9150f855be3"
 dependencies = [
  "hashbrown 0.17.1",
  "indexmap",

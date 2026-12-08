@@ -175,7 +175,7 @@ const CMD: &str = "/state/tap/aibus-tap-hook.sh";
 
 #[test]
 fn installing_adds_command_hooks_for_every_event_and_no_token() {
-    let after = hooks::edit(&before_text(), Some(CMD))
+    let after = hooks::edit(&before_text(), Some(CMD), hooks::EVENTS)
         .unwrap()
         .expect("a change");
     let v: Value = serde_json::from_str(&after).unwrap();
@@ -201,7 +201,7 @@ fn installing_adds_command_hooks_for_every_event_and_no_token() {
         "{after}"
     );
     // Twice is the same as once.
-    assert_eq!(hooks::edit(&after, Some(CMD)).unwrap(), None);
+    assert_eq!(hooks::edit(&after, Some(CMD), hooks::EVENTS).unwrap(), None);
 }
 
 #[test]
@@ -209,14 +209,16 @@ fn install_then_uninstall_gives_back_the_same_bytes_and_keeps_the_users_own_entr
     let tmp = tempfile::tempdir().unwrap();
     // Keys in the user's order, an empty event list of their own and a group with no hooks.
     let original = "{\n  \"model\": \"synthetic\",\n  \"hooks\": {\n    \"Stop\": [],\n    \"PostToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": []\n      }\n    ]\n  },\n  \"alpha\": 1\n}\n";
-    let after = hooks::edit(original, Some(CMD)).unwrap().unwrap();
+    let after = hooks::edit(original, Some(CMD), hooks::EVENTS)
+        .unwrap()
+        .unwrap();
     let keys: Vec<_> = after.lines().filter(|l| l.starts_with("  \"")).collect();
     assert!(
         keys[0].contains("model") && keys[1].contains("hooks") && keys[2].contains("alpha"),
         "{after}"
     );
     assert!(after.contains("\"Stop\": []"), "{after}");
-    let back = hooks::edit(&after, None).unwrap().unwrap();
+    let back = hooks::edit(&after, None, hooks::EVENTS).unwrap().unwrap();
     assert_eq!(back, original);
     drop(tmp);
 }
@@ -224,7 +226,9 @@ fn install_then_uninstall_gives_back_the_same_bytes_and_keeps_the_users_own_entr
 #[test]
 fn the_diff_shows_every_added_line_and_nothing_else() {
     let before = before_text();
-    let after = hooks::edit(&before, Some(CMD)).unwrap().unwrap();
+    let after = hooks::edit(&before, Some(CMD), hooks::EVENTS)
+        .unwrap()
+        .unwrap();
     let d = hooks::diff(&before, &after);
     assert!(d.contains("+") && d.contains(CMD), "{d}");
     assert!(
@@ -240,7 +244,7 @@ fn install_asks_first_and_declining_writes_nothing() {
     let path = tmp.path().join("settings.json");
     fs::write(&path, read("settings-before.json")).unwrap();
     let mut shown = String::new();
-    let out = hooks::apply(&path, Some(CMD), &mut |d| {
+    let out = hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |d| {
         shown = d.to_owned();
         false
     })
@@ -249,13 +253,13 @@ fn install_asks_first_and_declining_writes_nothing() {
     assert!(shown.contains(CMD));
     assert_eq!(fs::read(&path).unwrap(), read("settings-before.json"));
 
-    let out = hooks::apply(&path, Some(CMD), &mut |_| true).unwrap();
+    let out = hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |_| true).unwrap();
     assert_eq!(out, hooks::Outcome::Changed);
     let now: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(now["hooks"]["PreToolUse"].is_array());
-    let out = hooks::apply(&path, Some(CMD), &mut |_| panic!("asked")).unwrap();
+    let out = hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |_| panic!("asked")).unwrap();
     assert_eq!(out, hooks::Outcome::Unchanged);
-    let out = hooks::apply(&path, None, &mut |_| true).unwrap();
+    let out = hooks::apply(&path, None, hooks::EVENTS, &mut |_| true).unwrap();
     assert_eq!(out, hooks::Outcome::Changed);
     assert_eq!(fs::read(&path).unwrap(), read("settings-before.json"));
 }
@@ -265,14 +269,14 @@ fn install_refuses_settings_it_cannot_read_or_an_event_that_is_not_a_list() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("settings.json");
     fs::write(&path, "{ not json").unwrap();
-    assert!(hooks::apply(&path, Some(CMD), &mut |_| true).is_err());
+    assert!(hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |_| true).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
     let odd = "{\"hooks\": {\"PreToolUse\": {\"oops\": true}}}\n";
     fs::write(&path, odd).unwrap();
-    let e = hooks::apply(&path, Some(CMD), &mut |_| true).unwrap_err();
+    let e = hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |_| true).unwrap_err();
     assert!(e.contains("PreToolUse"), "{e}");
     assert!(
-        hooks::apply(&path, None, &mut |_| true).is_err(),
+        hooks::apply(&path, None, hooks::EVENTS, &mut |_| true).is_err(),
         "uninstall refuses too"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), odd);
@@ -285,7 +289,7 @@ fn the_backup_has_the_settings_mode_and_is_refreshed_by_every_change() {
     let path = tmp.path().join("settings.json");
     fs::write(&path, read("settings-before.json")).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    hooks::apply(&path, Some(CMD), &mut |_| true).unwrap();
+    hooks::apply(&path, Some(CMD), hooks::EVENTS, &mut |_| true).unwrap();
     let backup = tmp.path().join("settings.json.aibus-before");
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&backup), 0o600);
@@ -296,7 +300,7 @@ fn the_backup_has_the_settings_mode_and_is_refreshed_by_every_change() {
         .unwrap()
         .replace("synthetic", "edited");
     fs::write(&path, &edited).unwrap();
-    hooks::apply(&path, None, &mut |_| true).unwrap();
+    hooks::apply(&path, None, hooks::EVENTS, &mut |_| true).unwrap();
     assert_eq!(fs::read_to_string(&backup).unwrap(), edited);
 }
 
@@ -555,7 +559,7 @@ fn concurrent_installs_never_fail_and_never_show_an_empty_settings_file() {
             std::thread::spawn(move || {
                 for i in 0..25 {
                     let cmd = if i % 2 == 0 { Some(CMD) } else { None };
-                    hooks::apply(&path, cmd, &mut |_| true).map(|_| ())?;
+                    hooks::apply(&path, cmd, hooks::EVENTS, &mut |_| true).map(|_| ())?;
                 }
                 Ok::<(), String>(())
             })
