@@ -356,7 +356,7 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 ## #316 performance and data scale
 
 * **macOS.** Nothing is measured in WKWebView.
-* **Webview gaps.** The small dataset's live append p95 (899 ms in WebKitGTK under Xvfb) is unexplained, medium flat and the large nested live phase have no numbers, and app start and webview memory weren't measured (docs/desktop/PERF-316.md).
+* **Webview gaps.** App start and webview memory aren't measured, and medium nested and large flat weren't rerun after the event list fix. An ended run that has been quiet for 2 s is polled once a second, so the first appends after a pause can take about that long to show (docs/desktop/PERF-316.md).
 * **Waterfall after an append** rebuilds the row order, so its cost grows with the run (docs/desktop/PERF-316.md). Keeping the order up to date as events arrive would fix it.
 * **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
 * **500 visible graph nodes** were not tried: the cap is 200.
