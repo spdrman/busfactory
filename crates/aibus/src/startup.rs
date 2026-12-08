@@ -1194,7 +1194,10 @@ impl Step for EnterLoop {
         // `busfactory doctor` lists it (09 section 7).
         if let Some(l) = &ctx.launcher {
             for kept in aibus_core::worktree::sweep(&l.worktrees) {
-                eprintln!("busfactory: kept worktree with changes: {}", kept.path.display());
+                eprintln!(
+                    "busfactory: kept worktree with changes: {}",
+                    kept.path.display()
+                );
             }
         }
         ctx.handoff_watch = None;
