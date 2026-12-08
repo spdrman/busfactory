@@ -1,6 +1,6 @@
 # #410 spike: Swarm batch jobs and resource reservations
 
-The scripts are written and **have not been run**. They start privileged containers, and I need the host
+The lab scripts are written and **have not been run**. They start privileged containers, and I need the host
 owner's OK for that first. Everything here describes what they are meant to show.
 
 ## The lab
@@ -59,7 +59,11 @@ Runner packaging: the plan is a small Linux binary baked into approved toolchain
 
 ## Results
 
-Not run yet.
+No lab run yet, so no Swarm behaviour is recorded.
+
+The one thing that needs no lab: `bollard` 0.22.0 (`bollard-stubs` 1.57.0-rc.29.10.0, default features) builds
+and passes clippy with rustc 1.89.0 on linux/amd64, using the probe's committed lockfile. Whether it drives a
+replicated job is still open.
 
 ## Not covered by a dind lab
 

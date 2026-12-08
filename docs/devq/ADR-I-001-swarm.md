@@ -32,7 +32,7 @@ actually do it, and know where it does not.
 | A job is never run twice on its own (failure, manager restart, worker loss) | `e50`, `e80`, `e85` | not run |
 | Cancellation can be confirmed, or honestly reported as uncertain | `e70` | not run |
 | A reservation-only guard limits what lands on a node | `e10` | not run |
-| bollard builds on Rust 1.89 and drives a replicated job | `build-probe.sh`, `e95` | not run |
+| bollard builds on Rust 1.89 and drives a replicated job | `build-probe.sh`, `e95` | 0.22.0 builds on 1.89.0 (clippy clean); driving a job not run |
 
 ## Consequences
 
