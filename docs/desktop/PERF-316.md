@@ -67,26 +67,28 @@ The canvas stays capped at 200 agents, as the targets say. #316 proposed 500 vis
 
 ## Webview
 
-One run of `tools/desktop/measure-310.sh` on 2026-12-08: MARS (x86_64, Intel i7-14700F, container fenced to 4 cpus and 8 GB), WebKitGTK 4.1 (2.50.6) under Xvfb with software rendering, release build of d629f79. The targets say this setup gets twice every primary target and only tracks regressions, so none of it passes or fails the gate.
+`tools/desktop/measure-310.sh` on 2026-12-08: Mercury (Apple silicon, Linux aarch64 container, 4 cpus, 6 GB, no swap), WebKitGTK 4.1 (2.50.6) under Xvfb with software rendering, release build, through the bench queue, no other container running when it started. The tree is the whole desktop line (`base/317-desktop` at 14dd0ad) plus the event list fix below. The targets say this setup gets twice every primary target and only tracks regressions, so none of it passes or fails the gate. Raw output: [data/b3.3-webview-mercury-2026-12-08.log](data/b3.3-webview-mercury-2026-12-08.log).
 
-On top of d629f79 the run had two things that weren't in it: #310's graph panel sizing fix (5e6991c, the `desktop/src` part), and local edits to the harness (pin `tauri-driver` 2.0.5, wait for the shell to be there, stop the driver between datasets, widen the event list again before the live phase).
+| ms | small | medium flat | large nested | target small / medium / large |
+|---|---|---|---|---|
+| first render, median of 5 | 65 | 133 | 750 | 300 / 700 / 2000 |
+| selection, p95 (max) | 37 (46) | 56 (65) | 87 (98) | 50 / 100 / 150 |
+| live append at 50 events/s, p95 | 62 | 64 | 67 | 100 / 150 / 250 |
+| append p95, first third to last third | 64 to 60 | 65 to 63 | 67 to 68 | at most 1.5x |
+| burst, caught up after | 29 | 47 | 37 | 1000 |
+| burst, longest frame gap | 25 | 24 | 39 | 50 / 50 / 100 |
+| pan and zoom frame, p95 | 17 | 17 | 22 | none / 33 / 50 |
 
-| ms | small | medium nested | large flat | large nested | target small / medium / large |
-|---|---|---|---|---|---|
-| first render, median of 5 | 33 | 57 | 267 | 257 | 300 / 700 / 2000 |
-| selection, p95 (max) | 32 (36) | 49 (49) | 81 (121) | 73 (81) | 50 / 100 / 150 |
-| live append at 50 events/s, p95 | 899 | 70 | 71 | not measured | 100 / 150 / 250 |
-| append p95, first third to last third | 871 to 898 | 85 to 61 | 73 to 71 | not measured | at most 1.5x |
-| burst, caught up after | 336 | 16 | 23 | not measured | 1000 |
-| burst, longest frame gap | 27 | 22 | 45 | not measured | 50 / 50 / 100 |
-| pan and zoom frame, p95 | 15 | 17 | 25 | 17 | none / 33 / 50 |
+**Small live append.** An earlier run on MARS (d629f79) had 899 ms here. That build didn't have two later #310 changes: an ended run that is still getting events is now looked at every 50 ms instead of dropping back to once a second, and the inspector no longer asks again on every event. #310's own runs show the same number going 488 ms and then 177 ms as they went in, and it's 62 ms now. I didn't rebuild d629f79 on Mercury to repeat the 899. One thing is left, on purpose: an ended run that has been quiet for 2 s is polled once a second, so the first appends after a pause can wait that long (the first 5 s of the small run had a p95 of 393 ms).
 
-What's wrong or missing in it:
+**Large nested live append and burst** had no numbers before, and the reason was a bug. The event list decided from its scroll events whether the reader was at the tail. The event of its own scroll arrives a frame late, and in a fast run more rows were in by then, so it concluded the reader had left and stopped following. In one run here it sat 776 events behind the end. Now only a move up leaves the tail (`TimelineView.test.tsx`).
 
-* **small live append misses its target by a lot** (899 ms against 100, 200 with the Xvfb allowance), while medium and large are around 70 ms. I haven't found out why, so I'm not calling it a harness effect.
-* **medium flat** has no numbers: the start-up fixture replay took the window back from the run the harness had just picked.
-* **large nested live and burst** have no numbers: all 102,000 events arrived in the list, but the harness never saw the last row painted.
-* Rows that scroll past between two frames are never mounted by a virtualised list, so the harness counts them as missed (3 to 26 percent) and they aren't in the percentiles.
+Harness changes in the same pass: it waits for the start-up fixture replay before it picks a run (the reason medium flat had no numbers), shows the whole event list again after the selection phase (selecting narrows it), and can build in one container and time in another.
+
+What's still missing:
+
+* Medium nested and large flat weren't rerun. Their last numbers are from MARS on d629f79 (70 and 71 ms live append p95), another host, so don't compare them with the table.
+* Rows that scroll past between two frames are never mounted by a virtualised list, so the harness counts them as missed (10 of 3000 at small, none at the other two) and they aren't in the percentiles.
 * There's no run of the same harness before #316, so these aren't a before and after.
 * App start time and webview memory weren't measured.
 
