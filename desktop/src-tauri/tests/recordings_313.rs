@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use aibus_bridge::designer::Designer;
 use aibus_desktop_lib::host::{Host, Source};
 use serde_json::{json, Value};
 
@@ -82,6 +83,61 @@ impl Stage<'_> {
     }
 }
 
+/// The designer's side of authoring one workflow: new, name it, edit it, add a step, write it and
+/// open it again. The requests are the ones the UI sends (`workspaces/workflow`), so a change to
+/// what it sends shows up as a miss in the spec.
+fn authoring(root: &Path) -> Value {
+    let project = root.join("project");
+    fs::create_dir_all(project.join(".aibus")).unwrap();
+    let designer = Designer::new(Some(project), root.join("config"));
+    let mut out = Vec::new();
+    let mut saved = false;
+    let mut ask = |command: Value| {
+        let request = json!({ "schema_version": 1, "command": command }).to_string();
+        let response: Value = serde_json::from_str(&designer.handle_json(&request)).unwrap();
+        assert_eq!(response["status"], "ok", "{command}: {response}");
+        out.push(json!({ "command": command, "saved": saved, "response": response }));
+        saved |= command["op"] == "save";
+        response["reply"].clone()
+    };
+    let step = |prompt: &str| {
+        json!({
+            "origin": null, "id": null, "agent": "general", "prompt": prompt, "model": null,
+            "gate": null, "retries": 0, "runtime": "aibus", "mode": "aibus_managed",
+            "parent": null, "requires": [], "isolation": "none", "output": "summary",
+            "position": null,
+        })
+    };
+    let draft = |steps: Vec<Value>| {
+        json!({
+            "description": "", "revision": null, "steps": steps, "routes": [], "limits": null,
+            "approvals": [],
+        })
+    };
+    let at = |name: &str| json!({ "scope": "project", "name": name });
+    let check = |name: &str, from: Value, draft: &Value| {
+        json!({ "op": "check", "to": at(name), "from": from, "draft": draft })
+    };
+
+    ask(json!({ "op": "list" }));
+    let new = draft(vec![step("{{input}}")]);
+    ask(check("new-workflow", Value::Null, &new));
+    ask(check("e2e-review", Value::Null, &new));
+    let edited = draft(vec![step("Review {{input}}")]);
+    ask(check("e2e-review", Value::Null, &edited));
+    let two = draft(vec![step("Review {{input}}"), step("{{input}}")]);
+    let checked = ask(check("e2e-review", Value::Null, &two));
+    assert_eq!(checked["check"]["errors"], json!([]), "{checked}");
+    ask(json!({
+        "op": "save", "to": at("e2e-review"), "from": null, "draft": two,
+        "expected": null, "allow_gates": false,
+    }));
+    let opened = ask(json!({ "op": "open", "from": at("e2e-review") }));
+    ask(check("e2e-review", at("e2e-review"), &opened["draft"]));
+    ask(json!({ "op": "list" }));
+    Value::Array(out)
+}
+
 fn record(root: &Path) -> Value {
     let runs = root.join("runs");
     let put = |name: &str, events: String| {
@@ -138,7 +194,8 @@ fn record(root: &Path) -> Value {
         cursors.push(head);
         stages.push(stage.out);
     }
-    let text = json!({ "replay": replay, "stages": stages }).to_string();
+    let designer = authoring(root);
+    let text = json!({ "replay": replay, "stages": stages, "designer": designer }).to_string();
     serde_json::from_str(&text.replace(&real, REPLAY)).unwrap()
 }
 

@@ -84,6 +84,32 @@ test("the command palette opens from the keyboard", async () => {
   await until("the palette", `return !!document.querySelector('[role="dialog"] [role="combobox"]')`);
 });
 
+const design = async (command) => JSON.parse((await invoke("designer", { request: JSON.stringify({ schema_version: 1, command }) })).ok);
+
+test("a workflow is written through the real shell and read back", async () => {
+  const at = { scope: "user", name: "shell-313" };
+  const step = { origin: null, id: null, agent: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "aibus", mode: "aibus_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
+  const draft = { description: "from the shell test", revision: null, steps: [step], routes: [], limits: null, approvals: [] };
+  const saved = await design({ op: "save", to: at, from: null, draft, expected: null, allow_gates: false });
+  assert.equal(saved.status, "ok", JSON.stringify(saved));
+  const opened = await design({ op: "open", from: at });
+  assert.equal(opened.reply.draft.description, "from the shell test", JSON.stringify(opened));
+});
+
+test("the designer takes no path, and a gate needs its own yes", async () => {
+  for (const name of ["../../../etc/passwd", "/etc/passwd", "a/b"]) {
+    const r = await design({ op: "open", from: { scope: "user", name } });
+    assert.equal(r.status, "error", `${name}: ${JSON.stringify(r)}`);
+    assert.ok(!r.error.message.includes("root:"), r.error.message);
+  }
+  const opened = await design({ op: "open", from: { scope: "user", name: "shell-313" } });
+  const draft = { ...opened.reply.draft, steps: opened.reply.draft.steps.map((s) => ({ ...s, gate: "touch /tmp/shell-313-gate" })) };
+  const at = { scope: "user", name: "shell-313-gate" };
+  const r = await design({ op: "save", to: at, from: null, draft: { ...draft, revision: null }, expected: null, allow_gates: false });
+  assert.equal(r.status, "error", JSON.stringify(r));
+  assert.match(r.error.message, /confirm before saving/);
+});
+
 test("no shell, filesystem, opener, http, event or window command is granted", async () => {
   for (const [cmd, args] of [
     ["plugin:shell|execute", { program: "id" }],

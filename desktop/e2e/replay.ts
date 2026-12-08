@@ -11,7 +11,13 @@ export const REPLAY_RUN = session.replay.run;
 const key = (source: unknown, c: Record<string, unknown>) =>
   [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.agent_id ?? "", c.offset ?? ""].join("|");
 
+/** JSON with its object keys in order, so two spellings of one request match. */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+
 export class Recorded {
+  /** Set once the designer has written its file: it answers from then on as after the save. */
+  saved = false;
   /** How far `run-live` has got: 0, 1 or 2. */
   stage = 0;
   /** While set, every call is refused with this text, as a host that went away would. */
@@ -26,6 +32,7 @@ export class Recorded {
     this.invoked.push(cmd);
     if (this.fail !== null) throw new Error(this.fail);
     if (cmd === "fixture_start") return session.replay;
+    if (cmd === "designer") return this.design(JSON.parse(args.request!).command);
     if (cmd !== "bridge") throw new Error(`${cmd} is not a command of this host`);
     const command = JSON.parse(args.request!).command as Record<string, unknown>;
     if (this.replaced !== null && command.run === this.replaced && command.after) {
@@ -37,6 +44,20 @@ export class Recorded {
       const found = (session.stages[s] as Exchange[]).find((e) => key(e.source, e.command) === wanted);
       if (found) return JSON.stringify(found.response);
     }
+    this.misses.push(wanted);
+    return this.miss(wanted);
+  }
+
+  private design(command: { op: string }): string {
+    const wanted = canonical(command);
+    const all = session.designer.filter((e) => canonical(e.command) === wanted);
+    const found = all.find((e) => e.saved === this.saved) ?? all[0];
+    if (!found) return this.miss(wanted);
+    if (command.op === "save") this.saved = true;
+    return JSON.stringify(found.response);
+  }
+
+  private miss(wanted: string): string {
     this.misses.push(wanted);
     return JSON.stringify({ status: "error", error: { code: "bad_request", message: `nothing recorded for ${wanted}` } });
   }

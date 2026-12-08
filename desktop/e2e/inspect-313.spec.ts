@@ -13,8 +13,8 @@ test("starts on the fixture replay and says it is not a live run", async ({ page
   await expect(region(page, "Run").getByRole("button", { name: /^Agent / })).toHaveCount(3);
   await expect(region(page, "Run").getByRole("status")).toContainText("3 of 3 agents shown");
   expect(REPLAY_RUN).toContain("fixture-");
-  // The app reaches the host through its two granted commands and nothing else.
-  expect([...new Set(host.invoked)].sort()).toEqual(["bridge", "fixture_start"]);
+  // The app reaches the host through its granted commands and nothing else.
+  expect([...new Set(host.invoked)].sort()).toEqual(["bridge", "designer", "fixture_start"]);
 });
 
 test("opens a recorded run offline and shows the evidence behind an edge", async ({ page }) => {
