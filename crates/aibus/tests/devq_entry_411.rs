@@ -17,7 +17,6 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
 fn every_devq_action_parses_and_says_it_is_not_built() {
     let job = "019a0000000070008000000000000001";
     let lines: &[&[&str]] = &[
-        &["--devq"],
         &["--devq", "serve", "--config", "x.toml"],
         &[
             "--devq",
@@ -69,6 +68,15 @@ fn every_devq_action_parses_and_says_it_is_not_built() {
         assert!(stderr.contains("is not built yet"), "{args:?}: {stderr}");
         assert_eq!(stdout, "", "{args:?} wrote on stdout");
     }
+}
+
+/// #421: no action opens the screen, which a pipe cannot show.
+#[test]
+fn devq_alone_needs_a_terminal() {
+    let (code, stdout, stderr) = run(&["--devq"]);
+    assert_eq!(code, Some(201), "{stderr}");
+    assert!(stderr.contains("needs a terminal"), "{stderr}");
+    assert_eq!(stdout, "");
 }
 
 #[test]

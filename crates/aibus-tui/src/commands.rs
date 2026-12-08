@@ -362,6 +362,21 @@ pub const REGISTRY: &[Spec] = &[
         run: tap_in,
     },
     Spec {
+        name: "devq",
+        args: "",
+        help: "the devq pool: workers, reservations and the job queue",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(34, 0, 0),
+        run: |c, out| match c.args.is_empty() {
+            true => command(out, Command::OpenScreen(Screen::Devq)),
+            false => Err(format!("/{} takes no argument", c.name)),
+        },
+    },
+    Spec {
         name: "agents",
         args: "",
         help: "the agents screen",
