@@ -11,6 +11,7 @@ use aibus_supervisor::{Ending, Normalizer};
 use aibus_trace::{project, AttemptRef, Projection, TraceEvent};
 use serde::Serialize;
 use tauri::ipc::Channel;
+use tauri::Url;
 use uuid::Uuid;
 
 /// Where the data on screen came from. The webview shows it on every view, so recorded data never
@@ -138,6 +139,11 @@ fn stack_info() -> StackInfo {
         arch: std::env::consts::ARCH,
         webview: tauri::webview_version().ok(),
     }
+}
+
+/// Whether the window may navigate to `url`.
+pub fn allowed_navigation(_url: &Url, _dev: bool) -> bool {
+    true
 }
 
 pub fn run() {
