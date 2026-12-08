@@ -31,7 +31,8 @@ Snapshots are stored once per content digest, and nodes keep image layers. There
 devq is for code you'd run on a build machine anyway. It isn't a sandbox for hostile source.
 
 * The coordinator holds the manager's Docker socket, which is root on the pool. Only the coordinator gets it; jobs get no socket, no privileged mode and no host mounts.
-* A job runs as a non-root user with `no-new-privileges` and hard CPU, memory and PID limits.
+* A job runs as its image's user with Docker's default capabilities, `no-new-privileges` and hard CPU, memory and PID limits. devq doesn't override the user, so approve only images that set a non-root `USER` (the reference one does).
+* All principals share one snapshot store, keyed by content digest. An upload is checked against its digest before it's kept, so nobody can put other files under a digest. Somebody who knows another principal's digest can still run a job on that source.
 * A job has whatever network its node has. Restrict that on the node if it matters.
 * A job can read its own token, which opens that attempt only.
 * Snapshots leave out ignored files and things that look like secrets. Patterns miss things, so don't keep secrets in a worktree.

@@ -283,3 +283,5 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Hooks, workflow checks and vendor CLIs** aren't routed.
 * **No per-route queue timeout, environment or artifacts.** They come from the devq config only.
 * **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
+* **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
+* **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
