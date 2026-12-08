@@ -344,7 +344,7 @@ impl Coordinator {
         let open: u32 = tx
             .query_row(
                 "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
-                 WHERE a.finished_ms IS NULL",
+                 WHERE a.finished_ms IS NULL AND a.gone = 0",
                 [],
                 |r| r.get(0),
             )
@@ -703,6 +703,12 @@ impl Coordinator {
             }
         }
         for name in expired {
+            // Whatever sits on that name may not be this journal's to remove.
+            if let Ok(Some(seen)) = self.backend.inspect(&name).await {
+                if !self.journalled(&seen)? {
+                    continue;
+                }
+            }
             // Its secrets, if an earlier removal left any.
             if let Err(e) = self.backend.remove(&name).await {
                 tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
@@ -906,7 +912,15 @@ impl Coordinator {
                     self.finish(attempt, JobState::TimedOut, message, outcome)
                 }
                 JobState::Submitted if !record.confirmed => self.create(job).await,
-                JobState::OutcomeUnknown => Ok(()),
+                // No service and no task left, and devq does not run it again, so it stops
+                // holding a slot. The outcome stays unknown.
+                JobState::OutcomeUnknown => lock(&self.db)
+                    .execute(
+                        "UPDATE attempts SET gone = 1 WHERE id = ?1",
+                        [attempt.to_string()],
+                    )
+                    .map(drop)
+                    .map_err(internal),
                 _ => {
                     let change = Change {
                         reason: Some("the service disappeared"),
@@ -1073,6 +1087,17 @@ impl Coordinator {
         self.backend.remove(name).await.map_err(backend_error)
     }
 
+    /// Whether the service carries an attempt this journal made for the job it names.
+    fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DevqError> {
+        lock(&self.db)
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM attempts WHERE id = ?1 AND job_id = ?2)",
+                params![seen.labels.get(LABEL_ATTEMPT), seen.labels.get(LABEL_JOB)],
+                |r| r.get(0),
+            )
+            .map_err(internal)
+    }
+
     /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
     async fn sweep(&self) -> Result<(), DevqError> {
@@ -1085,16 +1110,17 @@ impl Coordinator {
             let Ok(job) = job.parse::<JobId>() else {
                 continue;
             };
-            let Some(record) = store::job(&lock(&self.db), job)? else {
+            let record = store::job(&lock(&self.db), job)?;
+            let Some(record) = record.filter(|_| self.journalled(&seen).unwrap_or(false)) else {
                 tracing::warn!(service = %seen.name, "a service this journal does not know; left alone");
                 continue;
             };
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
-                self.backend
-                    .remove(&seen.name)
-                    .await
-                    .map_err(backend_error)?;
+                // One that will not go is tried again next pass; it must not hold up the queue.
+                if let Err(e) = self.backend.remove(&seen.name).await {
+                    tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                }
             }
         }
         Ok(())

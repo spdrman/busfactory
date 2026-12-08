@@ -27,4 +27,4 @@ Every job container runs with `no-new-privileges`. devq doesn't set a user or dr
 
 ## Real Swarm tests
 
-`tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`. The run of 2026-12-08 on Engine 29.10.1 passed all 8: [transcript](data/413-lab-20261208T043155Z.log).
+`tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`. The last run, 2026-12-08 on Engine 29.10.1, passed all 8, `no-new-privileges` included: [transcript](data/413-lab-20261208T063304Z.log). The queue deadline for a pull that never ends is tested against the canned API only.

@@ -41,7 +41,16 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    let (server, home) = common::server(common::caps(), Redactor::new());
+    rig_with(&["devq-control"])
+}
+
+/// A server with a pool, started with these `--allow` values.
+fn rig_with(allow: &[&str]) -> Rig {
+    let mut caps = common::caps();
+    for cap in allow {
+        caps.allow(cap).unwrap();
+    }
+    let (server, home) = common::server(caps, Redactor::new());
     let project = home.path().join("proj").canonicalize().unwrap();
     std::fs::create_dir_all(project.join(".git")).unwrap();
     let pool = Arc::new(FakeClient::default());
@@ -143,6 +152,55 @@ fn the_tools_are_listed_only_with_a_pool() {
     for t in tools.iter().filter(|t| t.name.starts_with("devq_")) {
         assert_eq!(t.input_schema["additionalProperties"], false, "{}", t.name);
         assert!(t.output_schema.is_some(), "{}", t.name);
+    }
+}
+
+#[test]
+fn cancel_and_retry_need_devq_control() {
+    let r = rig_with(&[]);
+    let names: Vec<String> = r
+        .server
+        .tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .filter(|n| n.starts_with("devq_"))
+        .collect();
+    let without: Vec<&str> = TOOLS
+        .into_iter()
+        .filter(|n| !["devq_cancel", "devq_retry"].contains(n))
+        .collect();
+    assert_eq!(names, without);
+
+    let job = r.job("k");
+    for s in [
+        JobState::Submitted,
+        JobState::Running,
+        JobState::OutcomeUnknown,
+    ] {
+        r.pool.set_state(job, s, None).unwrap();
+    }
+    let before = r.ok("devq_status", json!({"job_id": job.to_string()}));
+    for (name, args) in [
+        ("devq_cancel", json!({"job_id": job.to_string()})),
+        (
+            "devq_retry",
+            json!({"job_id": job.to_string(), "acknowledge_unknown": true}),
+        ),
+    ] {
+        let e = r.raw(name, args).expect_err(name);
+        assert_eq!(e.code.0, -32602, "{name}");
+    }
+    let after = r.ok("devq_status", json!({"job_id": job.to_string()}));
+    assert_eq!(after, before, "nothing reached the pool");
+}
+
+#[test]
+fn the_start_line_of_the_audit_log_says_whether_control_is_on() {
+    for (allow, on) in [(&["devq-control"][..], true), (&[][..], false)] {
+        let r = rig_with(allow);
+        let lines = common::audit_lines(&r.home);
+        let start = lines[0].to_string();
+        assert!(start.contains(&format!("\"devq_control\":{on}")), "{start}");
     }
 }
 

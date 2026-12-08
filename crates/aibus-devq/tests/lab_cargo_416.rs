@@ -12,7 +12,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use aibus_devq_core::report::{
-    FinalReport, RunnerManifest, Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV,
+    FinalReport, LogStream, RunnerManifest, Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV,
 };
 use aibus_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
 use aibus_devq_core::{AttemptId, JobId, OutcomeKind};
@@ -39,7 +39,8 @@ struct Lab {
 struct Ran {
     task: TaskStatus,
     reports: Vec<FinalReport>,
-    output: String,
+    /// Standard output only: the two streams are read apart, so their lines can cross.
+    stdout: String,
 }
 
 impl Lab {
@@ -188,14 +189,19 @@ impl Lab {
         let ran = Ran {
             task,
             reports: attempts[&id].reports.clone(),
-            output: attempts[&id].output(),
+            stdout: attempts[&id]
+                .logs
+                .iter()
+                .filter(|c| c.stream == LogStream::Stdout)
+                .map(|c| c.data.as_str())
+                .collect(),
         };
         println!(
             "--- {argv:?}\ntask {:?} exit {:?} err {:?}\n{}\nreport {:?}",
             ran.task.state,
             ran.task.container_status.as_ref().and_then(|c| c.exit_code),
             ran.task.err,
-            ran.output,
+            attempts[&id].output(),
             ran.reports
         );
         ran
@@ -305,8 +311,8 @@ async fn cargo_runs_uncommitted_source_on_the_other_node() {
         .await;
     assert_eq!(test.task.state, Some(TaskState::COMPLETE));
     assert_eq!(test.reports[0].outcome().outcome, OutcomeKind::Succeeded);
-    assert!(test.output.contains("test committed_test ... ok"));
-    assert!(test.output.contains("test untracked_test ... ok"));
+    assert!(test.stdout.contains("test committed_test ... ok"));
+    assert!(test.stdout.contains("test untracked_test ... ok"));
 
     // What the job container has. The shell is asked for by name.
     let probe = "id -u; grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status; \
@@ -314,12 +320,12 @@ async fn cargo_runs_uncommitted_source_on_the_other_node() {
                  ls /dev | grep -qE '^(sda|nvme|vda)' && echo BLOCKDEV; \
                  cat /proc/self/mountinfo; env";
     let seen = lab.run(&["sh", "-c", probe], None, 60, &image).await;
-    assert!(seen.output.starts_with("10001\n"), "not the devq user");
-    assert!(seen.output.contains("CapEff:\t0000000000000000"));
-    assert!(!seen.output.contains("SOCKET"));
-    assert!(!seen.output.contains("BLOCKDEV"));
-    assert!(!seen.output.contains("docker.sock"));
-    assert!(!seen.output.contains("DEVQ_"));
+    assert!(seen.stdout.starts_with("10001\n"), "not the devq user");
+    assert!(seen.stdout.contains("CapEff:\t0000000000000000"));
+    assert!(!seen.stdout.contains("SOCKET"));
+    assert!(!seen.stdout.contains("BLOCKDEV"));
+    assert!(!seen.stdout.contains("docker.sock"));
+    assert!(!seen.stdout.contains("DEVQ_"));
 
     let exit = |ran: &Ran| ran.task.container_status.as_ref().and_then(|c| c.exit_code);
     let nonzero = lab.run(&["sh", "-c", "exit 7"], None, 60, &image).await;

@@ -1,5 +1,14 @@
 # v1 release gate for EPIC A (A3.5, #295)
 
+## Update 2026-12-08 (#427)
+
+**Verdict: still not passed.** The record below is the one of 2026-11-25 and I have left it as it was. What changed since:
+
+* The scheduler, the durable journal and the extension host are on `busfactory workflow run` now, so item 1 below is only half true. Approvals and handoff consent are asked on the path a user's run takes.
+* Still no host for worktree review (#290), an OTLP destination (#292), the evaluation runner (#293) or parallel steps.
+* In the EPIC acceptance checklist, rows 2, 5 and 8 lose their "nothing runs it" gap. For row 2 that is shown with a stand-in CLI, not a real one, and row 5 still has no approval prompt inside a session (`workflow resume --approve` answers it).
+* Unchanged: the three-provider demo was not run, five of the seven extensions never ran against a real CLI, nothing from Phase 2 or 3 has a bench, and the vendor terms were not re-read.
+
 Date: 2026-11-25. Gate tip: eb3eb17 (the docs-only edits after it change no code).
 
 **Verdict: the gate is not passed.** Nothing in this record is a release decision. I have not tagged anything and I have not ticked a box in #280; both are the owner's. "v1" here means the spec's product scope (spec 11 and 9 use it that way), not a semver 1.0: the workspace is 0.2.1 and whether the next cut is 1.0, 0.3 or something else is undecided.

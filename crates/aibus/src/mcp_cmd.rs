@@ -39,6 +39,11 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
             "--session needs a session tool: --allow session-status, session-send, ... (docs/MCP.md)".into(),
         ));
     }
+    if caps.devq_control && !args.devq {
+        return Err(AibusError::Usage(
+            "--allow devq-control needs --devq: it adds to the devq tools".into(),
+        ));
+    }
     let capped = args.max_runs.is_some() || args.max_concurrent_runs.is_some() || args.max_cost_usd.is_some();
     if capped && !caps.run {
         return Err(AibusError::Usage(

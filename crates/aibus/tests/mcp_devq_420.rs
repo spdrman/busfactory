@@ -293,7 +293,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
         );
         assert_eq!(
             names.iter().filter(|n| n.starts_with("devq_")).count(),
-            10,
+            8,
             "{names:?}"
         );
 
@@ -349,6 +349,61 @@ fn the_config_flag_names_the_devq_config_and_a_bad_one_stops_the_start() {
             common::stderr(&out)
         );
     }
+}
+
+#[test]
+fn devq_control_adds_cancel_and_retry_and_the_instructions_say_what_is_on() {
+    let home = xdg_temp();
+    let config = client_config(home.path(), "127.0.0.1:1", "x");
+    std::fs::write(
+        &config,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .split("[images")
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    for (extra, tools, said) in [
+        (&[][..], 8, "devq_cancel and devq_retry are off"),
+        (
+            &["--allow", "devq-control"][..],
+            10,
+            "devq_cancel and devq_retry are on",
+        ),
+    ] {
+        let mut cmd = devq_command(home.path(), home.path(), &config);
+        cmd.args(extra);
+        let mut c = McpClient::spawn(cmd, Protocol::V2025_11_25, home.path());
+        let hello = c.initialize_legacy().expect("initialize");
+        let text = hello["instructions"].as_str().unwrap();
+        for part in [
+            "read-only unless it was started with --allow flags or --devq",
+            "sends the workspace to a worker pool and runs a command there",
+            said,
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        let listed = c.list_tools();
+        let devq = listed
+            .iter()
+            .filter(|t| t["name"].as_str().unwrap().starts_with("devq_"))
+            .count();
+        assert_eq!(devq, tools, "{extra:?}");
+    }
+}
+
+#[test]
+fn devq_control_without_devq_stops_the_start() {
+    let home = xdg_temp();
+    let out = common::aibus(home.path(), &["mcp", "--allow", "devq-control"]);
+    assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert!(
+        common::stderr(&out).contains("needs --devq"),
+        "{}",
+        common::stderr(&out)
+    );
 }
 
 #[test]

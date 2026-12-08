@@ -733,7 +733,8 @@ impl Task<'_> {
                     } else {
                         &e.message
                     };
-                    let banner = format!("account {who}: {what}, run busfactory account test {who}");
+                    let banner =
+                        format!("account {who}: {what}, run busfactory account test {who}");
                     let mut end = failed(conv, banner, false);
                     if let Some(e) = end.error.as_mut() {
                         e.kind = RunErrorKind::Auth;
