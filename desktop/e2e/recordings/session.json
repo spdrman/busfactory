@@ -1,4 +1,796 @@
 {
+  "designer": [
+    {
+      "command": {
+        "op": "list"
+      },
+      "response": {
+        "reply": {
+          "agents": [
+            {
+              "description": "The default session agent. Plans, delegates to workers and answers the user.",
+              "model": "default_model",
+              "name": "lead"
+            },
+            {
+              "description": "Read-only codebase search. Say how thorough to be (quick, medium, very_thorough).",
+              "model": "inherit",
+              "name": "explore"
+            },
+            {
+              "description": "Read-only research that returns an implementation plan.",
+              "model": "inherit",
+              "name": "plan"
+            },
+            {
+              "description": "Multi-step tasks that need both exploration and action.",
+              "model": "inherit",
+              "name": "general"
+            },
+            {
+              "description": "Reads the whole session at checkpoints and sends advice to the lead. Never edits.",
+              "model": "advisor_model",
+              "name": "advisor"
+            },
+            {
+              "description": "The fork layer. Answers routing questions with a confidence.",
+              "model": "router_model",
+              "name": "router"
+            },
+            {
+              "description": "Maps the repository: layout, entry points and where things live.",
+              "model": "swarm_model",
+              "name": "search"
+            },
+            {
+              "description": "Finds call sites and usages of a symbol.",
+              "model": "swarm_model",
+              "name": "grep"
+            },
+            {
+              "description": "Runs checks (git, cargo, npm) in a throw-away worktree and reports the result.",
+              "model": "swarm_model",
+              "name": "audit"
+            },
+            {
+              "description": "Drafts a workflow for a goal and checks every step against the agents that exist. Read-only, it saves nothing.",
+              "model": "inherit",
+              "name": "workflow-author"
+            }
+          ],
+          "kind": "listing",
+          "project": "project",
+          "workflows": []
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "{{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "from": null,
+        "op": "check",
+        "to": {
+          "name": "new-workflow",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [
+              "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
+            ],
+            "plan_hash": "sha256:4ce8a219bce2c48c9f57c6bfd5a14c9ceb009a96dee3594db58f115032d85469",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general",
+                "plan_only": []
+              }
+            ],
+            "warnings": []
+          },
+          "current": null,
+          "diff": [
+            {
+              "change": "added",
+              "text": "name = \"new-workflow\""
+            },
+            {
+              "change": "added",
+              "text": ""
+            },
+            {
+              "change": "added",
+              "text": "[[step]]"
+            },
+            {
+              "change": "added",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "added",
+              "text": "prompt = \"{{input}}\""
+            }
+          ],
+          "kind": "checked",
+          "new_gates": []
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "{{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "from": null,
+        "op": "check",
+        "to": {
+          "name": "e2e-review",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [
+              "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
+            ],
+            "plan_hash": "sha256:31519c4bbc776814a9324662de51a0fb925c58f632eb4177d7b83c81b3410c5b",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general",
+                "plan_only": []
+              }
+            ],
+            "warnings": []
+          },
+          "current": null,
+          "diff": [
+            {
+              "change": "added",
+              "text": "name = \"e2e-review\""
+            },
+            {
+              "change": "added",
+              "text": ""
+            },
+            {
+              "change": "added",
+              "text": "[[step]]"
+            },
+            {
+              "change": "added",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "added",
+              "text": "prompt = \"{{input}}\""
+            }
+          ],
+          "kind": "checked",
+          "new_gates": []
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "Review {{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "from": null,
+        "op": "check",
+        "to": {
+          "name": "e2e-review",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [],
+            "plan_hash": "sha256:c92c0386f9bc7f3901c6b9e183231cf7e94a8d50c9f1c9ee187e659321653225",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general",
+                "plan_only": []
+              }
+            ],
+            "warnings": []
+          },
+          "current": null,
+          "diff": [
+            {
+              "change": "added",
+              "text": "name = \"e2e-review\""
+            },
+            {
+              "change": "added",
+              "text": ""
+            },
+            {
+              "change": "added",
+              "text": "[[step]]"
+            },
+            {
+              "change": "added",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "added",
+              "text": "prompt = \"Review {{input}}\""
+            }
+          ],
+          "kind": "checked",
+          "new_gates": []
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "Review {{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            },
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "{{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "from": null,
+        "op": "check",
+        "to": {
+          "name": "e2e-review",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [
+              "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
+            ],
+            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general#1",
+                "plan_only": []
+              },
+              {
+                "approvals": [],
+                "key": "general#2",
+                "plan_only": []
+              }
+            ],
+            "warnings": [
+              {
+                "field": null,
+                "message": "nothing after this step reads its summary ({{prev.summary}} or {{steps.general.summary}})",
+                "step": 1
+              }
+            ]
+          },
+          "current": null,
+          "diff": [
+            {
+              "change": "added",
+              "text": "name = \"e2e-review\""
+            },
+            {
+              "change": "added",
+              "text": ""
+            },
+            {
+              "change": "added",
+              "text": "[[step]]"
+            },
+            {
+              "change": "added",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "added",
+              "text": "prompt = \"Review {{input}}\""
+            },
+            {
+              "change": "added",
+              "text": ""
+            },
+            {
+              "change": "added",
+              "text": "[[step]]"
+            },
+            {
+              "change": "added",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "added",
+              "text": "prompt = \"{{input}}\""
+            }
+          ],
+          "kind": "checked",
+          "new_gates": []
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "allow_gates": false,
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "Review {{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            },
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": null,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "{{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "expected": null,
+        "from": null,
+        "op": "save",
+        "to": {
+          "name": "e2e-review",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "kind": "saved",
+          "revision": "sha256:42c8dcfac6d3163ff4e8b3c86a6e5a514b56599ec7fbd8aece4a44e560a6c27e"
+        },
+        "status": "ok"
+      },
+      "saved": false
+    },
+    {
+      "command": {
+        "from": {
+          "name": "e2e-review",
+          "scope": "project"
+        },
+        "op": "open"
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [
+              "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
+            ],
+            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general#1",
+                "plan_only": []
+              },
+              {
+                "approvals": [],
+                "key": "general#2",
+                "plan_only": []
+              }
+            ],
+            "warnings": [
+              {
+                "field": null,
+                "message": "nothing after this step reads its summary ({{prev.summary}} or {{steps.general.summary}})",
+                "step": 1
+              }
+            ]
+          },
+          "draft": {
+            "approvals": [],
+            "description": "",
+            "limits": null,
+            "revision": null,
+            "routes": [],
+            "steps": [
+              {
+                "agent": "general",
+                "gate": null,
+                "id": null,
+                "isolation": "none",
+                "mode": "aibus_managed",
+                "model": null,
+                "origin": 0,
+                "output": "summary",
+                "parent": null,
+                "position": null,
+                "prompt": "Review {{input}}",
+                "requires": [],
+                "retries": 0,
+                "runtime": "aibus"
+              },
+              {
+                "agent": "general",
+                "gate": null,
+                "id": null,
+                "isolation": "none",
+                "mode": "aibus_managed",
+                "model": null,
+                "origin": 1,
+                "output": "summary",
+                "parent": null,
+                "position": null,
+                "prompt": "{{input}}",
+                "requires": [],
+                "retries": 0,
+                "runtime": "aibus"
+              }
+            ]
+          },
+          "kind": "opened"
+        },
+        "status": "ok"
+      },
+      "saved": true
+    },
+    {
+      "command": {
+        "draft": {
+          "approvals": [],
+          "description": "",
+          "limits": null,
+          "revision": null,
+          "routes": [],
+          "steps": [
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": 0,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "Review {{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            },
+            {
+              "agent": "general",
+              "gate": null,
+              "id": null,
+              "isolation": "none",
+              "mode": "aibus_managed",
+              "model": null,
+              "origin": 1,
+              "output": "summary",
+              "parent": null,
+              "position": null,
+              "prompt": "{{input}}",
+              "requires": [],
+              "retries": 0,
+              "runtime": "aibus"
+            }
+          ]
+        },
+        "from": {
+          "name": "e2e-review",
+          "scope": "project"
+        },
+        "op": "check",
+        "to": {
+          "name": "e2e-review",
+          "scope": "project"
+        }
+      },
+      "response": {
+        "reply": {
+          "check": {
+            "errors": [],
+            "notes": [
+              "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
+            ],
+            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_only_because": null,
+            "runnable_now": true,
+            "steps": [
+              {
+                "approvals": [],
+                "key": "general#1",
+                "plan_only": []
+              },
+              {
+                "approvals": [],
+                "key": "general#2",
+                "plan_only": []
+              }
+            ],
+            "warnings": [
+              {
+                "field": null,
+                "message": "nothing after this step reads its summary ({{prev.summary}} or {{steps.general.summary}})",
+                "step": 1
+              }
+            ]
+          },
+          "current": "sha256:42c8dcfac6d3163ff4e8b3c86a6e5a514b56599ec7fbd8aece4a44e560a6c27e",
+          "diff": [
+            {
+              "change": "same",
+              "text": "name = \"e2e-review\""
+            },
+            {
+              "change": "same",
+              "text": ""
+            },
+            {
+              "change": "same",
+              "text": "[[step]]"
+            },
+            {
+              "change": "same",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "same",
+              "text": "prompt = \"Review {{input}}\""
+            },
+            {
+              "change": "same",
+              "text": ""
+            },
+            {
+              "change": "same",
+              "text": "[[step]]"
+            },
+            {
+              "change": "same",
+              "text": "agent = \"general\""
+            },
+            {
+              "change": "same",
+              "text": "prompt = \"{{input}}\""
+            }
+          ],
+          "kind": "checked",
+          "new_gates": []
+        },
+        "status": "ok"
+      },
+      "saved": true
+    },
+    {
+      "command": {
+        "op": "list"
+      },
+      "response": {
+        "reply": {
+          "agents": [
+            {
+              "description": "The default session agent. Plans, delegates to workers and answers the user.",
+              "model": "default_model",
+              "name": "lead"
+            },
+            {
+              "description": "Read-only codebase search. Say how thorough to be (quick, medium, very_thorough).",
+              "model": "inherit",
+              "name": "explore"
+            },
+            {
+              "description": "Read-only research that returns an implementation plan.",
+              "model": "inherit",
+              "name": "plan"
+            },
+            {
+              "description": "Multi-step tasks that need both exploration and action.",
+              "model": "inherit",
+              "name": "general"
+            },
+            {
+              "description": "Reads the whole session at checkpoints and sends advice to the lead. Never edits.",
+              "model": "advisor_model",
+              "name": "advisor"
+            },
+            {
+              "description": "The fork layer. Answers routing questions with a confidence.",
+              "model": "router_model",
+              "name": "router"
+            },
+            {
+              "description": "Maps the repository: layout, entry points and where things live.",
+              "model": "swarm_model",
+              "name": "search"
+            },
+            {
+              "description": "Finds call sites and usages of a symbol.",
+              "model": "swarm_model",
+              "name": "grep"
+            },
+            {
+              "description": "Runs checks (git, cargo, npm) in a throw-away worktree and reports the result.",
+              "model": "swarm_model",
+              "name": "audit"
+            },
+            {
+              "description": "Drafts a workflow for a goal and checks every step against the agents that exist. Read-only, it saves nothing.",
+              "model": "inherit",
+              "name": "workflow-author"
+            }
+          ],
+          "kind": "listing",
+          "project": "project",
+          "workflows": [
+            {
+              "at": {
+                "name": "e2e-review",
+                "scope": "project"
+              },
+              "bundle": null,
+              "description": "",
+              "error": null
+            }
+          ]
+        },
+        "status": "ok"
+      },
+      "saved": true
+    }
+  ],
   "replay": {
     "capture": "fixtures/claude-code/traces-284/07-deleg (A1.1, 2026-11-14)",
     "cli_version": "2.1.311",
