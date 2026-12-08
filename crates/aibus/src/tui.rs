@@ -535,7 +535,11 @@ mod tests {
         let env = Env {
             home: Some("/home/me".into()),
             cwd: PathBuf::from("/home/me/app"),
-            args: vec!["/usr/bin/busfactory".into(), "--model".into(), "sonnet".into()],
+            args: vec![
+                "/usr/bin/busfactory".into(),
+                "--model".into(),
+                "sonnet".into(),
+            ],
             ..Env::default()
         };
         let (o, warnings) = options(&global(&[]), &cfg, &paths(), None, "", &env);
