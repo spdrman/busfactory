@@ -860,7 +860,9 @@ pub fn list(dirs: &[PathBuf]) -> Vec<Found> {
 /// The workflow called `name`, if it may run (`Found::runnable`). `Err` is what to tell the user.
 pub fn load(dirs: &[PathBuf], name: &str) -> Result<Workflow, String> {
     match list(dirs).into_iter().find(|f| f.name == name) {
-        None => Err(format!("no workflow named {name} (busfactory workflow list)")),
+        None => Err(format!(
+            "no workflow named {name} (busfactory workflow list)"
+        )),
         Some(found) => found.runnable().cloned(),
     }
 }
