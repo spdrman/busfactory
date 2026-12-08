@@ -13,14 +13,22 @@ cd "$(dirname "$0")"
 JOBS=20
 checks=$(/usr/bin/mktemp "/tmp/bf-lab-$LAB_ID.checks.XXXXXX")
 
-# 20 submissions at once, 1 CPU and 256 MiB each, on 2 + 4 CPUs with 1 + 2 GiB left schedulable.
+# 20 submissions at once, 1 CPU and 256 MiB each, on 2 + 4 CPUs with 1 + 2 GiB left schedulable. The
+# clients run inside the manager node: 20 at once from here means 20 ssh connections to the outer host,
+# and its sshd drops some. The flags are the ones job() uses.
 r10_flood() {
   local i names=()
   for i in $(seq 1 $JOBS); do names[${#names[@]}]=c$i; done
-  for i in "${names[@]}"; do
-    job "$i" $(res 1 256M) --container-label devq.job-lab=1 -- 'sleep 15' &
-  done
-  wait
+  dk exec "$NODE_A" sh -c '
+    for n; do
+      docker service create --detach --quiet --name "$n" --label devq.managed=true --label devq.pool=lab \
+        --mode replicated-job --replicas 1 --restart-condition none --constraint node.labels.devq.enabled==true \
+        --init --reserve-cpu 1 --limit-cpu 1 --reserve-memory 256M --limit-memory 256M \
+        --container-label devq.job-lab=1 "$0" sleep 15 >/dev/null &
+    done
+    wait' "$JOB_IMAGE" "${names[@]}" || say "the create batch exited non-zero"
+  local made; made=$(na service ls --filter label=devq.managed=true -q | wc -l | tr -d ' ')
+  [ "$made" = $JOBS ] || { check AC1 INCONC "only $made/$JOBS services were created, so there is no flood to judge"; return 0; }
   local end=$(( $(date +%s) + WAIT * 3 )) done_n=0 peak=0 over= unlimited= sampled= a b ac am an au bc bm bn bu
   while [ "$(date +%s)" -lt $end ]; do
     a=$(reserved_on na) && b=$(reserved_on nb) || { sleep 2; continue; }
