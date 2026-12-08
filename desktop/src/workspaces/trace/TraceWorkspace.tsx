@@ -1,4 +1,5 @@
 import { DockviewReact, type DockviewReadyEvent } from "dockview-react";
+import { useEffect, useRef, useState } from "react";
 import { loadPref, savePref } from "../../shell/prefs";
 import { GraphView } from "../run/graph/GraphView";
 import { InspectorView } from "./InspectorView";
@@ -28,6 +29,22 @@ function onReady(e: DockviewReadyEvent) {
   e.api.onDidLayoutChange(() => savePref("trace.layout", e.api.toJSON()));
 }
 
+// Every workspace stays mounted, so this one starts hidden and has no size. A dock built then keeps
+// the sizes of nothing (the graph came out 100px high), so it is built the first time it is seen.
 export function TraceWorkspace() {
-  return <DockviewReact className="dock dockview-theme-spike" components={components} onReady={onReady} />;
+  const box = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(typeof ResizeObserver === "undefined");
+  useEffect(() => {
+    if (seen) return;
+    const observer = new ResizeObserver((entries) => {
+      if (entries.some((e) => e.contentRect.height > 0)) setSeen(true);
+    });
+    observer.observe(box.current!);
+    return () => observer.disconnect();
+  }, [seen]);
+  return (
+    <div className="dock" ref={box}>
+      {seen && <DockviewReact className="dock__view dockview-theme-spike" components={components} onReady={onReady} />}
+    </div>
+  );
 }
