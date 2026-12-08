@@ -79,8 +79,7 @@ fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
             .collect::<Vec<_>>()
             .join("\n");
         let mut word = String::new();
-        let mut chars = code.chars().peekable();
-        while let Some(c) = chars.next() {
+        for c in code.chars() {
             if c.is_ascii_alphanumeric() || c == '_' {
                 word.push(c);
             } else {
