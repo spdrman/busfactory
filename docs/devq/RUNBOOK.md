@@ -1,0 +1,83 @@
+# Running a devq pool (#423)
+
+What the pool guarantees, and what happens when parts of it break, is in [OPERATIONS.md](OPERATIONS.md).
+
+## How the queue behaves
+
+* A job is accepted once it's written to the journal, and stays there across restarts.
+* The coordinator hands jobs to Swarm in submission order, up to `pool.max_outstanding_services` (32). `pool.max_accepted_jobs` (1000) caps the lot.
+* Swarm picks the node and may start a later, smaller job first. It is not FIFO, and there are no priorities.
+* `pending_capacity` means wait. `unschedulable` means no eligible node could ever hold it.
+* A job that hasn't started within `limits.queue_timeout_seconds` (4 hours) ends `timed_out`.
+* devq never reruns a job by itself, and never runs one on the client.
+
+## Limits
+
+| Setting | Default |
+|---|---|
+| `limits.max_cpu`, `limits.max_memory` (per job) | 16, 64GiB |
+| `limits.max_snapshot` | 1GiB |
+| `limits.max_log_per_job` | 32MiB |
+| `limits.max_artifacts_per_job` | 1GiB (and 1000 files) |
+| `limits.max_execution_timeout_seconds` | 86400 |
+| `limits.retention_days` | 7 |
+
+There's no pool-wide disk quota, so watch the state directory's disk. Retention removes old output, artifacts and snapshots, not job records.
+
+## Caching
+
+Snapshots are stored once per content digest, and nodes keep image layers. There's no dependency or build cache: every job starts clean and downloads its crates again. If that's too slow, bake the dependencies into your own runner image.
+
+## Security boundary
+
+devq is for code you'd run on a build machine anyway. It isn't a sandbox for hostile source.
+
+* The coordinator holds the manager's Docker socket, which is root on the pool. Only the coordinator gets it; jobs get no socket, no privileged mode and no host mounts.
+* A job runs as its image's user with Docker's default capabilities, `no-new-privileges` and hard CPU, memory and PID limits. devq doesn't override the user, so approve only images that set a non-root `USER` (the reference one does).
+* All principals share one snapshot store, keyed by content digest. An upload is checked against its digest before it's kept, so nobody can put other files under a digest. Somebody who knows another principal's digest can still run a job on that source.
+* A job has whatever network its node has. Restrict that on the node if it matters.
+* A job can read its own token, which opens that attempt only.
+* Snapshots leave out ignored files and things that look like secrets. Patterns miss things, so don't keep secrets in a worktree.
+* Client tokens are per principal. Treat the state directory (journal, source snapshots, tokens, `runner.key`) as sensitive.
+
+## Node maintenance
+
+```sh
+docker node update --availability drain <node>    # no new jobs; running ones are shut down
+docker node update --label-rm devq.enabled <node> # no new jobs; running ones finish
+```
+
+Prefer removing the label and waiting. Draining stops running jobs, and those end `outcome_unknown`.
+
+## Backup and restore
+
+Everything the coordinator knows is in `server.state_dir`: `journal.sqlite` (and its `-wal` and `-shm` files), `snapshots/`, `artifacts/`, `runner.key`, and `tokens.json` unless `server.tokens_file` points elsewhere. Back up the config, the certificates and that tokens file too.
+
+Wait until nothing is running, then stop, copy, start:
+
+```sh
+# as an operator, until it lists nothing
+sudo -u devq DEVQ_CONFIG=/etc/devq/config.toml busfactory --devq list --state running
+sudo systemctl stop devq
+sudo tar -C /var/lib/devq -cpf devq-state-$(date +%F).tar state
+sudo systemctl start devq
+```
+
+Don't copy the SQLite file alone while the coordinator runs. To restore, stop the coordinator, move the current directory aside (`mv state state.superseded`), unpack the copy in its place and start. The directory belongs to its pool name; another `pool.name` is refused. Jobs submitted after the backup are gone from the journal, and any service they left behind isn't touched, so look at `docker service ls --filter label=devq.managed=true`.
+
+## Install and upgrade
+
+Build everything from one commit: the coordinator and client binary (`tools/devq-build.sh`) and the runner image (`docker/devq-rust/Dockerfile`). Note the commit and the image digest.
+
+To upgrade:
+
+1. Wait for running jobs to finish. A runner that loses the coordinator stops sending output for good.
+2. Back up as above, and keep the old binary (`busfactory.superseded`).
+3. Push the new runner image and put its digest in the coordinator's config.
+4. Install the new binary and start the service. Journal migrations run at start.
+5. `busfactory doctor --devq`, then one real job.
+6. Update the clients' binary.
+
+Rolling back means the old binary **and** the backed up state directory: an older devq refuses a journal a newer one wrote.
+
+Upgrading Docker on a node: remove its label, wait, upgrade, check `doctor`, label it again. Stay on Engine 29.
