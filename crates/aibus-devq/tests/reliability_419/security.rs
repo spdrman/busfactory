@@ -156,7 +156,10 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
     let (status, _) = raw(address, "PUT", &upload, Some(&own), b"x").await;
     assert_eq!(status, 409);
     // Nothing of the upload that came too late either.
-    assert_eq!(std::fs::read_dir(state.join("artifacts")).unwrap().count(), 0);
+    assert_eq!(
+        std::fs::read_dir(state.join("artifacts")).unwrap().count(),
+        0
+    );
 }
 
 #[tokio::test]

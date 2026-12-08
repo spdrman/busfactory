@@ -1091,10 +1091,10 @@ impl Coordinator {
             };
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
-                self.backend
-                    .remove(&seen.name)
-                    .await
-                    .map_err(backend_error)?;
+                // One that will not go is tried again next pass; it must not hold up the queue.
+                if let Err(e) = self.backend.remove(&seen.name).await {
+                    tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                }
             }
         }
         Ok(())
