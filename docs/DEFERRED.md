@@ -260,6 +260,20 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
 
+## #427 Scheduler, journal and extension host on `workflow run`
+
+I wired `workflow run` onto the scheduler. These parts are not in it...
+
+* **One step at a time.** `max_parallel` is accepted and not used.
+* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a step with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
+* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
+* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
+* **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
+* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
+
 ## #429 fork and send hardening (of #348)
 
 The four `#373` items above (fork, the global lock, the socket re-check with the peer check, failing closed on managed settings) are done. Left over:

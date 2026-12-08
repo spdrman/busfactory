@@ -39,6 +39,7 @@ mod startup;
 mod term;
 mod trace;
 mod tui;
+mod workflow_host;
 mod workflow_plan;
 
 use std::io::IsTerminal;
@@ -159,11 +160,43 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         Some(Command::Workflow(WorkflowCmd::Export { target, dir, apply })) => {
             workflow_plan::export(&cli.global, &target, dir.as_deref(), apply.as_deref(), redactor)
         }
-        Some(Command::Workflow(WorkflowCmd::Run { name, input, script })) => {
+        Some(Command::Workflow(WorkflowCmd::Run {
+            name,
+            input,
+            approve,
+            script,
+        })) => {
             // The same session as `busfactory run --workflow <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
                 workflow: Some(name),
+                approve,
+                script,
+                ..RunArgs::default()
+            };
+            headless::run(cli.global, args, redactor.clone())
+        }
+        Some(Command::Workflow(WorkflowCmd::Resume {
+            run_id,
+            approve,
+            applied,
+            not_applied,
+            script,
+        })) => {
+            let root = cli.global.paths()?.state.join("workflow-runs");
+            let (name, input) =
+                aibus_core::workflow::host::saved(&root, run_id).map_err(AibusError::Usage)?;
+            let reconcile = applied
+                .into_iter()
+                .map(|s| (s, true))
+                .chain(not_applied.into_iter().map(|s| (s, false)))
+                .collect();
+            let args = RunArgs {
+                prompt: Some(input),
+                workflow: Some(name),
+                approve,
+                reconcile,
+                carry_on: Some(run_id),
                 script,
                 ..RunArgs::default()
             };

@@ -955,6 +955,13 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## #427 Host for the scheduler
+
+* **Approvals come from the command line only.** The `workflow` tool is called by a model, so nothing in its input can say yes. A held step stops the run and `workflow resume --approve <step>` answers it, once per request. A prompt inside the session is later work (#312).
+* **Amends D-288: a chain's own `on_fail = "retry:N"` reruns the pair even over a step with side effects.** D-288 refuses a failure-driven re-run when a step it would run again has `side_effects`. That still holds for everything the scheduler decides on its own (routes and loops). A declared retry is the author asking for that re-run by name, and it is what `workflow run` did before the scheduler hosted it. Three guards: it has to be declared in the file (and so pinned by the plan hash), it is bounded by N, and every `[approvals]` hold and handoff consent in the steps it reruns is asked again. `workflow plan --dry-run` names those steps and marks the ones with side effects. Putting "never" back would stop the shipped `fix` and `build` examples at their first failed verify step, since any agent with `bash` counts as side effects.
+* **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
+* **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
+
 ## D-429: A fork is a supervised run of a copy, and sends fail closed (#429, of #348)
 
 **Rule.** `busfactory sessions fork <session> <text>` runs the official CLI from PATH under the supervisor with `--resume <id> --fork-session`, never `--resume` alone, so the open session is not written to. A CLI whose `--help` lacks either flag is refused. It needs a terminal and a yes each time (no `--yes`), runs with only the user's settings and `--permission-prompts none`, takes the prompt on stdin after redaction, and records a metadata-only run under `<state>/traces/`, with a `fork` audit row that holds a hash of the prompt.
@@ -1041,7 +1048,8 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 ## #420: devq over MCP
 
-- `mcp --devq` is the opt-in: it lists all ten devq tools, no `--allow` needed, next to the tools the server already had.
+- `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
+- I didn't limit them to jobs this server submitted instead: that list would be gone on restart and would be a second ownership rule next to the coordinator's. It can still be added later.
 - The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
 - An artifact is saved to a path the caller names, never to the name the job gave it.
 - Stdio only: `--devq` with `--http` is refused.
