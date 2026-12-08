@@ -56,13 +56,22 @@ fn failed(e: &TraceEvent) -> bool {
     )
 }
 
-fn matches(e: &TraceEvent, f: &RowFilter, needle: &str) -> bool {
+/// Whether `e` passes `f`. `kind` is `f.kind` parsed once, and `notes` remembers which notes held
+/// the needle: a long run repeats a handful of them, and redacting is the costly part.
+fn matches(
+    e: &TraceEvent,
+    f: &RowFilter,
+    kind: Option<EventKind>,
+    needle: &str,
+    notes: &mut HashMap<String, bool>,
+) -> bool {
+    let mut id = Uuid::encode_buffer();
     if f.attempt_id
         .as_ref()
-        .is_some_and(|a| e.attempt_id.to_string() != *a)
+        .is_some_and(|a| e.attempt_id.as_hyphenated().encode_lower(&mut id) != a)
         || (f.agent_id.is_some() && e.agent_id != f.agent_id)
         || (f.tool_use_id.is_some() && e.native.tool_use_id != f.tool_use_id)
-        || f.kind.as_ref().is_some_and(|k| wire(e.kind) != *k)
+        || (f.kind.is_some() && kind != Some(e.kind))
         || f.level.is_some_and(|l| Visibility::from(e.visibility) != l)
         || (f.failures && !failed(e))
     {
@@ -71,19 +80,17 @@ fn matches(e: &TraceEvent, f: &RowFilter, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let ids = [
-        e.agent_id.as_deref(),
-        e.native.tool_use_id.as_deref(),
-        Some(&e.event_id.to_string()),
-        Some(&wire(e.kind)),
-        Some(&wire(e.origin)),
+    let has = |s: &str| s.to_lowercase().contains(needle);
+    // Cheapest first, and nothing after the first hit.
+    e.agent_id.as_deref().is_some_and(has)
+        || e.native.tool_use_id.as_deref().is_some_and(has)
+        || has(e.event_id.as_hyphenated().encode_lower(&mut id))
+        || has(&wire(e.kind))
+        || has(&wire(e.origin))
         // Searched as it is shown, so a search cannot probe for what redaction hid.
-        Some(&redacted(&view::note(e))),
-    ]
-    .iter()
-    .flatten()
-    .any(|s| s.to_lowercase().contains(needle));
-    ids
+        || *notes
+            .entry(view::note(e))
+            .or_insert_with_key(|note| has(&redacted(note)))
 }
 
 pub(super) fn row(e: &TraceEvent) -> RowDto {
@@ -147,12 +154,27 @@ impl Run {
                 }),
             };
             let needle = filter.search.trim().to_lowercase();
-            for (i, e) in self.events.iter().enumerate().skip(m.scanned) {
-                if matches(e, filter, &needle) {
+            let kind: Option<EventKind> = filter
+                .kind
+                .as_ref()
+                .and_then(|k| serde_json::from_value(k.as_str().into()).ok());
+            // One agent's rows come from its own index, not from the whole run.
+            let own: Option<&[u32]> = filter
+                .attempt_id
+                .as_ref()
+                .and_then(|a| a.parse::<Uuid>().ok())
+                .zip(filter.agent_id.clone())
+                .map(|key| self.by_agent.get(&key).map_or(&[][..], Vec::as_slice));
+            let end = own.map_or(total, <[u32]>::len);
+            let mut notes = HashMap::new();
+            for j in m.scanned..end {
+                let i = own.map_or(j, |o| o[j] as usize);
+                if matches(&self.events[i], filter, kind, &needle, &mut notes) {
                     m.rows.push(i as u32);
                 }
             }
-            m.scanned = total;
+            self.scanned += (end - m.scanned) as u64;
+            m.scanned = end;
         }
         let matched = if all {
             None
@@ -175,12 +197,6 @@ impl Run {
     /// Agents as a tree, each followed by its tool calls and children in the order they began.
     fn order(&self, collapsed: &[String]) -> Waterfall {
         let p = self.projector.so_far();
-        let tool_of: HashMap<(Uuid, &str), usize> = p
-            .tools
-            .iter()
-            .enumerate()
-            .map(|(i, t)| ((t.attempt_id, t.tool_use_id.as_str()), i))
-            .collect();
         // Per agent, (position it began at, item).
         let mut under: Vec<Vec<(u64, Item)>> = vec![Vec::new(); p.agents.len()];
         let mut roots: Vec<(u64, Item)> = Vec::new();
@@ -202,26 +218,26 @@ impl Run {
             match edge
                 .via_tool_use_id
                 .as_deref()
-                .and_then(|tu| tool_of.get(&(a.attempt_id, tu)))
+                .and_then(|tu| self.projector.tool_index(a.attempt_id, tu))
             {
                 Some(t) => {
-                    handoffs.insert(*t);
+                    handoffs.insert(t);
                 }
                 None => under[j].push((at, Item::Handoff(i))),
             }
             under[j].push((began, Item::Agent(i)));
         }
-        for (i, t) in p.tools.iter().enumerate() {
-            let began = t.evidence.first().map_or(0, |e| e.position);
-            match t
-                .agent_id
-                .as_deref()
-                .and_then(|id| self.projector.agent_index(t.attempt_id, id))
-            {
-                Some(a) => under[a].push((began, Item::Tool(i))),
-                None => roots.push((began, Item::Tool(i))),
+        // Each agent's calls are already listed, so the agent is looked up once and not per call.
+        let began = |i: usize| p.tools[i].evidence.first().map_or(0, |e| e.position);
+        for ((attempt, id), calls) in &self.tools {
+            let items = calls.calls.iter().map(|i| (began(*i), Item::Tool(*i)));
+            match self.projector.agent_index(*attempt, id) {
+                Some(a) => under[a].extend(items),
+                None => roots.extend(items),
             }
         }
+        let unowned = (0..self.counted.len()).filter(|i| self.counted[*i].is_none());
+        roots.extend(unowned.map(|i| (began(i), Item::Tool(i))));
         for list in &mut under {
             list.sort_by_key(|(at, _)| *at);
         }
@@ -420,7 +436,7 @@ impl Run {
     }
 
     pub(super) fn metrics(
-        &self,
+        &mut self,
         run: &str,
         attempt_id: &str,
         agent_id: Option<&str>,
@@ -428,14 +444,15 @@ impl Run {
         let attempt: Uuid = attempt_id
             .parse()
             .map_err(|_| err(ErrorCode::BadRequest, format!("{run} has no such attempt")))?;
-        let p = self.projector.so_far();
-        let mine: Vec<&TraceEvent> = self
-            .events
-            .iter()
-            .filter(|e| {
-                e.attempt_id == attempt && agent_id.is_none_or(|a| e.agent_id.as_deref() == Some(a))
-            })
+        // One agent's events, from its index; none for the whole attempt, whose numbers are kept.
+        let mine: Vec<&TraceEvent> = agent_id
+            .and_then(|a| self.by_agent.get(&(attempt, a.to_owned())))
+            .into_iter()
+            .flatten()
+            .map(|i| &self.events[*i as usize])
             .collect();
+        self.scanned += mine.len() as u64;
+        let p = self.projector.so_far();
         let (status, used): (Option<String>, Vec<Metric>) = match agent_id {
             Some(id) => {
                 let i = self.agent(run, attempt_id, id)?;
@@ -476,17 +493,34 @@ impl Run {
                 });
             }
         }
-        let tools = p.tools.iter().filter(|t| {
-            t.attempt_id == attempt && agent_id.is_none_or(|a| t.agent_id.as_deref() == Some(a))
-        });
-        let (mut calls, mut bad) = (0, 0);
-        for t in tools {
-            calls += 1;
-            bad += u32::from(t.outcome == ToolOutcome::Failed);
-        }
+        let (duration, calls, bad) = match agent_id {
+            Some(id) => {
+                let t = self.tools.get(&(attempt, id.to_owned()));
+                (
+                    view::elapsed(&mine),
+                    t.map_or(0, |t| t.calls.len() as u32),
+                    t.map_or(0, |t| t.failed),
+                )
+            }
+            None => {
+                let t = self.attempts.get(&attempt);
+                // The first and the last on the clock say as much as every event between them.
+                let ends: Vec<&TraceEvent> = t
+                    .and_then(|t| t.clock)
+                    .into_iter()
+                    .flatten()
+                    .map(|(_, i)| &self.events[i as usize])
+                    .collect();
+                (
+                    view::elapsed(&ends),
+                    t.map_or(0, |t| t.tools),
+                    t.map_or(0, |t| t.failed),
+                )
+            }
+        };
         Ok(Reply::Metrics {
             metrics: MetricsDto {
-                duration: view::elapsed(&mine),
+                duration,
                 status: status.map(|s| redacted(&s)),
                 tools: calls,
                 tools_failed: bad,

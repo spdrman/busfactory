@@ -332,3 +332,13 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - **Weak agent assignment and approval waiting.** They need events nothing emits yet, same as under #293.
 - **Writing `evaluation.json`.** I read an `EvaluationResult` from the run's directory, but no command writes one there yet.
 - **Policy evaluation (Jev).** Policy invariant checks count as failed checks in the comparison. I don't show them one by one.
+
+
+## #316 performance and data scale
+
+* **macOS.** Nothing is measured in WKWebView.
+* **Webview gaps.** The small dataset's live append p95 (899 ms in WebKitGTK under Xvfb) is unexplained, medium flat and the large nested live phase have no numbers, and app start and webview memory weren't measured (docs/desktop/PERF-316.md).
+* **Waterfall after an append** rebuilds the row order, so its cost grows with the run (docs/desktop/PERF-316.md). Keeping the order up to date as events arrive would fix it.
+* **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
+* **500 visible graph nodes** were not tried: the cap is 200.
+* **The #310 and #311 notes** about `list_runs` reading every run on each call, and about the first filter on a long run not being timed, are done here.
