@@ -11,7 +11,9 @@ set -eu
 root=$(pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/target}
 apt-get update >/dev/null && apt-get install -y --no-install-recommends webkit2gtk-driver >/dev/null
-command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --locked --root /tmp/tauri-driver >/dev/null 2>&1
+command -v tauri-driver >/dev/null || cargo +1.90 install tauri-driver --version "${TAURI_DRIVER_VERSION:-2.0.5}" --locked --root /tmp/tauri-driver >/tmp/tauri-driver.log 2>&1 ||
+  { tail -20 /tmp/tauri-driver.log; exit 1; }
+echo "tauri-driver installed"
 export PATH="/tmp/tauri-driver/bin:$PATH" RUSTC_WRAPPER=${RUSTC_WRAPPER:-}
 ( cd shared-ui && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null )
 ( cd desktop && npm ci --no-audit --no-fund >/dev/null && npx tauri build --no-bundle -- --locked )
