@@ -11,6 +11,8 @@ SERVE=
 fail() { echo "INSIDE FAILED: $*"; echo "--- coordinator"; tail -60 serve.log; exit 1; }
 step() { printf '\n== %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 ok() { printf 'OK %s\n' "$*"; }
+# a command that fails outside `fail` must not end the run without saying where
+trap 'echo "INSIDE FAILED: line $LINENO: $BASH_COMMAND"; tail -60 serve.log' ERR
 
 mkdir -p state
 cat >tokens.json <<EOF
@@ -41,9 +43,11 @@ kill9() { kill -KILL $SERVE; wait $SERVE 2>/dev/null || true; }
 # state, attempt number and exit code of a job, out of its JSON
 state() { op status "$1" --json | sed 's/.*"state":"\([a-z_]*\)".*"attempt":{.*/\1/'; }
 attempt() { op status "$1" --json | grep -o '"number":[0-9]*' | head -1 | cut -d: -f2; }
-count() { op list --state "$1" --limit 500 --json | grep -o '"principal":' | wc -l; }
-jobs_total() { op list --limit 500 --json | grep -o '"principal":' | wc -l; }
-services() { curl -sf "$api/services" | grep -o '"Name":"devq-local-[^"]*"' | wc -l; }
+# how often a pattern occurs on stdin; none is a count of 0, not a failure (grep alone would end the run)
+many() { { grep -o "$1" || true; } | wc -l; }
+count() { op list --state "$1" --limit 500 --json | many '"principal":'; }
+jobs_total() { op list --limit 500 --json | many '"principal":'; }
+services() { curl -sf "$api/services" | many '"Name":"devq-local-[^"]*"'; }
 until_state() { # job state seconds
   for _ in $(seq $(( $3 * 2 ))); do [ "$(state "$1")" = "$2" ] && return; sleep 0.5; done
   op status "$1" || true
@@ -156,7 +160,7 @@ step "twenty at once on six CPUs"
 before=$(count succeeded)
 pids=()
 for i in $(seq 20); do
-  submit 1 flood-$i 'timeout 8 sh -c "while :; do :; done"; echo flooded' >flood-$i.id &
+  submit 1 flood-$i 'timeout 12 sh -c "while :; do :; done"; echo flooded' >flood-$i.id &
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait $p || fail "a submit failed"; done
