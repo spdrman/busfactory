@@ -1,54 +1,79 @@
 # Desktop security review and compliance checklist (#317)
 
-Date: 2026-12-08. Reviewed on top of the `busfactory` rename branch (#426), before the runtime controls
-of #312 exist. **The review has to be repeated over the commands #310 to #312 add**; the rows marked
-"again after #312" are the ones that can change.
+Date: 2026-12-08. Reviewed with the live graph (#310) and the runtime controls (#312) in.
 
 ## What the webview can do
 
+Eight commands, each granted by name. No argument is a path, a program, an argument vector or a URL.
+
+| Command | The webview sends | What the host does |
+|---|---|---|
+| `bridge` | `runs` or `fixture`, and one typed request | Read only. A run id is letters, digits, `.`, `_`, `-` |
+| `fixture_start` | nothing | Writes the compiled-in capture into the app's cache |
+| `provider_overview`, `run_overview` | nothing | Reads the extension store, workflows, run journals and worktree names |
+| `provider_probe` | an installed extension id | Runs that extension's CLI with `--version` and `--help` through the extension sandbox |
+| `workflow_start` | a workflow name from the list, task text up to 32 KiB | Starts `busfactory workflow run -- <name> <task>`, at most 4 at once |
+| `workflow_resume` | a run id, optionally an approval or reconciliation | Checks the answer against the holds on disk, then starts `busfactory workflow resume` |
+| `run_cancel` | a run id | SIGTERM to a process this app started, nothing else |
+
+`workflow_start` and `workflow_resume` are the powerful ones: a script running in the page could start
+a listed workflow with any task, or approve a held step by repeating the holds the overview shows it.
+The page loads only the app's own code (below), and that is what stands between the two. There is no
+native confirmation dialog (finding D6).
+
 | Surface | State | Held by |
 |---|---|---|
-| Commands | `replay_fixture` and `stack_info`. Neither takes a path, a command line, a URL or a program name | `boundary_317::capability_grants_exactly_the_listed_commands_and_nothing_from_tauri_or_a_plugin` (again after #312) |
-| Plugins | None. No shell, fs, http, opener, process or updater plugin on either side, so there is no generic way to run anything from the page | `boundary_317::no_tauri_plugin_is_linked_on_either_side` |
+| Commands | the table above | `boundary_317::capability_grants_exactly_the_listed_commands_and_nothing_from_tauri_or_a_plugin`, `commands_310`, `controls_312` |
+| Plugins | None. No shell, fs, http, opener, process or updater plugin on either side | `boundary_317::no_tauri_plugin_is_linked_on_either_side` |
 | Remote origins | No capability names one | the capability test above |
-| CSP | `default-src 'self'`, scripts only from the app, connections only to the app and Tauri IPC, no objects, base, frames around it or form posts. `style-src` keeps `'unsafe-inline'`, which dockview's inline styles need | `boundary_317::csp_allows_only_the_apps_own_content` |
+| CSP | `default-src 'self'`, scripts only from the app, connections only to the app and Tauri IPC, no objects, base, frames around it or form posts. `style-src` keeps `'unsafe-inline'`, which dockview and the graph's inline styles need | `boundary_317::csp_allows_only_the_apps_own_content` |
 | Navigation | **Fixed here.** The window could navigate anywhere: a CSP does not cover that. It now stays on the app's own origin (plus Vite under `tauri dev`) | `boundary_317::the_window_only_navigates_to_the_app_itself` |
-| External links | `ExternalLink` accepts plain https only, without credentials, control or bidi characters. Opening one still has no host command, so in the app a click may do nothing | `desktop/src/shell/ExternalLink.test.tsx` (#307) |
-| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src` or the shared packages | read by hand; again after #312 |
+| Which `busfactory` runs | Next to the app, else `PATH`; absolute directories, a file others can't write. **Fixed here:** a file in a world-writable directory is refused too | `boundary_317::the_command_is_not_taken_from_a_directory_others_can_write` |
+| External links | Extension manifests now bring links. `ExternalLink` accepts plain https only, without credentials, control or bidi characters. There is no host command to open one, so in the app a click may do nothing | `desktop/src/shell/ExternalLink.test.tsx`, manifest validation |
+| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, and extension summaries and link labels | `aibus-bridge/tests/clean_317.rs`; the rest read by hand |
+| Paths | **Fixed here:** asking for an unknown run answered with the full trace directory. Control errors strip the app's own directories (`Dirs::scrub`) | `clean_317::an_unknown_run_is_refused_without_naming_the_directory_317` |
 | Stored state | `localStorage` holds theme, workspace and dock layout only | `desktop/src/shell/prefs.ts` |
-| Logs | The host prints one line, a step count | `src-tauri/src/lib.rs` (again after #312) |
+| Logs | The host prints its Tauri and webview versions. A launched run's stderr goes to a file in a private cache directory; its last line, redacted, is shown when it fails | `src-tauri/src/controls.rs` |
 
 ## Credentials and traces
 
-- The fixture payload carries no credential name, path, prompt or raw vendor line
-  (`nothing_credential_or_raw_crosses_the_boundary`).
-- No `aibus-bridge` DTO has a field for a credential, an environment, an argv or a payload
-  (`boundary_317::no_bridge_dto_has_a_credential_or_payload_field`). That is a check on field names,
-  not on values.
-- The trace store redacts before it writes (`aibus-trace/src/store.rs`). Redaction is best effort for a
-  secret nobody registered.
+- No bridge DTO has a field named for a credential, payload or path
+  (`commands_310::no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310`), and no reply for
+  the fixture carries one. The first is a check on field names, not on values.
+- The trace store redacts before it writes (`aibus-trace/src/store.rs`), and control messages go through
+  the redactor again. Redaction is best effort for a secret nobody registered.
 - The desktop app has no trace export.
+- Vendor sign-in stays with the vendor CLI. The app shows the status and sign-in commands and runs
+  neither.
 
 ## Extension trust
 
-The desktop loads, installs and starts no extension today. The rules for the CLI side are in
-[SECURITY-REVIEW-295.md](../SECURITY-REVIEW-295.md). Again after #312.
+The app installs and enables nothing. It shows what `Store::resolve` accepts, with the publisher,
+signature, content hash and quarantine notes, and blocks what a launch would refuse. A manifest's
+`[ui]` table holds words and https links only and grants nothing. The rules underneath are in
+[SECURITY-REVIEW-295.md](../SECURITY-REVIEW-295.md).
 
-## Open findings
+## Findings still open
+
+(D1, hidden characters from the bridge, is fixed above. Step keys need no pass: the compiler only
+accepts `[a-z0-9_-]` names for them.)
 
 | # | Finding | Where it goes |
 |---|---|---|
-| D1 | `aibus-bridge` passes agent ids, roles and tool names from a trace through without the `view::clean` pass the TUI uses, so bidi and control characters would reach the page (as text, not markup). The webview does not call the bridge yet | close when this branch moves onto #312 |
 | D2 | The AppImage bundles copies of WebKitGTK, GTK and other LGPL libraries, which #317's licence rule rules out for anything I link and ship. The `.deb` only depends on the distribution's packages | the AppImage is built and tested but not published; owner decision |
 | D3 | On Linux, Tauri itself links the system's WebKitGTK and GTK (LGPL), dynamically. There is no Tauri app on Linux without them | owner to accept as a platform dependency |
 | D4 | The AppImage build downloads packaging tools that no lockfile pins | their hashes are recorded in `provenance.json` |
-| D5 | `freezePrototype` is off: I have not checked that dockview works with it | follow-up |
+| D5 | `freezePrototype` is off: I have not checked that dockview or the graph work with it | follow-up |
+| D6 | Starting and approving a run need no confirmation outside the page | follow-up |
+| D7 | The last line of a failed run's stderr can name a file outside the directories that are stripped | follow-up |
+| D8 | `provider_probe` has no limit on how many run at once | follow-up |
 
 ## Dependencies fixed here
 
-`desktop/src-tauri/Cargo.lock` was stale (`cargo build --locked` failed: `signal-hook` was missing), and
-`cargo deny` found `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650), `cookie` 0.18.2 (RUSTSEC-2026-0594)
-and a yanked `pin-project-lite`. All are updated. `proc-macro-error` (unmaintained, build time, through
+`desktop/src-tauri/Cargo.lock` was stale (`cargo build --locked` failed), and `cargo deny` found
+`serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650), `cookie` 0.18.2 (RUSTSEC-2026-0594) and a yanked
+`pin-project-lite`. All are updated, and the root `Cargo.lock` has the same `serde_json` fix with a
+floor in `aibus-testkit/tests/workspace.rs`. `proc-macro-error` (unmaintained, build time, through
 Tauri's GTK3 bindings) is ignored until 2027-03-08.
 
 ## Compliance checklist
@@ -75,7 +100,7 @@ Licences outside #317's list, each allowed by package name only, **for the owner
 ## Install tests
 
 2026-12-08, x86_64, packages built in the Rust 1.90 bookworm image, each installed in a fresh
-container, started under Xvfb until the page had received the whole replay, then removed:
+container, started under Xvfb until the page had asked the host for the fixture replay, then removed:
 
 | Distribution | .deb | AppImage |
 |---|---|---|

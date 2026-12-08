@@ -19,10 +19,10 @@ mod live;
 pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE};
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, TrySendError};
 
-use aibus_trace::view::{self, Recorded};
+use aibus_trace::view::{self, clean, Recorded};
 use aibus_trace::{project, Evidence, TraceEvent, SCHEMA_VERSION as TRACE_SCHEMA};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,6 +33,8 @@ pub const BRIDGE_SCHEMA: u32 = 1;
 /// The most events in one batch, whatever the caller asks for.
 pub const MAX_BATCH: u32 = 500;
 const DEFAULT_BATCH: u32 = 200;
+/// Longest piece of trace text sent to the UI. Every string a trace chose goes through `clean`.
+const TEXT: usize = 160;
 
 /// The wire name of an enum value (`tool_started`, `cli_stream`, ...).
 fn wire(v: impl Serialize) -> String {
@@ -103,9 +105,9 @@ impl From<&aibus_trace::ToolNode> for ToolCallDto {
     fn from(t: &aibus_trace::ToolNode) -> Self {
         Self {
             attempt_id: t.attempt_id.to_string(),
-            tool_use_id: t.tool_use_id.clone(),
-            agent_id: t.agent_id.clone(),
-            name: t.name.as_deref().map(|n| aibus_trace::view::clean(n, 160)),
+            tool_use_id: clean(&t.tool_use_id, TEXT),
+            agent_id: t.agent_id.as_deref().map(|a| clean(a, TEXT)),
+            name: t.name.as_deref().map(|n| clean(n, TEXT)),
             outcome: t.outcome.into(),
             evidence: t.evidence.iter().map(Into::into).collect(),
         }
@@ -116,9 +118,9 @@ impl From<&aibus_trace::Edge> for EdgeDto {
     fn from(e: &aibus_trace::Edge) -> Self {
         Self {
             attempt_id: e.attempt_id.to_string(),
-            parent: e.parent.clone(),
-            child: e.child.clone(),
-            via_tool_use_id: e.via_tool_use_id.clone(),
+            parent: e.parent.as_deref().map(|p| clean(p, TEXT)),
+            child: clean(&e.child, TEXT),
+            via_tool_use_id: e.via_tool_use_id.as_deref().map(|v| clean(v, TEXT)),
             level: e.level.into(),
             cross_checked: e.cross_checked,
             sources: e.sources.iter().map(Into::into).collect(),
@@ -155,16 +157,16 @@ impl From<&TraceEvent> for EventDto {
         Self {
             event_id: e.event_id.to_string(),
             position: e.position,
-            observed_at: e.observed_at.clone(),
-            occurred_at: e.occurred_at.clone(),
+            observed_at: clean(&e.observed_at, TEXT),
+            occurred_at: e.occurred_at.as_deref().map(|t| clean(t, TEXT)),
             kind: wire(e.kind),
             origin: wire(e.origin),
             visibility: e.visibility.into(),
             attempt_id: e.attempt_id.to_string(),
-            agent_id: e.agent_id.clone(),
-            parent_agent_id: e.parent_agent_id.clone(),
-            parent_tool_use_id: e.parent_tool_use_id.clone(),
-            tool_use_id: e.native.tool_use_id.clone(),
+            agent_id: e.agent_id.as_deref().map(|a| clean(a, TEXT)),
+            parent_agent_id: e.parent_agent_id.as_deref().map(|a| clean(a, TEXT)),
+            parent_tool_use_id: e.parent_tool_use_id.as_deref().map(|t| clean(t, TEXT)),
+            tool_use_id: e.native.tool_use_id.as_deref().map(|t| clean(t, TEXT)),
             corroborates: e.corroborates.map(|c| c.to_string()),
         }
     }
@@ -462,7 +464,7 @@ fn runs(root: &Path) -> Vec<RunDto> {
             id: r.id.clone(),
             state: wire(r.state),
             provider: r.provider.clone(),
-            last_seen: r.last_seen.clone(),
+            last_seen: r.last_seen.as_deref().map(|t| clean(t, TEXT)),
             events: r.events as u32,
             attempts: r.attempts as u32,
             agents: r.agents as u32,
@@ -485,9 +487,9 @@ fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
             .iter()
             .map(|a| AgentDto {
                 attempt_id: a.attempt_id.to_string(),
-                agent_id: a.agent_id.clone(),
-                role: a.role.clone(),
-                status: a.status.clone(),
+                agent_id: clean(&a.agent_id, TEXT),
+                role: a.role.as_deref().map(|r| clean(r, TEXT)),
+                status: a.status.as_deref().map(|s| clean(s, TEXT)),
                 evidence: a.evidence.iter().map(Into::into).collect(),
             })
             .collect(),
@@ -499,7 +501,7 @@ fn projection(run: &str, events: &[TraceEvent]) -> ProjectionDto {
             .map(|g| GapDto {
                 position: g.position,
                 attempt_id: g.attempt_id.to_string(),
-                reason: g.reason.clone(),
+                reason: clean(&g.reason, TEXT),
             })
             .collect(),
     }
@@ -515,8 +517,16 @@ fn unsupported(run: &str, lines: u64) -> BridgeError {
     )
 }
 
+/// The directory of `run`. The refusal names the run and never the directory it looked in.
+fn resolve(root: &Path, run: &str) -> Result<PathBuf, BridgeError> {
+    view::resolve(root, run).map_err(|m| {
+        let m = m.replace(&root.display().to_string(), "the recorded runs");
+        err(ErrorCode::UnknownRun, m)
+    })
+}
+
 fn load(root: &Path, run: &str) -> Result<Recorded, BridgeError> {
-    let dir = view::resolve(root, run).map_err(|m| err(ErrorCode::UnknownRun, m))?;
+    let dir = resolve(root, run)?;
     let rec = Recorded::load(&dir).map_err(|e| err(ErrorCode::Io, format!("{run}: {e}")))?;
     if rec.events.is_empty() && rec.report.unsupported_schema > 0 {
         return Err(unsupported(run, rec.report.unsupported_schema));

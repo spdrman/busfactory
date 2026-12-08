@@ -300,7 +300,7 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 
 ## #317 desktop security and packaging
 
-The open findings are D1 to D5 in `docs/desktop/SECURITY-317.md`. Besides those...
+The open findings are D2 to D8 in `docs/desktop/SECURITY-317.md`. Besides those...
 
 - **macOS package.** `tools/desktop/package.sh app,dmg out` and the Gatekeeper steps have not been run on a Mac.
 - **Linux aarch64 packages.** Only x86_64 is built and install-tested.

@@ -5,8 +5,8 @@
 #   docker run --rm -v <volume>:/work -w /work ubuntu:22.04 sh tools/desktop/install-test.sh deb <out dir>
 #   ... sh tools/desktop/install-test.sh appimage <out dir>
 #
-# "Started" means the page loaded under the CSP, called the host and got the whole fixture replay:
-# the host prints one line when it has sent it.
+# "Started" means the page loaded under the CSP and called the host: on start the page asks for the
+# fixture replay, and the host writes it into its cache directory.
 set -eu
 [ -f /.dockerenv ] || { echo "install-test.sh: only in a container" >&2; exit 2; }
 kind=${1:?deb or appimage}
@@ -45,11 +45,12 @@ export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MOD
   LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1 DISPLAY=:99
 Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
 sleep 2
+export XDG_CACHE_HOME=/tmp/cache
 dbus-run-session -- "$bin" >/tmp/app.log 2>&1 &
 app=$!
 ok=no
 for _ in $(seq 1 120); do
-  if grep -q 'aibus-desktop: replayed [0-9]* fixture steps' /tmp/app.log; then ok=yes; break; fi
+  if [ -n "$(find /tmp/cache -path '*/desktop-fixture/fixture-*/events.jsonl' -size +0 2>/dev/null)" ]; then ok=yes; break; fi
   kill -0 $app 2>/dev/null || break
   sleep 1
 done

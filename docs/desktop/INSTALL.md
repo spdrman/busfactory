@@ -2,8 +2,14 @@
 
 The desktop app is an unsigned preview for macOS and Linux. Nothing is signed or notarised and there
 is no updater, so you check what you downloaded yourself, and you upgrade by installing the next one.
-Today it only replays a recorded Claude Code run compiled into it. It starts no process, asks for no
-login and reads no files of yours.
+It follows the runs busfactory recorded on your machine (it opens on a labelled replay of a recorded
+Claude Code run), lists your installed extensions and workflows, and can start, resume, approve and
+cancel runs. It asks for no login.
+
+**Install the `busfactory` command too.** The packages don't contain it. The app starts runs with the
+`busfactory` that sits next to it, or else the first one on its `PATH`, and a desktop launcher's
+`PATH` is often shorter than your shell's. Without it the run controls are off and say why. The
+project is the directory the app was started in.
 
 ## Check the download first
 

@@ -284,13 +284,13 @@ fn provider(dirs: &Dirs, m: &Manifest) -> ProviderDto {
         sign_in_command: command(&m.auth.login_argv),
         status_command: command(&m.auth.status_argv),
         usage_quality: wire(m.runtime.usage_quality),
-        summary: m.ui.as_ref().map(|u| u.summary.clone()),
+        summary: m.ui.as_ref().map(|u| text(&u.summary)),
         links: m
             .ui
             .iter()
             .flat_map(|u| &u.link)
             .map(|l| LinkDto {
-                label: l.label.clone(),
+                label: text(&l.label),
                 url: l.url.clone(),
             })
             .collect(),
@@ -425,7 +425,7 @@ pub fn workflows(dirs: &Dirs, no_cli: Option<&str>) -> Vec<WorkflowDto> {
                 }
             };
             WorkflowDto {
-                name: found.name.clone(),
+                name: clean(&found.name, 160),
                 scope: found.scope.to_owned(),
                 runtimes,
                 start_blocked: no_cli

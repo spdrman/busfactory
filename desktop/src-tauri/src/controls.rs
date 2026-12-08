@@ -54,7 +54,7 @@ pub struct Controls {
 }
 
 /// The installed `busfactory`: next to this program, else on PATH. A file others can write is
-/// not run.
+/// not run, and neither is one in a directory anyone can write to, where it could be swapped.
 pub fn find_cli(
     first: Option<PathBuf>,
     path: Option<std::ffi::OsString>,
@@ -68,11 +68,19 @@ pub fn find_cli(
         .chain(on_path)
         .map(|dir| dir.join("busfactory"))
         .find(|p| {
-            fs::metadata(p).is_ok_and(|m| {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = m.permissions().mode();
-                m.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0
-            })
+            use std::os::unix::fs::PermissionsExt;
+            let closed = |p: &std::path::Path| {
+                p.parent()
+                    .and_then(|d| fs::metadata(d).ok())
+                    .is_some_and(|d| d.permissions().mode() & 0o002 == 0)
+            };
+            // Both ends of a link: where it sits and where it points.
+            closed(p)
+                && fs::canonicalize(p).is_ok_and(|real| closed(&real))
+                && fs::metadata(p).is_ok_and(|m| {
+                    let mode = m.permissions().mode();
+                    m.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0
+                })
         })
         .ok_or_else(|| {
             "the busfactory command is not installed next to the app or on PATH".to_owned()
@@ -128,7 +136,7 @@ impl Controls {
                             .map(|l| self.dirs.scrub(l))
                     });
                 LaunchDto {
-                    workflow: l.workflow.clone(),
+                    workflow: aibus_trace::view::clean(&l.workflow, 160),
                     run: run.map(|r| r.to_string()),
                     running: status.is_none(),
                     exit_code: status.and_then(|s| s.code()),
@@ -140,11 +148,10 @@ impl Controls {
         let workflows = controls::workflows(&self.dirs, no_cli);
         let runs = controls::runs(&self.dirs, &workflows, no_cli, &ours);
         ControlsDto {
-            project: self
-                .dirs
-                .project
-                .file_name()
-                .map_or_else(|| "none".to_owned(), |n| n.to_string_lossy().into_owned()),
+            project: self.dirs.project.file_name().map_or_else(
+                || "none".to_owned(),
+                |n| aibus_trace::view::clean(&n.to_string_lossy(), 160),
+            ),
             workflows,
             runs,
             worktrees: controls::worktrees(&self.dirs),
