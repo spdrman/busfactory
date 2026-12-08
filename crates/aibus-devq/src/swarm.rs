@@ -324,32 +324,10 @@ impl SwarmBackend {
             })
             .collect()
     }
-}
 
-#[async_trait]
-impl Backend for SwarmBackend {
-    async fn health(&self) -> Result<String, BackendError> {
-        let info = self
-            .docker()
-            .await?
-            .info()
-            .await
-            .map_err(unavailable("docker info"))?;
-        let version = info.server_version.unwrap_or_default();
-        let manager = info.swarm.is_some_and(|s| {
-            s.local_node_state == Some(models::LocalNodeState::ACTIVE)
-                && s.control_available == Some(true)
-        });
-        if !manager {
-            return Err(BackendError::new(
-                BackendErrorKind::Unavailable,
-                format!("Docker Engine {version} is not an active Swarm manager"),
-            ));
-        }
-        Ok(format!("Docker Engine {version}, Swarm manager"))
-    }
-
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+    /// Every node as [`Backend::workers`] reports it, with why the ineligible ones are not
+    /// eligible, for `doctor` (#414).
+    pub async fn nodes(&self) -> Result<Vec<(WorkerInfo, Vec<String>)>, BackendError> {
         // Older engines cannot set a job's swap to zero.
         const MIN_ENGINE_MAJOR: u32 = 29;
         let docker = self.docker().await?;
@@ -425,15 +403,25 @@ impl Backend for SwarmBackend {
                         .unwrap_or(0)
                         .saturating_sub(guard)
                 };
-                Some(WorkerInfo {
+                let mut why = Vec::new();
+                if spec.labels.as_ref().and_then(|l| l.get(key)) != Some(value) {
+                    why.push(format!("no node label {key}={value}"));
+                }
+                if !engine_ok {
+                    why.push(format!("Docker Engine older than {MIN_ENGINE_MAJOR}"));
+                }
+                if !linux {
+                    why.push("not a Linux node".to_string());
+                }
+                if arch.is_none() {
+                    why.push("unsupported CPU architecture".to_string());
+                }
+                let worker = WorkerInfo {
                     hostname: description.hostname.unwrap_or_default(),
                     platform: Platform {
                         arch: arch.unwrap_or_default(),
                     },
-                    eligible: spec.labels.as_ref().and_then(|l| l.get(key)) == Some(value)
-                        && engine_ok
-                        && linux
-                        && arch.is_some(),
+                    eligible: why.is_empty(),
                     availability,
                     total: ResourceRequest {
                         nano_cpus: capacity(has.nano_cpus, guarded.nano_cpus),
@@ -442,9 +430,48 @@ impl Backend for SwarmBackend {
                     reserved: Some(reserved),
                     observed_at_ms: now,
                     id,
-                })
+                };
+                Some((worker, why))
             })
             .collect())
+    }
+
+    /// Asks the image's registry, through the manager, whether the pinned image is there.
+    pub async fn check_image(&self, reference: &str) -> Result<(), BackendError> {
+        self.docker()
+            .await?
+            .inspect_registry_image(reference, None)
+            .await
+            .map(drop)
+            .map_err(|e| failed(BackendErrorKind::Rejected, "ask the registry", &e))
+    }
+}
+
+#[async_trait]
+impl Backend for SwarmBackend {
+    async fn health(&self) -> Result<String, BackendError> {
+        let info = self
+            .docker()
+            .await?
+            .info()
+            .await
+            .map_err(unavailable("docker info"))?;
+        let version = info.server_version.unwrap_or_default();
+        let manager = info.swarm.is_some_and(|s| {
+            s.local_node_state == Some(models::LocalNodeState::ACTIVE)
+                && s.control_available == Some(true)
+        });
+        if !manager {
+            return Err(BackendError::new(
+                BackendErrorKind::Unavailable,
+                format!("Docker Engine {version} is not an active Swarm manager"),
+            ));
+        }
+        Ok(format!("Docker Engine {version}, Swarm manager"))
+    }
+
+    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        Ok(self.nodes().await?.into_iter().map(|(w, _)| w).collect())
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
