@@ -14,13 +14,20 @@ root=../..
 cleanup() { ./down.sh; dk image rm "$IMAGE" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 ./up.sh
+# up.sh sizes the registry for a few megabytes of alpine. It went away while taking the Rust image's
+# layers, which are hundreds.
+dk update --memory 1g --memory-swap 1g "$REG" >/dev/null
 
 say "building the worker image"
 tar -cf - -C "$root" Cargo.toml Cargo.lock crates docker/devq-rust \
   | dk build --platform "$PLATFORM" -f docker/devq-rust/Dockerfile -t "$IMAGE" -
 dk save "$IMAGE" | dk exec -i "$NODE_A" docker load >/dev/null
 na tag "$IMAGE" "$REG_ADDR/devq-lab/rust:416"
-na push -q "$REG_ADDR/devq-lab/rust:416" >/dev/null
+if ! na push -q "$REG_ADDR/devq-lab/rust:416" >/dev/null; then
+  show dk logs --tail 20 "$REG"
+  show dk events --since 20m --until 0s --filter "container=$REG" --filter event=oom --filter event=die
+  die "the push to the lab registry failed"
+fi
 ref=$(na image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REG_ADDR/devq-lab/rust:416" | tr -d '\r' | grep "^$REG_ADDR/" | head -1)
 say "worker image $ref"
 
