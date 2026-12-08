@@ -115,9 +115,7 @@ fn authoring(root: &Path) -> Value {
         })
     };
     let at = |name: &str| json!({ "scope": "project", "name": name });
-    let check = |name: &str, from: Value, draft: &Value| {
-        json!({ "op": "check", "to": at(name), "from": from, "draft": draft })
-    };
+    let check = |name: &str, from: Value, draft: &Value| json!({ "op": "check", "to": at(name), "from": from, "draft": draft });
 
     ask(json!({ "op": "list" }));
     let new = draft(vec![step("{{input}}")]);
@@ -151,8 +149,7 @@ fn record(root: &Path) -> Value {
     // No capture ends in a cancel, so this one is the killed run with its end status reworded.
     put(
         "run-cancelled",
-        trace("15-killed-midrun")
-            .replace("\"status\":\"interrupted\"", "\"status\":\"cancelled\""),
+        trace("15-killed-midrun").replace("\"status\":\"interrupted\"", "\"status\":\"cancelled\""),
     );
     put("run-live", prefix(LIVE[0]));
 
