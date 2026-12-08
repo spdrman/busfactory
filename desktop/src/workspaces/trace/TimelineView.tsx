@@ -1,6 +1,21 @@
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
+import type { EventDto } from "../../../../crates/aibus-bridge/bindings/EventDto";
 import { keyOf } from "../../data/graph";
-import { useTrace } from "./context";
+import { useTrace, type Selection } from "./context";
+
+// A row is drawn again only when its selection changes, so an append costs one new row.
+const Row = memo(function Row({ r, selected, select }: { r: EventDto; selected: boolean; select: (s: Selection | null) => void }) {
+  const pick = () => select(r.agent_id === null ? null : { kind: "agent", key: keyOf(r.attempt_id, r.agent_id) });
+  return (
+    <tr data-selected={selected} tabIndex={0} aria-label={`Event ${r.position}, ${r.kind}`} onClick={pick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }}>
+      <td>{r.position}</td>
+      <td>{r.kind}{r.corroborates ? " (corroborates)" : ""}</td>
+      <td>{r.agent_id?.slice(0, 12) ?? ""}</td>
+      <td>{r.visibility}</td>
+      <td>{r.origin}</td>
+    </tr>
+  );
+});
 
 // The newest events only. The virtualised timeline over the whole run is #311.
 export function TimelineView() {
@@ -16,19 +31,9 @@ export function TimelineView() {
           <tr><th>#</th><th>Kind</th><th>Agent</th><th>Evidence</th><th>Origin</th></tr>
         </thead>
         <tbody>
-          {events.map((r) => {
-            const key = r.agent_id === null ? null : keyOf(r.attempt_id, r.agent_id);
-            const pick = () => select(key === null ? null : { kind: "agent", key });
-            return (
-              <tr key={r.event_id} data-selected={key !== null && selection?.key === key} tabIndex={0} aria-label={`Event ${r.position}, ${r.kind}`} onClick={pick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } }}>
-                <td>{r.position}</td>
-                <td>{r.kind}{r.corroborates ? " (corroborates)" : ""}</td>
-                <td>{r.agent_id?.slice(0, 12) ?? ""}</td>
-                <td>{r.visibility}</td>
-                <td>{r.origin}</td>
-              </tr>
-            );
-          })}
+          {events.map((r) => (
+            <Row key={r.event_id} r={r} select={select} selected={r.agent_id !== null && selection?.key === keyOf(r.attempt_id, r.agent_id)} />
+          ))}
           <tr ref={end} />
         </tbody>
       </table>
