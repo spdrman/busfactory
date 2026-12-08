@@ -20,7 +20,7 @@ export function Waterfall() {
     setRunMs(r.run_ms);
     return { count: r.total, items: r.spans };
   });
-  const virtual = useVirtualizer({ count: list.count, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 10 });
+  const virtual = useVirtualizer({ count: list.count, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 10, useFlushSync: false });
   const items = virtual.getVirtualItems();
   const first = items[0]?.index ?? 0;
   const last = items[items.length - 1]?.index ?? 0;

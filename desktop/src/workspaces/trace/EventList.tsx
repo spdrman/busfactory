@@ -79,7 +79,7 @@ export function EventList() {
     const r = await loadRows(invoke!, run!, filter, offset, limit);
     return { count: r.matched, items: r.rows };
   });
-  const virtual = useVirtualizer({ count: list.count, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 10 });
+  const virtual = useVirtualizer({ count: list.count, getScrollElement: () => scroll.current, estimateSize: () => ROW, overscan: 10, useFlushSync: false });
   const items = virtual.getVirtualItems();
   const first = items[0]?.index ?? 0;
   const last = items[items.length - 1]?.index ?? 0;
