@@ -9,3 +9,4 @@ pub mod coordinator;
 pub mod serve;
 pub mod server;
 mod store;
+pub mod swarm;
