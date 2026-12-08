@@ -1,0 +1,14 @@
+# Throwaway probe for #410: can bollard build on the workspace toolchain and drive a Swarm job?
+[package]
+name = "bollard-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# not part of the root workspace, with its own lockfile
+[workspace]
+
+[dependencies]
+bollard = "=0.22.0"
+futures-util = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

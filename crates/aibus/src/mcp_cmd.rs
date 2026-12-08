@@ -15,6 +15,9 @@ use crate::logging;
 use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusError> {
+    if args.devq {
+        return Ok(aibus_devq::cli::mcp(g.config.as_deref()));
+    }
     let has = |cap: &str| args.allow.iter().any(|a| a == cap);
     let mut caps = Caps::new(has("write"), has("gates"), has("run"), args.allow_tool.clone())
         .map_err(AibusError::Usage)?;

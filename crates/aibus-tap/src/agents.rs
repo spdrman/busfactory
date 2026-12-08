@@ -148,30 +148,43 @@ pub fn render_list(list: &[Session], tapped: &[String], now_ms: i64) -> String {
     if list.is_empty() {
         return "no live Claude Code sessions\n".into();
     }
-    let mut out = format!(
-        "{:<9} {:<8} {:<11} {:<22} {:<9} {:<14} {}\n",
-        "SESSION", "CLIENT", "KIND", "NAME", "STATE", "STARTED", "CAN DO / CWD"
-    );
-    for s in list {
-        let id: String = s.session_id.chars().take(8).collect();
-        let started = s
-            .started_ms
-            .map_or_else(|| "unknown".into(), |t| ago(now_ms - t));
-        let can = match (s.socket.is_some(), tapped.contains(&s.session_id)) {
+    table("claude", list, 8, now_ms, |s| {
+        match (s.socket.is_some(), tapped.contains(&s.session_id)) {
             (true, true) => "watch + send (tapped)",
             (true, false) => "watch + send",
             (false, true) => "watch (tapped)",
             (false, false) => "watch",
-        };
+        }
+    })
+}
+
+/// One client's rows under the header. `id_chars` of each id are shown.
+pub(crate) fn table(
+    client: &str,
+    list: &[Session],
+    id_chars: usize,
+    now_ms: i64,
+    can_do: impl Fn(&Session) -> &'static str,
+) -> String {
+    let w = id_chars + 1;
+    let mut out = format!(
+        "{:<w$} {:<8} {:<11} {:<22} {:<9} {:<14} {}\n",
+        "SESSION", "CLIENT", "KIND", "NAME", "STATE", "STARTED", "CAN DO / CWD"
+    );
+    for s in list {
+        let id: String = s.session_id.chars().take(id_chars).collect();
+        let started = s
+            .started_ms
+            .map_or_else(|| "unknown".into(), |t| ago(now_ms - t));
         out.push_str(&format!(
-            "{:<9} {:<8} {:<11} {:<22} {:<9} {:<14} {} {}\n",
-            clean(&id, 8),
-            "claude",
+            "{:<w$} {:<8} {:<11} {:<22} {:<9} {:<14} {} {}\n",
+            clean(&id, id_chars),
+            client,
             clean(&s.kind, 11),
             clean(&s.name, 22),
             clean(&s.state, 9),
             started,
-            can,
+            can_do(s),
             clean(&s.cwd, 80),
         ));
     }

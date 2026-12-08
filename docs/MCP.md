@@ -302,6 +302,10 @@ Only the author is offered those tools: every other agent gets a deny for `mcp:a
 
 The author's result is a fenced `toml` block. The lead gets it as data like any child's report, and the last block that validates against your agents is kept as the draft that `/workflow save <name>` writes.
 
+## devq (`--devq`)
+
+`busfactory mcp --devq` is where the tools of the local build and test queue (#409) will be served. The flag parses today and the command says `devq: mcp is not built yet` on stderr and exits 208. With it, `--config` names the devq config rather than the busfactory one.
+
 ## Streamable HTTP (`--http`)
 
 Stdio is the default and needs nothing. Some clients cannot spawn a process, and for those `busfactory mcp --http 127.0.0.1:<port>` serves the same tools over Streamable HTTP, on one endpoint, `/mcp` (POST and GET). It is opt-in by flag and it is loopback only: any address that is not in `127.0.0.0/8` or `::1` is a usage error (exit 2) before a socket or the audit file is created, and there is no flag to override that. Port `0` asks the system for one, and the bound address is the first line on stdout:
