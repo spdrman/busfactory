@@ -177,8 +177,10 @@ pub fn config(cmd: &ConfigCmd, g: &Global) -> Result<u8, AibusError> {
                 .open(&user)?;
             std::io::Write::write_all(
                 &mut file,
-                format!("# busfactory config: every value shown is the default (07 section 3).\n{text}")
-                    .as_bytes(),
+                format!(
+                    "# busfactory config: every value shown is the default (07 section 3).\n{text}"
+                )
+                .as_bytes(),
             )?;
             println!("wrote {}", user.display());
         }
