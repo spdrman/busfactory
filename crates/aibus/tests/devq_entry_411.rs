@@ -15,13 +15,22 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
 
 #[test]
 fn every_devq_action_parses_and_says_it_is_not_built() {
-    let lines: &[&[&str]] = &[&["--devq"], &["mcp", "--devq"]];
+    let lines: &[&[&str]] = &[&["mcp", "--devq"]];
     for args in lines {
         let (code, stdout, stderr) = run(args);
         assert_eq!(code, Some(208), "{args:?}: {stderr}");
         assert!(stderr.contains("is not built yet"), "{args:?}: {stderr}");
         assert_eq!(stdout, "", "{args:?} wrote on stdout");
     }
+}
+
+/// #421: no action opens the screen, which a pipe cannot show.
+#[test]
+fn devq_alone_needs_a_terminal() {
+    let (code, stdout, stderr) = run(&["--devq"]);
+    assert_eq!(code, Some(201), "{stderr}");
+    assert!(stderr.contains("needs a terminal"), "{stderr}");
+    assert_eq!(stdout, "");
 }
 
 #[test]
