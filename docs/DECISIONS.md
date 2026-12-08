@@ -968,6 +968,18 @@ The host starts the installed `busfactory workflow run|resume` and builds every 
 
 Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.
 
+## D-311: kept text crosses the bridge one redacted page at a time (#311, B2.3)
+
+The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
+
+**Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.
+
+## D-309: The designer edits the file through Rust, and what you review is what gets written (#309, B2.1)
+
+I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and a new `gate` command needs its own yes. A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
+
+**Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.
+
 ## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
 
 **Context.** #317 asks for installable macOS and Linux builds with recorded provenance, no signing, and a licence rule that excludes LGPL linking. An AppImage copies WebKitGTK and GTK, both LGPL, into the file it ships.

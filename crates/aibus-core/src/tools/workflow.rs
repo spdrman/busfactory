@@ -74,6 +74,7 @@ impl Host<'_> {
     async fn delegate(
         &self,
         agent: &AgentName,
+        model: Option<&str>,
         prompt: String,
         isolation: Isolation,
     ) -> Result<StepOutcome, HostError> {
@@ -91,7 +92,7 @@ impl Host<'_> {
             isolation,
             parent: Some(self.parent),
             run: Some(run),
-            model: None,
+            model: model.map(str::to_owned),
             account: None,
         });
         if self.tx.send(queued).await.is_err() {
@@ -122,16 +123,22 @@ impl Host<'_> {
 
 #[async_trait::async_trait]
 impl StepHost for Host<'_> {
-    async fn run(&self, agent: &AgentName, prompt: String) -> Result<StepOutcome, HostError> {
-        self.delegate(agent, prompt, Isolation::None).await
+    async fn run(
+        &self,
+        agent: &AgentName,
+        model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError> {
+        self.delegate(agent, model, prompt, Isolation::None).await
     }
 
     async fn run_isolated(
         &self,
         agent: &AgentName,
+        model: Option<&str>,
         prompt: String,
     ) -> Result<StepOutcome, HostError> {
-        self.delegate(agent, prompt, Isolation::Worktree).await
+        self.delegate(agent, model, prompt, Isolation::Worktree).await
     }
 
     async fn run_attached(

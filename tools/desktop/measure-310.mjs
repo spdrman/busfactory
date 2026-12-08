@@ -25,8 +25,10 @@ const frame = () => new Promise((r) => requestAnimationFrame(r));
 const painted = async () => { await frame(); await frame(); };
 const until = async (f, what) => { const end = performance.now() + 120000; for (;;) { const v = f(); if (v) return v; if (performance.now() > end) throw new Error("timed out: " + what); await frame(); } };
 const T = document.querySelector('section[aria-label="Trace"]');
-const rows = () => T.querySelectorAll('tr[aria-label^="Event "]');
-const lastPosition = () => { const r = rows(); return r.length ? Number(r[r.length - 1].cells[0].textContent) : 0; };
+const rows = () => T.querySelectorAll('[role="row"][aria-label^="Event "]');
+// The timeline is virtualised (#311): positions come from the label, "Event 12, kind".
+const position = (row) => Number(row.getAttribute("aria-label").slice(6).split(",")[0]);
+const lastPosition = () => [...rows()].reduce((m, r) => Math.max(m, position(r)), 0);
 `;
 async function page(script, ...args) {
   const value = await wd("POST", `${session}/execute/async`, { script: `${prelude}(async () => { ${script} })().then(done, (e) => done({ error: String(e) }));`, args });
@@ -140,8 +142,10 @@ function append(n) {
 await page(`
   window.__painted = {};
   window.__gap = 0;
-  const seen = (tr) => { const p = Number(tr.cells[0].textContent); requestAnimationFrame(() => requestAnimationFrame(() => { window.__painted[p] ??= Date.now(); })); };
-  new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach((n) => n.nodeName === "TR" && n.cells.length && seen(n)))).observe(T.querySelector("tbody"), { childList: true });
+  const seen = (row) => { const p = Number(row.getAttribute("aria-label").slice(6).split(",")[0]); requestAnimationFrame(() => requestAnimationFrame(() => { window.__painted[p] ??= Date.now(); })); };
+  const event = (n) => n.nodeType === 1 && n.getAttribute("aria-label")?.startsWith("Event ");
+  // A virtualised row is either added with its content or filled in once its window arrives.
+  new MutationObserver((list) => list.forEach((m) => m.type === "attributes" ? event(m.target) && seen(m.target) : m.addedNodes.forEach((n) => event(n) && seen(n)))).observe(T.querySelector(".timeline__space"), { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"] });
   let last = performance.now();
   const tick = (now) => { window.__gap = Math.max(window.__gap, now - last); last = now; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);`);
@@ -162,7 +166,7 @@ const liveFrom = written;
 await stream(50, 60);
 await page(`await until(() => window.__painted[arguments[0]], "live rows");`, total + written);
 const paintedAt = await page(`return window.__painted;`);
-// A row that left the 500-row tail before it was painted has no time and is counted as missed.
+// A row that scrolled past before it was painted has no time and is counted as missed.
 const latency = [];
 let missed = 0;
 for (let k = liveFrom; k < written; k++) {
@@ -178,6 +182,8 @@ const burstEnd = Date.now();
 await page(`await until(() => window.__painted[arguments[0]], "burst");`, total + written);
 const caught = await page(`return [window.__painted[arguments[0]], window.__gap];`, total + written);
 
+// The p95 of each 5 s of appends, to tell a steady cost from a stall.
+step(`p95 per 250 appends: ${Array.from({ length: Math.ceil(latency.length / 250) }, (_, i) => p95(latency.slice(i * 250, (i + 1) * 250))).join(" ")}`);
 console.log(
   JSON.stringify({
     dataset,

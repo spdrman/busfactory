@@ -9,9 +9,9 @@ publish.workspace = true
 
 # The Rust half of the desktop bridge (B1.3, #306): versioned DTOs over the `aibus-trace` projections,
 # a run cursor with gap detection and resubscribe, and the TypeScript bindings generated from them.
-# Read-only by construction: no process, no network, no write to the trace store. `controls` (#312)
-# reads the extension store, the workflow files and the run journals the same way. The Tauri commands
-# that carry these calls land with the desktop shell (#307).
+# Read-only over the trace store, by construction: no process, no network, no write to it. The one
+# thing it writes is a workflow file the person saved in the designer (`designer`, #309). `controls`
+# (#312) reads the extension store, the workflow files and the run journals the same way.
 [dependencies]
 aibus-core.workspace = true
 aibus-extension = { path = "../aibus-extension" }

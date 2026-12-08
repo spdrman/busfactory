@@ -12,10 +12,14 @@ use uuid::Uuid;
 
 use crate::*;
 
+mod page;
+
 /// The most graph nodes in one delta, which keeps the reply well under 1 MB.
 pub const MAX_GRAPH_NODES: u32 = 500;
 /// The most tool calls in one page and the most sources in one edge.
 pub const MAX_PAGE: u32 = 200;
+/// The most rows or spans in one window.
+pub const MAX_ROWS: u32 = 500;
 /// Past this many runs held at once, the cache starts over.
 const MAX_CACHED_RUNS: usize = 4;
 
@@ -42,6 +46,10 @@ struct Run {
     tools: HashMap<(Uuid, String), AgentTools>,
     /// Per tool, the agent and outcome it is counted under.
     counted: Vec<Option<(String, aibus_trace::ToolOutcome)>>,
+    /// The last event list filter and the events that match it, extended as the run grows.
+    matched: Option<page::Matched>,
+    /// The waterfall's row order, rebuilt when the run grows or something folds.
+    waterfall: Option<page::Waterfall>,
 }
 
 impl Run {
@@ -56,6 +64,8 @@ impl Run {
             changed: Vec::new(),
             tools: HashMap::new(),
             counted: Vec::new(),
+            matched: None,
+            waterfall: None,
         }
     }
 
@@ -246,7 +256,7 @@ impl Bridge {
     }
 
     /// The run, caught up with its file.
-    fn follow(&mut self, name: &str) -> Result<&Run, BridgeError> {
+    fn follow(&mut self, name: &str) -> Result<&mut Run, BridgeError> {
         let io = |e: std::io::Error| err(ErrorCode::Io, format!("{name}: {e}"));
         let cached = self.runs.remove(name);
         let dir = match &cached {
@@ -358,7 +368,59 @@ impl Bridge {
                     total_sources: total,
                 })
             }
+            Command::Rows {
+                run,
+                filter,
+                offset,
+                limit,
+            } => Ok(self.follow(run)?.rows(filter, *offset, *limit)),
+            Command::Spans {
+                run,
+                collapsed,
+                offset,
+                limit,
+                reveal,
+            } => Ok(self
+                .follow(run)?
+                .spans(collapsed, *offset, *limit, reveal.as_deref())),
+            Command::Metrics {
+                run,
+                attempt_id,
+                agent_id,
+            } => {
+                let r = self.follow(run)?;
+                r.metrics(run, attempt_id, agent_id.as_deref())
+            }
+            Command::Transcript {
+                run,
+                event_id,
+                offset,
+                limit,
+            } => {
+                let r = self.follow(run)?;
+                r.transcript(run, event_id, *offset, *limit)
+            }
         }
+    }
+
+    /// The run's directory and what its `artifact_created` event `event_id` names, for the host to
+    /// resolve and check. Neither goes to the webview.
+    pub fn artifact(
+        &mut self,
+        run: &str,
+        event_id: &str,
+    ) -> Result<(PathBuf, Option<String>, Option<String>), BridgeError> {
+        let r = self.follow(run)?;
+        let e = r.event(run, event_id)?;
+        if e.kind != EventKind::ArtifactCreated {
+            return Err(err(
+                ErrorCode::BadRequest,
+                format!("event {event_id} of {run} is not an artifact"),
+            ));
+        }
+        let name = e.data["name"].as_str().map(str::to_owned);
+        let kept = e.payload_ref.clone();
+        Ok((r.dir.clone(), name, kept))
     }
 
     /// `handle` for the wire: parses a request, answers it, and turns any failure (including a
