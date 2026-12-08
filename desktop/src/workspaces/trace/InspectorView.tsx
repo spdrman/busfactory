@@ -4,24 +4,28 @@ import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/Grap
 import type { ToolCallDto } from "../../../../crates/aibus-bridge/bindings/ToolCallDto";
 import { loadAgentTools, loadEdge } from "../../../../crates/aibus-bridge/ts/bridge";
 import { duration } from "../../data/format";
+import { keyOf } from "../../data/graph";
 import { statusOf } from "../run/graph/model";
 import { useTrace } from "./context";
 
 /** The edge into a node with the event ids behind it, or why there is none to show. */
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
   const { run, invoke, graph } = useTrace();
-  const [found, setFound] = useState<{ for: GraphNodeDto; edge: EdgeDto; total: number } | { for: GraphNodeDto; error: string } | null>(null);
+  const [found, setFound] = useState<{ for: string; edge: EdgeDto; total: number } | { for: string; error: string } | null>(null);
+  const { attempt_id, agent_id, level, parent, sources } = node;
+  const key = keyOf(attempt_id, agent_id);
+  // Asked again only when the edge itself changed, not on every tool call of the agent.
   useEffect(() => {
-    if (!run || !invoke || node.level === null) return;
+    if (!run || !invoke || level === null) return;
     let stop = false;
-    loadEdge(invoke, run, node.attempt_id, node.agent_id).then(
-      (r) => !stop && setFound({ for: node, ...r }),
-      (e) => !stop && setFound({ for: node, error: String(e) }),
+    loadEdge(invoke, run, attempt_id, agent_id).then(
+      (r) => !stop && setFound({ for: key, ...r }),
+      (e) => !stop && setFound({ for: key, error: String(e) }),
     );
     return () => void (stop = true);
-  }, [run, invoke, node]);
+  }, [run, invoke, key, attempt_id, agent_id, level, parent, sources]);
   if (node.level === null) return <p className="muted">This agent has no delegation edge.</p>;
-  const now = found && found.for.agent_id === node.agent_id && found.for.attempt_id === node.attempt_id ? found : null;
+  const now = found?.for === key ? found : null;
   return (
     <section aria-label="Delegation edge">
       <h3>Delegation edge</h3>
@@ -55,15 +59,16 @@ function Tools({ node }: { node: GraphNodeDto }) {
   const { run, invoke } = useTrace();
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<{ tools: ToolCallDto[]; total: number }>({ tools: [], total: 0 });
+  const { attempt_id, agent_id, tools, tools_open, tools_failed } = node;
   useEffect(() => {
-    if (!run || !invoke || node.tools === 0) return;
+    if (!run || !invoke || tools === 0) return;
     let stop = false;
-    loadAgentTools(invoke, run, node.attempt_id, node.agent_id, offset).then(
+    loadAgentTools(invoke, run, attempt_id, agent_id, offset).then(
       (r) => !stop && setPage(r),
       () => !stop && setPage({ tools: [], total: 0 }),
     );
     return () => void (stop = true);
-  }, [run, invoke, node, offset]);
+  }, [run, invoke, attempt_id, agent_id, tools, tools_open, tools_failed, offset]);
   if (node.tools === 0) return <p className="muted">No tool calls recorded.</p>;
   return (
     <section aria-label="Tool calls">
