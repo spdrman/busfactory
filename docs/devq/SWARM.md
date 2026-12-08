@@ -19,8 +19,8 @@
 | task on a node that is not `ready` | `outcome_unknown` |
 | `shutdown`, `orphaned` | `outcome_unknown` |
 
-A stop is `service rm`, confirmed only once the manager has no task record left. Until then the job stays `cancel_requested`. If the task's worker is not ready when the removal is asked for, the stop stays unconfirmed until the worker answers. That last memory is in the process: after a coordinator restart the task record is the only evidence left.
+A stop is `service rm`, confirmed only once the manager has no task record left. Until then the job stays `cancel_requested`. If the task's worker is not ready when the removal is asked for, the stop stays unconfirmed until the worker answers. That last memory is in the process: after a coordinator restart the task record is the only evidence left. In the lab the record stayed for as long as the worker was paused.
 
 ## Real Swarm tests
 
-`tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`.
+`tools/devq-lab/test-413.sh` builds `swarm_lab_413`, starts the two node lab from #410 and runs it next to the manager. It starts privileged containers, so it needs `DEVQ_LAB_PRIVILEGED_OK=1`. The run of 2026-12-08 on Engine 29.10.1 passed all 8: [transcript](data/413-lab-20261208T043155Z.log).
