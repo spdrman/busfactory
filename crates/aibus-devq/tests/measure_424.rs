@@ -177,7 +177,9 @@ async fn coordinator_targets_over_the_fake_backend() {
     }
     report("freed capacity to next job running", gaps);
 
-    // A coordinator that stops and one that takes over its journal.
+    // A coordinator that stops and one that takes over its journal. The last round above may still
+    // owe a dispatch, which is not the restart's doing.
+    tokio::time::sleep(Duration::from_secs(5)).await;
     let creates = backend.creates();
     let mut recoveries = Vec::new();
     let mut tasks = tasks;

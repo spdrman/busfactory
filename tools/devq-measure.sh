@@ -44,7 +44,7 @@ trap 'kill $serve 2>/dev/null || true' EXIT
 for _ in $(seq 100); do op list --json >/dev/null 2>&1 && break; sleep 0.2; done
 mem() { awk -v k="$1:" '$1 == k { printf "%.1f", $2 / 1024 }' /proc/$serve/status; }
 echo "MEASURE rss, serving with no jobs: $(mem VmRSS) MiB"
-for i in $(seq 100); do op submit --cpu 1 --memory 128MiB --idempotency-key q$i -- true >/dev/null; done
+for i in $(seq 100); do op submit --cpu 1 --memory 128MiB --idempotency-key q$i -- true >/dev/null 2>&1; done
 sleep 30
 echo "MEASURE rss, idle with 100 queued jobs (30 s after the last submit): $(mem VmRSS) MiB, peak $(mem VmHWM) MiB"
 
