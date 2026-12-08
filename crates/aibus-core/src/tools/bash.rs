@@ -17,9 +17,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::lock;
+use super::policy::spec_matches;
 use super::sandbox::Sandbox;
+use super::shell;
 use crate::agent::PermissionMode;
-use crate::config::SandboxKind;
+use crate::config::{DevqRoute, SandboxKind, Tools};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 
 /// How often a running command is checked for exit, timeout and cancel.
@@ -259,7 +261,16 @@ pub struct Bash {
     project_dir: PathBuf,
     session: String,
     sandbox: Option<Sandbox>,
+    devq: Option<Devq>,
     jobs: Mutex<(u32, HashMap<String, Job>)>,
+}
+
+/// `[tools] devq_*` and the busfactory binary routed commands are handed to.
+struct Devq {
+    program: PathBuf,
+    routes: Vec<DevqRoute>,
+    local: Vec<String>,
+    timeout_secs: u32,
 }
 
 impl Bash {
@@ -280,6 +291,7 @@ impl Bash {
             project_dir,
             session,
             sandbox: None,
+            devq: None,
             jobs: Mutex::new((0, HashMap::new())),
         }
     }
@@ -289,6 +301,81 @@ impl Bash {
     pub fn with_sandbox(mut self, sandbox: Sandbox) -> Self {
         self.sandbox = (sandbox.kind != SandboxKind::None).then_some(sandbox);
         self
+    }
+
+    /// Sends the commands `[[tools.devq_route]]` names to the devq pool through
+    /// `program --devq run`. With no route configured nothing changes.
+    pub fn with_devq(mut self, program: PathBuf, tools: &Tools) -> Self {
+        self.devq = (!tools.devq_route.is_empty()).then(|| Devq {
+            program,
+            routes: tools.devq_route.clone(),
+            local: tools.devq_local.clone(),
+            timeout_secs: tools.devq_timeout_secs,
+        });
+        self
+    }
+
+    /// The script and profile for a command that has to go to devq, `None` for one that runs
+    /// here. Only a command on its own, or one behind `cd DIR &&`, can be rewritten; a routed
+    /// command anywhere else is refused, because running the line as written would run it here.
+    /// Its redirections stay with the local shell.
+    fn route(&self, command: &str) -> Result<Option<(String, &str)>, ToolError> {
+        let Some(devq) = &self.devq else {
+            return Ok(None);
+        };
+        let refuse = |why: String| ToolError::Denied {
+            reason: format!("devq routing: {why}. Nothing was run"),
+        };
+        let parts =
+            shell::split(command).map_err(|why| refuse(format!("ambiguous command: {why}")))?;
+        let routed: Vec<(usize, &DevqRoute)> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| !devq.local.iter().any(|spec| spec_matches(spec, part)))
+            .filter_map(|(i, part)| {
+                let route = devq
+                    .routes
+                    .iter()
+                    .find(|r| spec_matches(&r.pattern, part))?;
+                Some((i, route))
+            })
+            .collect();
+        let Some(&(at, route)) = routed.first() else {
+            return Ok(None);
+        };
+        // Parts are the commands with assignments dropped, so a text that equals its part
+        // after collapsing blanks is that one command and nothing else.
+        let is =
+            |text: &str, part: &str| text.split_whitespace().collect::<Vec<_>>().join(" ") == part;
+        let split = match parts.as_slice() {
+            [only] if is(command, only) => Some(("", command)),
+            [cd, run] if at == 1 && routed.len() == 1 && cd.starts_with("cd ") => command
+                .split_once("&&")
+                .filter(|(a, b)| is(a, cd) && is(b, run)),
+            _ => None,
+        };
+        let Some((cd, run)) = split else {
+            return Err(refuse(format!(
+                "`{}` goes to the devq pool, so run it on its own or as `cd DIR && ...`, with no \
+                 pipes, other commands or leading variable assignments (redirections are fine, and \
+                 long output is already cut to its tail)",
+                parts[at]
+            )));
+        };
+        let cd = if cd.is_empty() {
+            String::new()
+        } else {
+            format!("{}&& ", cd.trim_start())
+        };
+        let program = devq.program.to_string_lossy().replace('\'', r"'\''");
+        Ok(Some((
+            format!(
+                "{cd}'{program}' --devq run --profile {} -- {}",
+                route.profile,
+                run.trim()
+            ),
+            &route.profile,
+        )))
     }
 
     /// `sh -c script` in `cwd`, wrapped in the sandbox when there is one. stderr is folded into
@@ -359,12 +446,27 @@ impl Tool for Bash {
     }
 
     fn spec(&self) -> ToolSpec {
+        let mut description = String::from(
+            "Run a shell command with `sh -c` in the project directory. Output is capped to its \
+             last 256 KiB. `timeout` is in seconds. With `background` the command keeps running \
+             and a handle comes back.",
+        );
+        if let Some(devq) = &self.devq {
+            let patterns: Vec<String> = devq
+                .routes
+                .iter()
+                .map(|r| format!("`{}`", r.pattern))
+                .collect();
+            description.push_str(&format!(
+                " Commands matching {} run on the devq pool, not on this machine: give each one \
+                 on its own or as `cd DIR && ...`. If devq fails, report that; do not try to run \
+                 the command locally another way.",
+                patterns.join(", ")
+            ));
+        }
         ToolSpec {
             name: "bash".into(),
-            description: "Run a shell command with `sh -c` in the project directory. Output is \
-                capped to its last 256 KiB. `timeout` is in seconds. With `background` the \
-                command keeps running and a handle comes back."
-                .into(),
+            description,
             schema: json!({"type":"object","required":["command"],"additionalProperties":false,"properties":{
                 "command":{"type":"string","minLength":1},
                 "timeout":{"type":"integer","minimum":1},
@@ -396,9 +498,21 @@ impl Tool for Bash {
             &self.session,
             &cx.run.to_string(),
         );
-        let cmd = self.command(&i.command, &cx.cwd)?;
+        let routed = self.route(&i.command)?;
+        let script = routed
+            .as_ref()
+            .map_or(i.command.as_str(), |(script, _)| script);
+        let cmd = self.command(script, &cx.cwd)?;
         let cap = cx.limits.bash_max_output_bytes;
         let out = Arc::new(Mutex::new(Tail::new(cap)));
+        if let Some((_, profile)) = &routed {
+            lock(&out).push(format!("[devq: profile {profile}]\n").as_bytes());
+        }
+        // A routed call also waits in the queue, so it has its own default.
+        let default_secs = match (&routed, &self.devq) {
+            (Some(_), Some(devq)) => devq.timeout_secs,
+            _ => self.timeout_secs,
+        };
         let stop = Arc::new(AtomicBool::new(false));
 
         if i.background {
@@ -437,7 +551,8 @@ impl Tool for Bash {
             });
         }
 
-        let timeout = Duration::from_secs(u64::from(i.timeout.unwrap_or(self.timeout_secs)));
+        let secs = i.timeout.unwrap_or(default_secs);
+        let timeout = Duration::from_secs(u64::from(secs));
         let guard = StopOnDrop(Arc::clone(&stop));
         let cancel = cx.cancel.clone();
         let tail = Arc::clone(&out);
@@ -457,10 +572,30 @@ impl Tool for Bash {
         let (mut content, truncated) = lock(&out).text();
         match end {
             End::Stopped => return Err(ToolError::Cancelled),
+            // Killing the client only detaches it: the job carries on.
+            End::Timeout if routed.is_some() => {
+                return Err(ToolError::Io(std::io::Error::other(format!(
+                    "stopped waiting for devq after {secs} s. The job may still be running: check \
+                     `busfactory --devq list` before submitting it again"
+                ))));
+            }
             End::Timeout => return Err(ToolError::Timeout),
             End::Exited(Some(0)) => {}
             End::Exited(Some(code)) => content.push_str(&format!("\n[exit status {code}]")),
             End::Exited(None) => content.push_str("\n[killed by a signal]"),
+        }
+        // 126 and 127: the client never started. 201 to 209: devq's own codes, which a command
+        // can also exit with.
+        if routed.is_some()
+            && matches!(
+                end,
+                End::Exited(Some(126 | 127 | 201..=209)) | End::Exited(None)
+            )
+        {
+            content.push_str(
+                "\n[devq could not give a result (see `busfactory doctor --devq`). The command was \
+                 not run on this machine; report the failure]",
+            );
         }
         Ok(ToolOutput {
             content,

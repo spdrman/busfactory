@@ -23,24 +23,29 @@ fn a_routed_command_with_no_pool_never_runs_locally() {
     let script = home.path().join("bash.ron");
     fs::write(
         &script,
-        r#"[ToolCall(name: "bash", input: {"command": "touch built > routed.log"}), Stop(ToolUse), Text("done")]"#,
+        r#"[ToolCall(name: "bash", input: {"command": "touch built > routed.log 2>&1"}), Stop(ToolUse), Text("done")]"#,
     )
     .unwrap();
     let out = command(home.path())
         .env("AIBUS_I_KNOW", "1")
         .env_remove("DEVQ_CONFIG")
-        .args(["run", "--json", "--agent", "general", "--permission-mode", "bypass", "--script"])
+        .args([
+            "run",
+            "--json",
+            "--agent",
+            "general",
+            "--permission-mode",
+            "bypass",
+            "--script",
+        ])
         .arg(&script)
         .arg("hi")
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
-    // The redirection happened here, so the call did run; the command itself did not.
-    assert!(home.path().join("proj/routed.log").exists());
+    // The redirection happened here and caught the devq client's complaint, so the call went to
+    // this binary's `--devq run`; `touch` itself never ran.
+    let log = fs::read_to_string(home.path().join("proj/routed.log")).unwrap();
+    assert!(log.contains("devq"), "{log}");
     assert!(!home.path().join("proj/built").exists());
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("not run on this machine"),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
 }

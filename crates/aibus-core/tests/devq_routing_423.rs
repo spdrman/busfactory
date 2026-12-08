@@ -25,7 +25,10 @@ fn fake(dir: &Path, body: &str) -> PathBuf {
     let argv = dir.join("argv");
     fs::write(
         &program,
-        format!("#!/bin/sh\nfor a; do printf '%s\\n' \"$a\"; done >> '{}'\n{body}\n", argv.display()),
+        format!(
+            "#!/bin/sh\nfor a; do printf '%s\\n' \"$a\"; done >> '{}'\n{body}\n",
+            argv.display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -44,21 +47,33 @@ fn argv(dir: &Path) -> Vec<String> {
 fn tools() -> Tools {
     Tools {
         devq_route: vec![
-            DevqRoute { pattern: "touch heavy*".into(), profile: "build".into() },
-            DevqRoute { pattern: "touch *".into(), profile: "unit-test".into() },
+            DevqRoute {
+                pattern: "touch heavy*".into(),
+                profile: "build".into(),
+            },
+            DevqRoute {
+                pattern: "touch *".into(),
+                profile: "unit-test".into(),
+            },
         ],
         devq_local: vec!["touch local*".into()],
         ..Tools::default()
     }
 }
 
-async fn run(dir: &Path, program: PathBuf, tools: &Tools, input: Value) -> Result<ToolOutput, ToolError> {
+async fn run(
+    dir: &Path,
+    program: PathBuf,
+    tools: &Tools,
+    input: Value,
+) -> Result<ToolOutput, ToolError> {
     let env = ["PATH", "HOME"]
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
         .collect();
     let bash = Arc::new(
-        Bash::new(20, Vec::new(), env, dir.to_path_buf(), "sess-1".into()).with_devq(program, tools),
+        Bash::new(20, Vec::new(), env, dir.to_path_buf(), "sess-1".into())
+            .with_devq(program, tools),
     );
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
     let cx = ToolCx {
@@ -69,9 +84,19 @@ async fn run(dir: &Path, program: PathBuf, tools: &Tools, input: Value) -> Resul
         tx: mpsc::channel(1).0,
         memory: None,
     };
-    let allow = EffectiveTools { allow: vec!["bash".parse().unwrap()], deny: vec![] };
-    ex.call_gated(&allow, &cx, PermissionMode::Bypass, "bash", input, |_| async { Decision::Deny })
-        .await
+    let allow = EffectiveTools {
+        allow: vec!["bash".parse().unwrap()],
+        deny: vec![],
+    };
+    ex.call_gated(
+        &allow,
+        &cx,
+        PermissionMode::Bypass,
+        "bash",
+        input,
+        |_| async { Decision::Deny },
+    )
+    .await
 }
 
 fn command(c: &str) -> Value {
@@ -82,9 +107,27 @@ fn command(c: &str) -> Value {
 async fn a_routed_command_goes_to_devq_with_its_profile_and_not_to_this_machine() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "echo from-the-pool");
-    let out = run(dir.path(), program, &tools(), command("touch  'a b' c")).await.unwrap();
-    assert_eq!(argv(dir.path()), ["--devq", "run", "--profile", "unit-test", "--", "touch", "a b", "c"]);
-    assert!(out.content.contains("[devq: profile unit-test]"), "{}", out.content);
+    let out = run(dir.path(), program, &tools(), command("touch  'a b' c"))
+        .await
+        .unwrap();
+    assert_eq!(
+        argv(dir.path()),
+        [
+            "--devq",
+            "run",
+            "--profile",
+            "unit-test",
+            "--",
+            "touch",
+            "a b",
+            "c"
+        ]
+    );
+    assert!(
+        out.content.contains("[devq: profile unit-test]"),
+        "{}",
+        out.content
+    );
     assert!(out.content.contains("from-the-pool"), "{}", out.content);
     assert!(!dir.path().join("a b").exists() && !dir.path().join("c").exists());
 }
@@ -93,7 +136,9 @@ async fn a_routed_command_goes_to_devq_with_its_profile_and_not_to_this_machine(
 async fn the_first_matching_route_picks_the_profile() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "");
-    run(dir.path(), program, &tools(), command("touch heavy")).await.unwrap();
+    run(dir.path(), program, &tools(), command("touch heavy"))
+        .await
+        .unwrap();
     assert_eq!(argv(dir.path())[3], "build");
 }
 
@@ -102,10 +147,31 @@ async fn redirections_stay_here_and_cd_dir_and_is_kept() {
     let dir = xdg_temp();
     fs::create_dir(dir.path().join("sub")).unwrap();
     let program = fake(dir.path(), "echo from-the-pool; pwd");
-    run(dir.path(), program, &tools(), command("cd sub && touch x > ../log 2>&1")).await.unwrap();
-    assert_eq!(argv(dir.path()), ["--devq", "run", "--profile", "unit-test", "--", "touch", "x"]);
+    run(
+        dir.path(),
+        program,
+        &tools(),
+        command("cd sub && touch x > ../log 2>&1"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        argv(dir.path()),
+        [
+            "--devq",
+            "run",
+            "--profile",
+            "unit-test",
+            "--",
+            "touch",
+            "x"
+        ]
+    );
     let log = fs::read_to_string(dir.path().join("log")).unwrap();
-    assert!(log.starts_with("from-the-pool\n") && log.trim_end().ends_with("/sub"), "{log}");
+    assert!(
+        log.starts_with("from-the-pool\n") && log.trim_end().ends_with("/sub"),
+        "{log}"
+    );
     assert!(!dir.path().join("sub/x").exists());
 }
 
@@ -113,16 +179,40 @@ async fn redirections_stay_here_and_cd_dir_and_is_kept() {
 async fn a_devq_failure_is_reported_and_nothing_runs_locally() {
     for code in [127, 201, 202, 205, 209] {
         let dir = xdg_temp();
-        let program = fake(dir.path(), &format!("echo 'devq: no coordinator' >&2; exit {code}"));
-        let out = run(dir.path(), program, &tools(), command("touch built")).await.unwrap();
-        assert!(out.content.contains(&format!("[exit status {code}]")), "{}", out.content);
-        assert!(out.content.contains("not run on this machine"), "{}", out.content);
+        let program = fake(
+            dir.path(),
+            &format!("echo 'devq: no coordinator' >&2; exit {code}"),
+        );
+        let out = run(dir.path(), program, &tools(), command("touch built"))
+            .await
+            .unwrap();
+        assert!(
+            out.content.contains(&format!("[exit status {code}]")),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains("not run on this machine"),
+            "{}",
+            out.content
+        );
         assert!(!dir.path().join("built").exists());
     }
     // A missing program is the same story.
     let dir = xdg_temp();
-    let out = run(dir.path(), dir.path().join("nope"), &tools(), command("touch built")).await.unwrap();
-    assert!(out.content.contains("not run on this machine"), "{}", out.content);
+    let out = run(
+        dir.path(),
+        dir.path().join("nope"),
+        &tools(),
+        command("touch built"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        out.content.contains("not run on this machine"),
+        "{}",
+        out.content
+    );
     assert!(!dir.path().join("built").exists());
 }
 
@@ -130,9 +220,15 @@ async fn a_devq_failure_is_reported_and_nothing_runs_locally() {
 async fn a_failing_command_keeps_its_exit_code_without_blaming_devq() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "echo test failed; exit 101");
-    let out = run(dir.path(), program, &tools(), command("touch built")).await.unwrap();
+    let out = run(dir.path(), program, &tools(), command("touch built"))
+        .await
+        .unwrap();
     assert!(out.content.contains("[exit status 101]"), "{}", out.content);
-    assert!(!out.content.contains("not run on this machine"), "{}", out.content);
+    assert!(
+        !out.content.contains("not run on this machine"),
+        "{}",
+        out.content
+    );
 }
 
 #[tokio::test]
@@ -167,8 +263,22 @@ async fn a_routed_command_inside_a_longer_line_is_refused_and_nothing_runs() {
 async fn a_local_pattern_and_an_unlisted_command_run_here() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "");
-    run(dir.path(), program.clone(), &tools(), command("touch local-file")).await.unwrap();
-    let out = run(dir.path(), program, &tools(), command("echo plain && echo two")).await.unwrap();
+    run(
+        dir.path(),
+        program.clone(),
+        &tools(),
+        command("touch local-file"),
+    )
+    .await
+    .unwrap();
+    let out = run(
+        dir.path(),
+        program,
+        &tools(),
+        command("echo plain && echo two"),
+    )
+    .await
+    .unwrap();
     assert!(dir.path().join("local-file").exists());
     assert_eq!(out.content, "plain\ntwo\n");
     assert!(argv(dir.path()).is_empty());
@@ -178,7 +288,14 @@ async fn a_local_pattern_and_an_unlisted_command_run_here() {
 async fn nothing_is_routed_until_a_route_is_configured() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "");
-    run(dir.path(), program, &Tools::default(), command("touch here; true")).await.unwrap();
+    run(
+        dir.path(),
+        program,
+        &Tools::default(),
+        command("touch here; true"),
+    )
+    .await
+    .unwrap();
     assert!(dir.path().join("here").exists());
     assert!(argv(dir.path()).is_empty());
 }
@@ -187,8 +304,13 @@ async fn nothing_is_routed_until_a_route_is_configured() {
 async fn running_out_of_time_says_the_job_may_still_be_going() {
     let dir = xdg_temp();
     let program = fake(dir.path(), "sleep 20");
-    let short = Tools { devq_timeout_secs: 1, ..tools() };
-    let err = run(dir.path(), program, &short, command("touch built")).await.unwrap_err();
+    let short = Tools {
+        devq_timeout_secs: 1,
+        ..tools()
+    };
+    let err = run(dir.path(), program, &short, command("touch built"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("may still be running"), "{err}");
     assert!(!dir.path().join("built").exists());
 }
@@ -198,8 +320,14 @@ async fn the_routing_timeout_replaces_the_bash_one() {
     let dir = xdg_temp();
     // The rig's bash timeout is 20 s; this one only has to survive past a 1 s call default.
     let program = fake(dir.path(), "sleep 2; echo late");
-    let bash = Bash::new(1, Vec::new(), vec![("PATH".into(), "/usr/bin:/bin".into())], dir.path().into(), "s".into())
-        .with_devq(program, &tools());
+    let bash = Bash::new(
+        1,
+        Vec::new(),
+        vec![("PATH".into(), "/usr/bin:/bin".into())],
+        dir.path().into(),
+        "s".into(),
+    )
+    .with_devq(program, &tools());
     let cx = ToolCx {
         run: RunId::new(),
         cwd: dir.path().into(),
@@ -208,7 +336,9 @@ async fn the_routing_timeout_replaces_the_bash_one() {
         tx: mpsc::channel(1).0,
         memory: None,
     };
-    let out = Tool::call(&bash, &cx, command("touch built")).await.unwrap();
+    let out = Tool::call(&bash, &cx, command("touch built"))
+        .await
+        .unwrap();
     assert!(out.content.contains("late"), "{}", out.content);
 }
 
@@ -219,7 +349,10 @@ fn the_tool_description_tells_the_agent_what_is_routed() {
     let routed = Bash::new(1, Vec::new(), Vec::new(), "/".into(), "s".into())
         .with_devq("busfactory".into(), &tools());
     let text = Tool::spec(&routed).description;
-    assert!(text.contains("devq") && text.contains("touch heavy*"), "{text}");
+    assert!(
+        text.contains("devq") && text.contains("touch heavy*"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -235,13 +368,26 @@ fn the_config_reads_routes_and_refuses_ones_it_cannot_use() {
 
     // A typo must not quietly leave a command running locally.
     for (text, key) in [
-        ("[[tools.devq_route]]\nmatch = \"cargo [\"\nprofile = \"build\"\n", "tools.devq_route.0.match"),
-        ("[[tools.devq_route]]\nmatch = \"cargo *\"\nprofile = \"a b; rm x\"\n", "tools.devq_route.0.profile"),
+        (
+            "[[tools.devq_route]]\nmatch = \"cargo [\"\nprofile = \"build\"\n",
+            "tools.devq_route.0.match",
+        ),
+        (
+            "[[tools.devq_route]]\nmatch = \"cargo *\"\nprofile = \"a b; rm x\"\n",
+            "tools.devq_route.0.profile",
+        ),
         ("[tools]\ndevq_local = [\"[\"]\n", "tools.devq_local"),
-        ("[tools]\ndevq_timeout_secs = 0\n", "tools.devq_timeout_secs"),
+        (
+            "[tools]\ndevq_timeout_secs = 0\n",
+            "tools.devq_timeout_secs",
+        ),
     ] {
         let config: Config = toml::from_str(text).unwrap();
         let problems = config.problems();
-        assert_eq!(problems.first().map(|p| p.0.as_str()), Some(key), "{text}: {problems:?}");
+        assert_eq!(
+            problems.first().map(|p| p.0.as_str()),
+            Some(key),
+            "{text}: {problems:?}"
+        );
     }
 }

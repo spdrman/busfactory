@@ -969,3 +969,9 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 - The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
 - An artifact is saved to a path the caller names, never to the name the job gave it.
 - Stdio only: `--devq` with `--http` is refused.
+
+## #423 routing agent commands to devq
+
+- Routing lives in the `bash` tool, opt-in through `[[tools.devq_route]]`. Only a command on its own or behind `cd DIR &&` is rewritten; a routed command anywhere else is refused, because splicing a shell line apart would guess at what the agent meant.
+- No local fallback and no per-call skip flag. The escape hatch is `devq_local`, which is the operator's config.
+- The client is the running busfactory binary (`--devq run`), so the bash tool gains no network code and no second client.

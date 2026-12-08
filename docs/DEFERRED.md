@@ -259,3 +259,11 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## #423 agent routing and deployment docs
+
+* **Pipes and chains are refused**, not routed.
+* **Wrappers aren't seen through** (`env`, `sh -c`, full paths, scripts). See docs/devq/ROUTING.md.
+* **Hooks, workflow checks and vendor CLIs** aren't routed.
+* **No per-route queue timeout, environment or artifacts.** They come from the devq config only.
+* **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
