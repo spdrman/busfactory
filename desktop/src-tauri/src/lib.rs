@@ -12,6 +12,10 @@ pub mod host;
 pub fn run() {
     let paths = aibus_core::persist::paths::Paths::from_env()
         .expect("the busfactory desktop host needs a home directory");
+    // The designer's project is where the app was started, when that directory has `.aibus`.
+    let project = std::env::current_dir()
+        .ok()
+        .filter(|d| aibus_core::persist::paths::project_dir(d).is_dir());
     eprintln!(
         "busfactory-desktop: tauri {}, webview {}",
         tauri::VERSION,
@@ -21,6 +25,10 @@ pub fn run() {
         .manage(host::Host::new(
             paths.state.join("traces"),
             paths.cache.join("desktop-fixture"),
+        ))
+        .manage(aibus_bridge::designer::Designer::new(
+            project,
+            paths.config.clone(),
         ))
         .invoke_handler(commands::handler())
         .run(tauri::generate_context!())

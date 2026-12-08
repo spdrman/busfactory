@@ -259,3 +259,11 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
+
+## B2.1 workflow designer (#309)
+
+- Subagent definitions (agent files) are picked in the designer, not written by it.
+- Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
+- Picking a project directory from inside the app: for now it is where the app was started.
+- Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
+- The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
