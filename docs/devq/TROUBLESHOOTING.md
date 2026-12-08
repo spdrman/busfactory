@@ -32,7 +32,7 @@ busfactory --devq status <job> --json
 
 If the registry address silently drops packets, the engine keeps pulling and never gives up. In the lab such a task had reached **no final state after ten minutes**. The job just sits there.
 
-Two things end it: `busfactory --devq cancel <job>`, or the queue timeout. The default is 4 hours, so pass `--queue-timeout 15m`, or lower `limits.queue_timeout_seconds` in the coordinator's config. Routed commands can't pass the flag, so the coordinator setting is the one that covers them. A registry that answers "no such image" fails quickly instead.
+Two things end it: `busfactory --devq cancel <job>`, or the queue timeout. The default is 4 hours, so pass `--queue-timeout 15m`, or lower `limits.queue_timeout_seconds` in the coordinator's config. Routed commands can't pass the flag, so the coordinator setting is the one that covers them. A registry that answers "no such image", or refuses the connection, fails quickly instead.
 
 Check from the node, not from your machine:
 
@@ -51,4 +51,4 @@ docker service ps --no-trunc <service>
 journalctl -u devq
 ```
 
-Don't update or remove devq's services by hand while the coordinator owns them; cancel the job instead.
+Don't update or remove devq's services by hand while the coordinator owns them; cancel the job instead. The one exception is an `outcome_unknown` job on a worker that's never coming back, see the known limits in [OPERATIONS.md](OPERATIONS.md).

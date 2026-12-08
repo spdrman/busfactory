@@ -1,5 +1,7 @@
 # Running a devq pool (#423)
 
+What the pool guarantees, and what happens when parts of it break, is in [OPERATIONS.md](OPERATIONS.md).
+
 ## How the queue behaves
 
 * A job is accepted once it's written to the journal, and stays there across restarts.
