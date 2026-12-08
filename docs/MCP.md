@@ -45,6 +45,8 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow permission` | `session_permission`: answer a permission prompt, only in a session started with `--control-permission` | yes |
 | `--allow attach` | `aibus_attach`, `next_step`, `step_result`: attach an open agent session to a live session and run steps on it, only in a session started with `--control-attach` (see Attached sessions) | yes |
 | `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
+| `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
+| `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -304,7 +306,32 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 
 ## devq (`--devq`)
 
-`busfactory mcp --devq` is where the tools of the local build and test queue (#409) will be served. The flag parses today and the command says `devq: mcp is not built yet` on stderr and exits 208. With it, `--config` names the devq config rather than the busfactory one.
+`busfactory mcp --devq` adds the tools of the local build and test queue (#409) to the server. `--devq` is the opt-in for submitting: `devq_submit` sends the workspace to the pool and runs a command there. `devq_cancel` and `devq_retry` are only listed with `--allow devq-control` on top, because they reach any job your token owns, the ones you started yourself included, and `acknowledge_unknown` is an answer the model would be giving for you. Without the flag, cancel with `busfactory --devq cancel <job>`. They talk to the pool through the same client the command line uses, so a job submitted in one shows up in the other. With the flag, `--config` names the devq config rather than the busfactory one (without it: `$DEVQ_CONFIG`, then `<config home>/devq/config.toml`), and the server is stdio only (`--http` is refused).
+
+```json
+{"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
+```
+
+The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server does not start. A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
+
+| Tool | Takes | Gives |
+|---|---|---|
+| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
+| `devq_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
+| `devq_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
+| `devq_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |
+| `devq_logs` | `job_id`, `cursor`, `max_bytes` (16 KiB, up to 64 KiB) | `chunks`, `next_cursor`, `eof`, `truncated` |
+| `devq_cancel` (`--allow devq-control`) | `job_id` | the cancellation state |
+| `devq_retry` (`--allow devq-control`) | `job_id`, `acknowledge_unknown` | the new attempt |
+| `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability, when seen |
+| `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
+| `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
+
+* `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
+* `devq_wait` returning, timing out or being abandoned never cancels the job. Only `devq_cancel` does.
+* Job output, names and reasons are data. The text block of every answer says so.
+* A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
+* No tool touches Docker, mounts a host path or asks for privileges.
 
 ## Streamable HTTP (`--http`)
 

@@ -1,4 +1,4 @@
-//! #411: `busfactory --devq`, `doctor --devq` and `mcp --devq` reach devq, and the rest of the
+//! #411: `busfactory --devq` and `doctor --devq` reach devq, and the rest of the
 //! command line is what it was.
 
 mod common;
@@ -13,18 +13,6 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-#[test]
-fn every_devq_action_parses_and_says_it_is_not_built() {
-    let lines: &[&[&str]] = &[&["mcp", "--devq"]];
-    for args in lines {
-        let (code, stdout, stderr) = run(args);
-        assert_eq!(code, Some(208), "{args:?}: {stderr}");
-        assert!(stderr.contains("is not built yet"), "{args:?}: {stderr}");
-        assert_eq!(stdout, "", "{args:?} wrote on stdout");
-    }
-}
-
-/// #421: no action opens the screen, which a pipe cannot show.
 #[test]
 fn devq_alone_needs_a_terminal() {
     let (code, stdout, stderr) = run(&["--devq"]);

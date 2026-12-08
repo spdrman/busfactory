@@ -5,7 +5,7 @@
 pub mod auth;
 pub mod cli;
 pub mod client;
-mod commands;
+pub mod commands;
 pub mod coordinator;
 mod doctor;
 pub mod serve;
