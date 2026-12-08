@@ -332,6 +332,7 @@ impl DevqConfig {
         if self.limits.queue_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
+            || self.limits.artifact_upload_timeout_seconds == 0
         {
             return Err(invalid(
                 "limits: timeouts and max_concurrent_staging must be at least 1".into(),

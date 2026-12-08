@@ -45,13 +45,15 @@ Patterns are relative to the job's working directory and anchored there. `*` sta
 `**` crosses them, and a directory name alone matches nothing (write `dist/**`). Only regular files
 are taken; links are neither followed nor sent. The coordinator hashes every upload, keeps at most
 `limits.max_artifacts_per_job` bytes and 1000 files per attempt, and lists only what arrived whole
-under a safe relative name. `client::download_artifact` writes under the directory you name, never
+under a safe relative name. An attempt has one upload in flight at a time (a second gets 429), and
+each one has to finish within `limits.artifact_upload_timeout_seconds`. `client::download_artifact` writes under the directory you name, never
 through a link, never over a file, and only once size and sha256 match.
 
 ## Retention
 
 After `limits.retention_days` an attempt that is over (or was replaced by a retry) loses its output,
 report and artifacts, and snapshots nothing newer or unfinished uses are deleted. Job records stay.
+A retry of a job whose snapshot is gone is refused with `snapshot_expired`; submit it again.
 Running, queued and `outcome_unknown` jobs are never touched. Services are removed only when this
 journal knows them and their attempt is over; secrets only when they carry this pool's labels and the
 service's name.

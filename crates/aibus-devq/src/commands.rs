@@ -245,6 +245,20 @@ async fn act(
             }
         }
         Action::Wait { job, timeout } => {
+            // Prints what the wait saw and picks the exit status.
+            let waited_out = |waited: WaitResponse| {
+                if json {
+                    say_json(&waited);
+                } else {
+                    describe(&waited.job);
+                }
+                if !waited.terminal {
+                    eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
+                    return exit::WAIT_EXPIRED;
+                }
+                let outcome = waited.job.attempt.outcome.as_ref();
+                outcome.map_or(exit::UNKNOWN, |o| o.exit_code())
+            };
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
@@ -256,7 +270,7 @@ async fn act(
                     eprintln!("devq: detached; job {job} goes on. Come back with: busfactory --devq wait {job}");
                     Ok(INTERRUPTED)
                 }
-                waited = wait(client, job, limit) => waited.map(|w| waited_out(&w, json)),
+                waited = wait(client, job, limit) => waited.map(waited_out),
             };
         }
         Action::Cancel { job } => {
@@ -716,23 +730,4 @@ async fn wait(
             Err(e) => return Err(e),
         }
     }
-}
-
-/// Prints what `wait` saw and picks the exit status.
-fn waited_out(waited: &WaitResponse, json: bool) -> u8 {
-    if json {
-        say_json(waited);
-    } else {
-        describe(&waited.job);
-    }
-    if !waited.terminal {
-        eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
-        return exit::WAIT_EXPIRED;
-    }
-    waited
-        .job
-        .attempt
-        .outcome
-        .as_ref()
-        .map_or(exit::UNKNOWN, |o| o.exit_code())
 }

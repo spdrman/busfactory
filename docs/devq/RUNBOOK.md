@@ -19,6 +19,7 @@
 | `limits.max_artifacts_per_job` | 1GiB (and 1000 files) |
 | `limits.max_execution_timeout_seconds` | 86400 |
 | `limits.retention_days` | 7 |
+| `limits.artifact_upload_timeout_seconds` (one upload, start to end) | 900 |
 
 There's no pool-wide disk quota, so watch the state directory's disk. Retention removes old output, artifacts and snapshots, not job records.
 
