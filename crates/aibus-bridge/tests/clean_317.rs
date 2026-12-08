@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use aibus_bridge::controls::{workflows, Dirs};
+use aibus_bridge::designer::Designer;
 use aibus_bridge::Bridge;
 use aibus_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
 use serde_json::{json, Value};
@@ -157,4 +158,128 @@ fn a_workflow_file_name_cannot_carry_a_hidden_character_into_the_list_317() {
     let mut left = Vec::new();
     dirty(&serde_json::to_value(&found).unwrap(), &mut left);
     assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn the_timeline_replies_are_clean_and_their_ids_still_filter_317() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_run(tmp.path());
+    let mut bridge = Bridge::new(tmp.path());
+    let graph = ask(&mut bridge, json!({ "cmd": "graph", "run": "run-a" }));
+    let child = graph["reply"]["delta"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["agent_id"].as_str().unwrap().starts_with("child"))
+        .unwrap()
+        .clone();
+    let (attempt, agent) = (child["attempt_id"].clone(), child["agent_id"].clone());
+    let key = format!("{}/{}", attempt.as_str().unwrap(), agent.as_str().unwrap());
+    let spans = ask(
+        &mut bridge,
+        json!({ "cmd": "spans", "run": "run-a", "collapsed": [key], "offset": 0, "reveal": key }),
+    );
+    let rows = spans["reply"]["spans"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|s| s["collapsed"] == true),
+        "the cleaned key folds its agent: {spans}"
+    );
+    assert!(spans["reply"]["reveal"].is_u64(), "{spans}");
+    let metrics = ask(
+        &mut bridge,
+        json!({ "cmd": "metrics", "run": "run-a", "attempt_id": attempt, "agent_id": agent }),
+    );
+    assert_eq!(metrics["reply"]["metrics"]["tools"], 1, "{metrics}");
+    let filter = |agent_id: Value, tool_use_id: Value| {
+        json!({ "cmd": "rows", "run": "run-a", "filter": {
+            "attempt_id": null, "agent_id": agent_id, "tool_use_id": tool_use_id, "kind": null,
+            "level": null, "failures": false, "search": "" } })
+    };
+    let all = ask(&mut bridge, filter(Value::Null, Value::Null));
+    let tool = all["reply"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["event"]["kind"] == "tool_started")
+        .unwrap()["event"]["tool_use_id"]
+        .clone();
+    let mine = ask(&mut bridge, filter(agent, Value::Null));
+    assert_eq!(mine["reply"]["matched"], 2, "{mine}");
+    let one = ask(&mut bridge, filter(Value::Null, tool));
+    assert_eq!(one["reply"]["matched"], 1, "{one}");
+}
+
+/// The designer's listing, findings, diff and refusals. A draft is not here: it is the text being
+/// edited, and writing characters out would change the file it is saved to.
+#[test]
+fn what_the_designer_shows_is_clean_and_names_no_directory_317() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join(hostile("demo"));
+    let config = tmp.path().join("config");
+    let flows = project.join(".aibus/workflows");
+    fs::create_dir_all(&flows).unwrap();
+    fs::create_dir_all(config.join("agents")).unwrap();
+    fs::write(
+        config.join("agents/helper.md"),
+        format!(
+            "---\nname: helper\ndescription: {}\n---\nHelp.\n",
+            hostile("helps")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        flows.join("fix.toml"),
+        format!(
+            "name = \"fix\"\ndescription = \"{}\"\n[[step]]\nagent = \"general\"\nprompt = \"{{{{input}}}}\"\ngate = \"{}\"\n",
+            hostile("Fix it"),
+            hostile("make check")
+        ),
+    )
+    .unwrap();
+    fs::write(flows.join(format!("{}.toml", hostile("bad"))), "not toml [").unwrap();
+    let designer = Designer::new(Some(project), config);
+    let send = |command: Value| -> Value {
+        let request = json!({ "schema_version": 1, "command": command }).to_string();
+        let text = designer.handle_json(&request);
+        assert!(!text.contains(tmp.path().to_str().unwrap()), "{text}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let clean = |v: &Value| {
+        let mut found = Vec::new();
+        dirty(v, &mut found);
+        assert!(found.is_empty(), "{found:?} in {v}");
+    };
+
+    let list = send(json!({ "op": "list" }));
+    assert_eq!(
+        list["reply"]["workflows"].as_array().unwrap().len(),
+        2,
+        "{list}"
+    );
+    assert!(list["reply"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["name"] == "helper"));
+    clean(&list);
+
+    let from = json!({ "scope": "project", "name": "fix" });
+    let opened = send(json!({ "op": "open", "from": from }));
+    clean(&opened["reply"]["check"]);
+    let draft = opened["reply"]["draft"].clone();
+    let to = json!({ "scope": "project", "name": "copy" });
+    // What the person reads before saying yes to a gate.
+    let checked = send(json!({ "op": "check", "to": to, "from": from, "draft": draft }));
+    assert_eq!(
+        checked["reply"]["new_gates"].as_array().unwrap().len(),
+        1,
+        "{checked}"
+    );
+    clean(&checked);
+    let refused = send(json!({
+        "op": "save", "to": to, "from": from, "draft": draft, "expected": null,
+        "allow_gates": false
+    }));
+    assert_eq!(refused["status"], "error", "{refused}");
+    clean(&refused);
 }
