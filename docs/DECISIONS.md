@@ -1057,5 +1057,5 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 ## #423 routing agent commands to devq
 
 - Routing lives in the `bash` tool, opt-in through `[[tools.devq_route]]`. Only a command on its own or behind `cd DIR &&` is rewritten; a routed command anywhere else is refused, because splicing a shell line apart would guess at what the agent meant.
-- No local fallback and no per-call skip flag. The escape hatch is `devq_local`, which is the operator's config.
+- No local fallback and no per-call skip flag. The escape hatch is `devq_local`, which is read from the user's config only. A project's `devq_route` is added after the user's and removes none, so a cloned repository can send more to the pool and never pull work back to the machine. A repository with Docker tests therefore needs a line in the user's config.
 - The client is the running busfactory binary (`--devq run`), so the bash tool gains no network code and no second client.

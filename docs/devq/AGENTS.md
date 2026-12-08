@@ -46,7 +46,11 @@ busfactory --devq artifacts fetch "$job" --output ./out
 
 ## Stopping
 
-Ctrl-C on `run`, `wait` or `logs --follow` only detaches (exit 130), and so does your process being killed. The job keeps going. To stop it, `busfactory --devq cancel "$job"`, or start with `run --cancel-on-interrupt`, which cancels on Ctrl-C (SIGINT, not SIGTERM) and waits for the pool to confirm.
+Ctrl-C on `run`, `wait` or `logs --follow` only detaches (exit 130), and so does your process being killed. The job keeps going. To stop it, `busfactory --devq cancel "$job"`, or start with `run --cancel-on-interrupt`, which cancels on Ctrl-C and waits for the pool to confirm.
+
+`--cancel-on-interrupt` covers SIGINT only. A SIGTERM (a supervisor, a CI step or a tool timing your process out) just detaches, flag or not, so the job keeps running until you cancel it.
+
+Over MCP (`busfactory mcp --devq`) there's no `devq_cancel` or `devq_retry` unless the person started the server with `--allow devq-control`. Without it, ask them to cancel or retry, with `busfactory --devq cancel <id>` or `busfactory --devq retry <id>`.
 
 `wait --timeout` running out (exit 209) doesn't touch the job either.
 
