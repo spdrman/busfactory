@@ -323,3 +323,14 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
 * **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
 * **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
+
+## #424 devq final acceptance
+
+Exceptions to the acceptance criteria. No follow-up issues for them; the full list with what was checked is in docs/devq/ACCEPTANCE.md.
+
+* **Lab only.** Two nodes in the approved dind lab on MARS; physical hosts not tried (owner's answer, 2026-12-08).
+* **No live agent client** against `busfactory mcp --devq`; a scripted stdio client only (owner's answer: fixtures, live checks listed).
+* **One engine.** Docker Engine 29.10.1 on x86_64. Not arm64 workers.
+* **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
+* **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
+* **crates/aibus-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
