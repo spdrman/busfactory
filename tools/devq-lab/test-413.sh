@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# The #413 backend tests against a real Swarm: build the test binary (not privileged), bring the lab
+# up, run the binary next to the manager, take the lab down. Env: see lib.sh. Starts privileged
+# containers, so it needs DEVQ_LAB_PRIVILEGED_OK=1.
+set -euo pipefail
+cd "$(dirname "$0")"
+. ./lib.sh
+[ "${DEVQ_LAB_PRIVILEGED_OK:-}" = 1 ] || die "this starts privileged containers; set DEVQ_LAB_PRIVILEGED_OK=1 once the host's owner has agreed"
+RUST_IMAGE=${DEVQ_LAB_RUST_IMAGE:-bf-gate:1.89}
+BIN_VOLUME=bf-lab-$LAB_ID-bin
+RUNNER=bf-lab-$LAB_ID-test
+mkdir -p ../../docs/devq/data
+log=../../docs/devq/data/413-lab-$(date -u +%Y%m%dT%H%M%SZ).log
+
+cleanup() {
+  dk rm -f "$RUNNER" >/dev/null 2>&1 || true
+  ./down.sh
+  dk volume rm -f "$BIN_VOLUME" >/dev/null 2>&1 || true
+}
+
+main() {
+  say "build swarm_lab_413 with $RUST_IMAGE"
+  # the source goes in over stdin: no host mounts
+  COPYFILE_DISABLE=1 tar -cf - -C ../.. --exclude=.git --exclude=target --exclude=node_modules --exclude=desktop . \
+    | dk run --rm -i --name "bf-lab-$LAB_ID-build" --platform "$PLATFORM" --memory 6g --memory-swap 6g --cpus 4 \
+        -v bf-cargo-registry:/usr/local/cargo/registry -v bf-cargo-git:/usr/local/cargo/git -v bf-sccache:/sccache \
+        -v "${DEVQ_LAB_TARGET_VOLUME:-bf-t-i4}:/tmp/target" -v "$BIN_VOLUME:/out" -e CARGO_TARGET_DIR=/tmp/target "$RUST_IMAGE" \
+        sh -c 'mkdir /tmp/src && cd /tmp/src && tar -xf - && cargo test -p aibus-devq --locked --test swarm_lab_413 --no-run 2>&1 \
+               && cp "$(ls -t /tmp/target/debug/deps/swarm_lab_413-* | grep -v "\\.d$" | head -1)" /out/swarm_lab_413'
+
+  [ "${DEVQ_LAB_KEEP:-}" = 1 ] || trap cleanup EXIT
+  ./up.sh
+  local image; image=$(cat "$JOB_IMAGE_FILE")
+  dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
+      --memory 256m --memory-swap 256m --cpus 0.5 -v "$BIN_VOLUME:/out:ro" \
+      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e DEVQ_LAB_IMAGE="$image" -e DEVQ_LAB_PAUSE_B=1 \
+      "$RUST_IMAGE" timeout 1500 /out/swarm_lab_413 --ignored --test-threads=1 --nocapture 2>&1 \
+    | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case $line in
+          *DEVQ-PAUSE-B*) say "pausing $NODE_B"; dk pause "$NODE_B" >/dev/null ;;
+          *DEVQ-UNPAUSE-B*) say "unpausing $NODE_B"; dk unpause "$NODE_B" >/dev/null ;;
+        esac
+      done
+}
+main 2>&1 | tee "$log"
+echo "transcript: $log"
+grep -q "^test result: ok" "$log"

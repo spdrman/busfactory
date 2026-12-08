@@ -31,17 +31,8 @@ use bollard::Docker;
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
-/// A service with this label only holds reservations back as node headroom. What it reserves comes
-/// off the node's capacity.
-pub const LABEL_GUARD: &str = "devq.guard";
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "devq.service";
-/// Older engines cannot set a job's swap to zero.
-const MIN_ENGINE_MAJOR: u32 = 29;
-/// How long one `remove` waits for the task record to go before it says "not confirmed". Short,
-/// because the coordinator asks again on its next pass.
-const STOP_WAIT: Duration = Duration::from_secs(3);
-const LOG_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct SwarmBackend {
     /// `None` takes `DOCKER_HOST`, the docker context or the local socket.
@@ -69,15 +60,6 @@ fn status_code(e: &Error) -> Option<u16> {
     match e {
         Error::DockerResponseServerError { status_code, .. } => Some(*status_code),
         _ => None,
-    }
-}
-
-/// `Ok(None)` for a 404.
-fn found<T>(r: Result<T, Error>, what: &'static str) -> Result<Option<T>, BackendError> {
-    match r {
-        Ok(v) => Ok(Some(v)),
-        Err(e) if status_code(&e) == Some(404) => Ok(None),
-        Err(e) => Err(unavailable(what)(e)),
     }
 }
 
@@ -247,12 +229,15 @@ impl SwarmBackend {
     }
 
     async fn service(&self, name: &str) -> Result<Option<Service>, BackendError> {
-        let docker = self.docker().await?;
         // The API also takes an id (prefix) here, so check what came back is the name asked for.
-        Ok(
-            found(docker.inspect_service(name, None).await, "inspect service")?
-                .filter(|s| s.spec.as_ref().and_then(|s| s.name.as_deref()) == Some(name)),
-        )
+        match self.docker().await?.inspect_service(name, None).await {
+            Ok(s) => {
+                Ok(Some(s)
+                    .filter(|s| s.spec.as_ref().and_then(|s| s.name.as_deref()) == Some(name)))
+            }
+            Err(e) if status_code(&e) == Some(404) => Ok(None),
+            Err(e) => Err(unavailable("inspect service")(e)),
+        }
     }
 
     async fn tasks(&self, service_id: Option<&str>) -> Result<Vec<Task>, BackendError> {
@@ -365,12 +350,15 @@ impl Backend for SwarmBackend {
     }
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        // Older engines cannot set a job's swap to zero.
+        const MIN_ENGINE_MAJOR: u32 = 29;
         let docker = self.docker().await?;
         let nodes = docker
             .list_nodes(None)
             .await
             .map_err(unavailable("list nodes"))?;
-        let filters = HashMap::from([("label", vec![format!("{LABEL_GUARD}=true")])]);
+        // A guard only holds reservations back as node headroom, so they come off the capacity.
+        let filters = HashMap::from([("label", vec!["devq.guard=true"])]);
         let options = ListServicesOptionsBuilder::new().filters(&filters).build();
         let guards: HashSet<String> = docker
             .list_services(Some(options))
@@ -623,6 +611,7 @@ impl Backend for SwarmBackend {
         if !self.ours(labels_of(&service)) {
             return Ok(Vec::new());
         }
+        const LOG_TIMEOUT: Duration = Duration::from_secs(30);
         let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
         let mut stream = self.docker().await?.service_logs(name, Some(options));
         let read = async {
@@ -696,7 +685,8 @@ impl Backend for SwarmBackend {
                 }
             }
         }
-        let deadline = tokio::time::Instant::now() + STOP_WAIT;
+        // Short, because the coordinator asks again on its next pass.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         while !self.lingering(name).await?.is_empty() {
             if tokio::time::Instant::now() >= deadline {
                 return Err(BackendError::new(
