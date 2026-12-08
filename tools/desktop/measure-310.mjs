@@ -44,7 +44,7 @@ const round = (v) => Math.round(v);
 process.on("uncaughtException", async (e) => {
   console.log(`${dataset}: ${e.stack}`);
   try {
-    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ agents: T.querySelectorAll(".agent").length, rows: T.querySelectorAll("tr[aria-label]").length, banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
+    console.log(await wd("POST", `${session}/execute/sync`, { script: `const T = document.querySelector('section[aria-label="Trace"]'); return JSON.stringify({ agents: T.querySelectorAll(".agent").length, rows: T.querySelectorAll('[role="row"][aria-label^="Event "]').length, last: Math.max(0, ...[...T.querySelectorAll('[role="row"][aria-label^="Event "]')].map((r) => parseInt(r.getAttribute("aria-label").slice(6), 10))), highestPainted: Math.max(0, ...Object.keys(window.__painted ?? {}).map(Number)), scroll: ((s) => s && [s.scrollTop, s.scrollHeight, s.clientHeight])(T.querySelector(".timeline__scroll")), timeline: [...T.querySelectorAll('[role="status"]')].map((e) => e.textContent), banner: document.querySelector(".banner")?.textContent, graph: T.querySelector(".graph__bar")?.textContent, size: [innerWidth, innerHeight], canvas: [T.querySelector(".graph__canvas")?.offsetWidth, T.querySelector(".graph__canvas")?.offsetHeight] });`, args: [] }));
   } catch (again) {
     console.log(`no page state: ${again.message}`);
   }
@@ -52,8 +52,13 @@ process.on("uncaughtException", async (e) => {
 });
 
 const step = (name) => console.log(`${dataset}: ${name}`);
+// The shell can take longer than the session to appear, and the start-up fixture replay takes the
+// window when it lands, so a run is only picked once both are done.
+const sync = (script) => wd("POST", `${session}/execute/sync`, { script, args: [] });
+const ready = `return !!document.getElementById("ws-nav-trace") && !!document.querySelector(".banner")?.textContent.includes("Recorded fixture");`;
+for (let i = 0; i < 240 && !(await sync(ready)); i++) await sleep(500);
 await sleep(3000);
-await wd("POST", `${session}/execute/sync`, { script: `document.getElementById("ws-nav-trace").click()`, args: [] });
+await sync(`document.getElementById("ws-nav-trace").click()`);
 await page(`await until(() => document.querySelector('select[aria-label="Recorded runs"]').options.length > 1, "run list");`);
 
 const events = fs.readFileSync(`${runsDir}/run-1/events.jsonl`, "utf8").trimEnd().split("\n");
@@ -117,6 +122,25 @@ const frames = await page(`
     t = now;
   }
   return out;`);
+
+// The numbers so far, so a live phase that fails still leaves them.
+console.log(
+  JSON.stringify({
+    partial: dataset,
+    first_render_ms: { median: round(median(first)), all: first.map(round) },
+    selection_ms: { p95: round(p95(selections)), median: round(median(selections)), max: round(Math.max(...selections)) },
+    pan_zoom_frame_ms: { p95: round(p95(frames)) },
+  }),
+);
+
+// Selecting agents narrowed the event list to one of them (#311), which would hide every other
+// agent's appends: show all again and go back to the tail.
+await page(`
+  [...T.querySelectorAll("button")].find((b) => b.textContent.includes("only, show all"))?.click();
+  await until(() => ![...T.querySelectorAll("button")].some((b) => b.textContent.includes("only, show all")), "the whole list");
+  await painted();
+  await until(() => { const s = T.querySelector(".timeline__scroll"); s.scrollTop = s.scrollHeight; return lastPosition() >= arguments[0]; }, "tail of the whole list");
+  await painted();`, total);
 
 // Live append: events written to the run on screen, timed from the write to the paint of their row.
 const agentIds = [...new Set(events.map((l) => JSON.parse(l).agent_id).filter(Boolean))];
