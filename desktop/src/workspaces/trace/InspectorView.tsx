@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
-import type { EdgeDto } from "../../../../crates/aibus-bridge/bindings/EdgeDto";
+import { useMemo, useState } from "react";
 import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
-import type { ToolCallDto } from "../../../../crates/aibus-bridge/bindings/ToolCallDto";
 import { loadAgentTools, loadEdge } from "../../../../crates/aibus-bridge/ts/bridge";
 import { duration } from "../../data/format";
+import { useLatest } from "../../data/useLatest";
 import { statusOf } from "../run/graph/model";
 import { useTrace } from "./context";
 import { Metrics, Transcript } from "./Telemetry";
@@ -11,18 +10,9 @@ import { Metrics, Transcript } from "./Telemetry";
 /** The edge into a node with the event ids behind it, or why there is none to show. */
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
   const { run, invoke, graph } = useTrace();
-  const [found, setFound] = useState<{ for: GraphNodeDto; edge: EdgeDto; total: number } | { for: GraphNodeDto; error: string } | null>(null);
-  useEffect(() => {
-    if (!run || !invoke || node.level === null) return;
-    let stop = false;
-    loadEdge(invoke, run, node.attempt_id, node.agent_id).then(
-      (r) => !stop && setFound({ for: node, ...r }),
-      (e) => !stop && setFound({ for: node, error: String(e) }),
-    );
-    return () => void (stop = true);
-  }, [run, invoke, node]);
+  const id = run && invoke && node.level !== null ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
+  const now = useLatest(id, node, () => loadEdge(invoke!, run!, node.attempt_id, node.agent_id));
   if (node.level === null) return <p className="muted">This agent has no delegation edge.</p>;
-  const now = found && found.for.agent_id === node.agent_id && found.for.attempt_id === node.attempt_id ? found : null;
   return (
     <section aria-label="Delegation edge">
       <h3>Delegation edge</h3>
@@ -36,15 +26,15 @@ function EdgeDetails({ node }: { node: GraphNodeDto }) {
       </dl>
       <h3>Supporting events</h3>
       {now && "error" in now && <p>Evidence unavailable: {now.error}</p>}
-      {now && "edge" in now && now.total === 0 && <p>Evidence unavailable.</p>}
-      {now && "edge" in now && now.total > 0 && (
+      {now && "value" in now && now.value.total === 0 && <p>Evidence unavailable.</p>}
+      {now && "value" in now && now.value.total > 0 && (
         <ul aria-label="Supporting event ids">
-          {now.edge.sources.map((s) => (
+          {now.value.edge.sources.map((s) => (
             <li key={s.event_id}>
               <code>{s.event_id}</code> {s.visibility}/{s.origin}
             </li>
           ))}
-          {now.total > now.edge.sources.length && <li>and {now.total - now.edge.sources.length} more</li>}
+          {now.value.total > now.value.edge.sources.length && <li>and {now.value.total - now.value.edge.sources.length} more</li>}
         </ul>
       )}
     </section>
@@ -55,16 +45,10 @@ function EdgeDetails({ node }: { node: GraphNodeDto }) {
 function Tools({ node }: { node: GraphNodeDto }) {
   const { run, invoke } = useTrace();
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<{ tools: ToolCallDto[]; total: number }>({ tools: [], total: 0 });
-  useEffect(() => {
-    if (!run || !invoke || node.tools === 0) return;
-    let stop = false;
-    loadAgentTools(invoke, run, node.attempt_id, node.agent_id, offset).then(
-      (r) => !stop && setPage(r),
-      () => !stop && setPage({ tools: [], total: 0 }),
-    );
-    return () => void (stop = true);
-  }, [run, invoke, node, offset]);
+  const id = run && invoke && node.tools > 0 ? JSON.stringify([run, node.attempt_id, node.agent_id]) : null;
+  const asking = useMemo(() => ({ node, offset }), [node, offset]);
+  const found = useLatest(id, asking, () => loadAgentTools(invoke!, run!, node.attempt_id, node.agent_id, offset));
+  const page = found && "value" in found ? found.value : { tools: [], total: 0 };
   if (node.tools === 0) return <p className="muted">No tool calls recorded.</p>;
   return (
     <section aria-label="Tool calls">

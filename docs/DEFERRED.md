@@ -281,3 +281,11 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
 - **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
 
+
+## #316 performance and data scale
+
+* **macOS.** Nothing is measured in WKWebView.
+* **Waterfall after an append** rebuilds the row order, so its cost grows with the run (docs/desktop/PERF-316.md). Keeping the order up to date as events arrive would fix it.
+* **`Command::Projection`** still answers with the whole run, far over 1 MB at large. The app doesn't call it; the `Subscriber` reload path in `ts/bridge.ts` still names it.
+* **500 visible graph nodes** were not tried: the cap is 200.
+* **The #310 and #311 notes** about `list_runs` reading every run on each call, and about the first filter on a long run not being timed, are done here.

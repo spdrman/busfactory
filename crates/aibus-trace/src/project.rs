@@ -259,6 +259,10 @@ impl Projector {
         self.agents.get(&(attempt, agent.to_owned())).copied()
     }
 
+    pub fn tool_index(&self, attempt: Uuid, tool_use_id: &str) -> Option<usize> {
+        self.tools.get(&(attempt, tool_use_id.to_owned())).copied()
+    }
+
     /// The delegation edge into agent `index`, as far as the events so far say. `None` for the
     /// lead. A parent nothing names gives an `Unavailable` edge.
     pub fn edge(&self, index: usize) -> Option<Edge> {

@@ -15,7 +15,7 @@
 #![forbid(unsafe_code)]
 
 mod live;
-pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
+pub use live::{Bridge, MAX_CACHED_EVENTS, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
 
 use std::fmt;
 use std::path::Path;
@@ -598,9 +598,8 @@ fn check_schema(req: &Request) -> Result<(), BridgeError> {
     ))
 }
 
-fn runs(root: &Path) -> Vec<RunDto> {
-    view::fleet(root)
-        .iter()
+fn runs(rows: &[view::RunRow]) -> Vec<RunDto> {
+    rows.iter()
         .map(|r| RunDto {
             id: r.id.clone(),
             state: wire(r.state),

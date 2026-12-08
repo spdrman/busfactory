@@ -5,8 +5,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
-use aibus_trace::view::{self, clean, Recorded, LEVELS_LEGEND, PARENT_UNAVAILABLE};
+use aibus_trace::view::{self, clean, millis, Recorded, RunRow, LEVELS_LEGEND, PARENT_UNAVAILABLE};
 use aibus_trace::{EventKind, Projector, TraceEvent};
 use uuid::Uuid;
 
@@ -20,8 +21,10 @@ pub const MAX_GRAPH_NODES: u32 = 500;
 pub const MAX_PAGE: u32 = 200;
 /// The most rows or spans in one window.
 pub const MAX_ROWS: u32 = 500;
-/// Past this many runs held at once, the cache starts over.
+/// The most runs held at once, and the most events across them. Past either, the run left longest
+/// is dropped and read again if it is asked for; the run being asked for always stays.
 const MAX_CACHED_RUNS: usize = 4;
+pub const MAX_CACHED_EVENTS: usize = 200_000;
 /// Longest piece of trace text sent to the UI.
 const TEXT: usize = 160;
 
@@ -32,6 +35,15 @@ struct AgentTools {
     calls: Vec<usize>,
     failed: u32,
     open: u32,
+}
+
+/// What one attempt's numbers need, kept up to date so asking for them reads no event (#316).
+#[derive(Default)]
+struct Totals {
+    /// The earliest and latest of aibus's clock, each with the index of its event.
+    clock: Option<[(i64, u32); 2]>,
+    tools: u32,
+    failed: u32,
 }
 
 struct Run {
@@ -48,6 +60,15 @@ struct Run {
     tools: HashMap<(Uuid, String), AgentTools>,
     /// Per tool, the agent and outcome it is counted under.
     counted: Vec<Option<(String, aibus_trace::ToolOutcome)>>,
+    /// Per agent, the indexes of its events in `events`.
+    by_agent: HashMap<(Uuid, String), Vec<u32>>,
+    attempts: HashMap<Uuid, Totals>,
+    /// Per tool, whether its attempt's totals count it as failed.
+    failed_tools: Vec<bool>,
+    /// Events the queries have looked at.
+    scanned: u64,
+    /// When this run was last asked for, on the bridge's counter.
+    used: u64,
     /// The last event list filter and the events that match it, extended as the run grows.
     matched: Option<page::Matched>,
     /// The waterfall's row order, rebuilt when the run grows or something folds.
@@ -66,6 +87,11 @@ impl Run {
             changed: Vec::new(),
             tools: HashMap::new(),
             counted: Vec::new(),
+            by_agent: HashMap::new(),
+            attempts: HashMap::new(),
+            failed_tools: Vec::new(),
+            scanned: 0,
+            used: 0,
             matched: None,
             waterfall: None,
         }
@@ -76,6 +102,28 @@ impl Run {
         e.position = at as u64 + 1;
         let touched = self.projector.push(&e);
         let p = self.projector.so_far();
+        if let Some(agent) = &e.agent_id {
+            let key = (e.attempt_id, agent.clone());
+            self.by_agent.entry(key).or_default().push(at as u32);
+        }
+        let totals = self.attempts.entry(e.attempt_id).or_default();
+        if let Some(ms) = millis(&e.observed_at) {
+            let now = (ms, at as u32);
+            let [first, last] = totals.clock.get_or_insert([now, now]);
+            *first = (*first).min(now);
+            *last = (*last).max(now);
+        }
+        if let Some(i) = touched.tool {
+            // A new tool is always the last one, and its attempt is this event's.
+            if i == self.failed_tools.len() {
+                self.failed_tools.push(false);
+                totals.tools += 1;
+            }
+            if !self.failed_tools[i] && p.tools[i].outcome == aibus_trace::ToolOutcome::Failed {
+                self.failed_tools[i] = true;
+                totals.failed += 1;
+            }
+        }
         self.changed.resize(p.agents.len(), at);
         for i in touched.agents {
             self.changed[i] = at;
@@ -213,8 +261,14 @@ impl Run {
 pub struct Bridge {
     root: PathBuf,
     runs: HashMap<String, Run>,
+    /// The run list's rows, each with the file it was read from.
+    listed: HashMap<String, (Stamp, RunRow)>,
     bytes_read: u64,
+    asked: u64,
 }
+
+/// A trace file as the run list saw it: identity, length and modification time.
+type Stamp = ((u64, u64), u64, Option<SystemTime>);
 
 #[cfg(unix)]
 fn identity(m: &fs::Metadata) -> (u64, u64) {
@@ -232,7 +286,9 @@ impl Bridge {
         Self {
             root: root.into(),
             runs: HashMap::new(),
+            listed: HashMap::new(),
             bytes_read: 0,
+            asked: 0,
         }
     }
 
@@ -240,6 +296,35 @@ impl Bridge {
     /// of the run, which is what the tests count.
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
+    }
+
+    /// Events held in memory across the cached runs.
+    pub fn events_held(&self) -> usize {
+        self.runs.values().map(|r| r.events.len()).sum()
+    }
+
+    /// Events the row and number queries have looked at, over the runs held now.
+    pub fn events_scanned(&self) -> u64 {
+        self.runs.values().map(|r| r.scanned).sum()
+    }
+
+    /// Every run under the root. A trace is read again only when its file changed.
+    fn list(&mut self) -> Vec<RunRow> {
+        let mut had = std::mem::take(&mut self.listed);
+        view::fleet_by(&self.root, |name| {
+            let stamp = fs::symlink_metadata(self.root.join(name).join("events.jsonl"))
+                .map(|m| (identity(&m), m.len(), m.modified().ok()))
+                .unwrap_or_default();
+            let row = match had.remove(name) {
+                Some((s, row)) if s == stamp => row,
+                _ => {
+                    self.bytes_read += stamp.1;
+                    view::run_row(&self.root, name)
+                }
+            };
+            self.listed.insert(name.to_owned(), (stamp, row.clone()));
+            row
+        })
     }
 
     /// The run, caught up with its file.
@@ -277,8 +362,21 @@ impl Bridge {
         if run.events.is_empty() && run.unsupported_schema > 0 {
             return Err(unsupported(name, run.unsupported_schema));
         }
-        if self.runs.len() >= MAX_CACHED_RUNS {
-            self.runs.clear();
+        self.asked += 1;
+        run.used = self.asked;
+        // Room for this one: the runs left longest go first.
+        while self.runs.len() >= MAX_CACHED_RUNS
+            || self.events_held() + run.events.len() > MAX_CACHED_EVENTS
+        {
+            let Some(oldest) = self
+                .runs
+                .iter()
+                .min_by_key(|(_, r)| r.used)
+                .map(|(n, _)| n.clone())
+            else {
+                break;
+            };
+            self.runs.remove(&oldest);
         }
         Ok(self.runs.entry(name.to_owned()).or_insert(run))
     }
@@ -288,7 +386,7 @@ impl Bridge {
         check_schema(req)?;
         match &req.command {
             Command::ListRuns => Ok(Reply::Runs {
-                runs: runs(&self.root),
+                runs: runs(&self.list()),
             }),
             Command::Projection { run } => {
                 let r = self.follow(run)?;
