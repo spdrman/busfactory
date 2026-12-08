@@ -141,13 +141,25 @@ fn stack_info() -> StackInfo {
     }
 }
 
-/// Whether the window may navigate to `url`.
-pub fn allowed_navigation(_url: &Url, _dev: bool) -> bool {
-    true
+/// Whether the window may navigate to `url`: the app's own pages, plus Vite under `tauri dev`. The
+/// CSP does not cover navigation, so without this a link or a script could replace the app with a
+/// remote page in the same window.
+pub fn allowed_navigation(url: &Url, dev: bool) -> bool {
+    matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (dev && url.as_str().starts_with("http://localhost:5173/"))
 }
 
 pub fn run() {
     tauri::Builder::default()
+        // A plugin only because that is where tauri takes a navigation hook for configured windows. It
+        // has no commands, so it needs no permission.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_, url| allowed_navigation(url, tauri::is_dev()))
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![replay_fixture, stack_info])
         .run(tauri::generate_context!())
         .expect("error while running the aibus desktop host");

@@ -1,3 +1,34 @@
 {
-  "bundle": { "active": false }
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "aibus Desktop",
+  "identifier": "org.devshell.aibus.desktop",
+  "bundle": {
+    "active": true,
+    "license": "MIT",
+    "category": "DeveloperTool",
+    "shortDescription": "Unsigned preview of the busfactory desktop app",
+    "icon": [
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/aibus-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
+          "/usr/share/doc/aibus-desktop/copyright": "../../LICENSE"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/doc/aibus-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
+          "/usr/share/doc/aibus-desktop/copyright": "../../LICENSE"
+        }
+      }
+    },
+    "macOS": {
+      "files": {
+        "Resources/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
+        "Resources/LICENSE.txt": "../../LICENSE"
+      }
+    }
+  }
 }
