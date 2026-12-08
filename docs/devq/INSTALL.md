@@ -1,6 +1,6 @@
 # Setting up a devq pool
 
-devq is part of the `busfactory` command. There's no `devq` executable and no daemon to install beyond the coordinator, which is `busfactory --devq serve`. [AGENTS.md](AGENTS.md) covers using it from scripts and agents.
+devq is part of the `busfactory` command. There's no `devq` executable and no daemon to install beyond the coordinator, which is `busfactory --devq serve`. [AGENTS.md](AGENTS.md) covers using it from scripts and agents. For a two host setup with TLS, a service file and day to day running, see [DEPLOY.md](DEPLOY.md), [RUNBOOK.md](RUNBOOK.md) and [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 `run` and `submit` send your source to the coordinator, and workers fetch it when the pool runs runners (`server.worker_url`, see [RESULTS.md](RESULTS.md)). Without runners a job runs its command on the image alone.
 
