@@ -1,0 +1,258 @@
+//! A coordinator with runners over a fake pool, serving on loopback, and the calls a runner makes.
+#![allow(dead_code)]
+
+use std::path::Path;
+use std::sync::Arc;
+
+use aibus_devq::auth::{Principal, Tokens};
+use aibus_devq::client::HttpClient;
+use aibus_devq::coordinator::Coordinator;
+use aibus_devq::server;
+use aibus_devq_core::api::ArtifactInfo;
+use aibus_devq_core::backend::{service_name, ServiceSpec};
+use aibus_devq_core::clock::FakeClock;
+use aibus_devq_core::config::{DevqConfig, Image};
+use aibus_devq_core::fake::FakeBackend;
+use aibus_devq_core::report::{
+    FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV, RUNNER_API,
+};
+use aibus_devq_core::{ArtifactPattern, JobId, JobRequest, JobState, JobStatus, ResourceRequest};
+use reqwest::{Method, StatusCode};
+use sha2::{Digest, Sha256};
+
+pub const GIB: u64 = 1 << 30;
+
+pub struct Rig {
+    pub dir: tempfile::TempDir,
+    pub clock: Arc<FakeClock>,
+    pub backend: Arc<FakeBackend>,
+    pub coordinator: Arc<Coordinator>,
+    pub url: String,
+    pub http: reqwest::Client,
+}
+
+/// One attempt as its runner knows it.
+pub struct Attempt {
+    pub job: JobId,
+    pub name: String,
+    pub spec: ServiceSpec,
+    pub base: String,
+    pub token: String,
+}
+
+pub fn operator() -> Principal {
+    Principal {
+        name: "local".into(),
+        operator: true,
+    }
+}
+
+pub async fn rig_with(change: impl FnOnce(&mut DevqConfig, &Path)) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(100 * 86_400_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 16 * GIB,
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.server.worker_url = Some(url.clone());
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+        },
+    );
+    change(&mut config, dir.path());
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    let tokens = Tokens::load_or_create(&coordinator.config().server.state_dir).unwrap();
+    tokio::spawn(server::serve(
+        coordinator.clone(),
+        tokens,
+        listener,
+        std::future::pending(),
+    ));
+    Rig {
+        dir,
+        clock,
+        backend,
+        coordinator,
+        url,
+        http: reqwest::Client::new(),
+    }
+}
+
+pub async fn rig() -> Rig {
+    rig_with(|_, _| {}).await
+}
+
+pub fn request(key: &str, artifacts: &[(&str, bool)]) -> JobRequest {
+    let mut request: JobRequest = serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": key,
+        "env": {"RUST_BACKTRACE": "1"},
+    }))
+    .unwrap();
+    request.artifacts = artifacts
+        .iter()
+        .map(|&(glob, required)| ArtifactPattern {
+            glob: glob.into(),
+            required,
+        })
+        .collect();
+    request
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn info(id: &str, name: &str, bytes: &[u8]) -> ArtifactInfo {
+    ArtifactInfo {
+        id: id.into(),
+        name: name.into(),
+        size: bytes.len() as u64,
+        sha256: digest(bytes),
+    }
+}
+
+pub fn chunk(seq: u64, data: &str) -> LogChunk {
+    LogChunk {
+        seq,
+        stream: LogStream::Stdout,
+        data: data.into(),
+        at_ms: 1,
+    }
+}
+
+impl Rig {
+    pub async fn tick(&self) {
+        self.coordinator.reconcile().await.unwrap();
+    }
+
+    pub fn status(&self, job: JobId) -> JobStatus {
+        self.coordinator.status(&operator(), job).unwrap()
+    }
+
+    pub fn state(&self, job: JobId) -> JobState {
+        self.status(job).state
+    }
+
+    /// Submits and reconciles until the task is running.
+    pub async fn start(&self, request: JobRequest) -> Attempt {
+        let job = self
+            .coordinator
+            .submit(&operator(), &request)
+            .unwrap()
+            .job_id;
+        self.tick().await;
+        self.tick().await;
+        self.attempt(job)
+    }
+
+    pub fn attempt(&self, job: JobId) -> Attempt {
+        let status = self.status(job);
+        let name = service_name("local", job, status.attempt.number);
+        let spec = self.backend.spec(&name).expect("a service");
+        let id = spec.env[ATTEMPT_ENV].clone();
+        let token = spec.secrets[0].data.clone().unwrap();
+        Attempt {
+            job,
+            name,
+            base: format!("{}{RUNNER_API}/{id}", self.url),
+            token,
+            spec,
+        }
+    }
+
+    pub async fn send(
+        &self,
+        method: Method,
+        url: String,
+        token: &str,
+        body: Vec<u8>,
+    ) -> StatusCode {
+        self.http
+            .request(method, url)
+            .bearer_auth(token)
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+
+    pub async fn logs(&self, a: &Attempt, chunks: &[LogChunk]) -> StatusCode {
+        let body = serde_json::to_vec(chunks).unwrap();
+        self.send(Method::POST, format!("{}/logs", a.base), &a.token, body)
+            .await
+    }
+
+    pub async fn upload(&self, a: &Attempt, path_digest: &str, bytes: &[u8]) -> StatusCode {
+        let url = format!("{}/artifacts/{path_digest}", a.base);
+        self.send(Method::PUT, url, &a.token, bytes.to_vec()).await
+    }
+
+    pub async fn report(&self, a: &Attempt, report: &FinalReport) -> StatusCode {
+        let body = serde_json::to_vec(report).unwrap();
+        self.send(Method::POST, format!("{}/report", a.base), &a.token, body)
+            .await
+    }
+
+    /// An HTTP client holding the operator's token.
+    pub fn client(&self) -> HttpClient {
+        let mut config = DevqConfig::default();
+        config.client.url = self.url.clone();
+        config.client.token_file = Some(
+            self.coordinator
+                .config()
+                .server
+                .state_dir
+                .join("client.token"),
+        );
+        HttpClient::connect(&config).unwrap()
+    }
+
+    /// The task ends as the engine sees it, then two passes.
+    pub async fn finish(&self, a: &Attempt, exit_code: i32) {
+        self.backend.finish(&a.name, exit_code);
+        self.tick().await;
+        self.tick().await;
+    }
+}
+
+impl Attempt {
+    /// A report of a command that exited with `code`.
+    pub fn exited(&self, rig: &Rig, code: i32) -> FinalReport {
+        let status = rig.status(self.job);
+        FinalReport {
+            job_id: self.job,
+            attempt_id: status.attempt.id,
+            termination: Termination::Exited,
+            command_exit_code: Some(code),
+            signal: None,
+            started_at_ms: 1,
+            finished_at_ms: 2,
+            last_log_seq: 0,
+            logs_truncated: false,
+            artifacts: Vec::new(),
+            missing_artifacts: Vec::new(),
+            oom_killed: false,
+            message: None,
+            collection_error: None,
+        }
+    }
+}

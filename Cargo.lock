@@ -159,6 +159,7 @@ version = "0.2.1"
 dependencies = [
  "aibus-devq-core",
  "async-trait",
+ "base64 0.22.1",
  "bollard",
  "bytes",
  "clap",
@@ -214,6 +215,7 @@ dependencies = [
 name = "aibus-devq-runner"
 version = "0.2.1"
 dependencies = [
+ "aibus-devq",
  "aibus-devq-core",
  "rcgen",
  "reqwest",

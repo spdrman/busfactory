@@ -6,26 +6,29 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aibus_devq_core::api::{
-    ArtifactList, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
-};
+use aibus_devq_core::api::{ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS};
 use aibus_devq_core::config::DevqConfig;
+use aibus_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use aibus_devq_core::resources::parse_bytes;
 use aibus_devq_core::snapshot::{is_digest, SnapshotManifest};
-use aibus_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest};
+use aibus_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
 use bytes::Bytes;
+use futures_util::StreamExt;
 use http::{header, Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::Incoming;
+use http_body_util::combinators::UnsyncBoxBody;
+use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Frame, Incoming};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
+use tokio_util::io::ReaderStream;
 
 use crate::auth::Tokens;
 use crate::coordinator::Coordinator;
@@ -35,6 +38,9 @@ const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// The largest manifest ahead of a snapshot's archive.
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 256;
+/// The largest batch of log chunks or final report a runner sends: 32 chunks of 8 KiB, each byte of
+/// which may take six in JSON, or a thousand artifact entries.
+const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// A peer that sends nothing for this long is dropped.
 const IDLE: Duration = Duration::from_secs(60);
 
@@ -42,6 +48,7 @@ struct Api {
     coordinator: Arc<Coordinator>,
     tokens: Tokens,
     staging: Semaphore,
+    uploads: Semaphore,
 }
 
 /// The TLS side of the listener, when the configuration names a certificate.
@@ -79,6 +86,8 @@ pub async fn serve(
         coordinator,
         tokens,
         staging,
+        // Artifact uploads being written at once; more wait.
+        uploads: Semaphore::new(8),
     });
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks = tokio::task::JoinSet::new();
@@ -131,12 +140,37 @@ async fn connection(api: Arc<Api>, stream: impl AsyncRead + AsyncWrite + Unpin +
     }
 }
 
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<UnsyncBoxBody<Bytes, std::io::Error>>;
+
+fn bytes(body: impl Into<Bytes>) -> Reply {
+    Response::new(
+        Full::new(body.into())
+            .map_err(|never| match never {})
+            .boxed_unsync(),
+    )
+}
+
+/// A file, read as it is sent.
+async fn stream(path: &std::path::Path) -> Result<Reply, DevqError> {
+    let gone = |e: std::io::Error| {
+        let code = match e.kind() {
+            std::io::ErrorKind::NotFound => ErrorCode::NotFound,
+            _ => ErrorCode::Internal,
+        };
+        DevqError::new(code, format!("that file cannot be read: {e}"))
+    };
+    let file = tokio::fs::File::open(path).await.map_err(gone)?;
+    let length = file.metadata().await.map_err(gone)?.len();
+    let body = StreamBody::new(ReaderStream::new(file).map(|c| c.map(Frame::data))).boxed_unsync();
+    let mut response = Response::new(body);
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    Ok(response)
+}
 
 fn json(status: StatusCode, body: &impl Serialize) -> Reply {
-    let mut response = Response::new(Full::new(Bytes::from(
-        serde_json::to_vec(body).unwrap_or_default(),
-    )));
+    let mut response = bytes(serde_json::to_vec(body).unwrap_or_default());
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -169,14 +203,17 @@ fn bad(message: impl Into<String>) -> DevqError {
     DevqError::new(ErrorCode::InvalidArgument, message)
 }
 
-async fn read_json<T: serde::de::DeserializeOwned>(body: Incoming) -> Result<T, DevqError> {
-    let bytes = tokio::time::timeout(IDLE, Limited::new(body, MAX_JSON_BYTES).collect())
+async fn read_json<T: serde::de::DeserializeOwned>(
+    body: Incoming,
+    limit: usize,
+) -> Result<T, DevqError> {
+    let bytes = tokio::time::timeout(IDLE, Limited::new(body, limit).collect())
         .await
         .map_err(|_| bad("the request body took too long"))?
         .map_err(|_| {
             DevqError::new(
                 ErrorCode::PayloadTooLarge,
-                format!("the request body is over {MAX_JSON_BYTES} bytes or broke off"),
+                format!("the request body is over {limit} bytes or broke off"),
             )
         })?
         .to_bytes();
@@ -202,8 +239,14 @@ impl Api {
         let authorization = request
             .headers()
             .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok());
-        let who = self.tokens.check(authorization)?;
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        // Runners carry their attempt's token, which opens nothing else.
+        if let Some(rest) = request.uri().path().strip_prefix(RUNNER_API) {
+            let rest = rest.to_string();
+            return self.runner(&rest, authorization.as_deref(), request).await;
+        }
+        let who = self.tokens.check(authorization.as_deref())?;
         let method = request.method().clone();
         let path = request.uri().path().to_string();
         // Only for its query decoding.
@@ -233,7 +276,7 @@ impl Api {
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;
-                let mut reply = Response::new(Full::new(Bytes::new()));
+                let mut reply = bytes(Bytes::new());
                 *reply.status_mut() = if found {
                     StatusCode::OK
                 } else {
@@ -245,7 +288,7 @@ impl Api {
                 self.upload(digest, request.into_body()).await
             }
             (&Method::POST, ["v1", "jobs"]) => {
-                let body: JobRequest = read_json(request.into_body()).await?;
+                let body: JobRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 ok(&c.submit(&who, &body)?)
             }
             (&Method::GET, ["v1", "jobs"]) => {
@@ -272,28 +315,116 @@ impl Api {
             (&Method::POST, ["v1", "jobs", id, "cancel"]) => ok(&c.cancel(&who, job(id)?)?),
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
-                let body: RetryRequest = read_json(request.into_body()).await?;
+                let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 ok(&c.retry(&who, id, body.acknowledge_unknown)?)
             }
-            // Nothing produces artifacts until #417; the ownership check is already the real one.
-            (&Method::GET, ["v1", "jobs", id, "artifacts"]) => {
-                c.status(&who, job(id)?)?;
-                ok(&ArtifactList {
-                    artifacts: Vec::new(),
-                })
-            }
+            (&Method::GET, ["v1", "jobs", id, "artifacts"]) => ok(&c.artifacts(&who, job(id)?)?),
             (&Method::GET, ["v1", "jobs", id, "artifacts", artifact]) => {
-                c.status(&who, job(id)?)?;
-                Err(DevqError::new(
-                    ErrorCode::NotFound,
-                    format!("job {id} has no artifact {artifact:?}"),
-                ))
+                let (_, path) = c.artifact(&who, job(id)?, artifact)?;
+                stream(&path).await
             }
             _ => Err(DevqError::new(
                 ErrorCode::NotFound,
                 format!("no such endpoint: {method} {path}"),
             )),
         }
+    }
+
+    /// The endpoints under [`RUNNER_API`]; `rest` is `/{attempt}/...`.
+    async fn runner(
+        &self,
+        rest: &str,
+        authorization: Option<&str>,
+        request: Request<Incoming>,
+    ) -> Result<Reply, DevqError> {
+        let method = request.method().clone();
+        let segments: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+        let [attempt, tail @ ..] = segments.as_slice() else {
+            return Err(DevqError::new(ErrorCode::NotFound, "no such endpoint"));
+        };
+        let c = &self.coordinator;
+        let job = c.runner(attempt, authorization)?;
+        match (&method, tail) {
+            (&Method::GET, ["manifest"]) => ok(&c.runner_manifest(&job)?),
+            (&Method::GET, ["snapshot", "manifest"]) => {
+                stream(&c.runner_snapshot(&job, "json")?).await
+            }
+            (&Method::GET, ["snapshot", "archive"]) => {
+                stream(&c.runner_snapshot(&job, "tar.zst")?).await
+            }
+            (&Method::POST, ["logs"]) => {
+                let chunks: Vec<LogChunk> =
+                    read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
+                c.runner_logs(&job, &chunks)?;
+                Ok(bytes(Bytes::new()))
+            }
+            (&Method::POST, ["report"]) => {
+                let report: FinalReport =
+                    read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
+                c.runner_report(&job, &report)?;
+                Ok(bytes(Bytes::new()))
+            }
+            (&Method::PUT, ["artifacts", digest]) => {
+                self.artifact(&job, digest, request.into_body()).await?;
+                Ok(bytes(Bytes::new()))
+            }
+            _ => Err(DevqError::new(ErrorCode::NotFound, "no such endpoint")),
+        }
+    }
+
+    /// `PUT .../artifacts/{sha256}`: bounded and hashed while it arrives.
+    async fn artifact(
+        &self,
+        job: &JobStatus,
+        digest: &str,
+        mut body: Incoming,
+    ) -> Result<(), DevqError> {
+        if !is_digest(digest) {
+            return Err(bad("the path must name a sha256 digest"));
+        }
+        let _slot = self
+            .uploads
+            .acquire()
+            .await
+            .map_err(|e| bad(e.to_string()))?;
+        let room = self.coordinator.artifact_room(job)?;
+        let temp = TempFile(
+            self.coordinator
+                .staging_dir()
+                .join(AttemptId::new().to_string()),
+        );
+        let io = |e: std::io::Error| {
+            DevqError::new(ErrorCode::Internal, format!("storing the upload: {e}"))
+        };
+        let mut file = tokio::fs::File::create(&temp.0).await.map_err(io)?;
+        let (mut hash, mut size) = (Sha256::new(), 0u64);
+        loop {
+            let frame = tokio::time::timeout(IDLE, body.frame())
+                .await
+                .map_err(|_| bad("the upload stalled"))?;
+            let Some(frame) = frame else { break };
+            let Ok(data) = frame
+                .map_err(|e| bad(format!("the upload broke off: {e}")))?
+                .into_data()
+            else {
+                continue;
+            };
+            size += data.len() as u64;
+            if size > room {
+                return Err(DevqError::new(
+                    ErrorCode::PayloadTooLarge,
+                    "over limits.max_artifacts_per_job",
+                ));
+            }
+            hash.update(&data);
+            file.write_all(&data).await.map_err(io)?;
+        }
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if got != digest {
+            return Err(bad("the bytes do not have that digest"));
+        }
+        file.sync_all().await.map_err(io)?;
+        self.coordinator.runner_artifact(job, digest, &temp.0, size)
     }
 
     /// `PUT /v1/snapshots/{digest}`: eight bytes of manifest length (big endian), the manifest's

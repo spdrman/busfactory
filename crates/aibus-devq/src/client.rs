@@ -1,22 +1,115 @@
 //! [`DevqClient`] over the coordinator's HTTP API.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aibus_devq_core::api::{
-    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest,
+    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
 };
 use aibus_devq_core::client::DevqClient;
 use aibus_devq_core::config::DevqConfig;
+use aibus_devq_core::request::is_safe_relative;
 use aibus_devq_core::snapshot::SnapshotManifest;
-use aibus_devq_core::{DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use aibus_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
 use async_trait::async_trait;
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
+
+/// Fetches one artifact to `into/<its name>` and returns that path. The name came from a job, so
+/// it has to stay under `into` without passing through a link, nothing already there is
+/// overwritten, and the file only appears once its size and digest are right.
+pub async fn download_artifact(
+    client: &dyn DevqClient,
+    job: JobId,
+    artifact: &ArtifactInfo,
+    into: &Path,
+) -> Result<PathBuf, DevqError> {
+    let refused = |why: String| {
+        DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("artifact {:?}: {why}", artifact.name),
+        )
+    };
+    let io = |e: std::io::Error| refused(e.to_string());
+    let name = Path::new(&artifact.name);
+    let plain = name
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !is_safe_relative(&artifact.name) || !plain {
+        return Err(refused("that name leaves the destination".into()));
+    }
+    let target = into.join(name);
+    std::fs::create_dir_all(into).map_err(io)?;
+    let mut dir = into.to_path_buf();
+    for part in name.parent().into_iter().flat_map(Path::components) {
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(io(e)),
+            _ => {}
+        }
+        if !std::fs::symlink_metadata(&dir).map_err(io)?.is_dir() {
+            return Err(refused(format!("{} is not a directory", dir.display())));
+        }
+    }
+    if std::fs::symlink_metadata(&target).is_ok() {
+        return Err(refused(format!("{} already exists", target.display())));
+    }
+    let temp = dir.join(format!(".devq-{}", AttemptId::new()));
+    let mut out = Hashed {
+        file: std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(io)?,
+        hash: Sha256::new(),
+        left: artifact.size,
+    };
+    let fetched = client.fetch_artifact(job, &artifact.id, &mut out).await;
+    let got: String = out
+        .hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let checked = fetched.and_then(|()| {
+        if out.left != 0 || got != artifact.sha256 {
+            return Err(refused("what arrived does not match its digest".into()));
+        }
+        // A hard link, unlike a rename, refuses a target that appeared meanwhile.
+        std::fs::hard_link(&temp, &target).map_err(io)
+    });
+    // Ours, made above.
+    let _ = std::fs::remove_file(&temp);
+    checked.map(|()| target)
+}
+
+/// Writes at most `left` bytes and hashes them.
+struct Hashed {
+    file: std::fs::File,
+    hash: Sha256,
+    left: u64,
+}
+
+impl Write for Hashed {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let Some(left) = self.left.checked_sub(data.len() as u64) else {
+            return Err(std::io::Error::other("more bytes than the artifact has"));
+        };
+        self.file.write_all(data)?;
+        self.hash.update(data);
+        self.left = left;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
 
 pub struct HttpClient {
     http: reqwest::Client,

@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 aibus-devq-core.workspace = true
 async-trait = "0.1"
+base64 = "0.22"
 bollard = "0.22"
 bytes = "1"
 clap = { version = "4.5", features = ["derive"] }

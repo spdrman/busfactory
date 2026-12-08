@@ -987,3 +987,12 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 - A guard service is any service labelled `devq.guard=true`; its reservations come off the node's capacity.
 - Workers need Engine 29 or later, because older ones cannot set swap to 0.
 - I added `futures-util` (already in the lockfile) to `aibus-devq` to read the log stream.
+
+## #417 devq logs, results and artifacts
+
+- The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
+- Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
+- The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
+- When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
+- Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
+- `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.

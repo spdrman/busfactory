@@ -132,6 +132,28 @@ fn answer(
         ),
         ("GET", ["nodes"]) => reply(200, json!(api.nodes)),
         ("GET", ["secrets"]) => reply(200, json!(api.secrets)),
+        ("POST", ["secrets", "create"]) => {
+            let spec: Value = serde_json::from_slice(body).unwrap();
+            if api
+                .secrets
+                .iter()
+                .any(|s| s["Spec"]["Name"] == spec["Name"])
+            {
+                return reply(409, json!({"message": "secret already exists"}));
+            }
+            let id = format!("id-{}", spec["Name"].as_str().unwrap());
+            api.secrets.push(json!({"ID": id, "Spec": spec}));
+            reply(201, json!({"ID": id}))
+        }
+        ("DELETE", ["secrets", key]) => {
+            let before = api.secrets.len();
+            api.secrets.retain(|s| s["ID"] != *key);
+            if api.secrets.len() < before {
+                reply(204, json!({}))
+            } else {
+                missing()
+            }
+        }
         ("GET", ["services"]) => {
             let want = filter(query, "label");
             let matching: Vec<&Value> = api

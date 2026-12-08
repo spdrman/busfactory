@@ -18,5 +18,6 @@
   ],
   "missing_artifacts": [],
   "oom_killed": false,
-  "message": null
+  "message": null,
+  "collection_error": null
 }
