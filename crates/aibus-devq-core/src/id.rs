@@ -35,10 +35,10 @@ macro_rules! id {
             }
         }
 
-        /// 32 hex digits, no hyphens: it goes into Swarm service names, which stop at 63 characters.
+        /// The hyphenated UUID, the same text as in JSON.
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}", self.0.simple())
+                self.0.fmt(f)
             }
         }
 
@@ -48,7 +48,7 @@ macro_rules! id {
                 Uuid::parse_str(s).map(Self).map_err(|_| {
                     DevqError::new(
                         ErrorCode::InvalidArgument,
-                        format!(concat!("{:?} is not a ", $what, " id (32 hex digits)"), s),
+                        format!(concat!("{:?} is not a ", $what, " id (a UUID)"), s),
                     )
                 })
             }

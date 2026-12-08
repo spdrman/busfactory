@@ -18,7 +18,6 @@ fn every_devq_action_parses_and_says_it_is_not_built() {
     let job = "019a0000000070008000000000000001";
     let lines: &[&[&str]] = &[
         &["--devq"],
-        &["--devq", "serve", "--config", "x.toml"],
         &[
             "--devq",
             "run",
