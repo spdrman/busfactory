@@ -124,9 +124,6 @@ pub struct JobArgs {
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
-    /// Send no source; the command runs on the image alone
-    #[arg(long, conflicts_with = "workspace")]
-    pub no_source: bool,
     /// Working directory, relative to the workspace
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<String>,

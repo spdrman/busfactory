@@ -963,14 +963,6 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** Putting the types next to the coordinator would give the TUI and the MCP crate hyper and rustls, which the workspace tests ban. A `devq` subcommand instead of `--devq` would be simpler for clap, but the issue asks for the flag.
 
-## D-415: git lists the tree, and the manifest is the only authority on extraction (#415, I2.1)
-
-**Context.** A worker has to get the agent's worktree as it is on disk, and the coordinator and the runner take archives from somebody else.
-
-**Decision.** (1) In a repository, `git ls-files` decides what the tree is (index entries as they are on disk, plus untracked files that are not ignored); the `ignore` walk is only for directories outside git. The `GIT_*` variables that redirect git are removed and `core.fsmonitor` is off. (2) Checked out submodules are included; any other nested repository is left out and reported, so one agent's worktree never rides along with another's. (3) Secret patterns apply to tracked files too; `client.exclude` is read after them, so a `!pattern` brings a file back. (4) A tree that changes while it is read is packed again, three tries, then `snapshot_changed`. (5) Extraction writes what the manifest names; the archive has to hold exactly those entries in that order, files and links only, and links are made last from the manifest.
-
-**Alternatives.** Walking with the `ignore` crate everywhere needs no git on the client, but misses tracked files that match an ignore rule and has to reimplement git's rules. Letting the `tar` crate unpack is less code, but its name records are unbounded in memory and its checks do not know the manifest.
-
 ## D-412: The devq coordinator journals first and concludes only from what the backend shows (#412, I1.3)
 
 **Context.** The coordinator has to keep accepted jobs across a kill, never run one twice by accident, and never fall back to running anything itself.
@@ -988,15 +980,6 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 - Workers need Engine 29 or later, because older ones cannot set swap to 0.
 - I added `futures-util` (already in the lockfile) to `aibus-devq` to read the log stream.
 
-## #417 devq logs, results and artifacts
-
-- The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
-- Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
-- The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
-- When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
-- Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
-- `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.
-
 ## D-414: The first devq actions read through one client, and doctor looks from both sides (#414, I1.5)
 
 **Context.** Scripts and agents drive these actions, and the person debugging a pool needs to know which half is broken.
@@ -1007,10 +990,27 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** A hidden fake-backend switch in the binary would have made CLI tests simpler to write, but the tests can start a real coordinator over the fake backend in process, so nothing test-only ships.
 
-## D-418: `run` sends the current worktree, and stopping to watch never stops the job (#418, I2.4)
+## D-415: git lists the tree, and the manifest is the only authority on extraction (#415, I2.1)
+
+**Context.** A worker has to get the agent's worktree as it is on disk, and the coordinator and the runner take archives from somebody else.
+
+**Decision.** (1) In a repository, `git ls-files` decides what the tree is (index entries as they are on disk, plus untracked files that are not ignored); the `ignore` walk is only for directories outside git. The `GIT_*` variables that redirect git are removed and `core.fsmonitor` is off. (2) Checked out submodules are included; any other nested repository is left out and reported, so one agent's worktree never rides along with another's. (3) Secret patterns apply to tracked files too; `client.exclude` is read after them, so a `!pattern` brings a file back. (4) A tree that changes while it is read is packed again, three tries, then `snapshot_changed`. (5) Extraction writes what the manifest names; the archive has to hold exactly those entries in that order, files and links only, and links are made last from the manifest. (6) The coordinator reads every byte of an upload and checks it against the manifest before journalling the digest, so a failed upload leaves nothing a job can name. (7) `submit` sends the git worktree around the current directory, or `--workspace`; either has to be inside `client.workspace_roots`, or with none configured inside the current worktree, the same rule as the MCP tools. Outside a worktree nothing is sent and it says so. This replaces point (3) of D-414.
+
+**Alternatives.** Walking with the `ignore` crate everywhere needs no git on the client, but misses tracked files that match an ignore rule and has to reimplement git's rules. Letting the `tar` crate unpack is less code, but its name records are unbounded in memory and its checks do not know the manifest.
+
+## #417 devq logs, results and artifacts
+
+- The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
+- Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
+- The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
+- When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
+- Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
+- `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.
+
+## D-418: `run` behaves like running the command here, and stopping to watch never stops the job (#418, I2.4)
 
 **Context.** A person or an agent wants one command that behaves like running the build locally, and must never lose or double a job by accident.
 
-**Decision.** (1) `run` and `submit` send a snapshot of the current git worktree by default and start the command in the matching subdirectory; `--no-source` sends nothing, and outside a worktree one of the two has to be said. Another directory has to be inside the worktree, or inside `client.workspace_roots` when that is set, the same rule as the MCP tools. (2) The request is checked before anything is packed. (3) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (4) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (5) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
+**Decision.** (1) `run` and `submit` send what D-415 says, and a command started from a subdirectory of the worktree starts in that subdirectory on the worker. (2) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (3) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (4) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
 
-**Alternatives.** Sending source only on `--workspace` would be safer against surprise uploads, but makes the common case two flags and silently tests nothing when forgotten. Streaming NDJSON from `run --json` would keep one channel, but every caller would then have to parse a stream to get one result.
+**Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.

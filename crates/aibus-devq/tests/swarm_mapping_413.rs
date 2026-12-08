@@ -15,7 +15,7 @@ use aibus_devq_core::clock::SystemClock;
 use aibus_devq_core::config::{DevqConfig, Image};
 use aibus_devq_core::report::LogStream;
 use aibus_devq_core::{
-    AttemptId, Availability, JobId, JobRequest, JobState, Platform, ResourceRequest,
+    AttemptId, Availability, ErrorCode, JobId, JobRequest, JobState, Platform, ResourceRequest,
 };
 use docker_api::{node, service, task, Api, Shared};
 use serde_json::{json, Value};
@@ -108,6 +108,7 @@ async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
     assert_eq!(container["Command"], json!(["cargo", "test", "a b;c"]));
     assert_eq!(container["Env"], json!(["RUST_BACKTRACE=1"]));
     assert_eq!(container["Init"], true);
+    assert_eq!(container["Privileges"]["NoNewPrivileges"], true);
     assert_eq!(container["Labels"]["devq.service"], spec.name());
     assert_eq!(container["Secrets"][0]["SecretID"], "right");
     assert_eq!(container["Secrets"][0]["File"]["Name"], "devq-token");
@@ -534,4 +535,46 @@ async fn a_cancel_stays_requested_until_the_task_record_is_gone() {
     lock(&api).tasks.clear();
     coordinator.reconcile().await.unwrap();
     assert_eq!(state(&coordinator), JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        keep_tasks_on_delete: true,
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let coordinator = coordinated(dir.path(), &address).await;
+    let mut wanted = request();
+    wanted.queue_timeout_seconds = Some(1);
+    let job = coordinator.submit(&alice(), &wanted).unwrap().job_id;
+    coordinator.reconcile().await.unwrap();
+    // A registry that drops packets: the task sits in `preparing` for good.
+    schedule(&api, "preparing");
+    coordinator.reconcile().await.unwrap();
+    let status = |c: &Coordinator| c.status(&alice(), job).unwrap();
+    assert_eq!(status(&coordinator).state, JobState::Starting);
+
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    // The service goes at once, its task record does not: nothing is concluded, and the job
+    // never reads as running.
+    for record in ["preparing", "preparing", "shutdown"] {
+        lock(&api).tasks[0]["Status"] = json!({"State": record});
+        coordinator.reconcile().await.unwrap();
+        assert_eq!(status(&coordinator).state, JobState::Starting, "{record}");
+    }
+    assert!(lock(&api).services.is_empty());
+
+    lock(&api).tasks.clear();
+    coordinator.reconcile().await.unwrap();
+    let ended = status(&coordinator);
+    assert_eq!(ended.state, JobState::TimedOut);
+    assert_eq!(
+        ended.attempt.outcome.unwrap().error_code,
+        Some(ErrorCode::QueueTimeout)
+    );
+    assert_eq!(lock(&api).created.len(), 1);
 }

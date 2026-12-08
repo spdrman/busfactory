@@ -71,15 +71,7 @@ fn json(home: &Path, args: &[&str]) -> Value {
 }
 
 fn submit(home: &Path, extra: &[&str]) -> String {
-    let mut args = vec![
-        "submit",
-        "--no-source",
-        "--json",
-        "--cpu",
-        "2",
-        "--memory",
-        "1GiB",
-    ];
+    let mut args = vec!["submit", "--json", "--cpu", "2", "--memory", "1GiB"];
     args.extend(extra);
     args.extend(["--", "echo", "hello"]);
     json(home, &args)["job_id"].as_str().unwrap().to_string()
@@ -275,15 +267,7 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
     // Plain output: the id alone on stdout, so `job=$(... submit ...)` works.
     let out = devq(
         alice,
-        &[
-            "submit",
-            "--no-source",
-            "--profile",
-            "lint",
-            "--",
-            "echo",
-            "\u{1b}[2J",
-        ],
+        &["submit", "--profile", "lint", "--", "echo", "\u{1b}[2J"],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let id = text(&out.stdout);
@@ -314,7 +298,7 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
     };
     refused(
         alice,
-        &["submit", "--no-source", "--", "true"],
+        &["submit", "--", "true"],
         201,
         "invalid_resource_request",
     );
@@ -322,7 +306,6 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
         alice,
         &[
             "submit",
-            "--no-source",
             "--profile",
             "lint",
             "--image",
@@ -337,7 +320,6 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
         alice,
         &[
             "submit",
-            "--no-source",
             "--profile",
             "lint",
             "--env",
@@ -359,8 +341,8 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
             "--",
             "true",
         ],
-        201,
-        "workspace roots",
+        202,
+        "outside the workspace roots",
     );
     // Somebody else's job is not there to be seen or stopped.
     refused(
@@ -382,7 +364,6 @@ fn submit_repeats_safely_and_refusals_have_their_own_exit_codes() {
         &nobody,
         &[
             "submit",
-            "--no-source",
             "--profile",
             "lint",
             "--idempotency-key",

@@ -1,8 +1,8 @@
 # Setting up a devq pool
 
-devq is part of the `busfactory` command. There's no `devq` executable and no daemon to install beyond the coordinator, which is `busfactory --devq serve`.
+devq is part of the `busfactory` command. There's no `devq` executable and no daemon to install beyond the coordinator, which is `busfactory --devq serve`. [AGENTS.md](AGENTS.md) covers using it from scripts and agents.
 
-A job gets a snapshot of your worktree when the pool runs runners (see [RESULTS.md](RESULTS.md)). [AGENTS.md](AGENTS.md) covers using it from scripts and agents.
+`run` and `submit` send your source to the coordinator, and workers fetch it when the pool runs runners (`server.worker_url`, see [RESULTS.md](RESULTS.md)). Without runners a job runs its command on the image alone.
 
 ## What you need
 
@@ -101,7 +101,7 @@ It reports the coordinator, the manager, each node (and why it takes no jobs, if
 
 ```sh
 busfactory --devq run --profile unit-test -- cargo test
-job=$(busfactory --devq submit --no-source --profile lint -- cargo --version)
+job=$(busfactory --devq submit --profile unit-test -- cargo --version)
 busfactory --devq list
 busfactory --devq status "$job" --json
 busfactory --devq wait "$job" --timeout 30m
@@ -110,6 +110,20 @@ busfactory --devq workers
 ```
 
 The command runs without a shell. Ask for one with `-- sh -lc '...'`.
+
+### What gets sent
+
+Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory. Outside a worktree, and without `--workspace`, nothing is sent.
+
+By default only the current worktree may be sent. To allow other directories, or to leave more out:
+
+```toml
+[client]
+workspace_roots = ["/home/me/src"]   # replaces the default
+exclude = ["notes/", "!testdata/fixture.pem"]   # gitignore lines, after the built-in ones
+```
+
+`limits.max_snapshot` (default 1GiB) caps the size. Both sides check it.
 
 With `--json`, stdout holds the answer and nothing else. Diagnostics and errors go to stderr, errors as one JSON object. Nothing ever prompts.
 

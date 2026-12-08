@@ -184,15 +184,7 @@ impl Pool {
     }
 
     fn submit(&self) -> String {
-        let reply = self.json(&[
-            "submit",
-            "--no-source",
-            "--json",
-            "--profile",
-            "lint",
-            "--",
-            "true",
-        ]);
+        let reply = self.json(&["submit", "--json", "--profile", "lint", "--", "true"]);
         reply["job_id"].as_str().unwrap().to_string()
     }
 
@@ -339,10 +331,8 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
     assert_eq!(text(&out.stdout), "compiling\n1 test failed\n");
     assert!(stderr.contains("warning: unused\n"), "{stderr}");
     assert!(stderr.contains(&format!("devq: job {job}")), "{stderr}");
-    assert!(
-        stderr.contains("left out of the snapshot: .env"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("left out 1 paths"), "{stderr}");
+    assert!(stderr.contains(".env"), "{stderr}");
 
     // The same output again, later and from a cursor.
     let logs = pool.devq(&["logs", &job]);
@@ -392,15 +382,7 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
 #[test]
 fn run_json_keeps_stdout_to_one_document_without_escape_sequences() {
     let pool = pool();
-    let child = piped(pool.command(&[
-        "run",
-        "--no-source",
-        "--json",
-        "--profile",
-        "lint",
-        "--",
-        "true",
-    ]));
+    let child = piped(pool.command(&["run", "--json", "--profile", "lint", "--", "true"]));
     let job = only_job(&pool);
     let (name, status) = pool.runner(&job, 1);
     assert_eq!(status.request.snapshot, None);
@@ -426,15 +408,22 @@ fn run_json_keeps_stdout_to_one_document_without_escape_sequences() {
 
 /// Starts `run`, waits until it follows and the task is up, then presses Ctrl-C.
 fn interrupted(pool: &Pool, extra: &[&str]) -> (String, Option<i32>, String) {
-    let mut args = vec!["run", "--no-source", "--profile", "lint"];
+    let mut args = vec!["run", "--profile", "lint"];
     args.extend(extra);
     args.extend(["--", "sleep", "600"]);
     let before = pool.jobs().len();
     let mut child = piped(pool.command(&args));
     let mut stderr = BufReader::new(child.stderr.take().unwrap());
-    let mut line = String::new();
-    stderr.read_line(&mut line).unwrap();
-    let job = line.trim().strip_prefix("devq: job ").unwrap().to_string();
+    let job = loop {
+        let mut line = String::new();
+        assert!(
+            stderr.read_line(&mut line).unwrap() > 0,
+            "no job was announced"
+        );
+        if let Some(job) = line.trim().strip_prefix("devq: job ") {
+            break job.to_string();
+        }
+    };
     assert_eq!(pool.jobs().len(), before + 1);
     until("running", || (pool.state(&job) == "running").then_some(()));
     let pid = rustix::process::Pid::from_child(&child);
@@ -495,33 +484,6 @@ fn retry_is_a_linked_attempt_and_an_unknown_outcome_has_to_be_acknowledged() {
         "{}",
         text(&out.stderr)
     );
-}
-
-#[test]
-fn source_comes_from_an_allowed_directory_or_not_at_all() {
-    let pool = pool();
-    let root = worktree(pool.dir.path());
-    let root_text = root.to_str().unwrap();
-    let submit = ["submit", "--json", "--profile", "lint"];
-    let with =
-        |extra: &[&'static str]| -> Vec<&str> { submit.iter().chain(extra).copied().collect() };
-    // `home/proj` is no git worktree.
-    pool.refused(&with(&["--", "true"]), "--no-source");
-    let mut outside = with(&["--workspace"]);
-    outside.extend([root_text, "--", "true"]);
-    pool.refused(&outside, "workspace roots");
-    assert!(pool.jobs().is_empty());
-
-    let config = std::fs::read_to_string(pool.home.join("devq.toml")).unwrap();
-    let config = config.replace(
-        "[client]\n",
-        &format!("[client]\nworkspace_roots = [{root_text:?}]\n"),
-    );
-    std::fs::write(pool.home.join("devq.toml"), config).unwrap();
-    let job = pool.json(&outside)["job_id"].as_str().unwrap().to_string();
-    let status = pool.json(&["status", &job, "--json"]);
-    assert_eq!(status["request"]["cwd"], ".");
-    assert_eq!(status["request"]["snapshot"].as_str().unwrap().len(), 64);
 }
 
 #[test]

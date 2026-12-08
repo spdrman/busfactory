@@ -501,14 +501,15 @@ impl Api {
                 "the upload ended inside the manifest",
             )
         })?;
-        if manifest.total_bytes() > limit {
-            return Err(DevqError::new(
-                ErrorCode::PayloadTooLarge,
-                "the snapshot unpacks past limits.max_snapshot",
-            ));
-        }
         file.sync_all().await.map_err(io)?;
-        ok(&self.coordinator.stage(digest, &manifest, &temp.0, stored)?)
+        let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
+        // `temp` goes along, so a client that hangs up cannot delete the file under the check.
+        let staged = tokio::task::spawn_blocking(move || {
+            coordinator.stage(&digest, &manifest, &temp.0, stored)
+        })
+        .await
+        .map_err(|e| DevqError::new(ErrorCode::Internal, format!("checking the upload: {e}")))?;
+        ok(&staged?)
     }
 }
 

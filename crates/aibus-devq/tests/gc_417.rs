@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use aibus_devq::swarm::SwarmBackend;
 use aibus_devq_core::backend::{Backend, SecretMount, ServiceSpec, TaskState};
-use aibus_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
+use aibus_devq_core::snapshot::{pack, PackOptions};
 use aibus_devq_core::{AttemptId, ErrorCode, JobId, JobState, Platform, ResourceRequest};
 use rig::{chunk, digest, info, operator, request, rig, Attempt, Rig, GIB};
 use serde_json::json;
@@ -21,19 +21,15 @@ const DAY_MS: u64 = 86_400_000;
 
 /// Uploads a snapshot's journal entry and files, as the API's upload does.
 fn stage(rig: &Rig, content: &str) -> String {
-    let manifest = SnapshotManifest::new(vec![ManifestEntry {
-        path: "f".into(),
-        kind: EntryKind::File {
-            size: content.len() as u64,
-            sha256: digest(content.as_bytes()),
-            executable: false,
-        },
-    }]);
+    let source = rig.dir.path().join(format!("source-{content}"));
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("f"), content).unwrap();
     let upload = rig.coordinator.staging_dir().join("upload");
-    std::fs::write(&upload, content).unwrap();
-    let id = manifest.digest();
+    let packed = pack(&source, &upload, &PackOptions::default()).unwrap();
+    let id = packed.manifest.digest();
+    let bytes = std::fs::metadata(&upload).unwrap().len();
     rig.coordinator
-        .stage(&id, &manifest, &upload, content.len() as u64)
+        .stage(&id, &packed.manifest, &upload, bytes)
         .unwrap();
     id
 }

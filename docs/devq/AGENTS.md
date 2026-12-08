@@ -12,6 +12,8 @@ It sends the git worktree you're standing in as it is right now (uncommitted and
 
 The command runs without a shell. Ask for one with `-- sh -lc '...'`.
 
+Outside a git worktree, and without `--workspace`, nothing is sent: it says so on stderr and the command runs on the image alone.
+
 Source only reaches workers on a pool with runners (`server.worker_url`, see [RESULTS.md](RESULTS.md)).
 
 ## Size and files
@@ -23,9 +25,8 @@ Source only reaches workers on a pool with runners (`server.worker_url`, see [RE
 | `--queue-timeout 1h` | how long it may wait for a worker |
 | `--env KEY=VALUE` | set a variable for the command (not for secrets, it's stored with the job) |
 | `--artifact GLOB`, `--require-artifact GLOB` | bring files back; a required one that matches nothing fails the job |
-| `--workspace DIR` | send another directory; it has to be inside the current worktree, or inside `client.workspace_roots` |
+| `--workspace DIR` | send another directory; it has to be inside the current worktree, or inside `client.workspace_roots` when that is set |
 | `--cwd DIR` | start there, relative to what's sent |
-| `--no-source` | send nothing and run on the image alone |
 | `--idempotency-key KEY` | asking twice with the same key and the same content gives the same job |
 
 A job always has a CPU and a memory limit, so you need a profile or both `--cpu` and `--memory`.

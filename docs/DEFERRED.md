@@ -266,6 +266,7 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Sparse checkouts:** a tracked file that is not on disk is sent as deleted.
 * **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
 * **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
+* **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
 
 ## #417 logs, results and artifacts
 

@@ -329,96 +329,123 @@ fn describe(job: &JobStatus) {
     }
 }
 
-/// The worktree to snapshot and where the current directory sits in it. It has to be inside
-/// `client.workspace_roots`, or, when that is empty, inside the current git worktree.
-fn workspace(flag: Option<&Path>, roots: &[PathBuf]) -> Result<(PathBuf, String), DevqError> {
-    let refused = |m: String| DevqError::new(ErrorCode::InvalidArgument, m);
-    let real = |p: &Path| {
-        p.canonicalize()
-            .map_err(|e| refused(format!("{}: {e}", p.display())))
-    };
-    let here = real(Path::new("."))?;
-    // A linked worktree has a `.git` file, a plain one a directory.
-    let worktree = here.ancestors().find(|d| d.join(".git").exists());
-    let root = match (flag, worktree) {
-        (Some(dir), _) => real(dir)?,
-        (None, Some(worktree)) => worktree.to_path_buf(),
-        (None, None) => {
-            return Err(refused(
-                "not inside a git worktree; name the source with --workspace DIR, or send none with --no-source".into(),
-            ))
-        }
-    };
-    let allowed = if roots.is_empty() {
-        worktree.is_some_and(|w| root.starts_with(w))
-    } else {
-        roots
-            .iter()
-            .filter_map(|r| r.canonicalize().ok())
-            .any(|r| root.starts_with(r))
-    };
-    if !allowed {
-        return Err(refused(format!(
-            "{} is outside the workspace roots; add it to client.workspace_roots in the devq config",
-            root.display()
-        )));
-    }
-    let cwd = match here.strip_prefix(&root) {
-        Ok(under) if !under.as_os_str().is_empty() => under
-            .to_str()
-            .ok_or_else(|| refused("the current directory's name is not UTF-8".into()))?
-            .to_string(),
-        _ => ".".to_string(),
-    };
-    Ok((root, cwd))
+/// The git worktree around `dir`.
+fn worktree(dir: &Path) -> Option<PathBuf> {
+    dir.canonicalize()
+        .ok()?
+        .ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
 }
 
-/// Packs `root` into a directory only this user can read, uploads it and returns its digest.
-async fn stage(
-    root: &Path,
+/// The directory a submission from `here` sends: `--workspace`, or else the worktree around
+/// `here`, or nothing. Either way it has to be inside `client.workspace_roots`, and with none
+/// configured inside the current worktree, as for the MCP tools.
+fn workspace(
     config: &DevqConfig,
-    client: &dyn DevqClient,
-) -> Result<String, DevqError> {
-    let io = |e: std::io::Error| {
-        DevqError::new(
-            ErrorCode::SnapshotInvalid,
-            format!("cannot pack the source: {e}"),
-        )
+    here: &Path,
+    asked: Option<&Path>,
+) -> Result<Option<PathBuf>, DevqError> {
+    let current = worktree(here);
+    let real = match asked {
+        Some(path) => here
+            .join(path)
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or_else(|| {
+                DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("--workspace {} is not a directory", path.display()),
+                )
+            })?,
+        None => match &current {
+            Some(root) => root.clone(),
+            None => return Ok(None),
+        },
     };
-    let dir = std::env::temp_dir().join(format!("devq-{}", JobId::new()));
-    let mut private = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700);
-    private.create(&dir).map_err(io)?;
-    let archive = dir.join("source.tar.zst");
+    let configured = &config.client.workspace_roots;
+    let allowed = if configured.is_empty() {
+        current.is_some_and(|root| real.starts_with(root))
+    } else {
+        configured
+            .iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .any(|r| real.starts_with(r))
+    };
+    if !allowed {
+        return Err(DevqError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "{} is outside the workspace roots; add it to client.workspace_roots in the devq config",
+                real.display()
+            ),
+        ));
+    }
+    Ok(Some(real))
+}
+
+/// Packs the workspace at `root`, uploads it and gives the snapshot's digest. The caller has
+/// already decided that `root` may be sent.
+pub async fn stage_workspace(
+    client: &dyn DevqClient,
+    config: &DevqConfig,
+    root: PathBuf,
+) -> Result<String, DevqError> {
+    let internal = |e: String| DevqError::new(ErrorCode::Internal, format!("packing: {e}"));
+    let exclude = config.client.exclude.clone();
     let limits = SnapshotLimits {
         max_bytes: parse_bytes(&config.limits.max_snapshot)?,
         ..SnapshotLimits::default()
     };
-    let options = PackOptions {
-        exclude: &config.client.exclude,
-        limits,
-        progress: None,
-    };
-    let staged = match pack(root, &archive, &options) {
-        Ok(packed) => {
-            if !packed.excluded.is_empty() {
-                eprintln!(
-                    "devq: left out of the snapshot: {}",
-                    plain(&packed.excluded.join(", "))
-                );
-            }
-            client.stage(&packed.manifest, &archive).await
+    // The archive is the source, so only this user may look.
+    let mut scratch = tempfile::Builder::new();
+    scratch.prefix("devq-snapshot-");
+    #[cfg(unix)]
+    scratch.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let scratch = scratch.tempdir().map_err(|e| internal(e.to_string()))?;
+    let archive = scratch.path().join("source.tar.zst");
+    let (packed, archive) = tokio::task::spawn_blocking(move || {
+        let options = PackOptions {
+            exclude: &exclude,
+            limits,
+            progress: None,
+        };
+        pack(&root, &archive, &options).map(|packed| (packed, archive))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
+    if !packed.excluded.is_empty() {
+        eprintln!(
+            "devq: left out {} paths (secret patterns, nested repositories): {}",
+            packed.excluded.len(),
+            plain(
+                &packed
+                    .excluded
+                    .iter()
+                    .take(10)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        );
+    }
+    let staged = client.stage(&packed.manifest, &archive).await?;
+    eprintln!(
+        "devq: source: {} files, snapshot {}{}",
+        packed.manifest.entries.len(),
+        staged.digest,
+        if staged.already_present {
+            " (already there)"
+        } else {
+            ""
         }
-        Err(e) => Err(e),
-    };
-    // Both ours, made above.
-    let _ = std::fs::remove_file(&archive);
-    let _ = std::fs::remove_dir(&dir);
-    Ok(staged?.digest)
+    );
+    Ok(staged.digest)
 }
 
-/// What `run` and `submit` share: check the request, send the source, submit.
+/// What `run` and `submit` share: check the request, send the source, submit. A failed upload
+/// leaves no job.
 async fn send(
     job: JobArgs,
     config: &DevqConfig,
@@ -433,14 +460,22 @@ async fn send(
         })?;
         env.insert(key.to_string(), value.to_string());
     }
-    let source = if job.no_source {
-        None
-    } else {
-        Some(workspace(
-            job.workspace.as_deref(),
-            &config.client.workspace_roots,
-        )?)
-    };
+    let here = std::env::current_dir()
+        .and_then(|d| d.canonicalize())
+        .map_err(|e| {
+            DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("current directory: {e}"),
+            )
+        })?;
+    let root = workspace(config, &here, job.workspace.as_deref())?;
+    // Standing in a subdirectory of what is sent, the command starts there too.
+    let under = root
+        .as_deref()
+        .and_then(|root| here.strip_prefix(root).ok())
+        .filter(|under| !under.as_os_str().is_empty())
+        .and_then(Path::to_str)
+        .map(str::to_string);
     let pattern = |required| move |glob| ArtifactPattern { glob, required };
     // Checked before anything is packed, so a typo costs nothing.
     let mut request = config.request(JobSpec {
@@ -449,7 +484,7 @@ async fn send(
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
-        cwd: job.cwd.or_else(|| source.as_ref().map(|s| s.1.clone())),
+        cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         env,
@@ -464,8 +499,11 @@ async fn send(
         agent: job.agent,
         ..JobSpec::default()
     })?;
-    if let Some((root, _)) = &source {
-        request.snapshot = Some(stage(root, config, client).await?);
+    match root {
+        Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
+        None => eprintln!(
+            "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
+        ),
     }
     client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
