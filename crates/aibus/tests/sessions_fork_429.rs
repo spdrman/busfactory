@@ -108,7 +108,11 @@ fn fork_without_a_terminal_starts_nothing() {
     let home = aibus_testkit::xdg_temp();
     let o = fork(home.path(), &help()).output().unwrap();
     assert!(!o.status.success());
-    assert!(stderr(&o).contains("no tty means no fork"), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("no tty means no fork"),
+        "{}",
+        stderr(&o)
+    );
     assert!(!home.path().join("argv").exists());
     assert!(!home.path().join("state/aibus/traces").exists());
 }
@@ -139,15 +143,22 @@ fn a_confirmed_fork_is_a_new_session_in_a_run_busfactory_owns() {
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert!(screen.contains(&runs[0]), "{screen}");
-    let events =
-        fs::read_to_string(home.path().join("state/aibus/traces").join(&runs[0]).join("events.jsonl"))
-            .unwrap();
+    let events = fs::read_to_string(
+        home.path()
+            .join("state/aibus/traces")
+            .join(&runs[0])
+            .join("events.jsonl"),
+    )
+    .unwrap();
     assert!(events.contains("attempt_completed"), "{events}");
     assert!(!events.contains("try the other design"), "metadata only");
     let audit =
         fs::read_to_string(home.path().join("state/aibus/taps/control/audit.jsonl")).unwrap();
     assert!(audit.contains(r#""action":"fork""#), "{audit}");
-    assert!(audit.contains(S) && !audit.contains("try the other"), "{audit}");
+    assert!(
+        audit.contains(S) && !audit.contains("try the other"),
+        "{audit}"
+    );
 }
 
 #[test]

@@ -69,7 +69,11 @@ fn a_managed_file_that_cannot_be_read_refuses() {
     let t = tempfile::tempdir().unwrap();
     let cfg = t.path().join("cfg");
     fs::create_dir_all(&cfg).unwrap();
-    fs::write(cfg.join("settings.json"), r#"{"crossSessionInbound":"accept"}"#).unwrap();
+    fs::write(
+        cfg.join("settings.json"),
+        r#"{"crossSessionInbound":"accept"}"#,
+    )
+    .unwrap();
     let real = t.path().join("real.json");
     fs::write(&real, r#"{"crossSessionInbound":"accept"}"#).unwrap();
 
