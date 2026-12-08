@@ -48,10 +48,10 @@ for spec in ${SPECS:-small:3 medium-flat:50 medium-nested:50 large-flat:500 larg
   XDG_STATE_HOME=/tmp/state/$name XDG_CACHE_HOME=/tmp/cache dbus-run-session -- tauri-driver --port $port --native-port $((port + 1000)) >/tmp/driver-$name.log 2>&1 &
   driver=$!
   sleep 3
-  DRIVER_PORT=$port node "$root/tools/desktop/measure-310.mjs" "$name" "$agents" "$runs" "$CARGO_TARGET_DIR/release/aibus-desktop" ||
+  DRIVER_PORT=$port node "$root/tools/desktop/measure-310.mjs" "$name" "$agents" "$runs" "$CARGO_TARGET_DIR/release/busfactory-desktop" ||
     { echo "$name: failed"; tail -20 /tmp/driver-$name.log; }
   kill $driver 2>/dev/null || true
   # By exact name: the driver's own children outlive it.
-  for p in aibus-desktop tauri-driver WebKitWebDriver; do pkill -x "$p" 2>/dev/null || true; done
+  for p in busfactory-desk tauri-driver WebKitWebDriver; do pkill -x "$p" 2>/dev/null || true; done
   sleep 2
 done

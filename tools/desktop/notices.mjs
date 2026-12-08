@@ -46,7 +46,7 @@ const npm = Object.entries(
 
 if (crates.length === 0 || npm.length === 0) throw new Error("nothing found, refusing to write empty notices");
 
-console.log("Third party software in aibus Desktop. Each entry names its licence and where its source is published.\n");
+console.log("Third party software in busfactory Desktop. Each entry names its licence and where its source is published.\n");
 for (const p of [...crates, ...npm].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))) {
   console.log(`================================================================\n${p.name} ${p.version}\nLicence: ${p.licence}\nSource: ${p.from}\n`);
   const found = texts(p.dir);

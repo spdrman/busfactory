@@ -18,7 +18,7 @@ export HOME=/tmp/shell-home XDG_STATE_HOME=/tmp/shell-home/state XDG_CACHE_HOME=
        XDG_CONFIG_HOME=/tmp/shell-home/config XDG_DATA_HOME=/tmp/shell-home/data
 mkdir -p "$XDG_STATE_HOME/aibus/traces/run-delegation"
 cp ../fixtures/claude-code/traces-284/11-foreground.hooks/events.jsonl "$XDG_STATE_HOME/aibus/traces/run-delegation/"
-export APP="${CARGO_TARGET_DIR:-$desktop/src-tauri/target}/debug/aibus-desktop"
+export APP="${CARGO_TARGET_DIR:-$desktop/src-tauri/target}/debug/busfactory-desktop"
 
 # The exit gate needs the command the app starts and an extension with a CLI behind it. The command
 # is the one from this tree, built apart from the app so the app finds it on PATH only. The CLI is a

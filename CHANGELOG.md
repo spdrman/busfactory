@@ -25,7 +25,7 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 * `busfactory sessions`: see and tap into agent sessions open in other terminals (#348). Claude Code can be sent guidance or forked, Codex and the others are watch only at most.
 * `busfactory mcp` can drive a live terminal session, one `--allow` per ability (#274).
 * devq, a preview: `busfactory --devq` queues builds and tests from your worktree on a Docker Swarm of your own, with a TUI screen, MCP tools (`--devq`, plus `--allow devq-control` for cancel and retry) and opt-in routing of an agent's shell commands (`docs/devq/INSTALL.md`).
-* The desktop app, an unsigned preview: workflow designer, live graph, timeline, transcript and metrics, runtime controls, recorded replay and comparison, and diagnostics (`docs/desktop/STATUS.md`). The package carries the same version as the command, and its files say `unsigned-preview`.
+* The desktop app, an unsigned preview: workflow designer, live graph, timeline, transcript and metrics, runtime controls, recorded replay and comparison, and diagnostics (`docs/desktop/STATUS.md`). The package carries the same version as the command, and its files say `unsigned-preview`. The app is **busfactory Desktop** (`busfactory-desktop` on Linux, identifier `org.devshell.aibus.desktop`), whether you install the package or build it yourself.
 
 ### Libraries without a command yet
 

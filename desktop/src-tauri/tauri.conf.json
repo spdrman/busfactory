@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "aibus Desktop (spike)",
+  "productName": "busfactory Desktop",
+  "mainBinaryName": "busfactory-desktop",
   "version": "0.3.0",
-  "identifier": "org.devshell.aibus.desktop-spike",
+  "identifier": "org.devshell.aibus.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -12,7 +13,7 @@
   "app": {
     "withGlobalTauri": false,
     "windows": [
-      { "label": "main", "title": "aibus Desktop", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 480 }
+      { "label": "main", "title": "busfactory Desktop", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 480 }
     ],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"

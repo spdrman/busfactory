@@ -19,7 +19,7 @@ name = "aibus_desktop_lib"
 path = "src/lib.rs"
 
 [[bin]]
-name = "aibus-desktop"
+name = "busfactory-desktop"
 path = "src/main.rs"
 
 [build-dependencies]
