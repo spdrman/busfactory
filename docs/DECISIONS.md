@@ -1129,7 +1129,7 @@ One checklist for both EPICs, as #318 asks.
 
 ### Section 1: EPIC A and devq (the command)
 
-- [ ] #424 devq acceptance merged; #409 closed.
+- [x] #424 devq acceptance merged; #409 closed (2026-12-08).
 - [ ] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included.
 - [ ] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock`.
 - [ ] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise.
