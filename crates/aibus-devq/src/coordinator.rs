@@ -19,7 +19,7 @@ use aibus_devq_core::backend::{
 };
 use aibus_devq_core::clock::Clock;
 use aibus_devq_core::config::DevqConfig;
-use aibus_devq_core::report::{LogChunk, LogStream};
+use aibus_devq_core::report::{LogChunk, Termination};
 use aibus_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use aibus_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use aibus_devq_core::{
@@ -31,6 +31,9 @@ use tokio::sync::{watch, Notify};
 
 use crate::auth::Principal;
 use crate::store::{self, int, internal, Record};
+
+mod gc;
+mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
@@ -49,6 +52,10 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    /// What job tokens are made from; see [`runner`].
+    runner_key: Vec<u8>,
+    /// The CA handed to workers, when `server.worker_ca` names one.
+    worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
     /// Held for the life of the coordinator; the locks go when the files close.
@@ -144,6 +151,7 @@ impl Coordinator {
         };
         make(&dir.join("snapshots"))?;
         make(&dir.join("staging"))?;
+        make(&dir.join("artifacts"))?;
         let mut locks = vec![exclusive(&dir.join("coordinator.lock"))?];
         if let Some(pool_locks) = pool_locks {
             make(pool_locks)?;
@@ -152,7 +160,31 @@ impl Coordinator {
             )?);
         }
         let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        // Whatever an upload left behind when the last coordinator died; the lock is ours now.
+        for left in std::fs::read_dir(dir.join("staging"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let _ = std::fs::remove_file(left.path());
+        }
+        let runner_key = runner::key(dir)?;
+        let worker_ca = config
+            .server
+            .worker_ca
+            .as_ref()
+            .map(|path| {
+                std::fs::read_to_string(path).map_err(|e| {
+                    DevqError::new(
+                        ErrorCode::InvalidConfig,
+                        format!("server.worker_ca {}: {e}", path.display()),
+                    )
+                })
+            })
+            .transpose()?;
         Ok(Arc::new(Self {
+            runner_key,
+            worker_ca,
             config,
             backend,
             clock,
@@ -403,8 +435,8 @@ impl Coordinator {
         }
     }
 
-    /// Output of the latest attempt after `cursor`: from the journal once it was collected, from
-    /// the backend while the task is up.
+    /// Output of the latest attempt after `cursor`, from the journal. A pool without runners has
+    /// nothing there before collection, so until then the engine's own copy is read.
     pub async fn logs(
         &self,
         who: &Principal,
@@ -412,14 +444,16 @@ impl Coordinator {
         cursor: u64,
         max_bytes: u32,
     ) -> Result<LogPage, DevqError> {
-        let (record, (mut chunks, mut truncated)) = {
+        let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
+        let (record, (mut page, mut end, mut truncated)) = {
             let db = lock(&self.db);
             let record = owned(&db, who, job)?;
-            let kept = store::logs(&db, &record.job.attempt.id.to_string())?;
+            let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
             (record, kept)
         };
         let settled = record.job.state.is_settled();
-        if chunks.is_empty() && !settled && record.confirmed {
+        let engine_only = self.config.server.worker_url.is_none();
+        if engine_only && end == 0 && !settled && record.confirmed {
             let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
             let (live, cut) = self.output(&name).await.map_err(|e| {
                 DevqError::new(
@@ -427,22 +461,18 @@ impl Coordinator {
                     format!("cannot read the output now: {e}"),
                 )
             })?;
-            chunks = live;
+            end = live.last().map_or(0, |c| c.seq);
             truncated = cut;
-        }
-        let end = chunks.last().map_or(0, |c| c.seq);
-        let mut left = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
-        let mut page = Vec::new();
-        let mut next_cursor = cursor;
-        for chunk in chunks.into_iter().filter(|c| c.seq > cursor) {
-            // One chunk always goes out, so a small page cannot stall the reader.
-            if chunk.data.len() > left && !page.is_empty() {
-                break;
+            let mut left = max;
+            for chunk in live.into_iter().filter(|c| c.seq > cursor) {
+                if chunk.data.len() > left && !page.is_empty() {
+                    break;
+                }
+                left = left.saturating_sub(chunk.data.len());
+                page.push(chunk);
             }
-            left = left.saturating_sub(chunk.data.len());
-            next_cursor = chunk.seq;
-            page.push(chunk);
         }
+        let next_cursor = page.last().map_or(cursor, |c| c.seq);
         Ok(LogPage {
             eof: settled && next_cursor >= end,
             chunks: page,
@@ -525,6 +555,14 @@ impl Coordinator {
                 format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
+        if let Some(digest) = &status.request.snapshot {
+            if !snapshot_known(&db, digest)? {
+                return Err(DevqError::new(
+                    ErrorCode::SnapshotInvalid,
+                    "the job's snapshot has expired; submit it again",
+                ));
+            }
+        }
         let number = status.attempt.number + 1;
         if number > MAX_ATTEMPTS {
             return Err(DevqError::new(
@@ -600,7 +638,14 @@ impl Coordinator {
         };
         let db = lock(&self.db);
         let already_present = snapshot_known(&db, digest)?;
-        if !already_present {
+        if already_present {
+            // Staged again, so about to be submitted: its retention starts over.
+            db.execute(
+                "UPDATE snapshots SET created_ms = ?2 WHERE digest = ?1",
+                params![digest, int(self.clock.now_ms())],
+            )
+            .map_err(internal)?;
+        } else {
             let json = serde_json::to_vec(manifest).map_err(internal)?;
             std::fs::write(dir.join(format!("{digest}.json")), json).map_err(io)?;
             std::fs::rename(archive, dir.join(format!("{digest}.tar.zst"))).map_err(io)?;
@@ -638,6 +683,11 @@ impl Coordinator {
             }
         }
         self.expire_queued()?;
+        // A file that cannot be deleted must not stop jobs being followed.
+        let expired = self.gc().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "retention pass failed");
+            Vec::new()
+        });
         if health.is_err() {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
@@ -650,6 +700,12 @@ impl Coordinator {
         for record in records {
             if let Err(e) = self.follow(&record).await {
                 tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+            }
+        }
+        for name in expired {
+            // Its secrets, if an earlier removal left any.
+            if let Err(e) = self.backend.remove(&name).await {
+                tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
             }
         }
         self.sweep().await?;
@@ -714,17 +770,52 @@ impl Coordinator {
             .map(drop)
     }
 
-    /// Stops the service, then journals the end. If the stop fails nothing is concluded.
+    /// Keeps what output there is, stops the service, then journals the end with what the runner
+    /// said on its way out. If the stop fails nothing is concluded.
     async fn stop(
         &self,
         name: &str,
         attempt: AttemptId,
         state: JobState,
         reason: &str,
-        outcome: JobOutcome,
+        mut outcome: JobOutcome,
     ) -> Result<(), DevqError> {
+        // Best effort: a stop must not hang on output nobody may be able to read.
+        if let Err(e) = self.keep_output(attempt, name).await {
+            tracing::warn!(service = %name, error = %e, "stopping without its output");
+        }
         self.backend.remove(name).await.map_err(backend_error)?;
+        if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
+            outcome.command_exit_code = report.command_exit_code;
+            if report.oom_killed {
+                outcome.oom = OomEvidence::Proven;
+            }
+        }
         self.finish(attempt, state, reason, outcome)
+    }
+
+    /// Copies the engine's output into the journal when the runner sent none. With some already
+    /// there nothing is added: the engine numbers its lines its own way, and mixing the two would
+    /// hand a reader's cursor duplicates or holes.
+    async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
+        let id = attempt.to_string();
+        if store::last_log(&lock(&self.db), &id)? > 0 {
+            return Ok(());
+        }
+        let (chunks, truncated) = self.output(name).await.map_err(backend_error)?;
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        if store::last_log(&tx, &id)? == 0 {
+            for chunk in &chunks {
+                store::add_log(&tx, &id, chunk)?;
+            }
+            tx.execute(
+                "UPDATE attempts SET logs_truncated = logs_truncated OR ?2 WHERE id = ?1",
+                params![id, truncated],
+            )
+            .map_err(internal)?;
+        }
+        tx.commit().map_err(internal)
     }
 
     /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
@@ -763,12 +854,27 @@ impl Coordinator {
         }
         // Read again: a cancel may have arrived while the backend was answering.
         let state = store::job(&lock(&self.db), job.id)?.map_or(job.state, |r| r.job.state);
+        let report = store::report(&lock(&self.db), &attempt.to_string())?;
         let finished = seen
             .as_ref()
             .is_some_and(|s| matches!(s.task, TaskState::Complete | TaskState::Failed));
+        // The runner saw the command end before anybody saw the task end.
+        let command_ended = report
+            .as_ref()
+            .is_some_and(|r| matches!(r.termination, Termination::Exited | Termination::Signalled));
+        // The task or its service is lost, and the runner had already said how it went.
+        let lost = seen.as_ref().is_none_or(|s| {
+            matches!(
+                s.task,
+                TaskState::Shutdown | TaskState::Orphaned | TaskState::Unknown
+            )
+        });
+        if lost && report.is_some() && state != JobState::Queued {
+            return self.collect(job, &name, None).await;
+        }
 
         // A command that ended before the stop arrived keeps its result.
-        if state == JobState::CancelRequested && !finished {
+        if state == JobState::CancelRequested && !finished && !command_ended {
             let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
             return self
                 .stop(
@@ -812,11 +918,25 @@ impl Coordinator {
             };
         };
 
+        if state == JobState::CancelRequested && command_ended {
+            return self.collect(job, &name, Some(&seen)).await;
+        }
+
         if !finished {
             let started = job.attempt.started_at_ms;
+            // A runner times its command out itself and then still has artifacts to send, so
+            // the coordinator only steps in well after.
+            let grace = match self.config.server.worker_url {
+                Some(_) => 600,
+                None => 0,
+            };
             let ran_out = started.is_some_and(|at| {
                 self.clock.now_ms().saturating_sub(at)
-                    >= job.request.execution_timeout_seconds.saturating_mul(1000)
+                    >= job
+                        .request
+                        .execution_timeout_seconds
+                        .saturating_add(grace)
+                        .saturating_mul(1000)
             });
             if ran_out {
                 let message = "ran longer than its execution timeout";
@@ -877,7 +997,7 @@ impl Coordinator {
             outcome: None,
         };
         match seen.task.job_state() {
-            JobState::Collecting => self.collect(job, &name, &seen).await,
+            JobState::Collecting => self.collect(job, &name, Some(&seen)).await,
             JobState::InfrastructureFailed => {
                 let message = reason.clone().unwrap_or_default();
                 let outcome = ended(
@@ -900,65 +1020,47 @@ impl Coordinator {
         }
     }
 
-    /// Keeps the output, journals the result and only then removes the service. Until #416 puts a
-    /// runner in the image, the engine's exit code is the result.
+    /// Keeps the output, journals the result and only then removes the service. `seen` is `None`
+    /// when the engine can no longer say how the task ended and only the runner's report can.
     async fn collect(
         &self,
         job: &JobStatus,
         name: &str,
-        seen: &ServiceObservation,
+        seen: Option<&ServiceObservation>,
     ) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
-        {
+        let id = attempt.to_string();
+        let cancel_asked = {
+            let db = lock(&self.db);
+            let asked =
+                store::job(&db, job.id)?.is_some_and(|r| r.job.state == JobState::CancelRequested);
             let change = Change {
-                worker: seen.worker_id.as_deref(),
+                worker: seen.and_then(|s| s.worker_id.as_deref()),
                 ..Change::default()
             };
-            self.advance(&lock(&self.db), attempt, JobState::Collecting, change)?;
+            self.advance(&db, attempt, JobState::Collecting, change)?;
+            asked
+        };
+        let kept = self.keep_output(attempt, name).await;
+        // With the engine's view gone there may be nothing left to ask for output.
+        if seen.is_some() {
+            kept?;
         }
-        let (chunks, truncated) = self.output(name).await.map_err(backend_error)?;
-        let succeeded = seen.task == TaskState::Complete && seen.exit_code.is_none_or(|c| c == 0);
-        let oom = match (seen.oom_killed, seen.exit_code) {
-            (Some(true), _) => OomEvidence::Proven,
-            (None, Some(137)) => OomEvidence::Suspected,
-            _ => OomEvidence::None,
-        };
-        let outcome = JobOutcome {
-            outcome: if succeeded {
-                OutcomeKind::Succeeded
-            } else {
-                OutcomeKind::CommandFailed
-            },
-            command_exit_code: seen.exit_code,
-            error_code: (oom != OomEvidence::None).then_some(ErrorCode::OutOfMemory),
-            message: seen.message.clone(),
-            oom,
-        };
-        let state = if succeeded {
-            JobState::Succeeded
-        } else {
-            JobState::Failed
-        };
         {
             let mut db = lock(&self.db);
             let tx = db.transaction().map_err(internal)?;
-            let id = attempt.to_string();
-            for c in &chunks {
-                let stream = match c.stream {
-                    LogStream::Stdout => "stdout",
-                    LogStream::Stderr => "stderr",
-                };
-                tx.execute(
-                    "INSERT OR REPLACE INTO logs (attempt_id, seq, stream, data, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![id, int(c.seq), stream, c.data, int(c.at_ms)],
-                )
-                .map_err(internal)?;
+            let (mut state, outcome) = match &self.config.server.worker_url {
+                Some(_) => self.reported(&tx, job, seen)?,
+                None => engine_result(job, seen),
+            };
+            // Only somebody who asked for a stop gets `cancelled`.
+            if state == JobState::Cancelled {
+                if cancel_asked {
+                    self.advance(&tx, attempt, JobState::CancelRequested, Change::default())?;
+                } else {
+                    state = JobState::InfrastructureFailed;
+                }
             }
-            tx.execute(
-                "UPDATE attempts SET logs_truncated = ?2 WHERE id = ?1",
-                params![id, truncated],
-            )
-            .map_err(internal)?;
             let change = Change {
                 outcome: Some(outcome),
                 ..Change::default()
@@ -966,6 +1068,7 @@ impl Coordinator {
             self.advance(&tx, attempt, state, change)?;
             tx.commit().map_err(internal)?;
         }
+        self.drop_unlisted_blobs(&id)?;
         self.touched();
         self.backend.remove(name).await.map_err(backend_error)
     }
@@ -1061,7 +1164,7 @@ impl Coordinator {
             .node_label
             .split_once('=')
             .unwrap_or_default();
-        let spec = ServiceSpec {
+        let mut spec = ServiceSpec {
             pool: self.config.pool.name.clone(),
             job_id: job.id,
             attempt_id: attempt,
@@ -1075,6 +1178,9 @@ impl Coordinator {
             constraints: vec![format!("node.labels.{key}=={value}")],
             secrets: Vec::new(),
         };
+        if let Some(url) = &self.config.server.worker_url {
+            self.for_runner(&mut spec, url);
+        }
         match self.backend.create(&spec).await {
             Ok(()) => self.confirm(attempt),
             Err(e) => match e.kind {
@@ -1091,6 +1197,52 @@ impl Coordinator {
             },
         }
     }
+}
+
+/// The result in a pool without runners: the engine's exit code is the command's, and there is
+/// nobody to bring artifacts back.
+fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobState, JobOutcome) {
+    let Some(seen) = seen else {
+        let outcome = ended(
+            OutcomeKind::Unknown,
+            Some(ErrorCode::OutcomeUnknown),
+            "lost",
+        );
+        return (JobState::OutcomeUnknown, outcome);
+    };
+    let ran_clean = seen.task == TaskState::Complete && seen.exit_code.is_none_or(|c| c == 0);
+    let missing = job.request.artifacts.iter().any(|a| a.required);
+    let oom = match (seen.oom_killed, seen.exit_code) {
+        (Some(true), _) => OomEvidence::Proven,
+        (None, Some(137)) => OomEvidence::Suspected,
+        _ => OomEvidence::None,
+    };
+    let (error_code, message) = if oom != OomEvidence::None {
+        (Some(ErrorCode::OutOfMemory), seen.message.clone())
+    } else if ran_clean && missing {
+        let why = "this pool has no runner, so required artifacts cannot be collected";
+        (Some(ErrorCode::ArtifactMissing), Some(why.to_string()))
+    } else {
+        (None, seen.message.clone())
+    };
+    let succeeded = ran_clean && !missing;
+    let outcome = JobOutcome {
+        outcome: if succeeded {
+            OutcomeKind::Succeeded
+        } else {
+            OutcomeKind::CommandFailed
+        },
+        command_exit_code: seen.exit_code,
+        error_code,
+        message,
+        oom,
+    };
+    let state = if succeeded {
+        JobState::Succeeded
+    } else {
+        JobState::Failed
+    };
+    (state, outcome)
 }
 
 fn backend_error(e: BackendError) -> DevqError {

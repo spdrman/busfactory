@@ -1,5 +1,6 @@
 //! One attempt, start to finish.
 
+use std::collections::HashSet;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
@@ -7,12 +8,15 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aibus_devq_core::api::ArtifactInfo;
 use aibus_devq_core::outcome::exit;
 use aibus_devq_core::report::{
-    FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV, URL_ENV,
+    artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
+    MAX_ARTIFACT_FILES, URL_ENV,
 };
 use aibus_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{signal, SignalKind};
@@ -75,8 +79,7 @@ pub async fn attempt() -> Result<u8, String> {
         last_log_seq: 0,
         logs_truncated: false,
         artifacts: Vec::new(),
-        // Collecting artifacts is #417. Until then a required one is reported missing, never
-        // passed over.
+        // Until something matches and arrives, a required pattern is missing.
         missing_artifacts: manifest
             .artifacts
             .iter()
@@ -85,6 +88,7 @@ pub async fn attempt() -> Result<u8, String> {
             .collect(),
         oom_killed: false,
         message: None,
+        collection_error: None,
     };
 
     let source = dir.join("src");
@@ -158,6 +162,19 @@ pub async fn attempt() -> Result<u8, String> {
                 }
             }
             report.oom_killed = oom_kills() > oom_before;
+            // Not after a stop from outside: there is no time left to send anything.
+            if matches!(
+                report.termination,
+                Termination::Exited | Termination::Signalled | Termination::TimedOut
+            ) && !manifest.artifacts.is_empty()
+            {
+                tokio::select! {
+                    () = artifacts(&coordinator, &manifest, &source, &mut report) => {}
+                    _ = term.recv() => {
+                        report.collection_error = Some("stopped while sending artifacts".into());
+                    }
+                }
+            }
         }
     }
     report.finished_at_ms = now_ms();
@@ -249,6 +266,118 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
     command
         .spawn()
         .map_err(|e| format!("cannot run {program:?}: {e}"))
+}
+
+/// Sends every regular file under the working directory that matches a pattern, up to the job's
+/// limit. Links are neither followed nor sent, so nothing outside the tree can be picked up. What
+/// matched and could not be sent goes in `collection_error`.
+async fn artifacts(
+    coordinator: &Coordinator,
+    manifest: &RunnerManifest,
+    source: &Path,
+    report: &mut FinalReport,
+) {
+    let mut problems = Vec::new();
+    let mut patterns = Vec::new();
+    for pattern in &manifest.artifacts {
+        match artifact_matcher(&pattern.glob) {
+            Ok(matches) => patterns.push(matches),
+            Err(e) => problems.push(e.message),
+        }
+    }
+    let wanted = |name: &str| patterns.iter().any(|matches| matches(name));
+    // `spawn` checked that the working directory stays in the workspace; the command has run since.
+    let inside = source.canonicalize().and_then(|root| {
+        let cwd = root.join(&manifest.cwd).canonicalize()?;
+        Ok(cwd.starts_with(&root).then_some(cwd))
+    });
+    let Ok(Some(cwd)) = inside else {
+        report.collection_error =
+            Some("the working directory is gone or left the workspace".into());
+        return;
+    };
+    let mut found = Vec::new();
+    let mut dirs = vec![cwd.clone()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            problems.push(format!("cannot read {}", dir.display()));
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() {
+                let path = entry.path();
+                let Some(name) = path.strip_prefix(&cwd).ok().and_then(Path::to_str) else {
+                    continue;
+                };
+                if wanted(name) {
+                    found.push((name.to_string(), path));
+                }
+            }
+        }
+    }
+    found.sort();
+    if found.len() > MAX_ARTIFACT_FILES {
+        problems.push(format!(
+            "{} files matched and only {MAX_ARTIFACT_FILES} are kept",
+            found.len()
+        ));
+        found.truncate(MAX_ARTIFACT_FILES);
+    }
+    let mut used = 0u64;
+    let mut sent = HashSet::new();
+    for (name, path) in found {
+        let measured = path.clone();
+        let digest = tokio::task::spawn_blocking(move || {
+            let mut hash = Sha256::new();
+            let size = std::io::copy(&mut std::fs::File::open(measured)?, &mut hash)?;
+            let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            Ok::<_, std::io::Error>((hex, size))
+        })
+        .await;
+        let Ok(Ok((sha256, size))) = digest else {
+            problems.push(format!("cannot read {name}"));
+            continue;
+        };
+        if !sent.contains(&sha256) {
+            if used.saturating_add(size) > manifest.max_artifact_bytes {
+                problems.push(format!("{name} does not fit in the job's artifact limit"));
+                continue;
+            }
+            if let Err(e) = coordinator
+                .upload(&format!("artifacts/{sha256}"), &path)
+                .await
+            {
+                problems.push(format!("{name}: {e}"));
+                continue;
+            }
+            used += size;
+            sent.insert(sha256.clone());
+        }
+        report.artifacts.push(ArtifactInfo {
+            id: format!("a{}", report.artifacts.len() + 1),
+            name,
+            size,
+            sha256,
+        });
+    }
+    report.missing_artifacts = manifest
+        .artifacts
+        .iter()
+        .filter(|a| a.required)
+        .filter(|a| {
+            artifact_matcher(&a.glob).map_or(true, |m| !report.artifacts.iter().any(|f| m(&f.name)))
+        })
+        .map(|a| a.glob.clone())
+        .collect();
+    if !problems.is_empty() {
+        problems.truncate(8);
+        report.collection_error = Some(problems.join("; "));
+    }
 }
 
 /// TERM to the group, then KILL for whatever is still there.

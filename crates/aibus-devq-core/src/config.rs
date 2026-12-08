@@ -65,8 +65,11 @@ pub struct Server {
     pub tls_key: Option<PathBuf>,
     /// Client tokens and their principals; readable by the coordinator's account only.
     pub tokens_file: Option<PathBuf>,
-    /// How worker containers reach the coordinator.
+    /// How worker containers reach the coordinator. With it the pool's images run `devq-runner`,
+    /// which reports back here; without it a job's argv is the container's command.
     pub worker_url: Option<String>,
+    /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
+    pub worker_ca: Option<PathBuf>,
 }
 
 impl Default for Server {
@@ -78,6 +81,7 @@ impl Default for Server {
             tls_key: None,
             tokens_file: None,
             worker_url: None,
+            worker_ca: None,
         }
     }
 }
@@ -305,6 +309,14 @@ impl DevqConfig {
             return Err(invalid(format!(
                 "server.listen {listen} is not loopback, so server.tls_cert and server.tls_key are required"
             )));
+        }
+        if let Some(url) = &self.server.worker_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.worker_url {url:?} must be https, so a job's token is not sent in the clear"
+                )));
+            }
         }
         let cap = self.cap()?;
         for (key, value) in [

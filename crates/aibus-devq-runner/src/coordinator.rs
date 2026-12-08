@@ -7,6 +7,7 @@ use std::time::Duration;
 use aibus_devq_core::report::{CA_SECRET_PATH, RUNNER_API, TOKEN_SECRET_PATH};
 use reqwest::{Certificate, Method, Response, Url};
 use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
 
 const TRIES: u32 = 4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -14,6 +15,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Clone)]
 pub struct Coordinator {
     client: reqwest::Client,
+    /// The same without a read timeout, which would also count while a large file is being sent.
+    uploads: reqwest::Client,
     base: String,
     token: String,
 }
@@ -29,23 +32,34 @@ impl Coordinator {
             std::env::var_os("DEVQ_TOKEN_FILE").unwrap_or_else(|| TOKEN_SECRET_PATH.into());
         let token = std::fs::read_to_string(&token_file)
             .map_err(|e| format!("cannot read the job token: {e}"))?;
-        let mut builder = reqwest::Client::builder()
-            .use_rustls_tls()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(REQUEST_TIMEOUT);
         let ca_file = std::env::var_os("DEVQ_CA_FILE").unwrap_or_else(|| CA_SECRET_PATH.into());
-        if Path::new(&ca_file).exists() {
-            let pem = std::fs::read(&ca_file).map_err(|e| format!("cannot read the CA: {e}"))?;
-            let ca = Certificate::from_pem(&pem).map_err(|e| format!("bad CA: {e}"))?;
-            builder = builder
-                .tls_built_in_root_certs(false)
-                .add_root_certificate(ca);
-        }
+        let ca = Path::new(&ca_file)
+            .exists()
+            .then(|| {
+                let pem =
+                    std::fs::read(&ca_file).map_err(|e| format!("cannot read the CA: {e}"))?;
+                Certificate::from_pem(&pem).map_err(|e| format!("bad CA: {e}"))
+            })
+            .transpose()?;
+        let builder = || {
+            let builder = reqwest::Client::builder()
+                .use_rustls_tls()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10));
+            match &ca {
+                Some(ca) => builder
+                    .tls_built_in_root_certs(false)
+                    .add_root_certificate(ca.clone()),
+                None => builder,
+            }
+        };
+        let no_client = |e: reqwest::Error| format!("no HTTP client: {e}");
         Ok(Self {
-            client: builder
+            client: builder()
+                .read_timeout(REQUEST_TIMEOUT)
                 .build()
-                .map_err(|e| format!("no HTTP client: {e}"))?,
+                .map_err(no_client)?,
+            uploads: builder().build().map_err(no_client)?,
             base: format!(
                 "{}{RUNNER_API}/{attempt}",
                 url.as_str().trim_end_matches('/')
@@ -117,6 +131,43 @@ impl Coordinator {
                 .map_err(|e| format!("{path}: {e}"))?;
         }
         file.flush().await.map_err(|e| format!("{path}: {e}"))
+    }
+
+    /// Sends a file's bytes. No deadline on the whole request: it takes as long as the file is big.
+    pub async fn upload(&self, path: &str, file: &Path) -> Result<(), String> {
+        let mut last = String::new();
+        for attempt in 0..TRIES {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(200 << attempt)).await;
+            }
+            let body = tokio::fs::File::open(file)
+                .await
+                .map_err(|e| format!("{path}: {e}"))?;
+            let length = body
+                .metadata()
+                .await
+                .map_err(|e| format!("{path}: {e}"))?
+                .len();
+            let sent = self
+                .uploads
+                .put(format!("{}/{path}", self.base))
+                .bearer_auth(&self.token)
+                .header("content-length", length)
+                .body(reqwest::Body::wrap_stream(ReaderStream::new(body)))
+                .send()
+                .await;
+            match sent {
+                Ok(response) if response.status().is_success() => return Ok(()),
+                Ok(response) => {
+                    last = format!("{path}: HTTP {}", response.status().as_u16());
+                    if !response.status().is_server_error() {
+                        break;
+                    }
+                }
+                Err(error) => last = format!("{path}: {error:?}"),
+            }
+        }
+        Err(last)
     }
 
     pub async fn post<T: serde::Serialize + ?Sized>(

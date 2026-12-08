@@ -16,6 +16,7 @@ use aibus_devq_core::clock::{Clock, SystemClock};
 use aibus_devq_core::report::{LogChunk, LogStream};
 use aibus_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
 use async_trait::async_trait;
+use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
     self, Limit, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
@@ -281,6 +282,65 @@ impl SwarmBackend {
             .collect())
     }
 
+    /// Makes the secrets that came with their content, labelled so they go with the service. One
+    /// that is already there is from an earlier try of the same create.
+    async fn make_secrets(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+        for mount in &spec.secrets {
+            let Some(data) = &mount.data else {
+                continue;
+            };
+            let mut labels: HashMap<String, String> = spec.labels().into_iter().collect();
+            labels.insert(LABEL_SERVICE.into(), spec.name());
+            let secret = models::SecretSpec {
+                name: Some(mount.secret.clone()),
+                data: Some(base64::engine::general_purpose::STANDARD.encode(data)),
+                labels: Some(labels),
+                ..Default::default()
+            };
+            if let Err(e) = self.docker().await?.create_secret(secret).await {
+                let kind = match status_code(&e) {
+                    Some(409) => continue,
+                    Some(400) => BackendErrorKind::Rejected,
+                    _ => BackendErrorKind::Unavailable,
+                };
+                // The engine's message does not repeat the data.
+                return Err(failed(kind, &format!("create secret {}", mount.secret), &e));
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the secrets made for a service of this pool.
+    async fn drop_secrets(&self, name: &str) -> Result<(), BackendError> {
+        let filters = HashMap::from([("label", vec![format!("{LABEL_SERVICE}={name}")])]);
+        let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
+        let docker = self.docker().await?;
+        let found = docker
+            .list_secrets(Some(options))
+            .await
+            .map_err(unavailable("list secrets"))?;
+        for secret in found {
+            let labels = secret.spec.as_ref().and_then(|s| s.labels.as_ref());
+            // The manager's filter is not what ownership rests on.
+            let made_for_it = labels
+                .and_then(|l| l.get(LABEL_SERVICE))
+                .is_some_and(|v| v == name);
+            let Some(id) = secret
+                .id
+                .as_deref()
+                .filter(|_| made_for_it && self.ours(labels))
+            else {
+                continue;
+            };
+            if let Err(e) = docker.delete_secret(id).await {
+                if status_code(&e) != Some(404) {
+                    return Err(failed(BackendErrorKind::Ambiguous, "delete secret", &e));
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn secrets(
         &self,
         spec: &ServiceSpec,
@@ -492,6 +552,7 @@ impl Backend for SwarmBackend {
         let labels: HashMap<String, String> = spec.labels().into_iter().collect();
         let mut container_labels = labels.clone();
         container_labels.insert(LABEL_SERVICE.into(), name.clone());
+        self.make_secrets(spec).await?;
         let secrets = self.secrets(spec).await?;
         let service = models::ServiceSpec {
             name: Some(name.clone()),
@@ -720,6 +781,11 @@ impl Backend for SwarmBackend {
                     ));
                 }
             }
+            // Now, not only once the task record goes: a job already journalled as over is not
+            // asked about again, and its token would stay. The last step below tries once more.
+            if let Err(e) = self.drop_secrets(name).await {
+                tracing::warn!(service = %name, error = %e, "could not delete its secrets yet");
+            }
         }
         // Short, because the coordinator asks again on its next pass.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -733,19 +799,21 @@ impl Backend for SwarmBackend {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let ready = self.ready_nodes().await?;
-        let mut doubtful = self.doubtful.lock().unwrap_or_else(PoisonError::into_inner);
-        if doubtful
-            .get(name)
-            .is_some_and(|nodes| nodes.iter().any(|n| !ready.contains(n)))
         {
-            return Err(BackendError::new(
-                BackendErrorKind::Ambiguous,
-                format!(
-                    "{name} is removed but its worker is not ready, so the stop is unconfirmed"
-                ),
-            ));
+            let mut doubtful = self.doubtful.lock().unwrap_or_else(PoisonError::into_inner);
+            if doubtful
+                .get(name)
+                .is_some_and(|nodes| nodes.iter().any(|n| !ready.contains(n)))
+            {
+                return Err(BackendError::new(
+                    BackendErrorKind::Ambiguous,
+                    format!(
+                        "{name} is removed but its worker is not ready, so the stop is unconfirmed"
+                    ),
+                ));
+            }
+            doubtful.remove(name);
         }
-        doubtful.remove(name);
-        Ok(())
+        self.drop_secrets(name).await
     }
 }

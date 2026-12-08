@@ -84,6 +84,7 @@ async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
     spec.secrets = vec![SecretMount {
         secret: "devq-token-1".into(),
         target: "devq-token".into(),
+        data: None,
     }];
     lock(&api).secrets = vec![
         json!({"ID": "wrong", "Spec": {"Name": "devq-token-10"}}),
@@ -142,6 +143,7 @@ async fn create_refuses_what_it_should_not_send() {
     no_secret.secrets = vec![SecretMount {
         secret: "absent".into(),
         target: "devq-token".into(),
+        data: None,
     }];
     for refused in [unpinned, other_pool, no_secret] {
         let error = backend.create(&refused).await.unwrap_err();

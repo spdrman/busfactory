@@ -27,6 +27,7 @@ zstd = "0.13"
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
+aibus-devq = { path = "../aibus-devq" }
 rcgen = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tempfile = "3"

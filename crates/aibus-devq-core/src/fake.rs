@@ -169,6 +169,11 @@ impl FakeBackend {
         self.lock().creates
     }
 
+    /// What a service was created from.
+    pub fn spec(&self, name: &str) -> Option<ServiceSpec> {
+        self.lock().services.get(name).map(|s| s.spec.clone())
+    }
+
     /// Ends a task with an exit code.
     pub fn finish(&self, name: &str, exit_code: i32) {
         let mut state = self.lock();

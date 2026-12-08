@@ -1021,3 +1021,12 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 **Decision.** (1) In a repository, `git ls-files` decides what the tree is (index entries as they are on disk, plus untracked files that are not ignored); the `ignore` walk is only for directories outside git. The `GIT_*` variables that redirect git are removed and `core.fsmonitor` is off. (2) Checked out submodules are included; any other nested repository is left out and reported, so one agent's worktree never rides along with another's. (3) Secret patterns apply to tracked files too; `client.exclude` is read after them, so a `!pattern` brings a file back. (4) A tree that changes while it is read is packed again, three tries, then `snapshot_changed`. (5) Extraction writes what the manifest names; the archive has to hold exactly those entries in that order, files and links only, and links are made last from the manifest. (6) The coordinator reads every byte of an upload and checks it against the manifest before journalling the digest, so a failed upload leaves nothing a job can name. (7) `submit` sends the git worktree around the current directory, or `--workspace`; either has to be inside `client.workspace_roots`, or with none configured inside the current worktree, the same rule as the MCP tools. Outside a worktree nothing is sent and it says so. This replaces point (3) of D-414.
 
 **Alternatives.** Walking with the `ignore` crate everywhere needs no git on the client, but misses tracked files that match an ignore rule and has to reimplement git's rules. Letting the `tar` crate unpack is less code, but its name records are unbounded in memory and its checks do not know the manifest.
+
+## #417 devq logs, results and artifacts
+
+- The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
+- Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
+- The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
+- When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
+- Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
+- `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.

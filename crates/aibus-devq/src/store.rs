@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use aibus_devq_core::report::{LogChunk, LogStream};
+use aibus_devq_core::api::ArtifactInfo;
+use aibus_devq_core::report::{FinalReport, LogChunk, LogStream};
 use aibus_devq_core::{
     AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
 };
@@ -53,6 +54,18 @@ const MIGRATIONS: &[&str] = &["
         PRIMARY KEY (attempt_id, seq)
     );
     CREATE TABLE snapshots (digest TEXT PRIMARY KEY, bytes INTEGER NOT NULL, created_ms INTEGER NOT NULL);
+", "
+    ALTER TABLE attempts ADD COLUMN report TEXT;
+    ALTER TABLE attempts ADD COLUMN log_bytes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE attempts ADD COLUMN purged INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE artifacts (
+        attempt_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        PRIMARY KEY (attempt_id, id)
+    );
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -235,12 +248,21 @@ pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, De
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-pub fn logs(db: &Connection, attempt: &str) -> Result<(Vec<LogChunk>, bool), DevqError> {
+/// The output kept after `cursor`, at most `max_bytes` of it (one chunk always goes out, so a small
+/// page cannot stall a reader), the number of the last chunk there is, and whether any was dropped.
+pub fn logs(
+    db: &Connection,
+    attempt: &str,
+    cursor: u64,
+    max_bytes: usize,
+) -> Result<(Vec<LogChunk>, u64, bool), DevqError> {
     let mut statement = db
-        .prepare("SELECT seq, stream, data, at_ms FROM logs WHERE attempt_id = ?1 ORDER BY seq")
+        .prepare(
+            "SELECT seq, stream, data, at_ms FROM logs WHERE attempt_id = ?1 AND seq > ?2 ORDER BY seq",
+        )
         .map_err(internal)?;
-    let chunks = statement
-        .query_map([attempt], |r| {
+    let rows = statement
+        .query_map(params![attempt, int(cursor)], |r| {
             Ok(LogChunk {
                 seq: u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0),
                 stream: if r.get::<_, String>(1)? == "stderr" {
@@ -252,9 +274,17 @@ pub fn logs(db: &Connection, attempt: &str) -> Result<(Vec<LogChunk>, bool), Dev
                 at_ms: u64::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
             })
         })
-        .map_err(internal)?
-        .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
+    let mut page: Vec<LogChunk> = Vec::new();
+    let mut left = max_bytes;
+    for chunk in rows {
+        let chunk = chunk.map_err(internal)?;
+        if chunk.data.len() > left && !page.is_empty() {
+            break;
+        }
+        left = left.saturating_sub(chunk.data.len());
+        page.push(chunk);
+    }
     let truncated = db
         .query_row(
             "SELECT logs_truncated FROM attempts WHERE id = ?1",
@@ -262,5 +292,57 @@ pub fn logs(db: &Connection, attempt: &str) -> Result<(Vec<LogChunk>, bool), Dev
             |r| r.get(0),
         )
         .map_err(internal)?;
-    Ok((chunks, truncated))
+    Ok((page, last_log(db, attempt)?, truncated))
+}
+
+/// The number of the last chunk kept for an attempt; 0 when there is none.
+pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
+    db.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM logs WHERE attempt_id = ?1",
+        [attempt],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| u64::try_from(v).unwrap_or(0))
+    .map_err(internal)
+}
+
+pub fn add_log(db: &Connection, attempt: &str, chunk: &LogChunk) -> Result<(), DevqError> {
+    let stream = match chunk.stream {
+        LogStream::Stdout => "stdout",
+        LogStream::Stderr => "stderr",
+    };
+    db.execute(
+        "INSERT OR IGNORE INTO logs (attempt_id, seq, stream, data, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![attempt, int(chunk.seq), stream, chunk.data, int(chunk.at_ms)],
+    )
+    .map_err(internal)?;
+    Ok(())
+}
+
+pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DevqError> {
+    db.query_row(
+        "SELECT report FROM attempts WHERE id = ?1",
+        [attempt],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .map_err(internal)?
+    .map(|text| serde_json::from_str(&text).map_err(internal))
+    .transpose()
+}
+
+pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, DevqError> {
+    let mut statement = db
+        .prepare("SELECT id, name, size, sha256 FROM artifacts WHERE attempt_id = ?1 ORDER BY name")
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([attempt], |r| {
+            Ok(ArtifactInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                size: u64::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                sha256: r.get(3)?,
+            })
+        })
+        .map_err(internal)?;
+    rows.collect::<Result<_, _>>().map_err(internal)
 }

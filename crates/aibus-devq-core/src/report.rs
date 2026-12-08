@@ -8,7 +8,11 @@
 //! | `GET /snapshot/manifest` | | [`crate::snapshot::SnapshotManifest`] |
 //! | `GET /snapshot/archive` | | the tar.zst bytes |
 //! | `POST /logs` | a JSON array of [`LogChunk`] | |
+//! | `PUT /artifacts/{sha256}` | the file's bytes (#417) | |
 //! | `POST /report` | [`FinalReport`] | |
+//!
+//! Logs and artifacts go first, the report last. All of them can be sent again: a chunk number or a
+//! digest that is already stored changes nothing, and so does the same report.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::api::ArtifactInfo;
-use crate::error::ErrorCode;
+use crate::error::{DevqError, ErrorCode};
 use crate::id::{AttemptId, JobId};
 use crate::outcome::{JobOutcome, OomEvidence, OutcomeKind};
 use crate::request::ArtifactPattern;
@@ -31,6 +35,8 @@ pub const URL_ENV: &str = "DEVQ_COORDINATOR_URL";
 pub const ATTEMPT_ENV: &str = "DEVQ_ATTEMPT_ID";
 /// The prefix of the runner's endpoints.
 pub const RUNNER_API: &str = "/v1/runner/attempts";
+/// The most files one attempt may bring back.
+pub const MAX_ARTIFACT_FILES: usize = 1000;
 /// Where the runner binary sits in a worker image.
 pub const RUNNER_PATH: &str = "/usr/local/bin/devq-runner";
 
@@ -100,6 +106,27 @@ pub struct FinalReport {
     /// Why the command did not run to its end, in the runner's words.
     #[serde(default)]
     pub message: Option<String>,
+    /// Why some of what matched could not be brought back, which is not the same as the command
+    /// never writing it.
+    #[serde(default)]
+    pub collection_error: Option<String>,
+}
+
+/// Whether a file, named relative to the job's working directory with `/`, matches an artifact
+/// pattern. `*` stays inside one directory, `**` crosses them, and the pattern is anchored at the
+/// working directory. The runner picks files with this and the coordinator checks with it.
+pub fn artifact_matcher(glob: &str) -> Result<impl Fn(&str) -> bool, DevqError> {
+    let bad = |e: ignore::Error| {
+        DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("artifact pattern {glob:?}: {e}"),
+        )
+    };
+    let mut builder = ignore::overrides::OverrideBuilder::new(".");
+    let anchored = glob.strip_prefix("./").unwrap_or(glob);
+    builder.add(&format!("/{anchored}")).map_err(bad)?;
+    let overrides = builder.build().map_err(bad)?;
+    Ok(move |name: &str| overrides.matched(name, false).is_whitelist())
 }
 
 impl FinalReport {
@@ -111,6 +138,10 @@ impl FinalReport {
             Termination::Exited if clean_exit && self.missing_artifacts.is_empty() => {
                 (OutcomeKind::Succeeded, None)
             }
+            Termination::Exited if clean_exit && self.collection_error.is_some() => (
+                OutcomeKind::InfrastructureFailed,
+                Some(ErrorCode::ArtifactMissing),
+            ),
             Termination::Exited if clean_exit => {
                 (OutcomeKind::CommandFailed, Some(ErrorCode::ArtifactMissing))
             }
@@ -133,6 +164,7 @@ impl FinalReport {
             message: self
                 .message
                 .clone()
+                .or_else(|| self.collection_error.clone())
                 .or_else(|| self.signal.map(|s| format!("ended by signal {s}"))),
             oom: if self.oom_killed {
                 OomEvidence::Proven

@@ -13,8 +13,9 @@ ends.
 | Pool CA | Swarm secret mounted as `/run/secrets/devq-ca`. When present it is the only CA trusted |
 | Command | `/usr/local/bin/devq-runner`, with `init` on |
 
-Mount both secrets for uid 10001, mode 0400. The endpoints it calls are listed in
-`aibus-devq-core`'s `report` module.
+The coordinator makes both secrets for each attempt and removes them with the service. They are
+mounted read-only for anybody in the container. The endpoints the runner calls are listed in
+`aibus-devq-core`'s `report` module, and the coordinator serves them (see [RESULTS.md](RESULTS.md)).
 
 ## What it does
 
@@ -58,6 +59,5 @@ would run on a build machine.
 
 ## Limits for now
 
-Snapshots over 1 GiB are refused. Artifacts aren't collected yet (#417), so a job with a required
-artifact is reported as `artifact_missing`. The image has no dependency cache: a job downloads its
-crates again each time.
+Snapshots over 1 GiB are refused. The image has no dependency cache: a job downloads its crates
+again each time.

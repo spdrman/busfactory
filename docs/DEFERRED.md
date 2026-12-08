@@ -291,3 +291,11 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
 * **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
 * **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
+
+## #417 logs, results and artifacts
+
+* **No pool-wide disk quota.** Limits are per job; the total is bounded only by retention.
+* **Retention is by age only**, and job records are never deleted.
+* **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
+* **Artifacts are not resumable**: a broken upload starts again from the first byte.
+* **A secret that can't be deleted** is retried when its attempt expires, and not after that.
