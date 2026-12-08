@@ -1,0 +1,63 @@
+// Stands in for the Tauri host: `window.__TAURI_INTERNALS__.invoke` answers from
+// recordings/session.json, which src-tauri/tests/recordings_313.rs produces and checks for drift.
+// A spec moves a run forward (`stage`) or breaks the host (`fail`) to act out what a live one does.
+import { test as base, expect } from "@playwright/test";
+import session from "./recordings/session.json" with { type: "json" };
+
+type Exchange = { source: string; command: Record<string, unknown>; response: unknown };
+
+export const REPLAY_RUN = session.replay.run;
+
+const key = (source: unknown, c: Record<string, unknown>) =>
+  [source, c.cmd, c.run ?? "", c.after ?? "", c.attempt_id ?? "", c.child ?? c.agent_id ?? "", c.offset ?? ""].join("|");
+
+export class Recorded {
+  /** How far `run-live` has got: 0, 1 or 2. */
+  stage = 0;
+  /** While set, every call is refused with this text, as a host that went away would. */
+  fail: string | null = null;
+  /** Set to answer one run's next cursor with `cursor_unknown`, as a replaced trace would. */
+  replaced: string | null = null;
+  /** Every command the app invoked, and the bridge requests nothing was recorded for. */
+  readonly invoked: string[] = [];
+  readonly misses: string[] = [];
+
+  answer(cmd: string, args: { source?: string; request?: string }): unknown {
+    this.invoked.push(cmd);
+    if (this.fail !== null) throw new Error(this.fail);
+    if (cmd === "fixture_start") return session.replay;
+    if (cmd !== "bridge") throw new Error(`${cmd} is not a command of this host`);
+    const command = JSON.parse(args.request!).command as Record<string, unknown>;
+    if (this.replaced !== null && command.run === this.replaced && command.after) {
+      this.replaced = null;
+      return JSON.stringify({ status: "error", error: { code: "cursor_unknown", message: "the trace was replaced" } });
+    }
+    const wanted = key(args.source, command);
+    for (let s = this.stage; s >= 0; s--) {
+      const found = (session.stages[s] as Exchange[]).find((e) => key(e.source, e.command) === wanted);
+      if (found) return JSON.stringify(found.response);
+    }
+    this.misses.push(wanted);
+    return JSON.stringify({ status: "error", error: { code: "bad_request", message: `nothing recorded for ${wanted}` } });
+  }
+}
+
+export const test = base.extend<{ host: Recorded }>({
+  host: [
+    async ({ page }, use) => {
+      const host = new Recorded();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await page.exposeFunction("__bfInvoke", (cmd: string, args: { source?: string; request?: string }) => host.answer(cmd, args ?? {}));
+      await page.addInitScript(() => {
+        const w = window as unknown as { __bfInvoke: (c: string, a: unknown) => Promise<unknown>; __TAURI_INTERNALS__: unknown };
+        w.__TAURI_INTERNALS__ = { invoke: (cmd: string, args: unknown) => w.__bfInvoke(cmd, args), transformCallback: () => 0 };
+      });
+      await use(host);
+      expect(host.misses, "requests with nothing recorded").toEqual([]);
+      expect(errors, "uncaught errors in the page").toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+export { expect };
