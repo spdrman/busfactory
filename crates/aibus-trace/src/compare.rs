@@ -7,13 +7,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::io::Read;
+use std::path::Path;
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::eval::{CheckOutcome, EvaluationResult, RESULT_VERSION};
 use crate::view::{
-    clean, clean_metric, data_str, payload_bytes, span_ms, wire, Recorded, RunRow, RunState,
+    clean, clean_metric, data_str, open_regular, payload_bytes, span_ms, wire, Recorded, RunRow,
+    RunState,
 };
 use crate::{
     project, sha256_hex, AttemptStatus, DataQuality, EventKind, Metric, Origin, Projection,
@@ -291,13 +294,17 @@ const UNIT_SEP: &str = "\u{1f}";
 /// Why `r` is not the evaluation result of the run in `rec`, when it is not: another result
 /// version, or a result whose `workflow_run_ids` do not name the run.
 pub fn result_mismatch(rec: &Recorded, r: &EvaluationResult) -> Option<String> {
+    mismatch(&rec.events, r)
+}
+
+fn mismatch(events: &[TraceEvent], r: &EvaluationResult) -> Option<String> {
     if r.result_version != RESULT_VERSION {
         return Some(format!(
             "the evaluation result has result_version {} and this build reads {RESULT_VERSION}",
             r.result_version
         ));
     }
-    let ids: BTreeSet<_> = rec.events.iter().map(|e| e.workflow_run_id).collect();
+    let ids: BTreeSet<_> = events.iter().map(|e| e.workflow_run_id).collect();
     let missing = ids.iter().find(|id| !r.workflow_run_ids.contains(id));
     match (ids.is_empty(), missing) {
         (true, _) => Some("the trace has no events, so no evaluation result belongs to it".into()),
@@ -305,6 +312,35 @@ pub fn result_mismatch(rec: &Recorded, r: &EvaluationResult) -> Option<String> {
             "the evaluation result is not for this run: its workflow_run_ids do not name {id}"
         )),
         _ => None,
+    }
+}
+
+/// The evaluation result kept beside a run (#315), as `evaluation.json` in its directory:
+/// `Ok(None)` when there is none, `Err` with the reason when the file is not one for the run whose
+/// events these are. Only a regular file of at most 4 MiB is read, never through a symlink.
+pub fn evaluation_file(
+    dir: &Path,
+    events: &[TraceEvent],
+) -> Result<Option<EvaluationResult>, String> {
+    const MAX: u64 = 4 << 20;
+    let path = dir.join("evaluation.json");
+    if let Err(e) = std::fs::symlink_metadata(&path) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
+    }
+    let mut bytes = Vec::new();
+    open_regular(&path)
+        .and_then(|f| f.take(MAX + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("evaluation.json: {e}"))?;
+    if bytes.len() as u64 > MAX {
+        return Err("evaluation.json is over 4 MiB".into());
+    }
+    let result: EvaluationResult = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("evaluation.json does not parse: {e}"))?;
+    match mismatch(events, &result) {
+        Some(why) => Err(why),
+        None => Ok(Some(result)),
     }
 }
 

@@ -289,3 +289,11 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 * **Inspector, timeline and waterfall at a cursor.** Replay shows the graph and the last 100 events at the cursor; the other views follow the live run only.
 * **Graphs past 500 agents** show the first 500 at a cursor.
 * **Large runs.** Seek time and snapshot memory at 100k events are not measured, and a comparison reads both traces from disk each time.
+
+## Desktop diagnostics (#315)
+
+- **Generated workflow diffs.** A #293 suggestion is a sentence, and a trace can't be tied to the workflow file that made it (nothing writes the run manifest next to a trace yet, #427). So I show what to try and let the person change a copy themselves; nothing proposes or applies a diff.
+- **Running the candidate.** The desktop can't start a run, so the evaluator compares two runs that are already recorded. It needs the workflow host (#427) to run a copy itself.
+- **Weak agent assignment and approval waiting.** They need events nothing emits yet, same as under #293.
+- **Writing `evaluation.json`.** I read an `EvaluationResult` from the run's directory, but no command writes one there yet.
+- **Policy evaluation (Jev).** Policy invariant checks count as failed checks in the comparison. I don't show them one by one.

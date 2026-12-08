@@ -14,6 +14,7 @@ const comparison: ComparisonDto = {
   a: "one",
   b: "two",
   verdict: "comparability unknown: model not known for both runs",
+  claim: "No evaluation result for either run.",
   sections: [
     {
       title: "Duration, tokens and cost",

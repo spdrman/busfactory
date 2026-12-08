@@ -6,9 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use aibus_bridge::{
-    Bridge, Command, ComparisonDto, DiagnosticsDto, Reply, Request, BRIDGE_SCHEMA,
-};
+use aibus_bridge::{Bridge, Command, ComparisonDto, DiagnosticsDto, Reply, Request, BRIDGE_SCHEMA};
 use aibus_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -29,7 +27,11 @@ fn write_run(root: &Path, name: &str, greps: usize, stall: bool) -> Vec<TraceEve
     ];
     for i in 0..greps {
         let id = Some(format!("g{i}"));
-        plan.push((EventKind::ToolStarted, id.clone(), json!({ "tool": "Grep" })));
+        plan.push((
+            EventKind::ToolStarted,
+            id.clone(),
+            json!({ "tool": "Grep" }),
+        ));
         plan.push((EventKind::ToolCompleted, id, json!({})));
     }
     if stall {
@@ -141,7 +143,10 @@ fn every_diagnostic_links_recorded_events_and_states_its_limits_315() {
 
     assert_eq!(d.suggestions.len(), 2, "{d:?}");
     for s in &d.suggestions {
-        assert!(!s.confidence.is_empty() && !s.limitation.is_empty(), "{s:?}");
+        assert!(
+            !s.confidence.is_empty() && !s.limitation.is_empty(),
+            "{s:?}"
+        );
         assert!(!s.evidence.is_empty(), "{s:?}");
         for row in &s.evidence {
             let found = events
@@ -183,7 +188,11 @@ fn an_evaluation_result_is_only_taken_for_its_own_run_315() {
     let mut bridge = Bridge::new(root.path());
     write_result(root.path(), "a", "pass", "pass", 1);
     let d = diagnose(&mut bridge, "a");
-    assert!(d.evaluation.contains("passed its checks"), "{}", d.evaluation);
+    assert!(
+        d.evaluation.contains("passed its checks"),
+        "{}",
+        d.evaluation
+    );
 
     write_result(root.path(), "a", "pass", "pass", 99);
     let d = diagnose(&mut bridge, "a");
