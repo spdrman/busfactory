@@ -1,5 +1,7 @@
 # v1 release gate for EPIC A (A3.5, #295)
 
+**Release 0.3.0 (2026-12-08, #318):** the one checklist for this gate and the desktop gate is the release decision record in [DECISIONS.md](DECISIONS.md). This page's verdict is unchanged.
+
 ## Update 2026-12-08 (#427)
 
 **Verdict: still not passed.** The record below is the one of 2026-11-25 and I have left it as it was. What changed since:

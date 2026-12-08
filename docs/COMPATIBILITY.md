@@ -1,6 +1,6 @@
 # Compatibility matrix (A3.5, #295)
 
-Date: 2026-11-25. This says what I tried and what I only read. A row marked `unverified` means no test or run I did exercised it, and a claim in an extension manifest does not move it out of that column. Nothing here is a support promise, and the aibus version is still 0.2.1: whether the gate means a 1.0 is the owner's call (docs/V1-GATE.md).
+Date: 2026-11-25. This says what I tried and what I only read. A row marked `unverified` means no test or run I did exercised it, and a claim in an extension manifest does not move it out of that column. Nothing here is a support promise, and the version was 0.2.1 then. The next release is 0.3.0, not 1.0 (docs/DECISIONS.md, release decision record).
 
 ## Vendor CLI versions
 

@@ -419,3 +419,12 @@ The four `#373` items above (fork, the global lock, the socket re-check with the
 * **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
 * **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
 * **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
+
+## #318 release gate
+
+Exceptions to #318's acceptance criteria. No follow-up issues; the live list and the next EPIC proposals are in the release decision record in `docs/DECISIONS.md`.
+
+* **macOS:** nothing in this work ran on a Mac. Core behaviour on macOS rests on the owner's VERIFY-MACOS run, which is not recorded yet.
+* **Real-world workflows** ran on stand-ins. No real provider, no usability evidence from people.
+* **Full end-to-end and regression run:** not part of this pull request. It runs once on the main tip before the cut.
+* **Release readiness** is not approved yet: see the open boxes in the record.

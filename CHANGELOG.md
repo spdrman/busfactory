@@ -5,11 +5,47 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+The first release under the `busfactory` name. The rename breaks scripts, so the minor number moves. It is not 1.0: the v1 gate in `docs/V1-GATE.md` is still not passed, and commercial release stays blocked (#280). devq and the desktop app are previews. Read "Not verified" at the end of this section before you rely on anything here.
+
 ### Changed
 
 * The command is now `busfactory` (#425). There is no `aibus` alias: update shell aliases, scripts, MCP client configs (`"command": "busfactory"`), scheduled runs (print them again with `busfactory schedule print`) and completions. Release archives are `busfactory-<target>`, the formula is `busfactory`, and on Windows the install directory is `%LOCALAPPDATA%\Programs\busfactory\bin`. An old `aibus` binary stays where it is until you remove it.
 * Your config, data, state and cache directories, keychain entries, `AIBUS_*` variables, the `.aibus` project folder and `.aibus` bundles keep their names, so nothing has to be moved.
 * The `plan_hash` of a plan-only workflow changes, because the plan quotes the command: save any `--locked` plan again.
+* `workflow run` goes through the scheduler and a journal (#427): `[approvals]` holds a step until `workflow resume --approve`, a vendor CLI step runs through its installed extension, and a chain's `on_fail = "retry:N"` still reruns the step before it, asking its approvals again.
+
+### Added
+
+* Workflows: a compiler with `workflow plan --dry-run` and a stable plan hash (#283), `.aibus` bundles (#271), `done_when` checks, and scheduled runs as printed crontab, launchd and systemd recipes (`busfactory schedule print`).
+* Evidence traces: a supervisor for external CLIs and an append-only trace, with `busfactory runs` to list, inspect, replay and compare them offline (#282, #284, #294).
+* Extensions for official CLIs: install, verify and test (`busfactory extensions`). Claude Code and Codex were checked against one version each; the Gemini, Kimi, Copilot, Cursor and Qwen ones are unverified (`docs/COMPATIBILITY.md`). OpenRouter is its own runtime and needs a yes per run, and a handoff between providers is shown and answered first.
+* Skills the model loads on demand (`busfactory skill`).
+* `busfactory sessions`: see and tap into agent sessions open in other terminals (#348). Claude Code can be sent guidance or forked, Codex and the others are watch only at most.
+* `busfactory mcp` can drive a live terminal session, one `--allow` per ability (#274).
+* devq, a preview: `busfactory --devq` queues builds and tests from your worktree on a Docker Swarm of your own, with a TUI screen, MCP tools (`--devq`, plus `--allow devq-control` for cancel and retry) and opt-in routing of an agent's shell commands (`docs/devq/INSTALL.md`).
+* The desktop app, an unsigned preview: workflow designer, live graph, timeline, transcript and metrics, runtime controls, recorded replay and comparison, and diagnostics (`docs/desktop/STATUS.md`). The package carries the same version as the command, and its files say `unsigned-preview`.
+
+### Libraries without a command yet
+
+* Git worktree review, the OTLP exporter and the evaluation runner are in the tree and nothing you can type runs them.
+
+### Security
+
+* On Linux an external CLI runs under a subreaper helper, so what it spawns ends with the attempt.
+* The desktop window stays on the app's own pages, and its designer cannot write a shell gate.
+
+### Fixed
+
+* Starting with a model list older than seven days no longer panics (#405).
+
+### Not verified
+
+* **Live vendor CLIs.** Everything with Claude Code, Codex, Gemini and the others ran on recordings and stand-ins in this round: no signed-in workflow step, no three provider demo, no Codex steer, no real agent client against `busfactory mcp --devq`.
+* **devq on real machines.** Lab only: two nodes in containers on one host. Docker Engine 29.10.1 on x86_64 is the one version tried; an engine below 29 cannot be a worker.
+* **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. macOS: build from source. No AppImage. No Windows.
+* **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them.
 
 ## [0.2.1] - 2026-11-13
 

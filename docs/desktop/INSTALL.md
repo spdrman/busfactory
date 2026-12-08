@@ -14,7 +14,7 @@ project is the directory the app was started in.
 
 ## Check the download first
 
-Every package build writes `SHA256SUMS` and `provenance.json` (source commit and tree, toolchain
+Every package file name ends in `_unsigned-preview`. Every package build writes `SHA256SUMS` and `provenance.json` (source commit and tree, toolchain
 versions, lockfile hashes) next to the packages. Get all of them from the same place, then:
 
 ```sh

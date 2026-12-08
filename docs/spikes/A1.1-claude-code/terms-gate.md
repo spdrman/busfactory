@@ -70,3 +70,11 @@ I didn't find anything that rules out the technical approach itself: an unmodifi
 
 1. Subscription sign-in for local open-source use: ask Anthropic (S1 says to contact sales about authentication methods), accept the ambiguity, or tell users to sign Claude Code in with an API key when they use it through aibus?
 2. A new extension id and package name without "Claude Code" in it.
+
+## Re-read 2026-12-08, before 0.3.0 (#318)
+
+I fetched S1 to S9 again (public pages) and looked for each sentence quoted above.
+
+- **Changed:** S4, the Usage Policy, now says "Effective Dec 8, 2026" (it said Nov 12, 2026 at the gate). The sentence I quote from it is still there word for word. I have no saved copy of the old page, so I can't say what else moved. **The owner has to read it before the release is cut.**
+- **Unchanged:** the effective dates of S2 (Oct 8, 2025), S3 (Jun 17, 2025) and S8 (Aug 1, 2024), and the quoted sentences from S1, S2, S5, S6, S7 and S9. S1, S5, S6, S7 and S9 show no date to compare, so for those this only says the quotes are still there.
+- The gate table above is not re-decided here.
