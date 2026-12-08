@@ -84,9 +84,11 @@ PATH="$repo/target/debug:$PATH" "$repo/desktop/src-tauri/target/release/aibus-de
 
 ### Speed (#316)
 
-12. **Watch the live append.** Replay the fixture a few times and, if you did step 6, watch a real run
-    grow. On Linux under software rendering the newest events showed up well after the 100 ms target
-    ([PERF-316.md](PERF-316.md)). Say whether it feels late in WKWebView, and by roughly how much.
+12. **Watch the live append.** Nothing is measured in WKWebView. Replay the fixture a few times and,
+    if you did step 6, watch a real run grow with the timeline open: it should stay on the newest event
+    and show each one without a visible lag. On Linux the late appends are fixed ([PERF-316.md](PERF-316.md)),
+    except that a run that has been quiet for 2 s is looked at once a second, so the first event after
+    a pause can take about that long.
 
 ### Measurements
 
