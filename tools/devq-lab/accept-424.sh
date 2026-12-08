@@ -49,6 +49,12 @@ main() {
   local ref
   ref=$(na image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REG_ADDR/devq-lab/rust:424" | tr -d '\r' | grep "^$REG_ADDR/" | head -1)
   say "worker image $ref"
+  # Each node unpacks the image and starts it once before anything is timed: a first pull of the
+  # Rust image can take minutes here, and the checks inside are about the queue, not the registry.
+  na run --rm --entrypoint true "$ref"
+  nb pull -q "$ref" >/dev/null
+  nb run --rm --entrypoint true "$ref"
+  say "the image is on both nodes"
   say "engines: $(na version --format '{{.Server.Version}}' | tr -d '\r') and $(nb version --format '{{.Server.Version}}' | tr -d '\r')"
 
   JOB_IMAGE=$(cat "$JOB_IMAGE_FILE")
@@ -57,7 +63,7 @@ main() {
   dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
       --memory 1g --memory-swap 1g --cpus 1 -v "$BIN_VOLUME:/out:ro" \
       -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$ref" -e HOST_IP="$IP_A" \
-      "$GATE_IMAGE" timeout 1500 bash -c "$(cat ./accept-424-inside.sh)" </dev/null 2>&1
+      "$GATE_IMAGE" timeout 2400 bash -c "$(cat ./accept-424-inside.sh)" </dev/null 2>&1
 
   local left
   left=$(na service ls --format '{{.Name}}' | tr -d '\r' | grep -c '^devq-local-' || true)

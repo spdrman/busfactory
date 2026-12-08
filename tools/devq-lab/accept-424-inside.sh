@@ -114,7 +114,8 @@ pids=()
 wait_jobs() { local p; for p in "${pids[@]}"; do wait "$p" || fail "a submit failed: $(cat ./*.err)"; done; pids=(); }
 
 step "five clients submit ten 2 CPU jobs into 6 CPUs (AT-01, AT-02, AT-05, AT-11, AT-15)"
-work='cat who extra; sleep 15; mkdir -p out; cat who extra > out/result'
+# long enough that three still overlap when a busy host takes a while to start each container
+work='cat who extra; sleep 60; mkdir -p out; cat who extra > out/result'
 for a in agent1 agent2 agent3 agent4; do
   for n in 1 2; do
     as $a submit --cpu 2 --memory 256MiB --idempotency-key $a-$n --require-artifact out/result -- sh -c "$work" >$a-$n.id 2>$a-$n.err &
@@ -127,7 +128,7 @@ for n in 1 2; do
   [ -s agent5-$n.id ] || fail "MCP submit: $answer"
 done
 wait_jobs
-for _ in $(seq 240); do [ "$(count running)" -ge 3 ] && break; sleep 0.5; done
+for _ in $(seq 600); do [ "$(count running)" -ge 3 ] && break; sleep 0.5; done
 running=$(count running); pending=$(count pending_capacity)
 op list; op workers
 [ "$running" -eq 3 ] || fail "expected three 2 CPU jobs running on 6 CPUs, saw $running"
@@ -144,7 +145,7 @@ done
 for a in $agents; do
   for n in 1 2; do
     job=$(cat $a-$n.id)
-    exits 0 as $a wait "$job" --timeout 5m
+    exits 0 as $a wait "$job" --timeout 10m
     grep -o '^worker .*' exits.out >>workers.seen
     as $a logs "$job" >$a.log
     grep -qx "uncommitted $a" $a.log && grep -qx "untracked $a" $a.log || fail "$a did not get its own tree: $(cat $a.log)"
@@ -160,17 +161,17 @@ ok "AT-02 AT-05 AT-11 AT-15 ten jobs from five clients ran on both workers with 
 step "enough free in all, not enough on one node (AT-03)"
 # 3 CPUs only fit the 4 CPU node, then 1.5 only fit the 2 CPU node: 1 and 0.5 are left over
 big=$(as agent2 submit --cpu 3 --memory 128MiB -- sleep 300)
-until_state "$big" running 120
+until_state "$big" running 300
 small=$(as agent2 submit --cpu 1.5 --memory 128MiB -- sleep 300)
-until_state "$small" running 120
+until_state "$small" running 300
 split=$(as agent2 submit --cpu 1.25 --memory 128MiB -- true)
-until_state "$split" pending_capacity 120
+until_state "$split" pending_capacity 300
 sleep 10
 [ "$(state "$split")" = pending_capacity ] || fail "a job that fits on no node moved: $(state "$split")"
 as agent2 cancel "$small" >/dev/null
-exits 0 as agent2 wait "$split" --timeout 3m
+exits 0 as agent2 wait "$split" --timeout 10m
 as agent2 cancel "$big" >/dev/null
-until_state "$big" cancelled 120
+until_state "$big" cancelled 300
 ok "AT-03 1.5 CPUs free in two pieces did not take a 1.25 CPU job; it ran once one node had room"
 
 step "the same pool over CLI and MCP, and one agent cannot touch another's job (AT-13, AT-14)"
@@ -191,19 +192,19 @@ rm /tmp/agent5.work/fetched-by-mcp
 ok "AT-13 AT-14 ownership and codes agree; MCP fetched the verified artifact"
 
 step "exit codes, missing artifacts, an impossible job, idempotency (AT-04, AT-07, AT-12, AT-20)"
-job=$(as agent1 submit --cpu 1 --memory 128MiB -- sh -c 'exit 7'); exits 7 as agent1 wait "$job" --timeout 3m
-job=$(as agent1 submit --cpu 1 --memory 128MiB --require-artifact nothing -- true); exits 1 as agent1 wait "$job" --timeout 3m
+job=$(as agent1 submit --cpu 1 --memory 128MiB -- sh -c 'exit 7'); exits 7 as agent1 wait "$job" --timeout 10m
+job=$(as agent1 submit --cpu 1 --memory 128MiB --require-artifact nothing -- true); exits 1 as agent1 wait "$job" --timeout 10m
 as agent1 status "$job" --json | grep -q '"error_code":"artifact_missing"' || fail "no artifact_missing: $(as agent1 status "$job" --json)"
-job=$(as agent1 submit --cpu 12 --memory 128MiB -- true); exits 206 as agent1 wait "$job" --timeout 3m
+job=$(as agent1 submit --cpu 12 --memory 128MiB -- true); exits 206 as agent1 wait "$job" --timeout 10m
 for i in 1 2 3 4 5; do as agent2 submit --cpu 1 --memory 128MiB --idempotency-key same -- true >same-$i.id 2>same-$i.err & pids+=($!); done
 wait_jobs
 [ "$(cat same-*.id | sort -u | wc -l)" -eq 1 ] || fail "one key made several jobs: $(cat same-*.id)"
-exits 0 as agent2 wait "$(cat same-1.id)" --timeout 3m
+exits 0 as agent2 wait "$(cat same-1.id)" --timeout 10m
 ok "AT-04 AT-07 AT-12 AT-20 exit 7 kept, missing artifact is not success, 12 CPUs unschedulable, five submits one job"
 
 step "what a job can see (AT-13)"
 job=$(as agent1 submit --cpu 1 --memory 128MiB -- sh -c 'id -u; stat -Lc "%u:%g %a" /run/secrets/devq-token /run/secrets/devq-ca; test ! -e /var/run/docker.sock && echo no-socket; grep NoNewPrivs /proc/self/status')
-exits 0 as agent1 wait "$job" --timeout 3m
+exits 0 as agent1 wait "$job" --timeout 10m
 as agent1 logs "$job" | tee job.log
 [ "$(grep -cx '10001:10001 400' job.log)" -eq 2 ] || fail "the secrets are not 10001 mode 0400"
 grep -qx no-socket job.log || fail "a job sees a Docker socket"
@@ -214,45 +215,55 @@ one=$(as agent3 submit --cpu 1 --memory 128MiB -- sleep 300)
 two=$(as agent5 submit --cpu 1 --memory 128MiB -- sleep 300)
 queued=$(as agent3 submit --cpu 4 --memory 128MiB -- sleep 300)
 blocker=$(as agent3 submit --cpu 4 --memory 128MiB -- sleep 300)
-until_state "$one" running 120
-until_state "$two" running 120
+until_state "$one" running 300
+until_state "$two" running 300
 exits 209 as agent3 wait "$one" --timeout 3s
 [ "$(state "$one")" = running ] || fail "an expired wait changed the job"
 mcp devq_wait "{\"job_id\":\"$two\",\"timeout_ms\":1000}"
 case $answer in *'"terminal":false'*) ;; *) fail "MCP wait: $answer" ;; esac
-for j in "$queued" "$blocker"; do as agent3 cancel "$j" >/dev/null; until_state "$j" cancelled 120; done
+for j in "$queued" "$blocker"; do as agent3 cancel "$j" >/dev/null; until_state "$j" cancelled 300; done
 as agent3 cancel "$one" >/dev/null
-exits 203 as agent3 wait "$one" --timeout 3m
+exits 203 as agent3 wait "$one" --timeout 10m
 mcp devq_cancel "{\"job_id\":\"$two\"}"
-until_state "$two" cancelled 120
+until_state "$two" cancelled 300
 ok "AT-08 AT-19 waits detach; pending and running jobs cancelled over CLI and MCP, confirmed"
 
 step "the screen sees the same job and cancels it (AT-14, AT-18)"
 seen=$(as op submit --cpu 1 --memory 128MiB -- sh -c 'sleep 300; echo zanzibar')
-until_state "$seen" running 120
-{ sleep 5; printf '/zanzibar\r'; sleep 2; printf '\r'; sleep 3; printf 'c'; sleep 1; printf 'y'; sleep 4; printf '\033'; sleep 1; printf '\033'; sleep 1; printf '\003'; sleep 0.3; printf '\003'; sleep 2; } \
-  | timeout 90 script -qfc "stty cols 160 rows 48 && exec $bf --devq --config /tmp/op.toml" tui.raw >/dev/null 2>&1 || true
+until_state "$seen" running 300
+{ sleep 20; printf '/zanzibar\r'; sleep 3; printf '\r'; sleep 6; printf 'c'; sleep 2; printf 'y'; sleep 8; printf '\033'; sleep 1; printf '\033'; sleep 1; printf '\003'; sleep 0.3; printf '\003'; sleep 2; } \
+  | timeout 180 script -qfc "stty cols 160 rows 48 && exec $bf --devq --config /tmp/op.toml" tui.raw >/dev/null 2>&1 || true
 grep -q zanzibar tui.raw || fail "the screen never showed the job"
 grep -q 'cancel job' tui.raw || fail "the screen never asked about the cancel"
 grep -q $'\033\\[?1049l' tui.raw || fail "the terminal was not given back"
-until_state "$seen" cancelled 120
+until_state "$seen" cancelled 300
 ok "AT-14 AT-18 the screen listed it, asked, cancelled it, and restored the terminal"
 
 step "SIGKILL the coordinator with work running and queued (AT-09)"
 ids=()
-for n in 1 2 3 4 5 6; do ids+=("$(as agent4 submit --cpu 2 --memory 128MiB --idempotency-key crash-$n -- sh -c "echo begin-$n; sleep 12; echo end-$n")"); done
-until_state "${ids[0]}" running 120
+for n in 1 2 3 4 5 6; do ids+=("$(as agent4 submit --cpu 2 --memory 128MiB --idempotency-key crash-$n -- sh -c "echo begin-$n; sleep 30; echo end-$n")"); done
+until_state "${ids[0]}" running 300
 kill -KILL $SERVE; wait $SERVE 2>/dev/null || true
 exits 202 as agent4 status "${ids[0]}"
 serve
 n=0
 for j in "${ids[@]}"; do
   n=$((n + 1))
-  exits 0 as agent4 wait "$j" --timeout 5m
+  exits 0 as agent4 wait "$j" --timeout 10m
   [ "$(as agent4 logs "$j" | grep -cx "end-$n")" -eq 1 ] || fail "job $j did not print its end exactly once"
   as agent4 status "$j" --json | grep -q '"number":1' || fail "job $j got a second attempt"
 done
 ok "AT-09 six jobs over a coordinator kill: one attempt each, output once"
+
+# a finished service goes on the pass after its result is journalled; stopping before that would leave it
+api=http${DOCKER_HOST#tcp}
+for _ in $(seq 240); do
+  left=$({ curl -sf "$api/services"; curl -sf "$api/secrets"; } | many '"Name":"devq-')
+  [ "$left" -eq 0 ] && break
+  sleep 1
+done
+[ "$left" -eq 0 ] || fail "$left devq services or secrets were not cleaned up"
+ok "AT-16 every service and secret of ours is gone"
 
 kill -TERM $SERVE
 wait $SERVE || true
