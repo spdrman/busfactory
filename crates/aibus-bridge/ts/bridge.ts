@@ -3,6 +3,7 @@
 // depend on Tauri; the desktop app passes its `bridge` command (#310).
 import type { BridgeError } from "../bindings/BridgeError";
 import type { ComparisonDto } from "../bindings/ComparisonDto";
+import type { DiagnosticsDto } from "../bindings/DiagnosticsDto";
 import type { EdgeDto } from "../bindings/EdgeDto";
 import type { EventBatch } from "../bindings/EventBatch";
 import type { GraphDelta } from "../bindings/GraphDelta";
@@ -101,6 +102,13 @@ export async function loadComparison(invoke: Invoke, a: string, b: string): Prom
   const reply = await call(invoke, { cmd: "compare", a, b });
   if (reply.kind !== "compare") throw new Error(`unexpected reply ${reply.kind}`);
   return reply.comparison;
+}
+
+/** Suggestions read from a recorded run. Nothing is applied. */
+export async function loadDiagnostics(invoke: Invoke, run: string): Promise<DiagnosticsDto> {
+  const reply = await call(invoke, { cmd: "diagnose", run });
+  if (reply.kind !== "diagnostics") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.diagnostics;
 }
 
 /** Mirrors `aibus_bridge::Subscriber`: a batch applies only when it continues from the cursor. */

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::*;
 
+mod diagnose;
 mod page;
 mod replay;
 
@@ -404,6 +405,7 @@ impl Bridge {
             Command::Compare { a, b } => Ok(Reply::Compare {
                 comparison: crate::compare::compare(&self.root, a, b)?,
             }),
+            Command::Diagnose { run } => Ok(self.follow(run)?.diagnose(run)),
         }
     }
 

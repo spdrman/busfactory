@@ -441,9 +441,40 @@ pub struct ComparisonDto {
     pub b: String,
     /// Whether they can be read as like for like, and why not.
     pub verdict: String,
+    /// What the evaluation results (or their absence) allow anyone to say, `a` being the baseline.
+    pub claim: String,
     pub sections: Vec<CompareSectionDto>,
     /// What makes counts partial.
     pub caveats: Vec<String>,
+}
+
+/// One of #293's suggestions for a run, with the recorded events it rests on.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct SuggestionDto {
+    /// Stable for one run, so a rejected one stays rejected on a reload.
+    pub id: String,
+    pub title: String,
+    pub observation: String,
+    pub suggestion: String,
+    /// Which way a benefit would go. Never how much.
+    pub direction: String,
+    pub confidence: String,
+    pub limitation: String,
+    /// The first events behind it, of `evidence_total`.
+    pub evidence: Vec<RowDto>,
+    pub evidence_total: u32,
+}
+
+/// The diagnostics of one run (#315). Reading them changes nothing.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct DiagnosticsDto {
+    pub run: String,
+    /// What the run's evaluation result says, or that there is none.
+    pub evaluation: String,
+    pub note: String,
+    pub suggestions: Vec<SuggestionDto>,
+    /// All suggestions, of which `suggestions` holds the first.
+    pub total: u32,
 }
 
 /// A recorded run as it stood after its first `cursor` events. Nothing is executed to make it.
@@ -538,6 +569,10 @@ pub enum Command {
         a: String,
         b: String,
     },
+    /// Suggestions read from a recorded run. Nothing is applied.
+    Diagnose {
+        run: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -599,6 +634,9 @@ pub enum Reply {
     },
     Compare {
         comparison: ComparisonDto,
+    },
+    Diagnostics {
+        diagnostics: DiagnosticsDto,
     },
 }
 
