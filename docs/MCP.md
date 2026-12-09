@@ -203,6 +203,26 @@ Answering a permission prompt from a client is not the relay that E12 in `DECISI
 
 **Untrusted input.** A client is not me. Its text is a user message from a client, tagged as such; a tool result that quotes it is data like any other; and with `--confirm elicit` the four tools that change the session ask first (see Confirmation). Its name is cut to ASCII letters, digits, space, `.`, `_` and `-` (32 at most) before it reaches my screen, the log or an export heading, and what it sends wears an `[mcp <client>]` badge in the run's transcript on screen.
 
+## Connecting to a session that is already open (#478)
+
+A Claude Code session that was open before busfactory started does not need a restart. Install the hooks once
+(`busfactory sessions hooks install`; it reads `CLAUDE_CONFIG_DIR` by itself, so `--config-dir` is only for another
+directory, and it shows the diff and asks), or add busfactory as an MCP server in that session. The session's first hook
+event names its inbox socket (`messagingSocketPath`, `uds:<absolute path>`), and busfactory keeps it, so the session is
+reachable from then on. `busfactory sessions list` ends each Claude Code row with `connectable` or with what is missing:
+`no hooks`, `no inbox socket` or `attach not accepted` (the `--json` rows carry the same words in `missing`). The accept
+lives in the running busfactory, so a command run outside it always reports `attach not accepted`.
+
+`busfactory sessions send` and an attached step reach such a session, still after a confirm of the exact text. The
+session's own permission prompts stay with the person at that terminal: busfactory never answers one, never types a key
+and never changes a setting, and a send is one `{"text": ...}` line that says it is not a permission answer.
+
+**Which allow list applies.** An attached step runs in the attached session, so the allow list of the attached session applies,
+not the agent's tool list of a workflow step: the `tools`, `requires` and `[approvals]` of the step's agent do not bound it.
+What bounds it is what the session was allowed to do in its own settings. To keep that visible, the session declares what
+its steps need with `busfactory_attach {requires: [...]}` (ten entries at most), and the accept prompt shows it
+(`needs Read, Bash(git diff:*)`). It is information for the person at the keyboard, not a grant.
+
 ## Attached sessions (Phase 1 spike, #322)
 
 An agent session that is already open (Claude Code, say) can attach to a live busfactory session. It is still
@@ -381,9 +401,9 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `runs rerun` | - | - | - | #473 |
 | `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
-| `sessions send` | - | - | - | #478 |
-| `sessions hooks install` | - | - | - | #478 |
-| `sessions hooks uninstall` | - | - | - | #478 |
+| `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |
+| `sessions hooks install` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
+| `sessions hooks uninstall` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
 | `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
 | `sessions fork` | - | - | - | #473 |
 | `extensions search` | - | - | - | #477 |

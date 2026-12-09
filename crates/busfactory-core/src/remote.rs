@@ -28,6 +28,8 @@ pub enum Ask {
         lineage: Vec<String>,
         pid: Option<u32>,
         cwd: Option<String>,
+        /// What the session's steps need, shown to the person at the accept prompt (#478).
+        requires: Vec<String>,
     },
     /// A client that was accepted before shows the token it was handed (#474).
     Resume { token: String },

@@ -64,6 +64,7 @@ fn attached(r: &mut Rig) {
             lineage: vec![],
             pid: Some(4123),
             cwd: None,
+            requires: vec![],
         },
     )
     .unwrap();

@@ -17,7 +17,7 @@ use crate::others::Pairs;
 
 /// The most one hook payload may be: a tool's whole input can be big, and the store keeps none.
 const MAX_BODY: usize = 1 << 20;
-const META: &str = "tap-meta.json";
+pub(crate) const META: &str = "tap-meta.json";
 
 /// A plain session id: letters, digits, `-` and `_`, 1 to 64 of them. Never a path.
 pub fn valid_id(id: &str) -> bool {
@@ -121,7 +121,17 @@ impl Tap {
                     .file_name()
                     .is_some_and(|n| n.to_string_lossy() == own)
             });
-        let meta = json!({"transcript_path": path, "cwd": v.get("cwd").and_then(Value::as_str)});
+        // The inbox socket the session names (`uds:<absolute path>`) is kept once seen: a later
+        // event that does not carry it does not forget it. The socket is checked again, as always,
+        // when something is sent to it.
+        let socket = v
+            .get("messagingSocketPath")
+            .and_then(Value::as_str)
+            .and_then(|p| p.strip_prefix("uds:"))
+            .filter(|p| Path::new(p).is_absolute())
+            .map(str::to_owned)
+            .or_else(|| messaging_socket(&self.dir).map(|p| p.display().to_string()));
+        let meta = json!({"transcript_path": path, "cwd": v.get("cwd").and_then(Value::as_str), "messaging_socket": socket});
         let _ = crate::hooks::write_private(
             &self.dir,
             &self.dir.join(META),
@@ -130,6 +140,13 @@ impl Tap {
         );
         Ok(n)
     }
+}
+
+/// The inbox socket a hook event reported for the session, if one did.
+pub fn messaging_socket(dir: &Path) -> Option<PathBuf> {
+    let b = std::fs::read(dir.join(META)).ok()?;
+    let v: Value = serde_json::from_slice(&b).ok()?;
+    v["messaging_socket"].as_str().map(PathBuf::from)
 }
 
 /// The transcript path a hook reported for the session, if one was recorded.
