@@ -266,7 +266,7 @@ fn a_missing_capability_and_an_unknown_agent_are_refused_before_any_plan() {
     // explore has read, grep, glob and ls: no shell.
     let text = "[[step]]\nagent = \"explore\"\nrequires = [\"repo_read\", \"shell\"]\nprompt = \"p {{input}}\"\n";
     let wf = Workflow::parse("t", text).unwrap();
-    let problems = capability_problems(&wf, &agents());
+    let problems = capability_problems(&wf, &agents(), &busfactory_core::live_tools::LiveTools::default());
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].step, Some(1));
     assert_eq!(problems[0].field.as_deref(), Some("requires"));

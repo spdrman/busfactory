@@ -301,7 +301,7 @@ pub fn terminal_events<G: Graph>(
                 if key.code == KeyCode::Esc && ui.presented.take().is_some() {
                     continue;
                 }
-                if key.code == KeyCode::Enter && !key.alt && ui.prompt.text.trim_start().starts_with("/attach") {
+                if key.code == KeyCode::Enter && !key.alt && (ui.prompt.text.trim_start().starts_with("/attach") || ui.prompt.text.trim_start().starts_with("/mcp")) {
                     let line = ui.prompt.text.clone();
                     if let Some(out) = crate::remote::keyboard(&line, app, ui, now, step) {
                         let _ = ui.prompt.take();

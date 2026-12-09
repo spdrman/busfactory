@@ -10,7 +10,7 @@
 //!   other protocol, and a golden file is the same for both.
 //! * `resultType`, `ttlMs` and `cacheScope` on a result: protocol framing the SDK fills in by
 //!   protocol version. The tests that care about them look at them directly.
-//! * ULIDs, RFC 3339 timestamps (`<ulid>`, `<time>`) and the temp home (`<home>`), wherever they
+//! * UUIDs of scheduler runs (`<uuid>`), ULIDs, RFC 3339 timestamps (`<ulid>`, `<time>`) and the temp home (`<home>`), wherever they
 //!   appear inside a string. The home is replaced in its raw and in its canonical spelling,
 //!   since the temp directory is a symlink on macOS.
 //!
@@ -77,6 +77,8 @@ impl Transcript {
 
     fn normalise(&self, v: &mut Value) {
         let ulid = Regex::new(r"\b[0-9A-HJKMNP-TV-Z]{26}\b").unwrap();
+        let uuid = Regex::new(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+            .unwrap();
         let time =
             Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap();
         match v {
@@ -96,6 +98,7 @@ impl Transcript {
                     out = out.replace(h.as_str(), "<home>");
                 }
                 out = time.replace_all(&out, "<time>").into_owned();
+                out = uuid.replace_all(&out, "<uuid>").into_owned();
                 *s = ulid.replace_all(&out, "<ulid>").into_owned();
             }
             Value::Array(items) => items.iter_mut().for_each(|i| self.normalise(i)),

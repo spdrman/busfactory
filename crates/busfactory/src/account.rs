@@ -285,21 +285,6 @@ fn add(a: &AccountAdd, file: &Path, io: &mut Io) -> Result<(), BusfactoryError> 
     Ok(())
 }
 
-fn auth_kind(a: &Account) -> &'static str {
-    if a.auth.oauth {
-        return "oauth";
-    }
-    match a.key_ref() {
-        Some(KeyRef::Keyring { .. }) => "keyring",
-        Some(KeyRef::Env { .. }) => "env",
-        Some(KeyRef::File { .. }) => "file",
-        Some(KeyRef::AwsEnv) => "aws_env",
-        Some(KeyRef::AwsProfile { .. }) => "aws_profile",
-        None if a.auth.gcloud => "gcloud",
-        None => "none",
-    }
-}
-
 fn status(a: &Account, store: &CredentialStore) -> &'static str {
     if !a.enabled {
         "disabled"
@@ -316,7 +301,7 @@ fn view(a: &Account, status: &str) -> Value {
         "name": a.name,
         "provider": a.provider,
         "label": a.label.as_deref().unwrap_or(&a.name),
-        "auth": auth_kind(a),
+        "auth": a.auth_kind(),
         "key_ref": a.key_ref().map(|k| k.to_string()),
         "base_url": a.base_url,
         "default_model": a.default_model,
@@ -366,7 +351,7 @@ fn list(file: &Path, json: bool, names: bool, io: &mut Io) -> Result<(), Busfact
                 a.name.clone(),
                 a.provider.clone(),
                 a.label.clone().unwrap_or_else(|| a.name.clone()),
-                auth_kind(a).into(),
+                a.auth_kind().into(),
                 a.default_model.clone().unwrap_or_else(|| "-".into()),
                 (*s).into(),
             ]

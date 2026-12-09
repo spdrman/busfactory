@@ -10,6 +10,7 @@ use std::sync::Arc;
 use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::run::result::escape_markers;
+use busfactory_core::live_tools::LiveTools;
 use busfactory_core::workflow::compile::{capability_problems, compile};
 use busfactory_core::workflow::{self, Workflow};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
@@ -22,7 +23,7 @@ use crate::{Server, DRAFT_2020_12};
 /// The biggest workflow file a read tool opens.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
-fn schema(v: Value) -> Arc<JsonObject> {
+pub(crate) fn schema(v: Value) -> Arc<JsonObject> {
     Arc::new(v.as_object().expect("a schema is an object").clone())
 }
 
@@ -342,15 +343,26 @@ pub(crate) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// The word an agent or skill scope is shown as.
+pub(crate) fn scope_name(scope: &Scope) -> &'static str {
+    match scope {
+        Scope::Cli => "cli",
+        Scope::Project => "project",
+        Scope::User => "user",
+        Scope::Extra(_) => "extra",
+        Scope::Builtin => "builtin",
+    }
+}
+
 /// A tool failure the caller can act on: an `isError` result with one sentence.
-fn failed(server: &Server, why: &str) -> CallToolResult {
+pub(crate) fn failed(server: &Server, why: &str) -> CallToolResult {
     let why = server.redactor.redact(&server.shorten(why)).into_owned();
     CallToolResult::error(vec![ContentBlock::text(why)])
 }
 
 /// `-32602` for anything the tool's schema forbids: a key it does not have, or one of the wrong
 /// type. Returns the arguments as a map.
-fn take(args: &Value, tool: &str, allowed: &[&str]) -> Result<Map<String, Value>, ErrorData> {
+pub(crate) fn take(args: &Value, tool: &str, allowed: &[&str]) -> Result<Map<String, Value>, ErrorData> {
     let map = match args {
         Value::Null => Map::new(),
         Value::Object(m) => m.clone(),
@@ -367,7 +379,7 @@ fn take(args: &Value, tool: &str, allowed: &[&str]) -> Result<Map<String, Value>
     Ok(map)
 }
 
-fn text_of<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+pub(crate) fn text_of<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     map.get(key).and_then(Value::as_str)
 }
 
@@ -425,7 +437,7 @@ impl Server {
 
     /// The agent definitions of this project and user, and the built-ins. A bad definition is
     /// skipped, as in the CLI. The server never reads `agents.extra_dirs`, which lives in config.
-    fn discovered(&self) -> agent::discover::Discovered {
+    pub(crate) fn discovered(&self) -> agent::discover::Discovered {
         agent::discover::discover(None, &self.project, Some(&self.config.join("agents")), &[], &[])
             .unwrap_or_default()
     }
@@ -440,13 +452,7 @@ impl Server {
                 let full = to_json(d);
                 let mut row = json!({
                     "name": d.name.as_str(),
-                    "scope": match d.source.scope {
-                        Scope::Cli => "cli",
-                        Scope::Project => "project",
-                        Scope::User => "user",
-                        Scope::Extra(_) => "extra",
-                        Scope::Builtin => "builtin",
-                    },
+                    "scope": scope_name(&d.source.scope),
                     "role": full["role"],
                     "model": model_str(&d.model),
                     "tools": full.get("tools").cloned().unwrap_or(Value::Null),
@@ -626,7 +632,9 @@ impl Server {
         let mut checked = workflow::validate(&text, &stem, &roster);
         // A step that requires what its agent can't do (#283) is an error too.
         if let Ok(wf) = Workflow::parse(&stem, &text) {
-            checked.errors.extend(capability_problems(&wf, &found.agents));
+            // The tools saved to the config count too; a file that cannot be read counts for nothing.
+            let live = LiveTools::open(&self.config.join("live-tools.toml")).unwrap_or_default();
+            checked.errors.extend(capability_problems(&wf, &found.agents, &live));
             checked.ok = checked.errors.is_empty();
         }
         let row = |p: &workflow::Problem| json!({ "path": path, "step": p.step, "field": p.field, "message": p.message });

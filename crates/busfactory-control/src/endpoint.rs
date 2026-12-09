@@ -371,6 +371,32 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
             },
             false,
         ),
+        "capability" => (
+            Ask::Capability {
+                token: field("client_token")?,
+                capability: field("capability")?,
+                on: v.get("on").and_then(Value::as_bool).ok_or("missing boolean field \"on\"")?,
+            },
+            true,
+        ),
+        "capabilities" => (
+            Ask::Capabilities {
+                token: v.get("client_token").and_then(Value::as_str).map(str::to_owned),
+                base: strings(v.get("base")),
+                tools: strings(v.get("tools")),
+                devq: v.get("devq").and_then(Value::as_bool).unwrap_or(false),
+            },
+            false,
+        ),
+        "tool" => {
+            let action = field("action")?;
+            // Allowing is the keyboard's, so it has no op here.
+            if !["add", "list", "remove"].contains(&action.as_str()) {
+                return Err("tool: want action add, list or remove".into());
+            }
+            let change = action != "list";
+            (Ask::Tool { request: v.clone() }, change)
+        }
         "present" => (
             Ask::Present {
                 title: field("title")?,
@@ -385,7 +411,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call, capability, capabilities, tool or present".into(),
             )
         }
     })
@@ -515,7 +541,11 @@ async fn serve_lines(
         }
         let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         let id = v.get("id").cloned().unwrap_or(Value::Null);
-        let answer = match (take(&shared.lines), ask(&v)) {
+        // A read of the capability state is how `busfactory mcp` keeps its cache (on every tool call
+        // and on a tick), not the session's work, so it does not use up the lines a minute (#476).
+        let parsed = ask(&v);
+        let free = matches!(parsed, Ok((Ask::Capabilities { .. }, _)));
+        let answer = match (if free { Ok(()) } else { take(&shared.lines) }, parsed) {
             (Err(secs), _) => Err(format!(
                 "rate limit: at most {LINES_PER_MINUTE} lines a minute, try again in {secs} s"
             )),

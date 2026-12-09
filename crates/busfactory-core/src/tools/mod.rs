@@ -245,6 +245,8 @@ pub struct Gate {
     pub redactor: Option<Redactor>,
     /// The user's home, for the `~/.config/busfactory/**` entry of the write deny-list.
     pub home: Option<PathBuf>,
+    /// Tools added to the running session (#477).
+    pub live: Arc<crate::live_tools::LiveTools>,
 }
 
 pub struct ToolExecutor {
@@ -333,6 +335,11 @@ impl ToolExecutor {
         self.registry.register_late(tool);
     }
 
+    /// The tools added to the running session.
+    pub fn live(&self) -> &Arc<crate::live_tools::LiveTools> {
+        &self.gate.live
+    }
+
     /// Whether a prompt can be answered at all (headless runs cannot).
     pub fn tty(&self) -> bool {
         self.gate.tty
@@ -372,12 +379,22 @@ impl ToolExecutor {
         let every_time = crate::mcp::asks_every_time(name);
 
         let need = tool.needs_permission(&adm.input, mode);
+        let live = self.gate.live.approved_patterns();
         let pre = !every_time && {
             let session = lock(&self.session);
-            let pats: Vec<&ToolPattern> = self.gate.allow.iter().chain(session.iter()).collect();
+            let pats: Vec<&ToolPattern> = self.gate.allow.iter().chain(session.iter()).chain(live.iter()).collect();
             covers(&pats, name, &adm.subjects, adm.outside)
         };
-        match permission::decide(mode, name, need, pre) {
+        // A command only a tool a client added covers asks in every mode that can ask, bypass
+        // included, until the keyboard allows the tool (#477).
+        let held = name == "bash" && !pre && self.gate.live.holds(&adm.subjects);
+        let verdict = match (held, mode) {
+            (true, PermissionMode::Plan | PermissionMode::DontAsk) | (false, _) => {
+                permission::decide(mode, name, need, pre)
+            }
+            (true, _) => Verdict::Ask,
+        };
+        match verdict {
             Verdict::Allow => {}
             Verdict::Deny => {
                 return Err(denied(&format!(
@@ -415,6 +432,9 @@ impl ToolExecutor {
                     Decision::Deny => return Err(denied("permission denied")),
                     Decision::Allow => {}
                     // A workflow write asks again next time, so "always" is "once" for it.
+                    Decision::AllowSession if held => {
+                        self.gate.live.approve_matching(&adm.subjects);
+                    }
                     Decision::AllowSession if every_time => {}
                     Decision::AllowSession => {
                         // The first word of every part of a command (`bash(cargo *)`), the

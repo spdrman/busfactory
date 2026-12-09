@@ -362,6 +362,22 @@ pub const REGISTRY: &[Spec] = &[
         run: tap_in,
     },
     Spec {
+        name: "tool",
+        args: "add|list|remove|allow <tool>",
+        help: "add, list, remove or allow a CLI tool such as tea for the next runs, no restart",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(35, 0, 0),
+        run: |c, out| {
+            let said = busfactory_core::live_tools::LiveTools::session().run_line(c.args, None)?;
+            out.msgs.push(Msg::Said { text: format!("tool: {said}") });
+            Ok(())
+        },
+    },
+    Spec {
         name: "devq",
         args: "",
         help: "the devq pool: workers, reservations and the job queue",
@@ -375,6 +391,20 @@ pub const REGISTRY: &[Spec] = &[
             true => command(out, Command::OpenScreen(Screen::Devq)),
             false => Err(format!("/{} takes no argument", c.name)),
         },
+    },
+    Spec {
+        name: "mcp",
+        args: "allow <cap> [client] | deny <cap> [client] | status | lock | unlock",
+        help: "what MCP clients may do, at the keyboard only (a client cannot send it)",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(35, 0, 0),
+        // The keyboard's line is taken before it gets here (`remote::keyboard`); a line that
+        // arrives through `send` is only checked, and a client's is refused by `remote::checked`.
+        run: |c, _| parse_mcp(c.args).map(|_| ()),
     },
     Spec {
         name: "agents",
@@ -993,6 +1023,32 @@ pub fn carries_key(line: &str) -> bool {
     words.next() == Some("/login") && words.nth(1).is_some()
 }
 
+/// What `/mcp` asks for (#476).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpCmd {
+    /// The whole session's set, or with a client its own set.
+    Allow { cap: String, client: Option<String> },
+    Deny { cap: String, client: Option<String> },
+    Status,
+    Lock,
+    Unlock,
+}
+
+/// The arguments of a `/mcp` line. `Err` is the usage sentence.
+pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
+    let mut w = args.split_whitespace();
+    match (w.next(), w.next(), w.next(), w.next()) {
+        (Some(verb @ ("allow" | "deny")), Some(cap), client, None) => {
+            let (cap, client) = (cap.to_owned(), client.map(busfactory_core::remote::client_name));
+            Ok(if verb == "allow" { McpCmd::Allow { cap, client } } else { McpCmd::Deny { cap, client } })
+        }
+        (Some("status"), None, None, None) => Ok(McpCmd::Status),
+        (Some("lock"), None, None, None) => Ok(McpCmd::Lock),
+        (Some("unlock"), None, None, None) => Ok(McpCmd::Unlock),
+        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
+    }
+}
+
 /// What a line of text means: a slash command becomes the messages it stands for, anything else
 /// is a prompt for the lead (which `reduce` hands on, or turns into a delegate for `@agent-`).
 pub fn send(line: &str, env: &Env) -> Sent {
@@ -1375,7 +1431,7 @@ mod tests {
         let wf = ["fix".to_owned()];
         assert!(slash_offered(&Env::bare(&[], &wf)).iter().all(|(n, _)| n != "/fix"), "a workflow command needs a lead as well");
         assert!(slash_offered(&Env { lead: Some(lead_run()), ..Env::bare(&[], &wf) }).iter().any(|(n, _)| n == "/fix"));
-        assert_eq!(slash_offered(&env).len(), 22);
+        assert_eq!(slash_offered(&env).len(), 23);
         let spec = find("open").unwrap();
         assert_eq!(env.unmet(spec, None).as_deref(), Some("no run yet"));
     }

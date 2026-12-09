@@ -63,7 +63,7 @@ impl Server {
             },
             // Handles this process gave out and nothing else: an id from disk or from another
             // process is not in the table, so it is as unknown as any other string.
-            ["runs", run, rest @ ..] if self.caps.run && matches!(rest, [] | ["log"]) => {
+            ["runs", run, rest @ ..] if self.caps().run && matches!(rest, [] | ["log"]) => {
                 let runs = self.runs.as_ref().ok_or_else(unknown)?;
                 if !rest.is_empty() {
                     let max = busfactory_core::config::Limits::default().result_max_bytes;

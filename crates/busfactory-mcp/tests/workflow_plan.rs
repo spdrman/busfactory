@@ -1,7 +1,7 @@
 //! #283 over MCP: `workflow_plan` is a seventh read tool that hands a client the compiled plan,
 //! the read tools older clients call keep answering inside their schemas for a workflow in the
 //! new format, and none of the write and run trust rules move: a gate still needs
-//! `--allow gates`, and a workflow only the scheduler can run starts nothing.
+//! `--allow gates`, and a workflow no runner can run starts nothing.
 
 mod common;
 
@@ -52,9 +52,9 @@ fn text_of(r: &rmcp::model::CallToolResult) -> String {
 #[test]
 fn workflow_plan_is_a_read_only_tool_after_the_six_older_ones() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let names: Vec<String> = server.tools().iter().map(|t| t.name.to_string()).collect();
+    let names: Vec<String> = server.tools().iter().map(|t| t.name.to_string()).filter(|n| !n.starts_with("capability_")).collect();
     assert_eq!(
-        names,
+        names[..7],
         [
             "workflow_list",
             "workflow_get",
@@ -188,48 +188,6 @@ fn a_written_workflow_with_a_gate_and_the_new_fields_still_needs_allow_gates() {
         .path()
         .join("proj/.busfactory/workflows/gated.toml")
         .exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn workflow_run_refuses_a_plan_only_workflow_before_spawning_anything() {
-    let (server, home) = common::server(
-        Caps::new(false, false, true, vec![]).unwrap(),
-        Redactor::new(),
-    );
-    project_workflow(
-        &home,
-        "fan-out",
-        &fixture("fixtures/workflows/graph/fan-out.toml"),
-    );
-    let fake_dir = home.path().join("fake");
-    fs::create_dir_all(&fake_dir).unwrap();
-    let fake = common::fake_busfactory(&fake_dir);
-    let server = server.with_runs(busfactory_mcp::RunConfig::new(fake, 20.0));
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let r = rt
-        .block_on(
-            server.call_async(
-                None,
-                None,
-                "workflow_run",
-                json!({ "name": "fan-out", "scope": "project", "input": "ok" })
-                    .as_object()
-                    .cloned(),
-                Instant::now(),
-            ),
-        )
-        .unwrap();
-    assert_eq!(r.is_error, Some(true));
-    assert!(
-        text_of(&r).contains("the scheduler (#288)"),
-        "{}",
-        text_of(&r)
-    );
-    assert!(!fake_dir.join("argv.txt").exists(), "no run was started");
 }
 
 // #353: a child run has no attached session to hand an attached step to, so workflow_run refuses

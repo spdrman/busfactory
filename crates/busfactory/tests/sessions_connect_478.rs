@@ -118,3 +118,12 @@ fn j478_the_docs_say_the_attached_sessions_own_allow_list_applies() {
         "the allow list rule is written down"
     );
 }
+
+#[test]
+fn j478_coverage_map_rows_for_sessions_send_and_hooks_are_decided() {
+    let doc = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md")).unwrap();
+    for cmd in ["sessions send", "sessions hooks install", "sessions hooks uninstall"] {
+        let row = doc.lines().find(|l| l.starts_with(&format!("| `{cmd}` |"))).unwrap_or_else(|| panic!("no row for {cmd}"));
+        assert!(!row.contains("#478"), "`{cmd}` is still planned in #478: {row}");
+    }
+}
