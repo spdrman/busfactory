@@ -53,7 +53,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 
 ## Read tools
 
-All seven are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
+The seven tools below, and the ones in the next section, are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
 
 | Tool | What it does |
 |---|---|
@@ -68,6 +68,29 @@ All seven are read-only (`readOnlyHint`), never destructive and never open-world
 `workflow_plan` came with the compiler (#283) and is listed after the six older tools, which keep their names, arguments and output schemas. For a workflow that uses routes they answer inside the same schemas: `workflow_get` shows the steps' four old fields, and `workflow_explain` and `workflow_dry_run` follow the routes (a step's `{{prev.summary}}` is the step its one route comes from). `workflow_validate` also reports a step that `requires` a capability its agent has no tool for. `workflow_run` refuses a workflow that only the scheduler (#288) can run, before it starts anything.
 
 `scope` is `project` or `user`; left out, the project's file wins. The read tools see the workflows inside `*.busfactory` bundles in both directories, read in memory through every bundle check (`docs/spec/06-cli.md` section 9); inside one directory a loose file wins over a bundled one of the same name, and `path` is the bundle's. Budgets in `workflow_dry_run` are the built-in defaults, because the server does not read `config.toml`. Likewise, `agents.extra_dirs` is not on the roster.
+
+## More read tools (the rest of the CLI)
+
+These sit on the default surface too, each with the same `readOnlyHint`, an `outputSchema` and an input that refuses a field it does not name. They read files and nothing else: no credential is looked up, no provider is called and no process is started, so they work with no account set up. What leaves goes through the redactor, and paths are shown relative to the project or to `~`.
+
+| Tool | CLI command | What it does |
+|---|---|---|
+| `agent_show {name}` | `agent show` | one agent definition in full, with its scope and path |
+| `agent_where` | `agent where` | the directories definitions are read from, and whether each exists |
+| `agent_stats {name, last?}` | `agent stats` | runs by status, turns and cost over the newest `last` (20) runs |
+| `skill_list`, `skill_show {name}` | `skill list`, `skill show` | the skills of the project and the user, and one body |
+| `account_list` | `account list` | name, provider, label, how the key is held (a word such as `env` or `keyring`), default model, enabled. Never a key, and not where it lives |
+| `saved_session_list`, `saved_session_show {id}` | `session list`, `session show` | the sessions `busfactory run` saved (`session_list` is the live terminal sessions, which needs its own `--allow`) |
+| `handoff_list {topic?}`, `handoff_show {path?, topic?}` | `handoff list`, `handoff show` | handoffs, newest first. A `path` has to be a `.yaml` file under the handoff directory |
+| `ledger_show {topic?}` | `ledger show` | the ledger of a topic, section by section |
+| `memory_recall {query, k?}` | `memory recall` | the best matches in the memory, ledger and handoff files. The index is built in memory for the call, so nothing on disk changes |
+| `runs_list`, `runs_inspect {run, node?, event?}` | `runs list`, `runs inspect` | the recorded runs under the state directory's `traces`, which a client cannot point elsewhere |
+| `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
+| `schedule_print {name?, bin?}` | `schedule print` | the crontab line, launchd plist and systemd units of a `[[schedule]]`. Installs and writes nothing; `bin` has to be an absolute path |
+| `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
+| `version` | `version` | the version of this build |
+
+Left out on purpose: `sessions list` (it asks the `claude` binary for its sessions, which starts a process, and the live sessions are `session_list` under `--allow session-list`), `account show` and `account test` (they resolve a credential), and `doctor --session` and `doctor --devq`.
 
 ## Write tools (`--allow write`)
 
@@ -293,50 +316,50 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 |---|---|---|---|---|
 | `run` | - | - | - | #473 |
 | `init` | - | - | - | #473 |
-| `doctor` | - | - | - | #472 |
-| `version` | - | - | - | #472 |
+| `doctor` | `doctor` | `default` (read-only) | - | - |
+| `version` | `version` | `default` (read-only) | - | - |
 | `completions` | - | - | only makes sense in a shell, which a client does not have | - |
 | `mcp` | - | - | this is the server itself | - |
-| `config path` | - | - | - | #472 |
-| `config show` | - | - | - | #472 |
-| `config validate` | - | - | - | #472 |
+| `config path` | `config_path` | `default` (read-only) | - | - |
+| `config show` | `config_show` | `default` (read-only) | - | - |
+| `config validate` | `config_validate` | `default` (read-only) | - | - |
 | `config init` | - | - | - | #473 |
 | `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
-| `schedule print` | - | - | - | #472 |
-| `handoff list` | - | - | - | #472 |
-| `handoff show` | - | - | - | #472 |
+| `schedule print` | `schedule_print` | `default` (read-only) | - | - |
+| `handoff list` | `handoff_list` | `default` (read-only) | - | - |
+| `handoff show` | `handoff_show` | `default` (read-only) | - | - |
 | `handoff create` | - | - | - | #473 |
-| `ledger show` | - | - | - | #472 |
+| `ledger show` | `ledger_show` | `default` (read-only) | - | - |
 | `ledger new` | - | - | - | #473 |
 | `ledger update` | - | - | - | #473 |
-| `memory recall` | - | - | - | #472 |
+| `memory recall` | `memory_recall` | `default` (read-only) | - | - |
 | `memory add` | - | - | - | #473 |
 | `memory index` | - | - | - | #473 |
 | `agent list` | `agent_list` | `default` (read-only) | - | - |
-| `agent show` | - | - | - | #472 |
-| `agent where` | - | - | - | #472 |
-| `agent stats` | - | - | - | #472 |
-| `agent validate` | - | - | - | #472 |
+| `agent show` | `agent_show` | `default` (read-only) | - | - |
+| `agent where` | `agent_where` | `default` (read-only) | - | - |
+| `agent stats` | `agent_stats` | `default` (read-only) | - | - |
+| `agent validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes an agent file, so `agent_show` (the parsed definition) is what a client needs | - |
 | `agent new` | - | - | - | #473 |
 | `agent import` | - | - | - | #473 |
 | `agent eval` | - | - | - | #473 |
-| `skill list` | - | - | - | #472 |
-| `skill show` | - | - | - | #472 |
-| `skill validate` | - | - | - | #472 |
+| `skill list` | `skill_list` | `default` (read-only) | - | - |
+| `skill show` | `skill_show` | `default` (read-only) | - | - |
+| `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
 | `skill import` | - | - | - | #473 |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
-| `account list` | - | - | - | #472 |
-| `account show` | - | - | - | #472 |
+| `account list` | `account_list` | `default` (read-only) | - | - |
+| `account show` | - | - | resolves a credential, so it stays at the keyboard | - |
 | `account test` | - | - | spends the account's key against the provider, so it stays at the keyboard | - |
 | `account remove` | - | - | credential state is changed by a person, not a client | - |
 | `account enable` | - | - | credential state is changed by a person, not a client | - |
 | `account disable` | - | - | credential state is changed by a person, not a client | - |
 | `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
-| `session list` | - | - | - | #472 |
-| `session show` | - | - | - | #472 |
-| `session export` | - | - | - | #472 |
-| `session log` | - | - | - | #472 |
-| `session replay` | - | - | - | #472 |
+| `session list` | `saved_session_list` | `default` (read-only) | - | - |
+| `session show` | `saved_session_show` | `default` (read-only) | - | - |
+| `session export` | - | - | its default form writes `export/<run>.md` into the session directory, so it is not a read; `saved_session_show` gives the data | - |
+| `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
+| `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
 | `session resume` | - | - | opens the session on the terminal, which is a screen | - |
 | `session prune` | - | - | - | #473 |
 | `workflow list` | `workflow_list` | `default` (read-only) | - | - |
@@ -350,13 +373,13 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `workflow diff` | - | - | - | #473 |
 | `workflow manifest` | - | - | - | #473 |
 | `workflow export` | - | - | - | #473 |
-| `runs list` | - | - | - | #472 |
-| `runs inspect` | - | - | - | #472 |
-| `runs replay` | - | - | - | #472 |
-| `runs compare` | - | - | - | #472 |
-| `runs repro` | - | - | - | #472 |
+| `runs list` | `runs_list` | `default` (read-only) | - | - |
+| `runs inspect` | `runs_inspect` | `default` (read-only) | - | - |
+| `runs replay` | - | - | `runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
+| `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
+| `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
 | `runs rerun` | - | - | - | #473 |
-| `sessions list` | - | - | - | #472 |
+| `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | - | #478 |
 | `sessions hooks install` | - | - | - | #478 |
