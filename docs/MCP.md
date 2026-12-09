@@ -380,7 +380,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
 | `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
 | `workflow run` | `workflow_run` | `--allow run` | - | - |
-| `workflow resume` | `workflow_resume` | `--allow run` | - | - |
+| `workflow resume` | - | - | - | #480 |
 | `workflow pack` | `workflow_pack` | `workflow-pack` | - | - |
 | `workflow install` | `workflow_install` | `workflow-install` | - | - |
 | `workflow diff` | `workflow_diff` | `workflow-diff` | - | - |
