@@ -822,24 +822,6 @@ fn attached<G: Graph>(
     })
 }
 
-/// `/mcp ...` typed at the keyboard (#476): what clients may do. The session holds the policy, so
-/// a change is a line in the log and `busfactory mcp` learns of it on its next ask.
-fn mcp<G: Graph>(args: &str, app: &mut App<G>, ui: &mut Ui, step: &mut StepFn<G>) -> Result<String, String> {
-    let lock = |ui: &mut Ui, on: bool| {
-        ui.mcp.lock(on);
-        format!("the session is {}", if on { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" })
-    };
-    let said = match commands::parse_mcp(args)? {
-        McpCmd::Status => return Ok(ui.mcp.status()),
-        McpCmd::Lock => lock(ui, true),
-        McpCmd::Unlock => lock(ui, false),
-        McpCmd::Allow { cap, client } => ui.mcp.keyboard(true, &cap, client.as_deref())?,
-        McpCmd::Deny { cap, client } => ui.mcp.keyboard(false, &cap, client.as_deref())?,
-    };
-    let _ = note_row(app, step, "keyboard", said.clone());
-    Ok(said)
-}
-
 /// A line the keyboard typed that is the attachment's, not the prompt's: `/attach accept <code>`,
 /// `deny`, `step <text>`, `cancel` and `status`. `None` is any other line. A client has no way
 /// to send this: `session_command` goes through the parser, which has no such command, and the
@@ -851,8 +833,24 @@ pub fn keyboard<G: Graph>(
     now: Instant,
     step: &mut StepFn<G>,
 ) -> Option<Result<String, String>> {
+    // `/mcp ...` (#476): what clients may do. The session holds the policy, so a change is a line in
+    // the log and `busfactory mcp` learns of it on its next ask.
     if let Some(args) = line.trim().strip_prefix("/mcp").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
-        return Some(mcp(args, app, ui, step));
+        let said = match commands::parse_mcp(args) {
+            Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
+            Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
+                let lock = cmd == McpCmd::Lock;
+                ui.mcp.lock(lock);
+                Ok(format!("the session is {}", if lock { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" }))
+            }
+            Ok(McpCmd::Allow { cap, client }) => ui.mcp.keyboard(true, &cap, client.as_deref()),
+            Ok(McpCmd::Deny { cap, client }) => ui.mcp.keyboard(false, &cap, client.as_deref()),
+            Err(why) => Err(why),
+        };
+        if let Ok(said) = &said {
+            let _ = note_row(app, step, "keyboard", said.clone());
+        }
+        return Some(said);
     }
     let rest = line.trim().strip_prefix("/attach")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {

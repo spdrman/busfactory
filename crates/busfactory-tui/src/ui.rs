@@ -206,9 +206,6 @@ pub struct Scene<'a> {
     pub toast: Option<&'a str>,
 }
 
-/// How long a toast stays on the screen.
-const TOAST_FOR: std::time::Duration = std::time::Duration::from_secs(6);
-
 /// Dotted cells in `dim`, with a brighter `●` at step `at` of the path when there is one. Only
 /// blank cells are drawn on, so a connector never cuts through a box.
 fn dotted(buf: &mut Buffer, path: &[(u16, u16)], at: Option<usize>, dim: Style, bright: Style, th: &Theme) {
@@ -651,7 +648,11 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         widgets::connect_request(buf, full, w, typed, note, th);
     }
     if let Some(text) = sc.toast {
-        widgets::toast(buf, full, text, th);
+        // One line of news in the top right corner: it takes no key and covers one row.
+        let width = u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX).min(full.width);
+        let area = Rect { x: full.x + full.width - width, y: full.y, width, height: 1 };
+        Clear.render(area, buf);
+        put(buf, area, 0, 0, &widgets::clip(&format!(" {text} "), usize::from(width)), Style::new().fg(th.warn).add_modifier(Modifier::BOLD));
     }
     if th.ascii {
         glyphs::sweep(buf);
@@ -780,7 +781,8 @@ impl Ui {
         let size = term.size()?;
         let now = (size.width, size.height);
         let chrome = Chrome::read(g);
-        if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > TOAST_FOR) {
+        // A toast stays on the screen for a few seconds.
+        if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(6)) {
             self.toast = None;
         }
         let waiting = self.attach.waiting();

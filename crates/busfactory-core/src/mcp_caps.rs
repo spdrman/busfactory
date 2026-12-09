@@ -115,10 +115,6 @@ impl Policy {
         changed
     }
 
-    pub fn locked(&self) -> bool {
-        self.locked
-    }
-
     /// A client switches `cap` on or off for itself. The caller has checked that the client is
     /// accepted. `changed` is false when nothing moved (it had it already).
     pub fn change(&mut self, client: &str, cap: &str, on: bool) -> Result<Value, String> {

@@ -708,15 +708,6 @@ pub fn connect_request(buf: &mut Buffer, full: Rect, w: &busfactory_core::attach
     line(buf, 5, "Enter accepts, Esc refuses", Style::new().fg(th.dim_text));
 }
 
-/// One line of news in the top right corner (#476): a client switched a capability on or off. It
-/// takes no key and covers one row for a few seconds.
-pub fn toast(buf: &mut Buffer, full: Rect, text: &str, th: &Theme) {
-    let width = u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX).min(full.width);
-    let area = Rect { x: full.x + full.width - width, y: full.y, width, height: 1 };
-    Clear.render(area, buf);
-    put(buf, area, 0, 0, &clip(&format!(" {text} "), usize::from(width)), Style::new().fg(th.warn).add_modifier(Modifier::BOLD));
-}
-
 /// The status bar. Returns where each clickable segment went. `remote` is the client of the
 /// control socket, while one is connected.
 pub fn status_bar(buf: &mut Buffer, area: Rect, v: &Value, th: &Theme, remote: Option<&str>) -> Vec<(Segment, Rect)> {
