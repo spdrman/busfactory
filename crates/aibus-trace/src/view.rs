@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -25,6 +25,13 @@ use crate::{
     project, AttemptStatus, DataQuality, Edge, EventKind, Metric, Projection, ReadReport,
     ToolOutcome, TraceEvent, Visibility, SCHEMA_VERSION,
 };
+
+/// The legend of the evidence levels, as every view words it.
+pub const LEVELS_LEGEND: &str = "levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap";
+/// What a view says of a child whose delegator nothing names.
+pub const PARENT_UNAVAILABLE: &str = "parent unavailable: nothing in the trace says who delegated";
+/// The largest `events.jsonl` a view reads. The store's own soft limit is 256 MiB.
+const MAX_TRACE_BYTES: u64 = 512 << 20;
 
 /// One run as it was recorded: the events in file order with the exact bytes of each line, what
 /// the read skipped, and the plan the run was started from, when it has one.
@@ -61,8 +68,6 @@ fn open_regular(path: &Path) -> io::Result<File> {
 impl Recorded {
     /// Reads `<dir>/events.jsonl` and `<dir>/plan.json` without taking the writer's lock.
     pub fn load(dir: &Path) -> io::Result<Self> {
-        /// The largest `events.jsonl` a view reads. The store's own soft limit is 256 MiB.
-        const MAX_TRACE_BYTES: u64 = 512 << 20;
         let file = open_regular(&dir.join("events.jsonl"))?;
         if file.metadata()?.len() > MAX_TRACE_BYTES {
             return Err(io::Error::other(format!(
@@ -93,6 +98,26 @@ impl Recorded {
             }
         }
         Ok(rec)
+    }
+
+    /// The complete lines of `<dir>/events.jsonl` from byte `offset` on, and the offset after the
+    /// last of them, so a reader that follows a growing trace reads each line once. A line still
+    /// being written is left for the next call. No plan is read.
+    pub fn load_from(dir: &Path, offset: u64) -> io::Result<(Self, u64)> {
+        let mut file = open_regular(&dir.join("events.jsonl"))?;
+        if file.metadata()?.len() > MAX_TRACE_BYTES {
+            return Err(io::Error::other(format!(
+                "the trace is over {} MiB, the most a view reads",
+                MAX_TRACE_BYTES >> 20
+            )));
+        }
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_TRACE_BYTES.saturating_sub(offset))
+            .read_to_end(&mut bytes)?;
+        let rec = Self::from_bytes(dir, &bytes);
+        let next = offset + bytes.len() as u64 - rec.report.torn_bytes;
+        Ok((rec, next))
     }
 
     /// The events of `bytes`, read the way `TraceStore::read` reads a file, keeping each line.
@@ -660,7 +685,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                 r.corrupt_lines, r.torn_bytes, r.unsupported_schema
             );
         }
-        let _ = writeln!(s, "  levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap");
+        let _ = writeln!(s, "  {LEVELS_LEGEND}");
     }
 
     /// The planned graph, from `plan.json`, with what the trace shows of each step.
@@ -927,11 +952,7 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
                             );
                         }
                         None => {
-                            let _ = writeln!(
-                                s,
-                                "  {pad}  parent unavailable: nothing in the trace says who delegated; {}",
-                                edge_line(e)
-                            );
+                            let _ = writeln!(s, "  {pad}  {PARENT_UNAVAILABLE}; {}", edge_line(e));
                         }
                     }
                 }

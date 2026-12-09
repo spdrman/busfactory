@@ -1,13 +1,24 @@
 import { createContext, useContext } from "react";
-import type { Snapshot } from "../../ipc";
+import type { EventDto } from "../../../../crates/aibus-bridge/bindings/EventDto";
+import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { Graph } from "../../data/graph";
 
-// What every trace view reads: the latest snapshot and the shared selection (a node or a timeline
-// row's agent), so clicking in one view highlights the same thing in the others.
-export interface TraceState {
-  snap: Snapshot | null;
-  selected: string | null;
-  select: (id: string | null) => void;
+/** A node of the graph, or the delegation edge into it. `key` is `keyOf(attempt, agent)`. */
+export interface Selection {
+  kind: "agent" | "edge";
+  key: string;
 }
 
-export const TraceContext = createContext<TraceState>({ snap: null, selected: null, select: () => {} });
+// What every trace view reads: the followed run and the shared selection, so clicking in one view
+// highlights the same thing in the others.
+export interface TraceState {
+  run: string | null;
+  invoke: Invoke | null;
+  graph: Graph | null;
+  events: EventDto[];
+  selection: Selection | null;
+  select: (s: Selection | null) => void;
+}
+
+export const TraceContext = createContext<TraceState>({ run: null, invoke: null, graph: null, events: [], selection: null, select: () => {} });
 export const useTrace = () => useContext(TraceContext);

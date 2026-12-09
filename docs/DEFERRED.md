@@ -335,3 +335,14 @@ Exceptions to the acceptance criteria. No follow-up issues for them; the full li
 * **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
 * **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
 * **crates/aibus-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
+
+## #310 live execution graph
+
+I wired the bridge into the desktop host and built the live graph. Left for later...
+
+- **A live supervised run.** The graph follows any trace on disk by cursor, but nothing in the desktop app starts a run, so the start-up view is the labelled fixture replay.
+- **macOS.** No WKWebView build, run or measurement. The steps are in `docs/desktop/VERIFY-MACOS.md`.
+- **The revisit trigger on real hardware.** The numbers I have are from Xvfb with software rendering, which can't pass or fail the gate.
+- **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
+- **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
+- **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
