@@ -164,6 +164,12 @@ impl std::str::FromStr for ToolPattern {
     }
 }
 
+/// What a reload changed, one phrase each: `added x`, `changed y`, `removed z`.
+pub fn reload_summary(old: &[AgentDef], new: &[AgentDef]) -> Vec<String> {
+    let _ = (old, new);
+    unimplemented!("J7")
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct ToolPolicy {
     /// `None` means every tool available for the role.

@@ -113,6 +113,16 @@ fn grants(tools: &[String]) -> Vec<Capability> {
         .collect()
 }
 
+/// `capability_problems` with the tools added to the running session counted as granting too.
+pub fn capability_problems_with(
+    wf: &Workflow,
+    agents: &IndexMap<AgentName, AgentDef>,
+    live: &crate::live_tools::LiveTools,
+) -> Vec<Problem> {
+    let _ = (wf, agents, live);
+    unimplemented!("J7")
+}
+
 /// The capabilities a step `requires` that its agent's tools don't grant.
 pub fn capability_problems(wf: &Workflow, agents: &IndexMap<AgentName, AgentDef>) -> Vec<Problem> {
     let mut out = Vec::new();

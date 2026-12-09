@@ -1,0 +1,204 @@
+//! #477 (J7): the tool and extension tools behind `--allow tools`. Each call is shown with the real
+//! registry of a session behind a stand-in link, and the extension tools with a real registry and
+//! store in a throwaway home.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use busfactory_core::live_tools::LiveTools;
+use busfactory_core::Redactor;
+use busfactory_extension::registry::Registry;
+use busfactory_mcp::{Caps, SessionLink};
+use rmcp::model::{Implementation, JsonObject};
+use serde_json::{json, Value};
+
+const TOOL_TOOLS: [&str; 3] = ["tool_add", "tool_list", "tool_remove"];
+const EXT_TOOLS: [&str; 5] = [
+    "extension_search",
+    "extension_install",
+    "extension_verify",
+    "extension_update",
+    "extension_remove",
+];
+
+/// A session whose `tool` requests go to a real registry, as the terminal's control socket does.
+struct Session(Arc<LiveTools>);
+
+impl SessionLink for Session {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({"sessions": []}))
+    }
+    fn target(&self) -> Result<String, String> {
+        Ok("01JCABCDEF0123456789XYZABC".into())
+    }
+    fn call(&self, client: &str, request: Value) -> Result<Value, String> {
+        assert_eq!(request["op"], "tool");
+        self.0.apply(&request, Some(client))
+    }
+}
+
+fn server(on: bool) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<LiveTools>) {
+    let live = Arc::new(LiveTools::default());
+    let mut caps = Caps::default();
+    if on {
+        caps.allow("tools").unwrap();
+    }
+    let (s, home) = common::server(caps, Redactor::new());
+    (s.with_session(Arc::new(Session(live.clone()))), home, live)
+}
+
+fn call(s: &busfactory_mcp::Server, name: &str, args: Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    let client = Implementation::new("claude-code", "1");
+    s.call(Some(&client), name, args.as_object().cloned(), Instant::now())
+}
+
+fn ok(s: &busfactory_mcp::Server, name: &str, args: Value) -> Value {
+    let r = call(s, name, args).unwrap();
+    assert_ne!(r.is_error, Some(true), "{name}: {r:?}");
+    r.structured_content.expect("structured content")
+}
+
+fn text(r: &rmcp::model::CallToolResult) -> String {
+    serde_json::to_string(&r.content).unwrap()
+}
+
+#[test]
+fn j477_the_tool_and_extension_tools_are_listed_only_with_allow_tools() {
+    let names = |s: &busfactory_mcp::Server| s.tools().iter().map(|t| t.name.to_string()).collect::<Vec<_>>();
+    let (off, ..) = server(false);
+    let (on, ..) = server(true);
+    for t in TOOL_TOOLS.iter().chain(&EXT_TOOLS) {
+        assert!(!names(&off).contains(&t.to_string()), "{t} listed with tools off");
+        assert!(names(&on).contains(&t.to_string()), "{t} missing with tools on");
+    }
+    // A client cannot approve what it added: there is no tool for that.
+    assert!(!names(&on).iter().any(|n| n.contains("allow") || n == "tool_approve"), "{:?}", names(&on));
+}
+
+#[test]
+fn j477_a_client_can_add_list_and_remove_a_tool() {
+    let (s, _home, live) = server(true);
+    ok(&s, "tool_add", json!({"pattern": "tea", "description": "gitea cli", "agents": ["explore"]}));
+    let t = &live.list()[0];
+    assert_eq!(t.pattern.to_string(), "bash(tea *)");
+    assert_eq!((t.description.as_str(), t.agents.clone()), ("gitea cli", vec!["explore".to_owned()]));
+    // Tagged with the client that did it.
+    assert_eq!(t.via.as_deref(), Some("claude-code"));
+    let listed = ok(&s, "tool_list", json!({}));
+    assert_eq!(listed["tools"][0]["pattern"], "bash(tea *)");
+    assert_eq!(listed["tools"][0]["approved"], false);
+    ok(&s, "tool_remove", json!({"pattern": "bash(tea *)"}));
+    assert!(live.list().is_empty());
+}
+
+#[test]
+fn j477_a_tool_added_over_mcp_cannot_run_unattended() {
+    let (s, _home, live) = server(true);
+    ok(&s, "tool_add", json!({"pattern": "tea"}));
+    assert!(!live.list()[0].approved, "it starts at ask until the keyboard allows it");
+    let r = call(&s, "tool_add", json!({"pattern": "bash(sudo *)"})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+    let r = call(&s, "tool_add", json!({"pattern": "tea", "approved": true}));
+    assert!(r.is_err(), "no argument can approve it");
+}
+
+#[test]
+fn j477_with_tools_off_every_call_is_refused_and_names_the_command_that_enables_it() {
+    let (s, _home, live) = server(false);
+    for name in TOOL_TOOLS.iter().chain(&EXT_TOOLS) {
+        let r = call(&s, name, json!({})).unwrap();
+        assert_eq!(r.is_error, Some(true), "{name}");
+        let said = text(&r);
+        assert!(said.contains("/mcp allow tools"), "{name}: {said}");
+    }
+    assert!(live.list().is_empty());
+}
+
+#[test]
+fn j477_a_call_is_audited_with_the_client_that_made_it() {
+    let (s, home, _live) = server(true);
+    ok(&s, "tool_add", json!({"pattern": "tea"}));
+    let lines = common::audit_lines(&home);
+    let line = lines.iter().find(|l| l["tool"] == "tool_add").expect("an audit line");
+    assert_eq!(line["client"]["name"], "claude-code");
+    assert_eq!(line["via"], "mcp");
+}
+
+/// A package in a registry under the home, at `version`.
+fn publish(home: &busfactory_testkit::Xdg, version: &str) -> String {
+    let id = "org.thirdparty.busfactory.mycli";
+    let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/extensions/template");
+    let dir = home.path().join(format!("src-{version}"));
+    copy_tree(&template, &dir);
+    let m = dir.join("busfactory-extension.toml");
+    let body = std::fs::read_to_string(&m)
+        .unwrap()
+        .replace("org.example.busfactory.examplecli", id)
+        .replacen("version = \"0.1.0\"", &format!("version = \"{version}\""), 1);
+    std::fs::write(&m, body).unwrap();
+    Registry::publish(&home.paths.config.join("extension-registry"), &dir).unwrap();
+    id.to_owned()
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.is_dir() {
+            copy_tree(&src, &dst);
+        } else {
+            std::fs::copy(&src, &dst).unwrap();
+        }
+    }
+}
+
+#[test]
+fn j477_a_client_can_search_install_verify_update_and_remove_an_extension() {
+    let (s, home, _live) = server(true);
+    let id = publish(&home, "0.1.0");
+    let found = ok(&s, "extension_search", json!({"query": "mycli"}));
+    assert_eq!(found["extensions"][0]["id"], id);
+
+    let installed = ok(&s, "extension_install", json!({"spec": id}));
+    assert_eq!(installed["id"], id);
+    // Verified before it is enabled, and left off until the keyboard enables it.
+    assert_eq!(installed["verified"], true);
+    assert_eq!(installed["enabled"], false);
+    assert!(installed["enable_with"].as_str().unwrap().contains("busfactory extensions enable"));
+    let state = busfactory_extension::store::Store::open(&home.paths.data.join("extensions")).state().unwrap();
+    assert!(state.extensions[&id].disabled);
+
+    let verified = ok(&s, "extension_verify", json!({"id": id}));
+    assert_eq!(verified["ok"], true);
+
+    publish(&home, "0.2.0");
+    let updated = ok(&s, "extension_update", json!({"id": id}));
+    assert_eq!(updated["version"], "0.2.0");
+
+    ok(&s, "extension_remove", json!({"id": id}));
+    let state = busfactory_extension::store::Store::open(&home.paths.data.join("extensions")).state().unwrap();
+    assert!(!state.extensions.contains_key(&id));
+}
+
+#[test]
+fn j477_an_extension_install_takes_no_secret_and_keeps_the_cli_checks() {
+    let (s, home, _live) = server(true);
+    let id = publish(&home, "0.1.0");
+    for extra in ["token", "key", "password", "secret", "accept"] {
+        let mut args = json!({"spec": id});
+        args[extra] = json!("sk-test-0123456789abcdef");
+        let e = call(&s, "extension_install", args).expect_err(extra);
+        assert_eq!(e.code.0, -32602, "{extra}");
+    }
+    // A package the registry does not have is the CLI's refusal, not a crash.
+    let r = call(&s, "extension_install", json!({"spec": "org.nobody.nothing"})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+    // So is a bad version.
+    let r = call(&s, "extension_install", json!({"spec": format!("{id}@latest")})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+}
+
+#[allow(dead_code)]
+fn unused(_: JsonObject) {}

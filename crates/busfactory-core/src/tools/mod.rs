@@ -245,6 +245,8 @@ pub struct Gate {
     pub redactor: Option<Redactor>,
     /// The user's home, for the `~/.config/busfactory/**` entry of the write deny-list.
     pub home: Option<PathBuf>,
+    /// Tools added to the running session (#477).
+    pub live: Arc<crate::live_tools::LiveTools>,
 }
 
 pub struct ToolExecutor {
@@ -331,6 +333,11 @@ impl ToolExecutor {
     /// Adds a tool to the running executor (see `ToolRegistry::register_late`).
     pub fn register_late(&self, tool: Arc<dyn Tool>) {
         self.registry.register_late(tool);
+    }
+
+    /// The tools added to the running session.
+    pub fn live(&self) -> &Arc<crate::live_tools::LiveTools> {
+        &self.gate.live
     }
 
     /// Whether a prompt can be answered at all (headless runs cannot).
