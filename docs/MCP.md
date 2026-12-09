@@ -189,7 +189,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 * The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
 * The audit line is tagged `via: "mcp"`.
 
-Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `agent eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `workflow run` and `workflow resume` are `workflow_run` and `workflow_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
+`extensions install` and `extensions update` are `extension_install` and `extension_update` under `--allow tools` (see Tools and extensions). Left out on purpose: `agent eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `workflow run` and `workflow resume` are `workflow_run` and `workflow_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -452,17 +452,17 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `sessions hooks uninstall` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
 | `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
 | `sessions fork` | - | - | starts a new session from the history of one that is open, which is a model run the caps do not count, so a person does it at the keyboard | - |
-| `extensions search` | - | - | - | #477 |
-| `extensions install` | - | - | - | #477 |
-| `extensions verify` | - | - | - | #477 |
-| `extensions update` | - | - | - | #477 |
-| `extensions list` | - | - | - | #477 |
-| `extensions enable` | - | - | - | #477 |
-| `extensions disable` | - | - | - | #477 |
-| `extensions pin` | - | - | - | #477 |
-| `extensions unpin` | - | - | - | #477 |
-| `extensions rollback` | - | - | - | #477 |
-| `extensions remove` | - | - | - | #477 |
+| `extensions search` | `extension_search` | `tools` | - | - |
+| `extensions install` | `extension_install` | `tools` | - | - |
+| `extensions verify` | `extension_verify` | `tools` | - | - |
+| `extensions update` | `extension_update` | `tools` | - | - |
+| `extensions list` | - | - | a client reads the installed set with `extension_verify` for one id, and the full list stays at the keyboard | - |
+| `extensions enable` | - | - | turns an installed extension on, which is the keyboard's: `extension_install` leaves the package disabled so a person decides | - |
+| `extensions disable` | - | - | a switch on what runs in the session, so a person flips it at the keyboard | - |
+| `extensions pin` | - | - | holds an extension at one version, a choice a person makes at the keyboard | - |
+| `extensions unpin` | - | - | releases a pin, a choice a person makes at the keyboard | - |
+| `extensions rollback` | - | - | puts an older version back in place of the current one, so a person does it at the keyboard | - |
+| `extensions remove` | `extension_remove` | `tools` | - | - |
 | `extensions test` | `extensions_test` | `extensions-test` | - | - |
 | `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
 
@@ -491,6 +491,9 @@ These are listed by the server and no single `busfactory` command stands behind 
 | `session_permission` | `--allow permission` | answers the session's permission prompt |
 | `session_present` | `--allow present` | a read-only panel on the session's screen |
 | `busfactory_attach` | `--allow attach` | asks to attach an agent session to the live one |
+| `tool_add` | `--allow tools` | adds a CLI tool to the live session, held at ask until `/tool allow` at the keyboard |
+| `tool_list` | `--allow tools` | the tools of the live session and whether the keyboard allowed each |
+| `tool_remove` | `--allow tools` | removes a tool from the live session |
 | `next_step` | `--allow attach` | the next step the live session queued |
 | `step_ack` | `--allow attach` | says the step has begun |
 | `step_result` | `--allow attach` | answers the step |

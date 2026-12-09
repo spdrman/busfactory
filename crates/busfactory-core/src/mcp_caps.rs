@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 30] = [
+pub const ALL: [&str; 31] = [
     "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
     "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
     "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
     "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
     "memory-index", "skill-import", "session-prune", "extensions-test",
+    // The tool and extension tools (#477): the keyboard's too (client_can).
+    "tools",
 ];
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
