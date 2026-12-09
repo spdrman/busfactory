@@ -130,7 +130,7 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
     assert_ne!(r["isError"], true, "{r}");
     assert!(names(&mut c).iter().any(|n| n == "workflow_run"), "listed without reconnecting");
     // The session's own state moved, not only the cache.
-    assert_eq!(policy.lock().unwrap().view("x", true)["rev"].as_u64() > Some(0), true);
+    assert!(policy.lock().unwrap().view("x", true)["rev"].as_u64() > Some(0));
     // The keyboard locks: the client is refused, and the session is the one saying so.
     policy.lock().unwrap().lock(true);
     let r = c.call("capability_deny", json!({"capability": "run"})).unwrap();

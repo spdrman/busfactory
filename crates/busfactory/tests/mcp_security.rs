@@ -360,8 +360,13 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             Protocol::V2026_07_28 => drop(c.discover().expect("discover")),
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
-        let listed: Vec<String> =
-            c.list_tools().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        // `capability_list` (#476) is always there and reads only; the tests below are about what is off.
+        let listed: Vec<String> = c
+            .list_tools()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .filter(|n| !n.starts_with("capability_"))
+            .collect();
         // Every tool the server lists, once, with arguments that would do the most if they could.
         let args = |name: &str| match name {
             "workflow_list" | "agent_list" => json!({}),

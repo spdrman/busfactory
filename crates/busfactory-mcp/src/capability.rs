@@ -75,6 +75,9 @@ struct Mirror {
     /// What each client switched on for itself, and whether the session has accepted it.
     own: HashMap<String, BTreeSet<String>>,
     accepted: HashMap<String, bool>,
+    /// Asks in a row the session did not answer, by client: one is a busy loop or a reconnect, two
+    /// are a session that is gone.
+    failed: HashMap<String, u8>,
 }
 
 fn strings(v: &Value) -> BTreeSet<String> {
@@ -180,7 +183,7 @@ impl Shared {
         for _ in 0..2 {
             let tools: Vec<String> = self.tools_for(client).iter().map(|t| t.name.to_string()).collect();
             let asked = json!({ "op": "capabilities", "client_token": token, "base": base, "tools": tools, "devq": self.devq.load(Ordering::Relaxed) });
-            let answer = link.call(client, asked).ok();
+            let answer = link.call_quick(client, asked).ok();
             let mut m = self.mirror.write().unwrap_or_else(|e| e.into_inner());
             let before = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
             match &answer {
@@ -193,8 +196,15 @@ impl Shared {
                     m.accepted.insert(client.to_owned(), a["accepted"].as_bool().unwrap_or(false));
                 }
                 None => {
-                    m.accepted.insert(client.to_owned(), false);
+                    let failed = m.failed.entry(client.to_owned()).or_default();
+                    *failed = failed.saturating_add(1);
+                    if *failed >= 2 {
+                        m.accepted.insert(client.to_owned(), false);
+                    }
                 }
+            }
+            if answer.is_some() {
+                m.failed.remove(client);
             }
             let after = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
             drop(m);

@@ -16,6 +16,10 @@ use crate::{check_chain, client_name, file, uid, valid_id, LINE_MAX};
 /// How long a call waits for the session.
 const WAIT: Duration = Duration::from_secs(35);
 
+/// How long a question about the session's state waits (#476): the cache asks on every tool call
+/// and on a tick, and a busy loop must not hold either for half a minute.
+const QUICK: Duration = Duration::from_secs(3);
+
 struct Conn {
     session: String,
     reader: BufReader<UnixStream>,
@@ -231,7 +235,18 @@ impl busfactory_mcp::SessionLink for Link {
     }
 
     fn call(&self, client: &str, request: Value) -> Result<Value, String> {
-        let target = self.target()?;
+        self.ask(client, request, WAIT)
+    }
+
+    fn call_quick(&self, client: &str, request: Value) -> Result<Value, String> {
+        self.ask(client, request, QUICK)
+    }
+}
+
+impl Link {
+    /// One request on the shared connection, waiting `wait` for the answer.
+    fn ask(&self, client: &str, request: Value, wait: Duration) -> Result<Value, String> {
+        let target = busfactory_mcp::SessionLink::target(self)?;
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if guard.as_ref().is_some_and(|c| c.session != target) {
             *guard = None;
@@ -240,6 +255,7 @@ impl busfactory_mcp::SessionLink for Link {
             *guard = Some(self.connect(&target, client)?);
         }
         let conn = guard.as_mut().expect("connected above");
+        let _ = conn.writer.set_read_timeout(Some(wait));
         conn.next += 1;
         let id = conn.next;
         let mut request = request;
