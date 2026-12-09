@@ -169,6 +169,10 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
             "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
         } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
             "workflow_create and workflow_update (--allow write) cover it"
+        } else if has(|c| matches!(c, Command::CreateHandoff { .. })) {
+            "handoff_create writes a handoff (--allow handoff-create)"
+        } else if has(|c| matches!(c, Command::LedgerUpdate { .. })) {
+            "ledger_new and ledger_update cover it (--allow ledger-new, --allow ledger-update)"
         } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
             "devq_list, devq_status and devq_workers (--devq) cover it"
         } else if has(|c| matches!(c, Command::Permission { .. }))

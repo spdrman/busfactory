@@ -47,6 +47,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
+| `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -153,6 +154,41 @@ The caps are process flags, so a model can neither see nor change them:
 * 5 `workflow_run` and `agent_run` calls a minute, together.
 
 When stdin closes (or the HTTP server stops) every live run gets SIGINT, 10 seconds to write its snapshot, and then a kill. Handles live as long as the process; a handle from an earlier process is an unknown one.
+
+## Command tools (one `--allow` each)
+
+These run a busfactory command that changes something, for a client that was given the one capability and nothing else. `--allow write` and `--allow run` do not switch any of them on, and a tool that is off is not listed and answers `-32602`, like one that never existed.
+
+| Tool | `--allow` | Runs |
+|---|---|---|
+| `workflow_pack {names, output, description?, with_agents?, force?}` | `workflow-pack` | `workflow pack`, the bundle lands inside the project |
+| `workflow_install {file, user?, force?}` | `workflow-install` | `workflow install`, never with `--allow gates` |
+| `workflow_diff {a, b}` | `workflow-diff` | `workflow diff` (reads only, so it does not ask first) |
+| `workflow_manifest {target, input?, rerun_of?}` | `workflow-manifest` | `workflow manifest`, the input goes on stdin |
+| `workflow_export {target, dir?, apply?}` | `workflow-export` | `workflow export` |
+| `agent_new {name}` | `agent-new` | `agent new` |
+| `agent_import {dir}` | `agent-import` | `agent import` |
+| `config_init` | `config-init` | `config init` |
+| `project_init` | `project-init` | `init` |
+| `handoff_create {outcome?, goal?, now?}` | `handoff-create` | `handoff create` |
+| `ledger_new {topic}` | `ledger-new` | `ledger new` |
+| `ledger_update {section, text, append?}` | `ledger-update` | `ledger update` |
+| `memory_add {text, type?, scope?}` | `memory-add` | `memory add` |
+| `memory_index` | `memory-index` | `memory index` |
+| `skill_import {dir}` | `skill-import` | `skill import` |
+| `session_prune {older_than?}` | `session-prune` | `session prune` |
+| `extensions_test {target}` | `extensions-test` | `extensions test` |
+
+A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
+
+* Arguments the schema forbids are `-32602`. Options come first and the positionals after a `--`, so a value that starts with a dash is only text.
+* An argument the redactor would change is refused and nothing starts: a command line is readable by every local user with `ps`. A task input (`workflow_manifest`) goes on stdin instead.
+* A path (`output`, `file`, `dir`) is relative, inside the project, with no `..` and no leading dash.
+* The write rate limit (10 a minute, shared with `workflow_create` and `workflow_update`), then the retype confirmation when the client can be asked (the `name` argument, or the tool's own name for a command with none, see Confirmation). `--confirm never` turns it off.
+* The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
+* The audit line is tagged `via: "mcp"`.
+
+Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `agent eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `workflow run` and `workflow resume` are `workflow_run` and `workflow_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -343,8 +379,8 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 
 | Command | MCP tool | Capability | Left out because | Planned in |
 |---|---|---|---|---|
-| `run` | - | - | - | #473 |
-| `init` | - | - | - | #473 |
+| `run` | `agent_run` | `run` | - | - |
+| `init` | `project_init` | `project-init` | - | - |
 | `doctor` | `doctor` | `default` (read-only) | - | - |
 | `version` | `version` | `default` (read-only) | - | - |
 | `completions` | - | - | only makes sense in a shell, which a client does not have | - |
@@ -352,30 +388,30 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `config path` | `config_path` | `default` (read-only) | - | - |
 | `config show` | `config_show` | `default` (read-only) | - | - |
 | `config validate` | `config_validate` | `default` (read-only) | - | - |
-| `config init` | - | - | - | #473 |
+| `config init` | `config_init` | `config-init` | - | - |
 | `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
 | `schedule print` | `schedule_print` | `default` (read-only) | - | - |
 | `handoff list` | `handoff_list` | `default` (read-only) | - | - |
 | `handoff show` | `handoff_show` | `default` (read-only) | - | - |
-| `handoff create` | - | - | - | #473 |
+| `handoff create` | `handoff_create` | `handoff-create` | - | - |
 | `ledger show` | `ledger_show` | `default` (read-only) | - | - |
-| `ledger new` | - | - | - | #473 |
-| `ledger update` | - | - | - | #473 |
+| `ledger new` | `ledger_new` | `ledger-new` | - | - |
+| `ledger update` | `ledger_update` | `ledger-update` | - | - |
 | `memory recall` | `memory_recall` | `default` (read-only) | - | - |
-| `memory add` | - | - | - | #473 |
-| `memory index` | - | - | - | #473 |
+| `memory add` | `memory_add` | `memory-add` | - | - |
+| `memory index` | `memory_index` | `memory-index` | - | - |
 | `agent list` | `agent_list` | `default` (read-only) | - | - |
 | `agent show` | `agent_show` | `default` (read-only) | - | - |
 | `agent where` | `agent_where` | `default` (read-only) | - | - |
 | `agent stats` | `agent_stats` | `default` (read-only) | - | - |
 | `agent validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes an agent file, so `agent_show` (the parsed definition) is what a client needs | - |
-| `agent new` | - | - | - | #473 |
-| `agent import` | - | - | - | #473 |
-| `agent eval` | - | - | - | #473 |
+| `agent new` | `agent_new` | `agent-new` | - | - |
+| `agent import` | `agent_import` | `agent-import` | - | - |
+| `agent eval` | - | - | starts model runs to score an agent, which no cap counts; `agent_run` under `--allow run` is the way in that keeps the run caps | - |
 | `skill list` | `skill_list` | `default` (read-only) | - | - |
 | `skill show` | `skill_show` | `default` (read-only) | - | - |
 | `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
-| `skill import` | - | - | - | #473 |
+| `skill import` | `skill_import` | `skill-import` | - | - |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
 | `account list` | `account_list` | `default` (read-only) | - | - |
 | `account show` | - | - | resolves a credential, so it stays at the keyboard | - |
@@ -390,31 +426,31 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
 | `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
 | `session resume` | - | - | opens the session on the terminal, which is a screen | - |
-| `session prune` | - | - | - | #473 |
+| `session prune` | `session_prune` | `session-prune` | - | - |
 | `workflow list` | `workflow_list` | `default` (read-only) | - | - |
 | `workflow show` | `workflow_get` | `default` (read-only) | - | - |
 | `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
 | `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
 | `workflow run` | `workflow_run` | `--allow run` | - | - |
 | `workflow resume` | `workflow_resume` | `--allow run` | - | - |
-| `workflow pack` | - | - | - | #473 |
-| `workflow install` | - | - | - | #473 |
-| `workflow diff` | - | - | - | #473 |
-| `workflow manifest` | - | - | - | #473 |
-| `workflow export` | - | - | - | #473 |
+| `workflow pack` | `workflow_pack` | `workflow-pack` | - | - |
+| `workflow install` | `workflow_install` | `workflow-install` | - | - |
+| `workflow diff` | `workflow_diff` | `workflow-diff` | - | - |
+| `workflow manifest` | `workflow_manifest` | `workflow-manifest` | - | - |
+| `workflow export` | `workflow_export` | `workflow-export` | - | - |
 | `runs list` | `runs_list` | `default` (read-only) | - | - |
 | `runs inspect` | `runs_inspect` | `default` (read-only) | - | - |
 | `runs replay` | - | - | `runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
 | `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
 | `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
-| `runs rerun` | - | - | - | #473 |
+| `runs rerun` | - | - | starts a model run again outside the run caps; a client starts a fresh one with `workflow_run` or `agent_run` under `--allow run` | - |
 | `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |
 | `sessions hooks install` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
 | `sessions hooks uninstall` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
 | `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
-| `sessions fork` | - | - | - | #473 |
+| `sessions fork` | - | - | starts a new session from the history of one that is open, which is a model run the caps do not count, so a person does it at the keyboard | - |
 | `extensions search` | - | - | - | #477 |
 | `extensions install` | - | - | - | #477 |
 | `extensions verify` | - | - | - | #477 |
@@ -426,7 +462,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `extensions unpin` | - | - | - | #477 |
 | `extensions rollback` | - | - | - | #477 |
 | `extensions remove` | - | - | - | #477 |
-| `extensions test` | - | - | - | #473 |
+| `extensions test` | `extensions_test` | `extensions-test` | - | - |
 | `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
 
 The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `workflow_create` and `workflow_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
