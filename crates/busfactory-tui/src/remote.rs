@@ -393,6 +393,8 @@ pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_
         "client": client,
         // The attached steps of a workflow: queued, running or ended, and the session each is on.
         "attached_queue": attach.queue(),
+        // How many sessions are attached and in the pool right now: `workflow plan` reads it.
+        "attached_sessions": attach.status()["sessions"].as_array().map_or(0, Vec::len),
     })
 }
 
@@ -986,7 +988,7 @@ pub fn keyboard<G: Graph>(
         "step" if arg.is_empty() => Err("/attach step <what the session should do>".into()),
         "step" => ui
             .attach
-            .dispatch("step", arg, busfactory_core::attach::STEP_WITHIN, now)
+            .dispatch(None, "step", arg, busfactory_core::attach::STEP_WITHIN, now)
             .map(|token| {
                 let _ = row(
                     app,

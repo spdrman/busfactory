@@ -333,7 +333,7 @@ impl Attachments {
                 within,
                 session,
                 reply,
-            } => match self.dispatch_for(session.as_deref(), &name, &prompt, within, now) {
+            } => match self.dispatch(session.as_deref(), &name, &prompt, within, now) {
                 Ok(token) => {
                     self.waiting.push((token.clone(), reply));
                     Some(format!(
@@ -689,20 +689,9 @@ impl Attachments {
         self.pending.take().is_some()
     }
 
-    /// Queues one step for the first attached session that is free.
-    pub fn dispatch(
-        &mut self,
-        name: &str,
-        prompt: &str,
-        within: Duration,
-        now: Instant,
-    ) -> Result<String, String> {
-        self.dispatch_for(None, name, prompt, within, now)
-    }
-
     /// Queues one step for `session` (a client name), or for the first one that is free. A session
     /// holds one step at a time.
-    fn dispatch_for(
+    pub fn dispatch(
         &mut self,
         session: Option<&str>,
         name: &str,

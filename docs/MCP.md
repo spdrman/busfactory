@@ -334,8 +334,8 @@ that is already connected is refused, and the refusal names the flag.
 A `workflow` call from the interactive session started with `--control-attach` runs a workflow with attached steps on the scheduler.
 The attached steps a batch starts (`[limits] max_parallel`) run side by side: each one queues in the pool, waits for a free
 session that matches, and goes to it. Four parallel steps on two sessions run two at a time and the other two take the sessions
-as they free up; with one session they run one after the other. The pool's cap is the run cap (`max_concurrent_runs`), so
-attached steps count against it like any other run. A step says which sessions it may use with `attach_to`, a glob over session
+as they free up; with one session they run one after the other. The pool has a cap of its own, the same number as the run cap
+(`max_concurrent_runs`); attached steps and the runs the orchestrator starts are not counted together. A step says which sessions it may use with `attach_to`, a glob over session
 names (`attach_to = "workspace-*"`) or a model (`attach_to = "model:opus"`); the default is any attached session. A step no
 registered session matches fails at once rather than waiting for ever. `attach_to` is only valid on a step with
 `runtime = "attached"`, and it is in the plan and its hash. A session that drops mid-step interrupts that step: it goes back
@@ -348,9 +348,11 @@ The queue (each attached step, its state, the session it is on, its attempts) is
 refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with
 attached steps starts.
 `busfactory workflow plan --dry-run` prints `attached sessions: needs N ... at its widest point, M attached now` (and says how
-many are short) and puts `attached_sessions {needed, available}` in the JSON. A plan run on its own cannot see a live session, so
-`available` is filled when you pass `--attached-now N`; the width counts the attached steps that sit at the same depth of the
-routes. `needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer
+many are short) and puts `attached_sessions {needed, available}` in the JSON. `available` is how many sessions are attached to the live session: the plan asks it over its control socket
+(`--session <id>`, or the only live one; the status answer carries `attached_sessions`), and `--attached-now N` overrides that. With no
+live session it is not known. The width (`widest`) counts the attached steps that sit at the same depth of the routes, and `needed` is the smaller of
+that and `max_parallel` (one when the workflow names none), because the run takes that many lanes at a time; the printed plan says both when they differ.
+`needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer
 matches (`workflow plan --locked` asks for a new plan).
 
 **The agent controls busfactory.** Besides the #274 tools, `session_present {title, message?, columns?, rows?}` (with

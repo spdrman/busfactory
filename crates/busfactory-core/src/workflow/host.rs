@@ -35,9 +35,6 @@ use crate::persist::fs::write_private;
 use crate::run::RunStatus;
 use crate::Redactor;
 
-/// A step handed to `StepHost::run_attached`, still running.
-type Ran<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<StepOutcome, HostError>> + Send + 'a>>;
-
 /// One step for a vendor CLI.
 #[derive(Clone, Debug)]
 pub struct VendorStep {
@@ -337,6 +334,8 @@ pub async fn run(
         // cannot hold. Their prompts are rendered from what is known now, as they would be one by one.
         let mut attached_ran: BTreeMap<String, Result<StepOutcome, HostError>> = BTreeMap::new();
         {
+            /// A step handed to `StepHost::run_attached`, still running.
+            type Ran<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<StepOutcome, HostError>> + Send + 'a>>;
             let batch: Vec<(String, usize)> = starting
                 .iter()
                 .filter_map(|k| Some((k.clone(), wf.index(k)?)))

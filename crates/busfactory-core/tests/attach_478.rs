@@ -45,7 +45,7 @@ fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
     assert!(matches!(a.accept(&code, now).unwrap(), Accepted::Attached { .. }));
     assert_eq!(a.status()["requires"], serde_json::json!(["Read", "Bash(git diff:*)"]));
     let token = a
-        .dispatch("review", "review the diff", Duration::from_secs(60), now)
+        .dispatch(None, "review", "review the diff", Duration::from_secs(60), now)
         .unwrap();
     let pulled = a.next_step("claude-code", now).unwrap();
     assert_eq!(pulled["step"]["token"], token.as_str(), "{pulled}");

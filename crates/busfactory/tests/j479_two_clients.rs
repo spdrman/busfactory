@@ -174,21 +174,29 @@ fn agent(dir: PathBuf, name: &'static str, model: Option<&'static str>, work: Du
     std::thread::spawn(move || {
         let link = Link::new(dir, None);
         loop {
-            let out = link
-                .call(name, json!({"op": "attach", "label": name, "cwd": format!("/work/{name}"), "model": model}))
-                .unwrap();
-            if out["status"] == "attached" {
-                break;
+            // A rate-limit answer is waited out: a client that returned here would close its connection
+            // and leave the pool, which is how a slow host used to fail these tests.
+            match link.call(name, json!({"op": "attach", "label": name, "cwd": format!("/work/{name}"), "model": model})) {
+                Ok(out) if out["status"] == "attached" => break,
+                Err(e) if !e.contains("rate limit") => panic!("{name}: {e}"),
+                _ => {}
             }
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(100));
         }
         while !go.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }
         while !stop.load(Ordering::SeqCst) {
-            let Ok(pulled) = link.call(name, json!({"op": "next_step"})) else { return };
+            let pulled = match link.call(name, json!({"op": "next_step"})) {
+                Ok(p) => p,
+                Err(e) if e.contains("rate limit") => {
+                    std::thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                Err(_) => return,
+            };
             let Some(token) = pulled["step"]["token"].as_str() else {
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
             if drop_on_pull {
@@ -260,7 +268,7 @@ struct Clients {
 
 /// Starts claude-a, waits for the pool to have it, then claude-b, so the first session is always a.
 async fn two_clients(rig: &Rig, models: [Option<&'static str>; 2], drop_a: bool) -> Clients {
-    let (stop, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
+    let (stop, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let mut threads = vec![agent(rig.dir.clone(), "claude-a", models[0], Duration::from_millis(40), drop_a, go.clone(), stop.clone())];
     pooled(rig, 1).await;
     threads.push(agent(rig.dir.clone(), "claude-b", models[1], Duration::from_millis(40), false, go.clone(), stop.clone()));
@@ -300,6 +308,7 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
     }
     fanout.push_str("\n[limits]\nmax_parallel = 4\n");
     let (tool, cx, _dir) = tool_for(&fanout, rig.dispatch.clone(), rig.pool.clone());
+    clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 5 steps"), "{content}");
     {
@@ -327,6 +336,7 @@ async fn j479_a_real_client_that_drops_mid_step_is_retried_on_the_other_exactly_
     // The step is placed on claude-a, the first session in the pool; claude-a drops the stream after the pull.
     let clients = two_clients(&rig, [None, None], true).await;
     let (tool, cx, _dir) = tool_for(ONE_LANE, rig.dispatch.clone(), rig.pool.clone());
+    clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 1 steps"), "{content}");
     let who: Vec<String> = rig.seen.lock().unwrap().pulled.iter().map(|p| p.0.clone()).collect();
@@ -353,6 +363,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     let models: Vec<(String, String)> = rig.pool.with(|p| p.sessions().iter().map(|s| (s.name.clone(), s.model.clone())).collect());
     assert_eq!(models, [("claude-a".to_owned(), "sonnet".to_owned()), ("claude-b".to_owned(), "opus".to_owned())]);
     let (tool, cx, _dir) = tool_for(OPUS_LANE, rig.dispatch.clone(), rig.pool.clone());
+    clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 1 steps"), "{content}");
     let who: Vec<String> = rig.seen.lock().unwrap().pulled.iter().map(|p| p.0.clone()).collect();
@@ -366,6 +377,7 @@ async fn j479_finished_rows_are_pruned_when_the_next_run_starts() {
     let rig = rig(8);
     let clients = two_clients(&rig, [None, None], false).await;
     let (tool, cx, _dir) = tool_for(ONE_LANE, rig.dispatch.clone(), rig.pool.clone());
+    clients.go.store(true, Ordering::SeqCst);
     for _ in 0..3 {
         let content = run_fan(&tool, &cx).await;
         assert!(content.contains("completed, 1 steps"), "{content}");

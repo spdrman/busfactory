@@ -191,8 +191,8 @@ impl Endpoint {
             kick: self.kick.clone(),
             conns: Mutex::new(Conns::default()),
             pending: AtomicUsize::new(0),
-            // The session's limit, not a connection's: reconnecting does not refill it. The lines a
-            // minute are each connection's own.
+            // The session's limit for the changes that take the controller slot, not a connection's:
+            // reconnecting does not refill it. The lines a minute are each connection's own.
             changes: Mutex::new(RateLimiter::new(CHANGES_PER_MINUTE, now)),
             tx,
             redactor,
@@ -534,8 +534,11 @@ async fn serve_lines(
     w: &mut OwnedWriteHalf,
     kicks: &mut tokio::sync::broadcast::Receiver<String>,
 ) {
-    // The lines a minute are this connection's own; the changes a minute are the session's.
+    // The lines a minute are this connection's own. So are the changes that do not take the controller
+    // slot (attach, step results), so a pool of sessions cannot use up the controller's changes; the
+    // changes that take the slot share the session's one limit.
     let mut lines = RateLimiter::new(LINES_PER_MINUTE, Instant::now());
+    let mut own_changes = RateLimiter::new(CHANGES_PER_MINUTE, Instant::now());
     loop {
         let got = tokio::select! {
             got = tokio::time::timeout(shared.idle, read_line(r)) => got,
@@ -610,7 +613,14 @@ async fn serve_lines(
                     Ok(false) => {}
                 }
             }
-            if changes && shared.changes.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()).is_err() {
+            let spent = if !changes {
+                false
+            } else if controls {
+                shared.changes.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()).is_err()
+            } else {
+                own_changes.take(Instant::now()).is_err()
+            };
+            if spent {
                 break 'answer Err(format!(
                     "rate limit: at most {CHANGES_PER_MINUTE} changes to the session a minute"
                 ));

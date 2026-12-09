@@ -48,6 +48,8 @@ pub struct Pool {
     max_running: usize,
     sessions: Vec<Session>,
     rows: Vec<(Row, Option<String>)>,
+    /// The last ticket handed out: tickets never repeat, whatever `prune` has dropped.
+    next: u64,
 }
 
 /// The pool as the session's registry and the workflow's steps share it: the registry registers and
@@ -123,7 +125,7 @@ fn fits(pattern: Option<&str>, s: &Session) -> bool {
 impl Pool {
     /// `max_running` is the run cap: at most that many attached steps run at once.
     pub fn new(max_running: usize) -> Self {
-        Self { max_running, sessions: Vec::new(), rows: Vec::new() }
+        Self { max_running, sessions: Vec::new(), rows: Vec::new(), next: 0 }
     }
 
     pub fn register(&mut self, name: &str, cwd: &str, model: &str, capacity: Option<usize>) -> Result<(), String> {
@@ -152,7 +154,8 @@ impl Pool {
         if let Some(p) = attach_to {
             check_attach_to(p)?;
         }
-        let ticket = self.rows.len() as u64 + 1;
+        self.next += 1;
+        let ticket = self.next;
         self.rows.push((
             Row { ticket, step: step.to_owned(), state: State::Queued, session: None, attempts: 0 },
             attach_to.map(str::to_owned),
@@ -197,9 +200,10 @@ impl Pool {
         placed
     }
 
-    /// The step ended, as reported by whoever runs it.
+    /// The step ended, as reported by whoever runs it. Whatever its row says (a session that answered
+    /// and left may have put it back in the queue first), an end that was reported closes it.
     pub fn finish(&mut self, ticket: u64, ok: bool) {
-        if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && r.state == State::Running) {
+        if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running)) {
             r.state = if ok { State::Done } else { State::Failed };
         }
     }

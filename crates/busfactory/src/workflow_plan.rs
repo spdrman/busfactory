@@ -130,6 +130,7 @@ pub fn plan(
     dry_run: bool,
     locked: Option<&Path>,
     attached_now: Option<usize>,
+    session: Option<&str>,
     redactor: &Redactor,
 ) -> Result<u8, BusfactoryError> {
     fn print_plan(path: &Path, plan: &Value, unhosted: Option<&str>) {
@@ -222,7 +223,14 @@ pub fn plan(
                 Some(n) => format!("{n} attached now, {} short", needed - n),
             };
             let s = if needed == 1 { "" } else { "s" };
-            println!("\nattached sessions: needs {needed} attached session{s} at its widest point, {now}");
+            let widest = plan["attached_sessions"]["widest"].as_u64().unwrap_or(needed);
+            let wide = if widest > needed {
+                let lanes = plan["envelope"]["max_parallel"].as_u64().unwrap_or(1);
+                format!(" ({widest} wide, but max_parallel {lanes} runs {needed} at a time)")
+            } else {
+                String::new()
+            };
+            println!("\nattached sessions: needs {needed} attached session{s} at its widest point{wide}, {now}");
         }
         let env = &plan["envelope"];
         println!(
@@ -381,8 +389,11 @@ pub fn plan(
             return Ok(13);
         }
     }
-    if let (Some(n), true) = (attached_now, plan["attached_sessions"].is_object()) {
-        plan["attached_sessions"]["available"] = n.into();
+    if plan["attached_sessions"].is_object() {
+        // --attached-now wins; otherwise a live session says how many are attached to it.
+        if let Some(n) = attached_now.or_else(|| attached_in_live_session(session)) {
+            plan["attached_sessions"]["available"] = n.into();
+        }
     }
     if g.json {
         println!(
@@ -397,6 +408,23 @@ pub fn plan(
         );
     }
     Ok(0)
+}
+
+/// How many sessions are attached to the live session (`--session`, or the only one), asked over its
+/// control socket (a status read never takes the controller slot). None when none answers.
+fn attached_in_live_session(session: Option<&str>) -> Option<usize> {
+    #[cfg(unix)]
+    {
+        use busfactory_mcp::SessionLink;
+        let link = busfactory_control::Link::new(busfactory_control::default_runtime_dir(), session.map(str::to_owned));
+        let status = link.call_quick("workflow-plan", serde_json::json!({"op": "status"})).ok()?;
+        return status["attached_sessions"].as_u64().map(|n| n as usize);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = session;
+        None
+    }
 }
 
 /// A plan saved with `plan --dry-run --json`. One whose stored hash does not match its content

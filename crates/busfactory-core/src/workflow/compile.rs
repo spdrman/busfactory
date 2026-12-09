@@ -670,7 +670,11 @@ pub fn compile(
         plan["handoffs"] = json!(handoffs);
     }
     if wf.uses_attached() {
-        plan["attached_sessions"] = json!({ "needed": crate::attach_pool::widest(wf) });
+        // The run takes `max_parallel` lanes at a time (one when the workflow names none), so that many
+        // sessions are enough even where the routes are wider.
+        let widest = crate::attach_pool::widest(wf);
+        let lanes = limits.max_parallel.unwrap_or(1).max(1) as usize;
+        plan["attached_sessions"] = json!({ "needed": widest.min(lanes), "widest": widest });
     }
     let hash = plan_hash(&plan);
     plan["plan_hash"] = json!(hash);

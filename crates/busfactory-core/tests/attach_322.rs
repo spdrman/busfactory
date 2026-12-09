@@ -37,7 +37,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     // Until the keyboard accepts, nothing is attached and no step can go.
     assert!(a.attached().is_none());
     assert!(a
-        .dispatch("review", "look at it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "look at it", Duration::from_secs(60), now)
         .unwrap_err()
         .contains("no attached session"));
     assert!(
@@ -97,7 +97,7 @@ fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "review the diff", Duration::from_secs(600), now)
+        .dispatch(None, "review", "review the diff", Duration::from_secs(600), now)
         .unwrap();
     assert!(token.starts_with("st-"));
     assert_eq!(a.steps()[0].state, StepState::Queued);
@@ -139,10 +139,10 @@ fn a_step_is_for_the_attachment_that_holds_it_and_one_is_in_flight_at_a_time() {
     let now = Instant::now();
     let mut a = attached(now);
     let first = a
-        .dispatch("one", "do one", Duration::from_secs(60), now)
+        .dispatch(None, "one", "do one", Duration::from_secs(60), now)
         .unwrap();
     let busy = a
-        .dispatch("two", "do two", Duration::from_secs(60), now)
+        .dispatch(None, "two", "do two", Duration::from_secs(60), now)
         .unwrap_err();
     assert!(busy.contains("busy") && busy.contains(&first), "{busy}");
     // Only the attached client pulls and answers.
@@ -159,7 +159,7 @@ fn the_agent_may_decline_and_it_is_a_result_not_a_retry() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     a.step_result("claude-code", &token, "declined", "not in this repo", now)
@@ -170,7 +170,7 @@ fn the_agent_may_decline_and_it_is_a_result_not_a_retry() {
     assert!(a.next_step("claude-code", now).unwrap()["step"].is_null());
     // A status outside the three is refused.
     let t2 = a
-        .dispatch("again", "x", Duration::from_secs(60), now)
+        .dispatch(None, "again", "x", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     assert!(a
@@ -183,7 +183,7 @@ fn a_used_token_is_refused() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     a.step_result("claude-code", &token, "done", "ok", now)
@@ -199,7 +199,7 @@ fn a_deadline_times_the_step_out_and_a_late_result_is_refused() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(30), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(30), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     let late = now + Duration::from_secs(31);
@@ -211,7 +211,7 @@ fn a_deadline_times_the_step_out_and_a_late_result_is_refused() {
         .unwrap_err();
     assert!(why.contains("timed_out"), "{why}");
     // The attachment is free for the next step.
-    a.dispatch("next", "go", Duration::from_secs(30), late)
+    a.dispatch(None, "next", "go", Duration::from_secs(30), late)
         .unwrap();
 }
 
@@ -220,7 +220,7 @@ fn a_late_result_is_refused_even_when_nobody_ticked_the_clock() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(30), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(30), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     let why = a
@@ -240,7 +240,7 @@ fn cancel_marks_the_step_and_refuses_the_result_and_queues_an_interrupt() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     let said = a.cancel(now).unwrap();
@@ -257,14 +257,14 @@ fn cancel_marks_the_step_and_refuses_the_result_and_queues_an_interrupt() {
 fn a_session_that_goes_away_fails_its_steps_as_unavailable_and_is_removed() {
     let now = Instant::now();
     let mut a = attached(now);
-    a.dispatch("review", "do it", Duration::from_secs(60), now)
+    a.dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     let notes = a.detach("claude-code");
     assert!(!notes.is_empty());
     assert!(a.attached().is_none());
     assert_eq!(a.steps()[0].state, StepState::Unavailable);
-    assert!(a.dispatch("x", "y", Duration::from_secs(60), now).is_err());
+    assert!(a.dispatch(None, "x", "y", Duration::from_secs(60), now).is_err());
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn a_step_in_flight_stops_its_own_session_from_starting_work() {
     let mut a = attached(now);
     assert!(a.in_flight("claude-code").is_none());
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     let held = a
         .in_flight("claude-code")
@@ -389,7 +389,7 @@ fn a_panel_is_plain_capped_text_with_no_control_characters() {
 fn pulled(now: Instant) -> (Attachments, String) {
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "do it", Duration::from_secs(60), now)
+        .dispatch(None, "review", "do it", Duration::from_secs(60), now)
         .unwrap();
     a.next_step("claude-code", now).unwrap();
     (a, token)
@@ -425,7 +425,7 @@ fn a_step_ack_needs_the_holder_a_known_token_and_a_pulled_step() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch("review", "x", Duration::from_secs(60), now)
+        .dispatch(None, "review", "x", Duration::from_secs(60), now)
         .unwrap();
     assert!(a
         .step_ack("claude-code", &token, now)
@@ -527,7 +527,7 @@ fn an_interrupt_can_also_arrive_with_next_step() {
 fn a_cancel_before_the_pull_has_nothing_to_interrupt() {
     let now = Instant::now();
     let mut a = attached(now);
-    a.dispatch("review", "x", Duration::from_secs(60), now)
+    a.dispatch(None, "review", "x", Duration::from_secs(60), now)
         .unwrap();
     let said = a.cancel(now).unwrap();
     assert!(said.contains("before the session pulled it"), "{said}");

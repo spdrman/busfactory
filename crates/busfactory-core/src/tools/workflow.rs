@@ -242,16 +242,28 @@ impl StepHost for Host<'_> {
                     attach_to.map_or_else(String::new, |p| format!(" (attach_to {p})"))
                 )));
             };
+            let requeued = || pool.with(|p| p.rows().iter().any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued));
             let end = match self.ask(Some(session.clone()), agent, prompt.clone()).await {
                 Ok(end) => end,
                 Err(e) => {
+                    // The session went away between being picked and getting the step: the registry
+                    // queued the step again, so it gets its one retry on another session.
+                    if requeued() {
+                        continue;
+                    }
                     pool.with(|p| p.withdraw(ticket));
                     return Err(e);
                 }
             };
-            let held = pool.with(|p| p.finish_by(&session, ticket, end.state == StepState::Done));
-            let requeued = pool.with(|p| p.rows().iter().any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued));
-            if held || !requeued {
+            if end.state != StepState::Unavailable {
+                // The session answered. It may have left since, and the registry may have queued the
+                // row again; a step that ended is closed by its ticket whatever its row says.
+                pool.with(|p| p.finish(ticket, end.state == StepState::Done));
+                break end;
+            }
+            // The session went away before it answered: the step is placed again once, or ends.
+            let held = pool.with(|p| p.finish_by(&session, ticket, false));
+            if held || !requeued() {
                 break end;
             }
         };
