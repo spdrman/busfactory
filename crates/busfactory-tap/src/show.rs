@@ -72,7 +72,22 @@ pub fn list(
         .filter(|s| has_tap(&env.taps(), &s.session_id))
         .map(|s| s.session_id.clone())
         .collect();
-    Ok(agents::render_list(&sessions, &tapped, now_ms()))
+    let mut out = agents::render_list(&sessions, &tapped, now_ms());
+    // What is missing for each session, from the busfactory side (the accept lives in the running
+    // busfactory, so it shows as not accepted here).
+    for s in sessions.iter().filter(|s| s.state != "gone") {
+        let missing = crate::connect::missing(env, s, false);
+        out.push_str(&format!(
+            "{}  {}\n",
+            busfactory_trace::view::clean(&s.session_id, 8),
+            if missing.is_empty() {
+                "connectable".to_owned()
+            } else {
+                format!("missing: {}", missing.join(", "))
+            }
+        ));
+    }
+    Ok(out)
 }
 
 /// One session: header, what each source gives, the graph and timeline `busfactory runs inspect`

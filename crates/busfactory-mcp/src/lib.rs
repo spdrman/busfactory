@@ -5,6 +5,7 @@
 
 mod attach;
 mod audit;
+mod cli_read;
 mod confirm;
 mod devq;
 mod limits;
@@ -163,6 +164,8 @@ pub struct Server {
     caps: Caps,
     project: PathBuf,
     config: PathBuf,
+    /// Every directory busfactory keeps things in, for the read tools of `cli_read` (J3, #472).
+    paths: Paths,
     /// `<state>/workflow-runs`, where the scheduler keeps its journals (#480).
     journals: PathBuf,
     /// What `shorten` strips and puts `~` for, worked out once: the real and as-given forms.
@@ -228,6 +231,7 @@ impl Server {
         Ok(Self {
             caps,
             config: paths.config.clone(),
+            paths: paths.clone(),
             journals: paths.state.join("workflow-runs"),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
@@ -326,6 +330,7 @@ impl Server {
             ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false),
         )];
         tools.extend(read::tools());
+        tools.extend(cli_read::tools());
         if self.caps.write {
             tools.extend(write::tools());
         }
@@ -528,7 +533,7 @@ impl Server {
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
-            other => self.read_tool(other, args),
+            other => cli_read::call(self, other, args).unwrap_or_else(|| self.read_tool(other, args)),
         }
     }
 

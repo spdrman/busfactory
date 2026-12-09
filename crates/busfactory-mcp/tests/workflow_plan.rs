@@ -54,7 +54,7 @@ fn workflow_plan_is_a_read_only_tool_after_the_six_older_ones() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
     let names: Vec<String> = server.tools().iter().map(|t| t.name.to_string()).collect();
     assert_eq!(
-        names,
+        names[..7],
         [
             "workflow_list",
             "workflow_get",

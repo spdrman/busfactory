@@ -175,6 +175,8 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
             || msgs.iter().any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
         {
             "session_status lists the prompts and session_permission answers one (--allow permission)"
+        } else if has(|c| matches!(c, Command::Runs(_))) {
+            "runs_list and runs_inspect cover it"
         } else {
             "no MCP tool covers it yet"
         }
@@ -681,12 +683,14 @@ fn attached<G: Graph>(
             lineage,
             pid,
             cwd,
+            requires,
         } => {
             match ui.attach.request_attach(
                 client,
                 label.as_deref(),
                 lineage,
                 (*pid, cwd.as_deref()),
+                requires,
                 now,
             ) {
                 Ok(mut out) => {

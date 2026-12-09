@@ -701,6 +701,7 @@ dependencies = [
  "busfactory-core",
  "busfactory-devq-core",
  "busfactory-testkit",
+ "busfactory-trace",
  "http",
  "rand 0.9.5",
  "rmcp",
