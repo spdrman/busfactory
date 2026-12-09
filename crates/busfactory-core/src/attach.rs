@@ -511,6 +511,19 @@ impl Attachments {
         who: (Option<u32>, Option<&str>),
         now: Instant,
     ) -> Result<Value, String> {
+        self.request_attach_requiring(client, label, lineage, who, &[], now)
+    }
+
+    /// `request_attach` for a session that also declares what its steps need (`requires`).
+    pub fn request_attach_requiring(
+        &mut self,
+        client: &str,
+        label: Option<&str>,
+        lineage: &[String],
+        who: (Option<u32>, Option<&str>),
+        _requires: &[String],
+        now: Instant,
+    ) -> Result<Value, String> {
         if !self.attach_on {
             return Err(
                 "attaching is off: this session was not started with --control-attach".into(),
