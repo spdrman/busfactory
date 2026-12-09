@@ -140,6 +140,11 @@ fn effect(m: &Msg) -> Effect {
 /// What the user is in the middle of, if anything: a screen or a menu open, a field being edited,
 /// the log filter or the prompt line being typed. A client may not open a screen under that.
 pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
+    busy_screen(cx, ui).or_else(|| (!ui.prompt.is_empty()).then_some("the user is typing on the prompt line"))
+}
+
+/// `busy` without the prompt line: what a first request may not open its pop-up over.
+fn busy_screen(cx: &Context, ui: &Ui) -> Option<&'static str> {
     if cx.chrome.modal.is_some() {
         Some("the user has a screen open")
     } else if cx.chrome.menu_open {
@@ -148,8 +153,6 @@ pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
         Some("the user is editing a field")
     } else if ui.filter_edit {
         Some("the user is typing the log filter")
-    } else if !ui.prompt.is_empty() {
-        Some("the user is typing on the prompt line")
     } else {
         None
     }
@@ -258,6 +261,7 @@ pub fn msgs(
         Ask::Status
         | Ask::Transcript { .. }
         | Ask::Attach { .. }
+        | Ask::Resume { .. }
         | Ask::NextStep
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
@@ -444,6 +448,8 @@ pub fn handle<G: Graph>(
     permission: bool,
     step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
+    // What the keyboard set at runtime wins over what the session started with (#474).
+    let permission = ui.attach.permission().unwrap_or(permission);
     match event {
         Remote::Connected { client } => {
             let name = client_name(&client);
@@ -520,6 +526,7 @@ pub fn handle<G: Graph>(
                     Err(why)
                 }
                 Ask::Attach { .. }
+                | Ask::Resume { .. }
                 | Ask::NextStep
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }
@@ -774,6 +781,14 @@ fn attached<G: Graph>(
             columns,
             rows,
         } => {
+            // A first request opens the pop-up, which does not wait for an empty prompt line
+            // and leaves what is on it as it was.
+            let cx = Context::read(&app.graph);
+            let busy = if ui.attach.presenting(client) || !ui.attach.waiting_allowed() {
+                busy
+            } else {
+                busy_screen(&cx, ui)
+            };
             if let Some(busy) = busy {
                 return Ok(Err(format!(
                     "busy, try later: {busy}, and a panel never opens over that"
@@ -791,7 +806,11 @@ fn attached<G: Graph>(
                         format!("showed a panel: {}", short(&panel.title, 60)),
                     )?;
                     ui.presented = Some(panel);
-                    Ok(json!({"status": "shown"}))
+                    let mut out = json!({"status": "shown"});
+                    if let Some(token) = ui.attach.take_token(client) {
+                        out["client_token"] = json!(token);
+                    }
+                    Ok(out)
                 }
                 Ok(Shown::Pending { code }) => {
                     if let Some(banner) = ui.attach.banner() {
@@ -802,6 +821,13 @@ fn attached<G: Graph>(
                 }
                 Err(why) => Err(why),
             }
+        }
+        Ask::Resume { token } => {
+            let out = ui.attach.resume(client, token, now);
+            if out.is_ok() {
+                note_row(app, step, client, format!("{client} is known again, not asked"))?;
+            }
+            out
         }
         _ => Err("not an attachment call".into()),
     })
@@ -882,7 +908,34 @@ pub fn keyboard<G: Graph>(
             let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
-        _ => Err("/attach: accept <code>, deny, step <text>, cancel or status".into()),
+        "control" => {
+            let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
+            match state {
+                "on" | "off" => ui.attach.set_flag(flag, state == "on").inspect(|said| {
+                    let _ = note_row(app, step, "keyboard", said.clone());
+                }),
+                _ => Err("/attach control <attach|present|permission> <on|off>".into()),
+            }
+        }
+        "popup" if matches!(arg, "on" | "off") => {
+            ui.attach.set_popup(arg == "on");
+            Ok(format!("accept pop-up {arg}"))
+        }
+        "popup" => Err("/attach popup <on|off>".into()),
+        "list" => Ok(ui.attach.list(ui.remote.as_deref().and_then(|r| r.split(' ').next()))),
+        "revoke" => ui.attach.revoke(arg).map(|notes| {
+            for note in notes {
+                let _ = note_row(app, step, arg, note);
+            }
+            if ui.remote.as_deref().and_then(|r| r.split(' ').next()) == Some(arg) {
+                ui.remote = None;
+            }
+            if ui.presented.as_ref().is_some_and(|p| p.client == arg) {
+                ui.presented = None;
+            }
+            format!("{arg} revoked")
+        }),
+        _ => Err("/attach: accept <code>, deny, step <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
     };
     for note in ui.attach.settle(now) {
         let _ = row(app, step, who.as_deref(), note);

@@ -107,6 +107,7 @@ pub fn options(
         remote_permission: false,
         remote_attach: (false, false),
         steps: None,
+        remote_kick: None,
     };
     (opts, warnings)
 }
@@ -286,6 +287,7 @@ fn control(
         let _in = rt.enter();
         ep.serve(tx, ctx.redactor.clone())?;
         opts.remote = Some(rx);
+        opts.remote_kick = Some(ep.kick_handle());
         Ok(ep)
     });
     opts.remote_permission = ctx.global.control_permission;

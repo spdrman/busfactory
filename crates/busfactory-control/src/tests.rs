@@ -259,6 +259,8 @@ fn a_peer_that_is_another_user_is_refused() {
     );
 }
 
+mod j474;
+
 #[test]
 fn one_client_controls_the_session_at_a_time() {
     let (l, ep) = live("01JCONE00000000000000000AA");
