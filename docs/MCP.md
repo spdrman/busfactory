@@ -306,7 +306,7 @@ There are no subscriptions. A client that wants to follow a run polls `run_statu
 
 ## Coverage map
 
-Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision.
+Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision. It also lists the tools the server offers (every `--allow` value on, without `--devq`) and fails when a tool a row names is not one of them, when a listed tool is named nowhere, or when a "Planned in" cell names an issue this paragraph does not. The rows planned in a sibling task stay that way until that task's own PR fills them.
 
 | Command | MCP tool | Capability | Left out because | Planned in |
 |---|---|---|---|---|
@@ -396,7 +396,34 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `extensions test` | - | - | - | #473 |
 | `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
 
-The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows. `workflow_create` and `workflow_update` (`--allow write`) likewise have no command. `demo` is hidden from `--help` and is not listed.
+The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `workflow_create` and `workflow_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
+
+### Tools with no command of their own
+
+These are listed by the server and no single `busfactory` command stands behind them, so they have no row above. The test checks that every tool the server lists is named in one of the two tables.
+
+| Tool | Capability | What it is for |
+|---|---|---|
+| `workflow_explain` | `default` (read-only) | what a workflow does, step by step |
+| `workflow_dry_run` | `default` (read-only) | a draft's plan, without writing it |
+| `workflow_create` | `--allow write` | a new workflow file |
+| `workflow_update` | `--allow write` | replacing a workflow file |
+| `agent_run` | `--allow run` | starts one agent |
+| `run_status` | `--allow run` | the state of a run this server started |
+| `run_cancel` | `--allow run` | cancels a run this server started |
+| `session_list` | `--allow session-list` | the live sessions a client can reach |
+| `session_status` | `--allow session-status` | one live session's lead, cards and open prompts |
+| `session_send` | `--allow session-send` | a prompt to the live session's lead |
+| `session_command` | `--allow session-command` | a slash command line in the live session |
+| `session_cancel` | `--allow session-cancel` | cancels a run of the live session |
+| `session_transcript` | `--allow session-transcript` | a run's transcript |
+| `session_permission` | `--allow permission` | answers the session's permission prompt |
+| `session_present` | `--allow present` | a read-only panel on the session's screen |
+| `busfactory_attach` | `--allow attach` | asks to attach an agent session to the live one |
+| `next_step` | `--allow attach` | the next step the live session queued |
+| `step_ack` | `--allow attach` | says the step has begun |
+| `step_result` | `--allow attach` | answers the step |
+| `step_tool_call` | `--allow attach` | reports one tool call made for the step |
 
 ## Limits and the audit log
 
