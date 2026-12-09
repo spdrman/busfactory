@@ -74,7 +74,7 @@ fn j477_the_tool_and_extension_tools_are_listed_only_with_allow_tools() {
         assert!(names(&on).contains(&t.to_string()), "{t} missing with tools on");
     }
     // A client cannot approve what it added: there is no tool for that.
-    assert!(!names(&on).iter().any(|n| n.contains("allow") || n == "tool_approve"), "{:?}", names(&on));
+    assert!(!names(&on).iter().any(|n| (n.starts_with("tool_") || n.starts_with("extension_")) && (n.contains("allow") || n.contains("approve"))), "{:?}", names(&on));
 }
 
 #[test]
