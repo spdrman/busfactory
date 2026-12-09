@@ -388,13 +388,9 @@ fn a_client_cannot_replace_or_close_a_modal_the_user_has_open() {
     let lines = [
         "/clear",
         "/rail",
-        "/model",
         "/help",
-        "/agents",
-        "/accounts",
         "/cost",
         "/status",
-        "/workflow list",
         "/login",
         "/logout work",
     ];
@@ -424,8 +420,13 @@ fn a_client_cannot_replace_or_close_a_modal_the_user_has_open() {
         picker.as_deref().is_some_and(|m| m.starts_with("models")),
         "{picker:?}"
     );
-    for line in ["/help", "/cost", "/agents"] {
+    for line in ["/help", "/cost"] {
         assert!(call(&mut r, command(line), false).is_err(), "{line}");
+        assert_eq!(modal(&r), picker, "{line}");
+    }
+    // A read answers (#471) and leaves the user's picker where it was.
+    for line in ["/agents", "/accounts", "/model", "/workflow list"] {
+        assert!(call(&mut r, command(line), false).is_ok(), "{line}");
         assert_eq!(modal(&r), picker, "{line}");
     }
 }
@@ -460,9 +461,11 @@ fn a_client_cannot_open_a_screen_while_the_user_is_typing() {
 /// Review of #276, round 2: with nothing open and nothing typed, a screen with live letter keys
 /// is still refused, because the user's next word would drive it (`d` disables an account, `t`
 /// tests it). Inert screens (help, cost, status) stay open to a client when the user is idle.
+/// Since #471 the four menu-style ones are answered as data and never open (see remote_471.rs),
+/// so what is left here are the screens that still have no answer.
 #[test]
 fn a_client_cannot_open_a_screen_with_live_keys_under_an_idle_user() {
-    for line in ["/accounts", "/model", "/agents", "/workflow list"] {
+    for line in ["/runs", "/sessions", "/devq"] {
         let mut r = rig();
         with_account(&mut r, "work");
         let why = call(&mut r, command(line), false).unwrap_err();

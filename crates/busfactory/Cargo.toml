@@ -79,4 +79,4 @@ regex = "1"
 ulid = "1"
 
 [target.'cfg(unix)'.dev-dependencies]
-rustix = { version = "1", default-features = false, features = ["std", "fs", "pty"] }
+rustix = { version = "1", default-features = false, features = ["std", "fs", "pty", "termios"] }

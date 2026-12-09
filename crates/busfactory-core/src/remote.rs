@@ -29,6 +29,8 @@ pub enum Ask {
         pid: Option<u32>,
         cwd: Option<String>,
     },
+    /// A client that was accepted before shows the token it was handed (#474).
+    Resume { token: String },
     /// The attached session pulls the next step busfactory queued for it.
     NextStep,
     /// The attached session's answer to a step: `done`, `declined` or `failed`.
