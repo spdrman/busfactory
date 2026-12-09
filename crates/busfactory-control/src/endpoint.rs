@@ -40,6 +40,8 @@ pub struct Endpoint {
     pub(crate) uid: u32,
     /// How long a client may stay silent before its connection is closed.
     pub(crate) idle: Duration,
+    /// Closes the connection of the client whose name is sent (#474).
+    kick: tokio::sync::broadcast::Sender<String>,
     /// The device and inode of the socket this endpoint made: only that file is ever removed.
     made: (u64, u64),
     listener: Option<std::os::unix::net::UnixListener>,
@@ -144,6 +146,7 @@ impl Endpoint {
             token,
             uid: uid(),
             idle: IDLE,
+            kick: tokio::sync::broadcast::channel(16).0,
             made: (meta.dev(), meta.ino()),
             listener: Some(listener),
             task: None,
@@ -156,7 +159,7 @@ impl Endpoint {
 
     /// Closes the connection of the client with this name when sent.
     pub fn kick_handle(&self) -> tokio::sync::broadcast::Sender<String> {
-        tokio::sync::broadcast::channel(1).0
+        self.kick.clone()
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -185,6 +188,7 @@ impl Endpoint {
             token: self.token.clone(),
             uid: self.uid,
             idle: self.idle,
+            kick: self.kick.clone(),
             busy: Mutex::new(None),
             pending: AtomicUsize::new(0),
             // The session's limits, not a connection's: reconnecting does not refill them.
@@ -250,6 +254,7 @@ struct Shared {
     token: String,
     uid: u32,
     idle: Duration,
+    kick: tokio::sync::broadcast::Sender<String>,
     /// The client that controls the session now.
     busy: Mutex<Option<String>>,
     /// Connections that have not said hello yet.
@@ -347,6 +352,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
             },
             true,
         ),
+        "resume" => (Ask::Resume { token: field("client_token")? }, false),
         "next_step" => (Ask::NextStep, false),
         "step_result" => (
             Ask::StepResult {
@@ -420,7 +426,7 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
         let mut busy = shared.busy.lock().unwrap_or_else(|e| e.into_inner());
         match busy.as_ref() {
             Some(other) => Some(format!(
-                "refused: another client ({other}) controls this session, one at a time"
+                "refused: another client ({other}) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke {other}"
             )),
             None => {
                 *busy = Some(client.clone());
@@ -433,6 +439,7 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
         return;
     }
     drop(waiting);
+    let mut kicks = shared.kick.subscribe();
     if shared
         .tx
         .send(Remote::Connected {
@@ -444,10 +451,22 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
             .await
             .is_ok()
     {
-        serve_lines(&shared, &client, &mut r, &mut w).await;
+        serve_lines(&shared, &client, &mut r, &mut w, &mut kicks).await;
     }
     *shared.busy.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = shared.tx.send(Remote::Disconnected { client }).await;
+}
+
+/// Ends when the keyboard releases `client`.
+async fn released(kicks: &mut tokio::sync::broadcast::Receiver<String>, client: &str) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match kicks.recv().await {
+            Ok(name) if name == client => return,
+            Ok(_) | Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => std::future::pending::<()>().await,
+        }
+    }
 }
 
 /// The lines of a client past its hello, until it goes or breaks the size cap.
@@ -456,6 +475,7 @@ async fn serve_lines(
     client: &str,
     r: &mut BufReader<OwnedReadHalf>,
     w: &mut OwnedWriteHalf,
+    kicks: &mut tokio::sync::broadcast::Receiver<String>,
 ) {
     let take = |limiter: &Mutex<RateLimiter>| {
         limiter
@@ -464,7 +484,15 @@ async fn serve_lines(
             .take(Instant::now())
     };
     loop {
-        let line = match tokio::time::timeout(shared.idle, read_line(r)).await {
+        let got = tokio::select! {
+            got = tokio::time::timeout(shared.idle, read_line(r)) => got,
+            () = released(kicks, client) => {
+                let error = "released at the busfactory keyboard (/attach revoke); closing";
+                let _ = say(w, &json!({"id": null, "ok": false, "error": error})).await;
+                return;
+            }
+        };
+        let line = match got {
             Err(_) => {
                 let error = format!(
                     "idle for {} s, so the session is free for the next client; closing",
