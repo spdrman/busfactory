@@ -181,3 +181,51 @@ fn j479_a_draft_step_carries_attach_to_both_ways() {
     let text = apply(&text, "w", &draft).unwrap();
     assert_eq!(Workflow::parse("w", &text).unwrap().steps[1].attach_to, None, "{text}");
 }
+
+#[test]
+fn j479_tickets_stay_unique_after_a_prune_while_a_step_still_runs() {
+    let mut p = pool_of_two();
+    let t1 = p.submit("one", None).unwrap();
+    let t2 = p.submit("two", None).unwrap();
+    p.assign();
+    p.finish(t1, true);
+    // A second workflow starts while "two" still runs: it prunes, then submits.
+    p.prune();
+    let t3 = p.submit("three", None).unwrap();
+    assert_ne!(t3, t2, "a new step got the ticket of a step that is still running: {:?}", p.rows());
+    let tickets: Vec<u64> = p.rows().iter().map(|r| r.ticket).collect();
+    assert_eq!(tickets.iter().collect::<std::collections::BTreeSet<_>>().len(), tickets.len(), "{tickets:?}");
+}
+
+#[test]
+fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_requeued() {
+    use busfactory_core::attach::{Attachments, Dispatch, StepState, STEP_WITHIN};
+    use std::sync::Arc;
+    use std::time::Instant;
+    let now = Instant::now();
+    let pool = Arc::new(busfactory_core::attach_pool::Shared::new(8));
+    let mut att = Attachments::new(true, false);
+    att.set_pool(pool.clone());
+    for c in ["a", "b"] {
+        let asked = att.request_attach(c, None, &[], (None, Some("/w"), None), &[], now).unwrap();
+        att.accept(asked["code"].as_str().unwrap(), now).unwrap();
+    }
+    // What the workflow does: submit, get placed, hand the step to that session.
+    let ticket = pool.with(|p| p.submit("lane", None)).unwrap();
+    let placed = pool.with(|p| p.assign());
+    assert_eq!(placed, vec![(ticket, "a".to_owned())]);
+    let (reply, mut ended) = tokio::sync::oneshot::channel();
+    att.handle(Dispatch::Step { name: "lane".into(), prompt: "p".into(), within: STEP_WITHIN, session: Some("a".into()), reply }, now);
+    let pulled = att.next_step("a", now).unwrap();
+    let token = pulled["step"]["token"].as_str().unwrap().to_owned();
+    att.step_result("a", &token, "done", "all good", now).unwrap();
+    att.settle(now);
+    // The session answered and its process exits before the workflow's task wakes up.
+    att.detach("a");
+    let end = ended.try_recv().unwrap().unwrap();
+    assert_eq!(end.state, StepState::Done);
+    // Whatever state the row is in by now, a step that ended Done is closed by its ticket.
+    pool.with(|p| p.finish(ticket, end.state == StepState::Done));
+    let rows = pool.with(|p| p.rows());
+    assert_eq!(rows[0].state, State::Done, "a step that finished Done went back to the queue: {rows:?}");
+}

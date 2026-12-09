@@ -53,6 +53,40 @@ fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
     out
 }
 
+/// The keyboard types the code on screen into the pop-up and presses Enter, then the client asks again.
+fn accept_at_the_keyboard(r: &mut Rig, client: &str) {
+    let log: String = r
+        .app
+        .store
+        .log_rows(200)
+        .iter()
+        .filter_map(|row| busfactory_core::state::value::get(row, "text").and_then(busfactory_core::state::value::as_str).map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let at = log.rfind("code ").expect("a code on screen") + 5;
+    let mut script: Vec<K> = log[at..at + 4].chars().map(K::Char).collect();
+    script.push(K::Enter);
+    keys(r, &script);
+    let again = call_as(r, client, attach_ask()).unwrap();
+    assert_eq!(again["status"], "attached", "{again}");
+}
+
+#[test]
+fn j479_the_status_answer_says_how_many_sessions_are_attached() {
+    let mut r = Rig::new(session(), (120, 40), Theme::recording());
+    r.ui.attach = Attachments::new(true, false);
+    assert_eq!(call_as(&mut r, "claude-a", Ask::Status).unwrap()["attached_sessions"], 0);
+    for client in ["claude-a", "claude-b"] {
+        deliver(&mut r, Remote::Connected { client: client.into() });
+        call_as(&mut r, client, attach_ask()).unwrap();
+        accept_at_the_keyboard(&mut r, client);
+    }
+    let status = call_as(&mut r, "claude-a", Ask::Status).unwrap();
+    assert_eq!(status["attached_sessions"], 2, "{status}");
+    deliver(&mut r, Remote::Disconnected { client: "claude-a".into() });
+    assert_eq!(call_as(&mut r, "claude-b", Ask::Status).unwrap()["attached_sessions"], 1);
+}
+
 #[test]
 fn j479_one_client_leaving_keeps_the_other_attached_and_the_controller_shown() {
     let mut r = Rig::new(session(), (120, 40), Theme::recording());
@@ -60,21 +94,7 @@ fn j479_one_client_leaving_keeps_the_other_attached_and_the_controller_shown() {
     for client in ["claude-a", "claude-b"] {
         deliver(&mut r, Remote::Connected { client: client.into() });
         call_as(&mut r, client, attach_ask()).unwrap();
-        // The keyboard types the code on screen into the pop-up and presses Enter.
-        let log: String = r
-            .app
-            .store
-            .log_rows(200)
-            .iter()
-            .filter_map(|row| busfactory_core::state::value::get(row, "text").and_then(busfactory_core::state::value::as_str).map(str::to_owned))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let at = log.rfind("code ").expect("a code on screen") + 5;
-        let mut script: Vec<K> = log[at..at + 4].chars().map(K::Char).collect();
-        script.push(K::Enter);
-        keys(&mut r, &script);
-        let again = call_as(&mut r, client, attach_ask()).unwrap();
-        assert_eq!(again["status"], "attached", "{again}");
+        accept_at_the_keyboard(&mut r, client);
     }
     // Being connected is not controlling: nobody is shown until a call takes the slot.
     assert_eq!(r.ui.remote, None, "a connection alone is not the controller");

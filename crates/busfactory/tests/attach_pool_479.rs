@@ -17,11 +17,15 @@ fn j479_plan_reports_needed_and_available_sessions() {
     let home = xdg_temp();
     let h = home.path();
     install(h);
+    let wf = h.join("proj/.busfactory/workflows/pool-fanout.toml");
+    let mut body = std::fs::read_to_string(&wf).unwrap();
+    body.push_str("\n[limits]\nmax_parallel = 4\n");
+    std::fs::write(&wf, body).unwrap();
     let out = busfactory(h, &["workflow", "plan", "pool-fanout", "--dry-run", "--attached-now", "2"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(text.contains("needs 4 attached sessions at its widest point"), "{text}");
-    assert!(text.contains("2 attached now"), "{text}");
+    assert!(text.contains("2 attached now"), "{text}{}", stderr(&out));
     assert!(text.contains("2 short"), "{text}");
     let json = busfactory(h, &["--json", "workflow", "plan", "pool-fanout", "--dry-run", "--attached-now", "2"]);
     let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
@@ -140,6 +144,15 @@ fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
 
+/// When a fake client leaves: right after it pulls a step, right after it answers one, or before the
+/// step the pool placed on it is handed over.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaves {
+    OnPull,
+    AfterAnswer,
+    BeforeStep,
+}
+
 /// What the fake sessions did: who pulled which prompt, and how many steps ran at once.
 #[derive(Default)]
 struct Seen {
@@ -149,13 +162,14 @@ struct Seen {
 }
 
 /// The session's loop in miniature: it owns the registry, answers the workflow's dispatches, and
-/// plays the agent of each client. A client in `drop_on_pull` disconnects right after it pulls.
+/// plays the agent of each client. A client in `leaves` disconnects when it says.
 fn sessions(
     mut att: Attachments,
     mut rx: mpsc::Receiver<Dispatch>,
     clients: &'static [&'static str],
-    drop_on_pull: &'static [&'static str],
+    leaves: &'static [(&'static str, Leaves)],
 ) -> tokio::task::JoinHandle<(Attachments, Seen)> {
+    let leaves_at = move |client: &str, when: Leaves| leaves.contains(&(client, when));
     tokio::spawn(async move {
         let mut seen = Seen::default();
         // (client, token, answers at)
@@ -165,7 +179,15 @@ fn sessions(
         loop {
             tokio::select! {
                 ask = rx.recv() => match ask {
-                    Some(ask) => { att.handle(ask, Instant::now()); }
+                    Some(ask) => {
+                        if let Dispatch::Step { session: Some(s), .. } = &ask {
+                            if let Some(c) = clients.iter().find(|c| *c == s && leaves_at(c, Leaves::BeforeStep) && !gone.contains(c)) {
+                                gone.push(c);
+                                att.detach(c);
+                            }
+                        }
+                        att.handle(ask, Instant::now());
+                    }
                     None => break,
                 },
                 _ = tick.tick() => {}
@@ -176,6 +198,12 @@ fn sessions(
                 if working[i].2 <= now {
                     let (client, token, _) = working.remove(i);
                     att.step_result(&client, &token, "done", &format!("lane done on {client}"), now).unwrap();
+                    if let Some(c) = clients.iter().find(|c| **c == client && leaves_at(c, Leaves::AfterAnswer)) {
+                        // The answer is out and the session goes before the workflow's task runs.
+                        att.settle(now);
+                        gone.push(c);
+                        att.detach(c);
+                    }
                 } else {
                     i += 1;
                 }
@@ -188,7 +216,7 @@ fn sessions(
                 let Ok(pulled) = att.next_step(client, now) else { continue };
                 let Some(prompt) = pulled["step"]["prompt"].as_str() else { continue };
                 seen.pulled.push(((*client).to_owned(), prompt.to_owned()));
-                if drop_on_pull.contains(client) {
+                if leaves_at(client, Leaves::OnPull) {
                     gone.push(client);
                     att.detach(client);
                     att.settle(now);
@@ -248,7 +276,7 @@ fn tool_for(
 /// loop that plays both of them.
 fn two_sessions(
     cap: usize,
-    drop_on_pull: &'static [&'static str],
+    leaves: &'static [(&'static str, Leaves)],
     wf: &str,
 ) -> (RunWorkflow, ToolCx, tempfile::TempDir, Arc<Shared>, tokio::task::JoinHandle<(Attachments, Seen)>) {
     let pool = Arc::new(Shared::new(cap));
@@ -257,7 +285,7 @@ fn two_sessions(
     accept(&mut att, "claude-a", "/work/a");
     accept(&mut att, "claude-b", "/work/b");
     let (tx, rx) = mpsc::channel(16);
-    let looped = sessions(att, rx, &["claude-a", "claude-b"], drop_on_pull);
+    let looped = sessions(att, rx, &["claude-a", "claude-b"], leaves);
     let (tool, cx, dir) = tool_for(wf, tx, pool.clone());
     (tool, cx, dir, pool, looped)
 }
@@ -289,7 +317,7 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
 #[tokio::test]
 async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once() {
     // claude-a disconnects as soon as it has pulled the step: the step goes to claude-b, once.
-    let (tool, cx, _dir, pool, looped) = two_sessions(8, &["claude-a"], ONE_LANE);
+    let (tool, cx, _dir, pool, looped) = two_sessions(8, &[("claude-a", Leaves::OnPull)], ONE_LANE);
     let out = tokio::time::timeout(Duration::from_secs(20), tool.call(&cx, serde_json::json!({"name": "fan", "input": "x"})))
         .await
         .expect("the run did not finish")
@@ -305,7 +333,7 @@ async fn j479_a_dropped_sessions_step_is_retried_on_another_session_exactly_once
     assert!(att.attached().is_some_and(|(_, c)| c == "claude-b"));
 
     // Both drop: the step has had its one retry, so it fails and nothing tries a third time.
-    let (tool, cx, _dir, pool, looped) = two_sessions(8, &["claude-a", "claude-b"], ONE_LANE);
+    let (tool, cx, _dir, pool, looped) = two_sessions(8, &[("claude-a", Leaves::OnPull), ("claude-b", Leaves::OnPull)], ONE_LANE);
     let out = tokio::time::timeout(Duration::from_secs(20), tool.call(&cx, serde_json::json!({"name": "fan", "input": "x"})))
         .await
         .expect("the run did not finish")
@@ -330,4 +358,89 @@ async fn j479_max_concurrent_runs_still_caps_attached_steps() {
     let (_att, seen) = looped.await.unwrap();
     assert_eq!(seen.pulled.len(), 5);
     assert_eq!(seen.most_at_once, 1, "the cap of 1 holds across both sessions");
+}
+
+#[tokio::test]
+async fn j479_a_step_that_finished_is_not_run_again_when_its_session_leaves_before_the_run_notices() {
+    let (tool, cx, _dir, pool, looped) = two_sessions(8, &[("claude-a", Leaves::AfterAnswer)], ONE_LANE);
+    let out = tokio::time::timeout(Duration::from_secs(20), tool.call(&cx, serde_json::json!({"name": "fan", "input": "x"})))
+        .await
+        .expect("the run did not finish")
+        .unwrap();
+    assert!(out.content.contains("completed, 1 steps"), "{}", out.content);
+    drop(tool);
+    let (_att, seen) = looped.await.unwrap();
+    let who: Vec<&str> = seen.pulled.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(who, ["claude-a"], "the step ended Done on claude-a and ran nowhere else");
+    let rows = pool.with(|p| p.rows());
+    assert_eq!((rows[0].state, rows[0].attempts), (State::Done, 1), "{rows:?}");
+}
+
+#[tokio::test]
+async fn j479_a_session_that_leaves_before_it_gets_its_step_still_has_the_one_retry() {
+    let (tool, cx, _dir, pool, looped) = two_sessions(8, &[("claude-a", Leaves::BeforeStep)], ONE_LANE);
+    let out = tokio::time::timeout(Duration::from_secs(20), tool.call(&cx, serde_json::json!({"name": "fan", "input": "x"})))
+        .await
+        .expect("the run did not finish")
+        .unwrap();
+    assert!(out.content.contains("completed, 1 steps"), "{}", out.content);
+    drop(tool);
+    let (_att, seen) = looped.await.unwrap();
+    let who: Vec<&str> = seen.pulled.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(who, ["claude-b"], "claude-a never got the step, claude-b took the retry");
+    let rows = pool.with(|p| p.rows());
+    assert_eq!((rows[0].state, rows[0].attempts, rows[0].session.as_deref()), (State::Done, 2, Some("claude-b")), "{rows:?}");
+}
+
+#[test]
+fn j479_plan_needed_is_capped_by_max_parallel() {
+    let home = xdg_temp();
+    let h = home.path();
+    install(h);
+    // The fixture has no [limits], so the run takes one lane at a time: one session is enough.
+    let json = busfactory(h, &["--json", "workflow", "plan", "pool-fanout", "--dry-run"]);
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(v["attached_sessions"]["needed"], 1, "{v}");
+    assert_eq!(v["attached_sessions"]["widest"], 4, "{v}");
+    let text = busfactory(h, &["workflow", "plan", "pool-fanout", "--dry-run"]);
+    let text = String::from_utf8_lossy(&text.stdout).to_string();
+    assert!(text.contains("4 wide") && text.contains("max_parallel 1"), "{text}");
+    let wf = h.join("proj/.busfactory/workflows/pool-fanout.toml");
+    let mut body = std::fs::read_to_string(&wf).unwrap();
+    body.push_str("\n[limits]\nmax_parallel = 4\n");
+    std::fs::write(&wf, body).unwrap();
+    let json = busfactory(h, &["--json", "workflow", "plan", "pool-fanout", "--dry-run"]);
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(v["attached_sessions"]["needed"], 4, "{v}");
+}
+
+#[test]
+fn j479_plan_reads_the_attached_count_from_a_live_session() {
+    use busfactory_control::{private_dir, runtime_dir, Endpoint};
+    use busfactory_core::remote::{Ask, Remote};
+    let home = xdg_temp();
+    let h = home.path();
+    install(h);
+    let run = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
+    let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
+    private_dir(&dir).unwrap();
+    let info = serde_json::json!({"id": "01JCJ479000000000000000001", "cwd": "~/app", "lead": "lead", "model": "sonnet", "started": "2026-11-14T10:00:00Z"});
+    let mut ep = Endpoint::open(&dir, "01JCJ479000000000000000001", &info).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (tx, mut rx) = mpsc::channel::<Remote>(16);
+    rt.spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if let Remote::Call { ask: Ask::Status, reply, .. } = event {
+                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2})));
+            }
+        }
+    });
+    let _guard = rt.enter();
+    ep.serve(tx, Redactor::new()).unwrap();
+    let out = common::command(h).args(["workflow", "plan", "pool-fanout", "--dry-run"]).env("XDG_RUNTIME_DIR", run.path()).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains("2 attached now"), "{text}");
+    // --attached-now still wins.
+    let out = common::command(h).args(["workflow", "plan", "pool-fanout", "--dry-run", "--attached-now", "3"]).env("XDG_RUNTIME_DIR", run.path()).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("3 attached now"), "{}", stderr(&out));
 }
