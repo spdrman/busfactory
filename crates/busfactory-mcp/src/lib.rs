@@ -35,7 +35,6 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
-pub use cmd::caps as command_caps;
 pub use confirm::ConfirmConfig;
 use confirm::Confirm;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
@@ -131,7 +130,7 @@ impl Caps {
             "attach" => &mut self.attach,
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
-            other if cmd::is_cap(other) => {
+            other if cmd::CMDS.iter().any(|c| c.cap == other) => {
                 self.commands.insert(other.to_owned());
                 return Ok(());
             }

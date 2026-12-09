@@ -156,7 +156,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 * The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
 * The audit line is tagged `via: "mcp"`.
 
-Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `workflow run` and `workflow resume` wait for the scheduler tools (#480), and a headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
+Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `agent eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `workflow run` and `workflow resume` are `workflow_run` and `workflow_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -351,7 +351,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `agent validate` | - | - | - | #472 |
 | `agent new` | `agent_new` | `agent-new` | - | - |
 | `agent import` | `agent_import` | `agent-import` | - | - |
-| `agent eval` | - | - | - | #473 |
+| `agent eval` | - | - | starts model runs to score an agent, which no cap counts; `agent_run` under `--allow run` is the way in that keeps the run caps | - |
 | `skill list` | - | - | - | #472 |
 | `skill show` | - | - | - | #472 |
 | `skill validate` | - | - | - | #472 |
@@ -376,7 +376,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
 | `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
 | `workflow run` | `workflow_run` | `--allow run` | - | - |
-| `workflow resume` | - | - | - | #480 |
+| `workflow resume` | `workflow_resume` | `--allow run` | - | - |
 | `workflow pack` | `workflow_pack` | `workflow-pack` | - | - |
 | `workflow install` | `workflow_install` | `workflow-install` | - | - |
 | `workflow diff` | `workflow_diff` | `workflow-diff` | - | - |
@@ -387,14 +387,14 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `runs replay` | - | - | - | #472 |
 | `runs compare` | - | - | - | #472 |
 | `runs repro` | - | - | - | #472 |
-| `runs rerun` | - | - | - | #473 |
+| `runs rerun` | - | - | starts a model run again outside the run caps; a client starts a fresh one with `workflow_run` or `agent_run` under `--allow run` | - |
 | `sessions list` | - | - | - | #472 |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | - | #478 |
 | `sessions hooks install` | - | - | - | #478 |
 | `sessions hooks uninstall` | - | - | - | #478 |
 | `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
-| `sessions fork` | - | - | - | #473 |
+| `sessions fork` | - | - | starts a new session from the history of one that is open, which is a model run the caps do not count, so a person does it at the keyboard | - |
 | `extensions search` | - | - | - | #477 |
 | `extensions install` | - | - | - | #477 |
 | `extensions verify` | - | - | - | #477 |

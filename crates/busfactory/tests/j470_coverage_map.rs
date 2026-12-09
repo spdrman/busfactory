@@ -97,7 +97,8 @@ fn j470_every_row_has_exactly_one_decision() {
 #[test]
 fn j470_the_other_j_tasks_link_to_their_rows() {
     let planned: BTreeSet<String> = rows().into_iter().map(|r| r[4].clone()).collect();
-    for issue in ["#472", "#473", "#477", "#478"] {
+    // #473 is done: its rows are tools, or left out with a reason.
+    for issue in ["#472", "#477", "#478"] {
         assert!(planned.contains(issue), "no row is planned in {issue}");
     }
 }
