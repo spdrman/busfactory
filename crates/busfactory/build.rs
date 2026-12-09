@@ -17,7 +17,7 @@ fn main() {
     let tag = std::env::var("BUSFACTORY_TAG")
         .ok()
         .filter(|t| !t.is_empty())
-        .or_else(|| git(&["describe", "--tags", "--exact-match"]))
+        .or_else(|| git(&["describe", "--tags", "--exact-match", "--match", "v[0-9]*"]))
         .unwrap_or_default();
     let commit = std::env::var("BUSFACTORY_COMMIT")
         .ok()
