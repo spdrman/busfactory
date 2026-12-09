@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use busfactory_core::ids::AgentName;
 use busfactory_core::run::result::escape_markers;
@@ -115,8 +115,16 @@ struct View {
 
 struct Entry {
     view: Mutex<View>,
-    /// What this run counts for against `--max-runs`: one, or every scheduled step of a workflow.
+    /// What this run counts for against `--max-runs`: one, or the most agent runs its workflow can start.
     charge: u32,
+    /// How many of the `--max-concurrent-runs` slots it holds while it lives: the width it was started with.
+    width: u32,
+    /// A workflow's child runs on the scheduler and keeps a journal; an agent's never does, so nothing
+    /// looks for one.
+    scheduled: bool,
+    /// Just before the child was spawned, less a little for the file system's clock: a pid file
+    /// older than this is another process's, whatever pid it names.
+    since: SystemTime,
     /// Counts every change of the view, for waiters.
     changed: watch::Sender<u64>,
     pid: u32,
@@ -132,9 +140,13 @@ pub(crate) struct Start {
     pub input: String,
     /// The agent of each step, to number the attempts the events report.
     pub steps: Vec<String>,
-    /// What it counts for against `--max-runs`.
+    /// How many steps it may run at once (1 for a chain or an agent); cut to what `--max-concurrent-runs`
+    /// leaves when the child starts.
     pub width: u32,
+    /// What it counts for against `--max-runs`.
     pub charge: u32,
+    /// It is a workflow (a chain runs on the scheduler too), so it leaves a journal.
+    pub scheduled: bool,
     /// The scheduler's run, when it is known before the child starts.
     pub journal: Option<Uuid>,
 }
@@ -142,6 +154,22 @@ pub(crate) struct Start {
 pub(crate) struct Runs {
     cfg: RunConfig,
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+}
+
+/// The scheduler run whose pid file names `pid` and was written no earlier than `since` (#312): what a
+/// new scheduled run writes once it has planned. Pids are reused, so an old file that names the same
+/// pid is another run's.
+fn journal_of(journals: &std::path::Path, pid: u32, since: SystemTime) -> Option<Uuid> {
+    std::fs::read_dir(journals).ok()?.flatten().find_map(|dir| {
+        let file = dir.path().join("pid");
+        if std::fs::metadata(&file).ok()?.modified().ok()? < since {
+            return None;
+        }
+        if std::fs::read_to_string(&file).ok()?.trim() != pid.to_string() {
+            return None;
+        }
+        dir.file_name().to_str()?.parse().ok()
+    })
 }
 
 pub(crate) fn tools() -> Vec<Tool> {
@@ -593,13 +621,13 @@ impl Runs {
     /// lock, so two calls at once cannot both take the last slot.
     fn start(
         &self,
-        s: Start,
+        mut s: Start,
         project: &std::path::Path,
         allow_tools: &[String],
         redactor: &Redactor,
     ) -> Result<String, String> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-        // A scheduled workflow counts every step it will start, so a fan-out of 20 cannot go past it.
+        // A scheduled workflow counts the most agent runs it can start, so a fan-out of 20 cannot go past it.
         let used: u32 = entries.values().map(|e| e.charge).sum();
         if used + s.charge > self.cfg.max_runs {
             return Err(format!(
@@ -607,18 +635,24 @@ impl Runs {
                 self.cfg.max_runs, s.charge
             ));
         }
-        if s.width > self.cfg.max_concurrent {
+        // The slots the live runs hold are their widths; what is left is the most this one may run at
+        // once. A wider workflow is held to it (the scheduler obeys `--max-parallel`), and one that
+        // finds none left is refused.
+        let live: Vec<&Arc<Entry>> = entries.values().filter(|e| !e.ended()).collect();
+        let budget = self.cfg.max_concurrent.saturating_sub(live.iter().map(|e| e.width).sum());
+        if budget == 0 {
             return Err(format!(
-                "the workflow may run {} steps at once, the most at once is {} (--max-concurrent-runs)",
-                s.width, self.cfg.max_concurrent
-            ));
-        }
-        let live = entries.values().filter(|e| !e.ended()).count();
-        if live >= self.cfg.max_concurrent as usize {
-            return Err(format!(
-                "{live} run(s) are live, the most at once is {} (--max-concurrent-runs)",
+                "{} run(s) are live and hold every slot, the most at once is {} (--max-concurrent-runs)",
+                live.len(),
                 self.cfg.max_concurrent
             ));
+        }
+        let width = s.width.min(budget);
+        if s.width > 1 {
+            // What the child may run at once: its own width, or what is left of the cap. It goes
+            // before the `--` that ends the options; the plan itself is not touched.
+            let at = s.tail.iter().position(|a| a == "--").unwrap_or(s.tail.len());
+            s.tail.splice(at..at, ["--max-parallel".to_owned(), width.to_string()]);
         }
         let spent: f64 = entries
             .values()
@@ -648,6 +682,7 @@ impl Runs {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let since = SystemTime::now() - Duration::from_secs(2);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("could not start a run: {e}"))?;
@@ -671,6 +706,9 @@ impl Runs {
                 journal: s.journal,
             }),
             charge: s.charge,
+            width,
+            scheduled: s.scheduled,
+            since,
             changed: watch::channel(0).0,
             pid: child.id(),
             done: AtomicBool::new(false),
@@ -690,6 +728,7 @@ impl Runs {
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
         let redactor = redactor.clone();
+        let journals = self.cfg.journals.clone();
         thread::spawn(move || {
             let events = {
                 let (entry, redactor) = (entry.clone(), redactor);
@@ -733,6 +772,10 @@ impl Runs {
                     a.status = if v.cancelled { "cancelled" } else { "failed" }.into();
                 }
                 v.ended = true;
+                // The last look: once the process is gone nothing asks again.
+                if v.journal.is_none() && entry.scheduled {
+                    v.journal = journal_of(&journals, entry.pid, entry.since);
+                }
                 true
             });
             entry.done.store(true, Ordering::SeqCst);
@@ -745,8 +788,9 @@ impl Runs {
     pub(crate) fn body(&self, id: &str, redactor: &Redactor) -> Option<Value> {
         let entry = self.entry(id)?;
         let mut v = entry.view.lock().unwrap_or_else(|e| e.into_inner());
-        if v.journal.is_none() {
-            v.journal = self.journal_of(entry.pid);
+        // Only a live scheduled run looks, and only until it has found its journal.
+        if v.journal.is_none() && entry.scheduled && !v.ended {
+            v.journal = journal_of(&self.cfg.journals, entry.pid, entry.since);
         }
         let scheduler = v.journal.and_then(|j| self.scheduler_view(j));
         let tail = v.tail_text(redactor);
@@ -782,18 +826,6 @@ impl Runs {
             body["scheduler"] = s;
         }
         Some(body)
-    }
-
-    /// The scheduler run whose journal holds the pid of this child (#312): what a new scheduled run
-    /// writes once it has planned.
-    fn journal_of(&self, pid: u32) -> Option<Uuid> {
-        std::fs::read_dir(&self.cfg.journals).ok()?.flatten().find_map(|dir| {
-            let said = std::fs::read_to_string(dir.path().join("pid")).ok()?;
-            if said.trim() != pid.to_string() {
-                return None;
-            }
-            dir.file_name().to_str()?.parse().ok()
-        })
     }
 
     /// The steps of a scheduled run as its journal has them, read without changing it: each one's
@@ -1052,31 +1084,24 @@ impl Server {
         }
         let steps = parsed.steps.iter().map(|s| s.agent.to_string()).collect();
 
-        // What the person's yes is for: the workflow's own approvals hold a step for the keyboard.
-        if !approve.is_empty() {
-            let agents = match busfactory_core::agent::discover::discover(
-                None,
-                &self.project,
-                Some(&self.config.join("agents")),
-                &[],
-                &[],
-            ) {
-                Ok(found) => found.agents,
-                Err(e) => return Ok(self.fail(format!("agent discovery failed: {e}"))),
-            };
-            let plan = match workflow::compile::compile(&parsed, &file, &agents, &self.redactor) {
-                Ok(plan) => plan,
-                Err(_) => return Ok(self.fail("the workflow does not compile, no run was started")),
-            };
-            for step in &approve {
-                if parsed.index(step).is_none() {
-                    return Ok(self.fail(format!("{name} has no step {step}, so nothing was started")));
-                }
-                if plan["approvals"]["steps"][step.as_str()].as_array().is_some_and(|a| !a.is_empty()) {
-                    return Ok(self.fail(format!(
-                        "step {step} is held for the keyboard: a person approves it with busfactory workflow run --approve {step}, not a client; no run was started"
-                    )));
-                }
+        // The plan says what holds a step for the keyboard, and the most runs the workflow can start.
+        let plan = if approve.is_empty() && runner != "scheduler" {
+            None
+        } else {
+            match self.plan_for(&parsed, &file) {
+                Ok(plan) => Some(plan),
+                Err(why) => return Ok(self.fail(why)),
+            }
+        };
+        for step in &approve {
+            if parsed.index(step).is_none() {
+                return Ok(self.fail(format!("{name} has no step {step}, so nothing was started")));
+            }
+            let held = plan.as_ref().is_some_and(|p| p["approvals"]["steps"][step.as_str()].as_array().is_some_and(|a| !a.is_empty()));
+            if held {
+                return Ok(self.fail(format!(
+                    "step {step} is held for the keyboard: a person approves it with busfactory workflow run --approve {step}, not a client; no run was started"
+                )));
             }
         }
         let mut tail = vec!["run".to_owned(), "--workflow".into(), name.into()];
@@ -1084,17 +1109,31 @@ impl Server {
             tail.extend(["--approve".to_owned(), step]);
         }
         tail.extend(["--".to_owned(), "-".into()]);
-        // A scheduled workflow counts every step it schedules, and the most it runs at once.
-        let (width, charge) = if runner == "scheduler" {
-            let scheduled = (0..parsed.steps.len()).filter(|&i| !parsed.native(i)).count();
-            (
-                parsed.limits.as_ref().and_then(|l| l.max_parallel).unwrap_or(1),
-                u32::try_from(scheduled).unwrap_or(u32::MAX).max(1),
-            )
-        } else {
-            (1, 1)
+        // A scheduled workflow counts the most agent runs it can start (routes back and retries
+        // included), and the most it runs at once.
+        let (width, charge) = match &plan {
+            Some(plan) if runner == "scheduler" => (
+                parsed.limits.as_ref().and_then(|l| l.max_parallel).unwrap_or(1).max(1),
+                plan["envelope"]["worst_case_agent_runs"].as_u64().map_or(u32::MAX, |n| u32::try_from(n).unwrap_or(u32::MAX)).max(1),
+            ),
+            _ => (1, 1),
         };
-        self.begin(now, run, Start { tail, input: input.to_owned(), steps, width, charge, journal: None })
+        self.begin(now, run, Start { tail, input: input.to_owned(), steps, width, charge, scheduled: true, journal: None })
+    }
+
+    /// The plan `parsed` (read from `file`) compiles to against this project's agents.
+    fn plan_for(&self, parsed: &workflow::Workflow, file: &str) -> Result<Value, String> {
+        let agents = busfactory_core::agent::discover::discover(
+            None,
+            &self.project,
+            Some(&self.config.join("agents")),
+            &[],
+            &[],
+        )
+        .map_err(|e| format!("agent discovery failed: {e}"))?
+        .agents;
+        workflow::compile::compile(parsed, file, &agents, &self.redactor)
+            .map_err(|_| "the workflow does not compile, no run was started".to_owned())
     }
 
     /// `workflow_resume`: carries a stopped scheduled run on, as a new handle. The same checks and
@@ -1119,6 +1158,24 @@ impl Server {
         if sched["live"] == true {
             return Ok(self.fail("a process is on that run, so it is not resumed"));
         }
+        // The journals are the user's, not this project's: the run has to be of a workflow this project
+        // has, one a run may start (the gate trust of workflow_run), and unchanged since it was planned.
+        let plan = runs.plan_of(id).unwrap_or(Value::Null);
+        let name = plan["workflow"]["name"].as_str().unwrap_or_default();
+        let dirs = workflow::dirs(&self.project, Some(&self.config));
+        let Some(winner) = workflow::list(&dirs).into_iter().find(|f| f.name == name) else {
+            return Ok(self.fail("that run was planned for a workflow this project does not have, so it is not resumed here"));
+        };
+        if let Err(why) = winner.runner() {
+            return Ok(self.fail(format!("nothing was started: {}", self.shorten(&why))));
+        }
+        let planned = winner.text.as_deref().and_then(|file| {
+            let parsed = workflow::Workflow::parse(name, file).ok()?;
+            self.plan_for(&parsed, file).ok()
+        });
+        if planned.is_none_or(|p| p["plan_hash"] != plan["plan_hash"]) {
+            return Ok(self.fail("that run was planned from a different workflow or agents than this project has now, so it is not resumed here"));
+        }
         let steps = sched["steps"].as_array().cloned().unwrap_or_default();
         for step in &approve {
             let Some(row) = steps.iter().find(|s| s["step"] == step.as_str()) else {
@@ -1135,7 +1192,6 @@ impl Server {
                 )));
             }
         }
-        let plan = runs.plan_of(id).unwrap_or(Value::Null);
         let agents: Vec<String> = steps.iter().map(|s| s["agent"].as_str().unwrap_or_default().to_owned()).collect();
         let open = steps
             .iter()
@@ -1151,6 +1207,7 @@ impl Server {
             steps: agents,
             width: plan["envelope"]["max_parallel"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
             charge: u32::try_from(open).unwrap_or(u32::MAX).max(1),
+            scheduled: true,
             journal: Some(id),
         };
         self.begin(now, run, start)
@@ -1185,7 +1242,7 @@ impl Server {
             return Ok(self.fail(format!("no agent named {name}")));
         }
         let tail = ["--agent", name, "run", "--", "-"].map(str::to_owned).to_vec();
-        let start = Start { tail, input: input.to_owned(), steps: vec![name.to_owned()], width: 1, charge: 1, journal: None };
+        let start = Start { tail, input: input.to_owned(), steps: vec![name.to_owned()], width: 1, charge: 1, scheduled: false, journal: None };
         self.begin(now, run, start)
     }
 
@@ -1430,6 +1487,9 @@ mod tests {
         let entry = Entry {
             view: Mutex::new(v),
             charge: 1,
+            width: 1,
+            scheduled: false,
+            since: SystemTime::now(),
             changed: watch::channel(0).0,
             pid: 0,
             done: AtomicBool::new(true),

@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added
+
+* `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
+
 ## [0.3.0] - 2026-12-08
 
 The first release under the `busfactory` name. The rename breaks scripts, so the minor number moves. It is not 1.0: the v1 gate in `docs/V1-GATE.md` is still not passed, and commercial release stays blocked (#280). devq and the desktop app are previews. Read "Not verified" at the end of this section before you rely on anything here.
