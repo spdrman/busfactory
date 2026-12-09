@@ -20,9 +20,24 @@ fn first_paint(flags: &[&str]) -> (String, bool) {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&master).unwrap();
     unlockpt(&master).unwrap();
-    tcsetwinsize(&master, Winsize { ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0 }).unwrap();
+    tcsetwinsize(
+        &master,
+        Winsize {
+            ws_row: 40,
+            ws_col: 120,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        },
+    )
+    .unwrap();
     let name = ptsname(&master, Vec::new()).unwrap();
-    let slave = || std::fs::OpenOptions::new().read(true).write(true).open(name.to_str().unwrap()).unwrap();
+    let slave = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str().unwrap())
+            .unwrap()
+    };
     let mut child = command(home.path())
         .args(flags)
         .env("TERM", "xterm-256color")
@@ -68,7 +83,11 @@ fn j474_a_plain_start_in_a_pty_reaches_its_first_paint() {
 
 #[test]
 fn j474_a_start_with_all_three_control_flags_reaches_its_first_paint() {
-    let (out, alive) = first_paint(&["--control-attach", "--control-present", "--control-permission"]);
+    let (out, alive) = first_paint(&[
+        "--control-attach",
+        "--control-present",
+        "--control-permission",
+    ]);
     assert!(out.len() >= 400, "nothing was painted: {out:?}");
     assert!(!out.contains("unregistered key"), "{out}");
     assert!(alive, "the session ended on its own: {out}");

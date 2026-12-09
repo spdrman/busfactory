@@ -83,7 +83,11 @@ pub(crate) fn path_spec_matches(spec: &str, subject: &str, deny: bool) -> bool {
         let retargetable = |m: std::fs::Metadata| {
             m.file_type().is_symlink() && (m.uid() != 0 || rustix::process::geteuid().is_root())
         };
-        if !deny && dir.ancestors().any(|a| std::fs::symlink_metadata(a).is_ok_and(retargetable)) {
+        if !deny
+            && dir
+                .ancestors()
+                .any(|a| std::fs::symlink_metadata(a).is_ok_and(retargetable))
+        {
             return None;
         }
         let (dir, _) = resolve_for_write(Path::new("/"), dir.to_str()?).ok()?;
@@ -120,7 +124,10 @@ pub(crate) fn resolve_for_write(cwd: &Path, p: &str) -> io::Result<(PathBuf, boo
             Ok(c) => break c,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let name = probe.file_name().ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "path has a `..` past what exists")
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "path has a `..` past what exists",
+                    )
                 })?;
                 tail.push(name.to_owned());
                 probe = probe.parent().ok_or_else(|| {
@@ -159,9 +166,15 @@ mod tests {
         std::fs::create_dir_all(root.path().join("usr/bin")).unwrap();
         std::os::unix::fs::symlink(root.path().join("usr/bin"), root.path().join("bin")).unwrap();
         let rule = format!("{}/bin/rm *", root.path().display());
-        assert!(spec_matches(&rule, &format!("{}/bin/rm -rf x", root.path().display())));
+        assert!(spec_matches(
+            &rule,
+            &format!("{}/bin/rm -rf x", root.path().display())
+        ));
         // A deny also meets the resolved text; an allow does not, the link is the user's.
-        let resolved = format!("{}/usr/bin/rm -rf x", root.path().canonicalize().unwrap().display());
+        let resolved = format!(
+            "{}/usr/bin/rm -rf x",
+            root.path().canonicalize().unwrap().display()
+        );
         let rule = format!("{}/bin/rm *", root.path().canonicalize().unwrap().display());
         assert!(super::path_spec_matches(&rule, &resolved, true));
         assert!(!super::path_spec_matches(&rule, &resolved, false));

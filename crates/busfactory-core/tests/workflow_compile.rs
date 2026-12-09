@@ -56,7 +56,7 @@ fn pair(a: &str, b: &str) -> (String, String) {
 
 #[test]
 fn a_chain_compiles_to_sequence_data_and_bounded_retry_edges() {
-    let plan = plan_of(&read("examples/workflows/fix.toml"));
+    let plan = plan_of(&read("crates/busfactory-core/assets/workflows/fix.toml"));
     let keys: Vec<&str> = plan["steps"]
         .as_array()
         .unwrap()
@@ -117,7 +117,10 @@ fn a_chain_compiles_to_sequence_data_and_bounded_retry_edges() {
 #[test]
 fn every_example_and_graph_fixture_compiles_to_the_same_bytes_every_time_and_on_every_host() {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
-    for dir in ["examples/workflows", "fixtures/workflows/graph"] {
+    for dir in [
+        "crates/busfactory-core/assets/workflows",
+        "fixtures/workflows/graph",
+    ] {
         for e in std::fs::read_dir(root().join(dir)).unwrap() {
             let p = e.unwrap().path();
             if p.extension().is_some_and(|x| x == "toml") {
@@ -177,7 +180,7 @@ fn content_hashes_ignore_line_end_conversion_and_canonical_json_sorts_keys() {
         r#"{"a":[true,null,"x"],"b":1}"#
     );
     // A file checked out with CRLF line ends plans to the same hash.
-    let text = read("examples/workflows/review.toml");
+    let text = read("crates/busfactory-core/assets/workflows/review.toml");
     let crlf = text.replace('\n', "\r\n");
     assert_eq!(plan_of(&text)["plan_hash"], plan_of(&crlf)["plan_hash"]);
 }
@@ -266,7 +269,11 @@ fn a_missing_capability_and_an_unknown_agent_are_refused_before_any_plan() {
     // explore has read, grep, glob and ls: no shell.
     let text = "[[step]]\nagent = \"explore\"\nrequires = [\"repo_read\", \"shell\"]\nprompt = \"p {{input}}\"\n";
     let wf = Workflow::parse("t", text).unwrap();
-    let problems = capability_problems(&wf, &agents(), &busfactory_core::live_tools::LiveTools::default());
+    let problems = capability_problems(
+        &wf,
+        &agents(),
+        &busfactory_core::live_tools::LiveTools::default(),
+    );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].step, Some(1));
     assert_eq!(problems[0].field.as_deref(), Some("requires"));
@@ -467,7 +474,7 @@ fn a_prompt_whose_task_text_comes_first_is_noted_for_the_prompt_cache() {
         "{notes:?}"
     );
     // The shipped review example puts the task at the end: nothing to say.
-    let plan = plan_of(&read("examples/workflows/review.toml"));
+    let plan = plan_of(&read("crates/busfactory-core/assets/workflows/review.toml"));
     assert!(
         plan["steps"][0]["prompt"]["stable_prefix_bytes"]
             .as_u64()
@@ -778,7 +785,7 @@ fn the_native_export_shows_a_diff_and_never_overwrites_without_the_consent_for_i
 
 #[test]
 fn a_workflow_with_no_native_subagents_exports_nothing() {
-    let text = read("examples/workflows/fix.toml");
+    let text = read("crates/busfactory-core/assets/workflows/fix.toml");
     let wf = Workflow::parse("fix", &text).unwrap();
     let home = tempfile::tempdir().unwrap();
     let export = native::preview(&wf, &agents(), &home.path().join("agents")).unwrap();

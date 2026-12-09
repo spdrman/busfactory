@@ -4,10 +4,11 @@ mod common;
 
 use std::fs;
 
-use common::{busfactory, command, stderr};
 use busfactory_testkit::xdg_temp;
+use common::{busfactory, command, stderr};
 
-const KEY_MSG: &str = "credentials do not go in config; run: busfactory account add <name> --key-stdin";
+const KEY_MSG: &str =
+    "credentials do not go in config; run: busfactory account add <name> --key-stdin";
 
 fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -21,7 +22,10 @@ fn version_prints_and_exits_0() {
     // `busfactory <version> (commit <sha>)`, with `tag <tag>, ` before the commit on a tagged build.
     let text = stdout(&out);
     let prefix = format!("busfactory {} (", env!("CARGO_PKG_VERSION"));
-    assert!(text.starts_with(&prefix) && text.contains("commit ") && text.ends_with(")\n"), "{text}");
+    assert!(
+        text.starts_with(&prefix) && text.contains("commit ") && text.ends_with(")\n"),
+        "{text}"
+    );
     let json: serde_json::Value =
         serde_json::from_str(&stdout(&busfactory(home.path(), &["version", "--json"]))).unwrap();
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
@@ -35,8 +39,21 @@ fn help_lists_every_top_level_command() {
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
     for c in [
-        "run", "agent", "account", "session", "handoff", "ledger", "memory", "workflow",
-        "config", "init", "doctor", "completions", "version", "--permission-mode", "--trace",
+        "run",
+        "agent",
+        "account",
+        "session",
+        "handoff",
+        "ledger",
+        "memory",
+        "workflow",
+        "config",
+        "init",
+        "doctor",
+        "completions",
+        "version",
+        "--permission-mode",
+        "--trace",
     ] {
         assert!(text.contains(c), "--help does not mention {c}");
     }
@@ -45,8 +62,18 @@ fn help_lists_every_top_level_command() {
 #[test]
 fn an_unknown_subcommand_or_flag_is_a_usage_error() {
     let home = xdg_temp();
-    assert_eq!(busfactory(home.path(), &["frobnicate", "--x"]).status.code(), Some(2));
-    assert_eq!(busfactory(home.path(), &["--no-such-flag", "version"]).status.code(), Some(2));
+    assert_eq!(
+        busfactory(home.path(), &["frobnicate", "--x"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        busfactory(home.path(), &["--no-such-flag", "version"])
+            .status
+            .code(),
+        Some(2)
+    );
 }
 
 #[test]
@@ -67,7 +94,10 @@ fn config_path_shows_both_files_and_honours_the_overrides() {
         .args(["config", "path", "--cwd", "/some/where"])
         .output()
         .unwrap();
-    assert_eq!(stdout(&out), "user\t/xdg/c/busfactory/config.toml\nproject\t/some/where/.busfactory/settings.toml\n");
+    assert_eq!(
+        stdout(&out),
+        "user\t/xdg/c/busfactory/config.toml\nproject\t/some/where/.busfactory/settings.toml\n"
+    );
     let out = command(home.path())
         .env("BUSFACTORY_CONFIG", "/etc/a.toml")
         .args(["config", "path"])
@@ -106,7 +136,10 @@ fn an_empty_config_is_valid_and_project_settings_override_it() {
     let h = home.path();
     fs::create_dir_all(h.join(".config/busfactory")).unwrap();
     fs::write(h.join(".config/busfactory/config.toml"), "").unwrap();
-    assert_eq!(busfactory(h, &["config", "validate"]).status.code(), Some(0));
+    assert_eq!(
+        busfactory(h, &["config", "validate"]).status.code(),
+        Some(0)
+    );
 
     fs::write(
         h.join(".config/busfactory/config.toml"),
@@ -153,5 +186,9 @@ fn validate_exits_3_with_path_and_line_and_the_exact_key_message() {
     fs::write(&file, "[router]\nthreshold = 7.0\n").unwrap();
     let out = busfactory(h, &["config", "validate"]);
     assert_eq!(out.status.code(), Some(3));
-    assert!(stderr(&out).contains("config.toml:2: router.threshold"), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("config.toml:2: router.threshold"),
+        "{}",
+        stderr(&out)
+    );
 }

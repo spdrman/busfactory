@@ -30,23 +30,23 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
     GetPromptResponse, Implementation, JsonObject, ListPromptsResult, ListResourceTemplatesResult,
     ListResourcesResult, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig,
-    Tool, ToolAnnotations,
+    ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ServerCapabilities,
+    ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
-pub use confirm::ConfirmConfig;
 use confirm::Confirm;
+pub use confirm::ConfirmConfig;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
 pub use limits::{
-    RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE, SESSION_TEXT_MAX,
-    WRITES_PER_MINUTE,
+    RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
+    SESSION_TEXT_MAX, WRITES_PER_MINUTE,
 };
-pub use session::SessionLink;
 pub use run::RunConfig;
+pub use session::SessionLink;
 
 /// Tools per `tools/list` page.
 const PAGE: usize = 50;
@@ -112,11 +112,24 @@ pub struct Caps {
 impl Caps {
     /// `Err` is a usage error: a gate is a shell command that runs later, so `gates` only makes
     /// sense on top of `write`.
-    pub fn new(write: bool, gates: bool, run: bool, allow_tools: Vec<String>) -> Result<Self, String> {
+    pub fn new(
+        write: bool,
+        gates: bool,
+        run: bool,
+        allow_tools: Vec<String>,
+    ) -> Result<Self, String> {
         if gates && !write {
-            return Err("--allow gates needs --allow write: a gate is part of a written workflow".into());
+            return Err(
+                "--allow gates needs --allow write: a gate is part of a written workflow".into(),
+            );
         }
-        Ok(Self { write, gates, run, allow_tools, ..Self::default() })
+        Ok(Self {
+            write,
+            gates,
+            run,
+            allow_tools,
+            ..Self::default()
+        })
     }
 
     /// Turns on what one `--allow` value names. `Err` is a value the server does not know.
@@ -124,7 +137,9 @@ impl Caps {
         if self.set(cap, true) {
             Ok(())
         } else {
-            Err(format!("--allow {cap:?} is not something the server can allow"))
+            Err(format!(
+                "--allow {cap:?} is not something the server can allow"
+            ))
         }
     }
 
@@ -234,7 +249,10 @@ impl Server {
         home: Option<PathBuf>,
         redactor: Redactor,
     ) -> std::io::Result<Self> {
-        let audit = Arc::new(AuditLog::create(&paths.state.join("logs").join("mcp"), redactor.clone())?);
+        let audit = Arc::new(AuditLog::create(
+            &paths.state.join("logs").join("mcp"),
+            redactor.clone(),
+        )?);
         audit.record(
             None,
             None,
@@ -282,7 +300,10 @@ impl Server {
             client_name: None,
             devq: None,
             commands: None,
-            session_limiter: Mutex::new(RateLimiter::new(SESSION_CHANGES_PER_MINUTE, Instant::now())),
+            session_limiter: Mutex::new(RateLimiter::new(
+                SESSION_CHANGES_PER_MINUTE,
+                Instant::now(),
+            )),
             in_flight: Mutex::new(None),
             redactor,
             confirm: Confirm::new(ConfirmConfig::default()),
@@ -313,7 +334,9 @@ impl Server {
 
     /// Who a request is from: the name given with `--client-name`, else the one the client declared.
     pub(crate) fn who<'a>(&'a self, client: Option<&'a Implementation>) -> &'a str {
-        self.client_name.as_deref().unwrap_or_else(|| client.map_or("client", |c| c.name.as_str()))
+        self.client_name
+            .as_deref()
+            .unwrap_or_else(|| client.map_or("client", |c| c.name.as_str()))
     }
 
     /// The binary the command tools start (#473).
@@ -446,11 +469,20 @@ impl Server {
             );
             return result;
         }
-        let id = args.as_ref().and_then(|a| a.get("run")).and_then(Value::as_str).map(str::to_owned);
-        let wait_ms = args.as_ref().and_then(|a| a.get("wait_ms")).and_then(Value::as_u64);
+        let id = args
+            .as_ref()
+            .and_then(|a| a.get("run"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let wait_ms = args
+            .as_ref()
+            .and_then(|a| a.get("wait_ms"))
+            .and_then(Value::as_u64);
         let who = self.who(client);
         if name == "next_step" && self.caps().attach {
-            return self.next_step_waiting(client, addr, args, wait_ms.unwrap_or(0), now).await;
+            return self
+                .next_step_waiting(client, addr, args, wait_ms.unwrap_or(0), now)
+                .await;
         }
         let (Some(runs), true, Some(id)) = (&self.runs, self.shared.merged(who).run, id) else {
             return self.call_from(client, addr, name, args, now);
@@ -492,7 +524,14 @@ impl Server {
                 ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
             } else {
                 self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
-                    format!(": it is off. Enable it with /mcp allow {cap} at the keyboard{}", if busfactory_core::mcp_caps::client_can(cap) { " or capability_allow" } else { "" })
+                    format!(
+                        ": it is off. Enable it with /mcp allow {cap} at the keyboard{}",
+                        if busfactory_core::mcp_caps::client_can(cap) {
+                            " or capability_allow"
+                        } else {
+                            ""
+                        }
+                    )
                 })
             };
             return Err(ErrorData::invalid_params(
@@ -500,7 +539,11 @@ impl Server {
                 None,
             ));
         }
-        let limited = self.limiter.lock().unwrap_or_else(|e| e.into_inner()).take(now);
+        let limited = self
+            .limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(now);
         if let Err(secs) = limited {
             return Ok(Some(CallToolResult::error(vec![ContentBlock::text(
                 format!(
@@ -522,19 +565,35 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         // A step from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
-        if matches!(name, "workflow_run" | "workflow_resume" | "agent_run" | "session_send" | "session_command" | "next_step") {
-            let held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if matches!(
+            name,
+            "workflow_run"
+                | "workflow_resume"
+                | "agent_run"
+                | "session_send"
+                | "session_command"
+                | "next_step"
+        ) {
+            let held = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some((token, _)) = held.filter(|(_, until)| now < *until) {
-                return Ok(self.fail(format!("would loop (step {token} is in flight on this attachment)")));
+                return Ok(self.fail(format!(
+                    "would loop (step {token} is in flight on this attachment)"
+                )));
             }
         }
         match name {
-            "busfactory_attach" | "next_step" | "step_result" | "step_ack" | "step_tool_call" | "session_present" => {
-                self.attach_tool(name, args, client, session)
-            }
+            "busfactory_attach" | "next_step" | "step_result" | "step_ack" | "step_tool_call"
+            | "session_present" => self.attach_tool(name, args, client, session),
             "workflow_list" => {
                 if args.as_object().is_some_and(|a| !a.is_empty()) {
-                    return Err(ErrorData::invalid_params("workflow_list takes no arguments", None));
+                    return Err(ErrorData::invalid_params(
+                        "workflow_list takes no arguments",
+                        None,
+                    ));
                 }
                 let mut found = self.list_workflows();
                 self.redactor.redact_json(&mut found);
@@ -544,8 +603,12 @@ impl Server {
             n if n.starts_with("devq_") => {
                 Ok(self.fail(format!("{n} is answered through call_async only")))
             }
-            "workflow_create" => self.workflow_write(false, args, now, self.shared.merged(client).gates),
-            "workflow_update" => self.workflow_write(true, args, now, self.shared.merged(client).gates),
+            "workflow_create" => {
+                self.workflow_write(false, args, now, self.shared.merged(client).gates)
+            }
+            "workflow_update" => {
+                self.workflow_write(true, args, now, self.shared.merged(client).gates)
+            }
             n if n.starts_with("capability_") => self.capability_tool(n, args, client),
             "workflow_run" => self.workflow_run(args, now, run),
             "agent_run" => self.agent_run(args, now, run),
@@ -555,7 +618,9 @@ impl Server {
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
-            other => cli_read::call(self, other, args).unwrap_or_else(|| self.read_tool(other, args)),
+            other => {
+                cli_read::call(self, other, args).unwrap_or_else(|| self.read_tool(other, args))
+            }
         }
     }
 
@@ -660,13 +725,23 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let client = context.client_info();
         let addr = peer(&context);
-        if let Some(stop) = self.confirm(&request, &context, client.as_ref(), addr).await {
+        if let Some(stop) = self
+            .confirm(&request, &context, client.as_ref(), addr)
+            .await
+        {
             return Ok(stop);
         }
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
-        self.shared.remember(&context.peer, self.who(client.as_ref()));
+        self.shared
+            .remember(&context.peer, self.who(client.as_ref()));
         let answered = self
-            .call_async(client.as_ref(), addr, &request.name, request.arguments, Instant::now())
+            .call_async(
+                client.as_ref(),
+                addr,
+                &request.name,
+                request.arguments,
+                Instant::now(),
+            )
             .await
             .map(CallToolResponse::from);
         if self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst) != before {
@@ -716,14 +791,21 @@ impl ServerHandler for Server {
             peer(&context),
             "resources/read",
             None,
-            request.uri.strip_prefix("busfactory://runs/").and_then(|r| r.split('/').next()).filter(|r| r.starts_with("run-") && r.len() <= 40),
+            request
+                .uri
+                .strip_prefix("busfactory://runs/")
+                .and_then(|r| r.split('/').next())
+                .filter(|r| r.starts_with("run-") && r.len() <= 40),
             None,
             &json!({ "uri": uri }),
             read.is_ok(),
             started.elapsed(),
         );
         let (mime, text) = read?;
-        Ok(ReadResourceResult::new(vec![ResourceContents::text(text, uri).with_mime_type(mime)]).into())
+        Ok(
+            ReadResourceResult::new(vec![ResourceContents::text(text, uri).with_mime_type(mime)])
+                .into(),
+        )
     }
 
     async fn list_prompts(
@@ -766,9 +848,19 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        tracing::debug!(version = env!("CARGO_PKG_VERSION"), "busfactory mcp serving on stdio");
-        let running = server.serve(rmcp::transport::stdio()).await.map_err(|e| e.to_string())?;
-        running.waiting().await.map(|_| ()).map_err(|e| e.to_string())
+        tracing::debug!(
+            version = env!("CARGO_PKG_VERSION"),
+            "busfactory mcp serving on stdio"
+        );
+        let running = server
+            .serve(rmcp::transport::stdio())
+            .await
+            .map_err(|e| e.to_string())?;
+        running
+            .waiting()
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     })
 }
 
@@ -850,22 +942,39 @@ pub(crate) fn arguments<'a>(
     let map = match args {
         Value::Object(m) => m,
         Value::Null => EMPTY.get_or_init(Map::new),
-        _ => return Err(ErrorData::invalid_params(format!("{tool} takes an object"), None)),
+        _ => {
+            return Err(ErrorData::invalid_params(
+                format!("{tool} takes an object"),
+                None,
+            ))
+        }
     };
     if let Some(k) = required.iter().find(|k| !map.contains_key(**k)) {
         return Err(ErrorData::invalid_params(format!("{tool} needs {k}"), None));
     }
-    if let Some(k) = map.keys().find(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str())) {
-        return Err(ErrorData::invalid_params(format!("{tool} has no argument {k:.40}"), None));
+    if let Some(k) = map
+        .keys()
+        .find(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
+    {
+        return Err(ErrorData::invalid_params(
+            format!("{tool} has no argument {k:.40}"),
+            None,
+        ));
     }
     Ok(map)
 }
 
 /// The string at `key`, which `arguments` has already said is there if it is required.
-pub(crate) fn text<'a>(tool: &str, map: &'a Map<String, Value>, key: &str) -> Result<&'a str, ErrorData> {
+pub(crate) fn text<'a>(
+    tool: &str,
+    map: &'a Map<String, Value>,
+    key: &str,
+) -> Result<&'a str, ErrorData> {
     match map.get(key) {
         Some(Value::String(s)) => Ok(s),
-        _ => Err(ErrorData::invalid_params(format!("{tool}: {key} must be a string"), None)),
+        _ => Err(ErrorData::invalid_params(
+            format!("{tool}: {key} must be a string"),
+            None,
+        )),
     }
 }
-

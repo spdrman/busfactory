@@ -36,7 +36,11 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         return None;
     }
     Some((|| {
-        let map = if name == "runs_inspect" { take_n(args, name, &["run", "node"], &["event"])? } else { take(args, name, &[])? };
+        let map = if name == "runs_inspect" {
+            take_n(args, name, &["run", "node"], &["event"])?
+        } else {
+            take(args, name, &[])?
+        };
         let root = server.paths.state.join("traces");
         if name == "runs_list" {
             let rows = serde_json::to_value(view::fleet(&root)).unwrap_or_default();
@@ -44,8 +48,12 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         }
         let run = needs(&map, name, "run")?;
         let (id, rec) = match view::resolve(&root, run).and_then(|dir| {
-            let id = dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            Recorded::load(&dir).map(|r| (id, r)).map_err(|e| format!("run {run}: {e}"))
+            let id = dir
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            Recorded::load(&dir)
+                .map(|r| (id, r))
+                .map_err(|e| format!("run {run}: {e}"))
         }) {
             Ok(r) => r,
             Err(e) => return Ok(failed(server, &e)),
@@ -53,7 +61,13 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         let mut v = json!({ "run": id });
         if let Some(node) = map.get("node").and_then(Value::as_str) {
             let Some(found) = inspector(&rec, node) else {
-                return Ok(failed(server, &format!("run {id} has no agent, tool use or attempt {}", view::clean(node, 160))));
+                return Ok(failed(
+                    server,
+                    &format!(
+                        "run {id} has no agent, tool use or attempt {}",
+                        view::clean(node, 160)
+                    ),
+                ));
             };
             v["node"] = serde_json::to_value(found).unwrap_or_default();
         } else if let Some(seq) = map.get("event").and_then(Value::as_u64) {

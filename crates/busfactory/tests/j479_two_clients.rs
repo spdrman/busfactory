@@ -22,7 +22,8 @@ use busfactory_core::tools::RunWorkflow;
 use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
 use busfactory_core::workflow::{HostError, StepOutcome};
 use busfactory_core::{
-    AgentDef, AgentName, HookRunner, Limits, Orchestrator, Redactor, Roster, RunId, ToolCx, ToolLimits,
+    AgentDef, AgentName, HookRunner, Limits, Orchestrator, Redactor, Roster, RunId, ToolCx,
+    ToolLimits,
 };
 use busfactory_mcp::SessionLink;
 use busfactory_testkit::xdg_temp;
@@ -76,7 +77,12 @@ struct Seen {
 
 /// The session's loop in miniature: it owns the registry, answers the socket's calls and the
 /// workflow's dispatches, and plays the keyboard (it types every code it is shown).
-async fn session_loop(mut att: Attachments, mut remote: mpsc::Receiver<Remote>, mut dispatch: mpsc::Receiver<Dispatch>, seen: Arc<Mutex<Seen>>) {
+async fn session_loop(
+    mut att: Attachments,
+    mut remote: mpsc::Receiver<Remote>,
+    mut dispatch: mpsc::Receiver<Dispatch>,
+    seen: Arc<Mutex<Seen>>,
+) {
     let mut tick = tokio::time::interval(Duration::from_millis(5));
     loop {
         tokio::select! {
@@ -156,7 +162,10 @@ impl Drop for Rig {
 /// A live session with a real endpoint, and a loop behind it.
 fn rig(cap: usize) -> Rig {
     let home = xdg_temp();
-    let run = tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap();
+    let run = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
     let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
     private_dir(&dir).unwrap();
     let info = json!({"id": "01JCJ479000000000000000000", "cwd": "~/app", "lead": "lead", "model": "sonnet", "started": "2026-11-14T10:00:00Z"});
@@ -169,12 +178,29 @@ fn rig(cap: usize) -> Rig {
     let (dispatch, dispatched) = mpsc::channel(16);
     let looped = tokio::spawn(session_loop(att, rx, dispatched, seen.clone()));
     ep.serve(tx, Redactor::new()).unwrap();
-    Rig { _home: home, run, dir, _ep: ep, pool, seen, dispatch, looped }
+    Rig {
+        _home: home,
+        run,
+        dir,
+        _ep: ep,
+        pool,
+        seen,
+        dispatch,
+        looped,
+    }
 }
 
 /// One client: attaches under `name` (declaring `model`), then pulls steps and answers each after
 /// `work`. With `drop_on_pull` it leaves as soon as it has pulled a step, without answering.
-fn agent(dir: PathBuf, name: &'static str, model: Option<&'static str>, work: Duration, drop_on_pull: bool, go: Arc<AtomicBool>, stop: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+fn agent(
+    dir: PathBuf,
+    name: &'static str,
+    model: Option<&'static str>,
+    work: Duration,
+    drop_on_pull: bool,
+    go: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let link = Link::new(dir, None);
         loop {
@@ -232,7 +258,11 @@ impl SchedulePort for Port {
     }
 }
 
-fn tool_for(wf: &str, bridge: mpsc::Sender<Dispatch>, pool: Arc<Shared>) -> (RunWorkflow, ToolCx, tempfile::TempDir) {
+fn tool_for(
+    wf: &str,
+    bridge: mpsc::Sender<Dispatch>,
+    pool: Arc<Shared>,
+) -> (RunWorkflow, ToolCx, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let wfs = dir.path().join(".busfactory/workflows");
     std::fs::create_dir_all(&wfs).unwrap();
@@ -240,7 +270,14 @@ fn tool_for(wf: &str, bridge: mpsc::Sender<Dispatch>, pool: Arc<Shared>) -> (Run
     let (tx, _rx) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx.clone());
     orch.set_roster(Roster::of(agents().values()));
-    let hooks = Arc::new(HookRunner::new(&Hooks::default(), vec![], dir.path().to_path_buf(), "s".into(), None, None));
+    let hooks = Arc::new(HookRunner::new(
+        &Hooks::default(),
+        vec![],
+        dir.path().to_path_buf(),
+        "s".into(),
+        None,
+        None,
+    ));
     let schedule = Schedule {
         root: dir.path().join("runs"),
         grants: Mutex::new(None),
@@ -248,8 +285,22 @@ fn tool_for(wf: &str, bridge: mpsc::Sender<Dispatch>, pool: Arc<Shared>) -> (Run
         redactor: Redactor::new(),
         port: Arc::new(Port),
     };
-    let tool = RunWorkflow::new(orch, hooks, busfactory_core::workflow::dirs(dir.path(), None), Some(bridge), Some(schedule), Some(pool));
-    let cx = ToolCx { run: RunId::new(), cwd: dir.path().to_path_buf(), cancel: CancellationToken::new(), limits: ToolLimits::default(), tx, memory: None };
+    let tool = RunWorkflow::new(
+        orch,
+        hooks,
+        busfactory_core::workflow::dirs(dir.path(), None),
+        Some(bridge),
+        Some(schedule),
+        Some(pool),
+    );
+    let cx = ToolCx {
+        run: RunId::new(),
+        cwd: dir.path().to_path_buf(),
+        cancel: CancellationToken::new(),
+        limits: ToolLimits::default(),
+        tx,
+        memory: None,
+    };
     (tool, cx, dir)
 }
 
@@ -261,7 +312,10 @@ async fn pooled(rig: &Rig, n: usize) {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("{n} sessions never reached the pool: {:?}", rig.pool.with(|p| p.sessions().to_vec()));
+    panic!(
+        "{n} sessions never reached the pool: {:?}",
+        rig.pool.with(|p| p.sessions().to_vec())
+    );
 }
 
 struct Clients {
@@ -272,10 +326,29 @@ struct Clients {
 
 /// Starts claude-a, waits for the pool to have it, then claude-b, so the first session is always a.
 async fn two_clients(rig: &Rig, models: [Option<&'static str>; 2], drop_a: bool) -> Clients {
-    let (stop, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    let mut threads = vec![agent(rig.dir.clone(), "claude-a", models[0], WORK, drop_a, go.clone(), stop.clone())];
+    let (stop, go) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let mut threads = vec![agent(
+        rig.dir.clone(),
+        "claude-a",
+        models[0],
+        WORK,
+        drop_a,
+        go.clone(),
+        stop.clone(),
+    )];
     pooled(rig, 1).await;
-    threads.push(agent(rig.dir.clone(), "claude-b", models[1], WORK, false, go.clone(), stop.clone()));
+    threads.push(agent(
+        rig.dir.clone(),
+        "claude-b",
+        models[1],
+        WORK,
+        false,
+        go.clone(),
+        stop.clone(),
+    ));
     pooled(rig, 2).await;
     Clients { stop, go, threads }
 }
@@ -291,11 +364,14 @@ impl Clients {
 }
 
 async fn run_fan(tool: &RunWorkflow, cx: &ToolCx) -> String {
-    tokio::time::timeout(Duration::from_secs(30), tool.call(cx, json!({"name": "fan", "input": "the login bug"})))
-        .await
-        .expect("the run did not finish")
-        .map(|o| o.content)
-        .unwrap_or_else(|e| format!("{e:?}"))
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        tool.call(cx, json!({"name": "fan", "input": "the login bug"})),
+    )
+    .await
+    .expect("the run did not finish")
+    .map(|o| o.content)
+    .unwrap_or_else(|e| format!("{e:?}"))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -307,7 +383,10 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
     // `model:opus` patterns are for the model test), and four of them may run at once.
     let mut fanout = String::new();
     for line in FANOUT.lines().filter(|l| !l.starts_with("attach_to")) {
-        fanout.push_str(&line.replace("agent = \"plan\"", "agent = \"explore\"\nruntime = \"attached\""));
+        fanout.push_str(&line.replace(
+            "agent = \"plan\"",
+            "agent = \"explore\"\nruntime = \"attached\"",
+        ));
         fanout.push('\n');
     }
     fanout.push_str("\n[limits]\nmax_parallel = 4\n");
@@ -317,20 +396,41 @@ async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
     assert!(content.contains("completed, 5 steps"), "{content}");
     {
         let s = rig.seen.lock().unwrap();
-        assert_eq!(s.open, 2, "both connections are still open: {:?}", s.connected);
+        assert_eq!(
+            s.open, 2,
+            "both connections are still open: {:?}",
+            s.connected
+        );
         assert_eq!(s.most_open, 2, "two connections were open at once");
-        assert_eq!(s.most_at_once, 2, "two sessions run two steps together, the rest wait: {:?}", s.pulled);
+        assert_eq!(
+            s.most_at_once, 2,
+            "two sessions run two steps together, the rest wait: {:?}",
+            s.pulled
+        );
         assert_eq!(s.most_on_one, 1, "a session holds one step at a time");
         for lane in ["Lane A", "Lane B", "Lane C", "Lane D"] {
-            assert_eq!(s.pulled.iter().filter(|p| p.1.starts_with(lane)).count(), 1, "{lane}: {:?}", s.pulled);
+            assert_eq!(
+                s.pulled.iter().filter(|p| p.1.starts_with(lane)).count(),
+                1,
+                "{lane}: {:?}",
+                s.pulled
+            );
         }
         for client in ["claude-a", "claude-b"] {
-            assert!(s.pulled.iter().any(|p| p.0 == client), "{client} was given nothing: {:?}", s.pulled);
+            assert!(
+                s.pulled.iter().any(|p| p.0 == client),
+                "{client} was given nothing: {:?}",
+                s.pulled
+            );
         }
     }
     let rows = rig.pool.with(|p| p.rows());
     assert_eq!(rows.len(), 5, "{rows:?}");
-    assert!(rows.iter().all(|r| r.state == State::Done && r.attempts == 1), "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|r| r.state == State::Done && r.attempts == 1),
+        "{rows:?}"
+    );
     clients.end();
 }
 
@@ -343,11 +443,30 @@ async fn j479_a_real_client_that_drops_mid_step_is_retried_on_the_other_exactly_
     clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 1 steps"), "{content}");
-    let who: Vec<String> = rig.seen.lock().unwrap().pulled.iter().map(|p| p.0.clone()).collect();
-    assert_eq!(who, ["claude-a", "claude-b"], "one try on the client that dropped, one retry on the other");
+    let who: Vec<String> = rig
+        .seen
+        .lock()
+        .unwrap()
+        .pulled
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+    assert_eq!(
+        who,
+        ["claude-a", "claude-b"],
+        "one try on the client that dropped, one retry on the other"
+    );
     let rows = rig.pool.with(|p| p.rows());
-    assert_eq!((rows[0].state, rows[0].attempts, rows[0].session.as_deref()), (State::Done, 2, Some("claude-b")), "{rows:?}");
-    assert_eq!(rig.pool.with(|p| p.sessions().len()), 1, "the dropped client left the pool");
+    assert_eq!(
+        (rows[0].state, rows[0].attempts, rows[0].session.as_deref()),
+        (State::Done, 2, Some("claude-b")),
+        "{rows:?}"
+    );
+    assert_eq!(
+        rig.pool.with(|p| p.sessions().len()),
+        1,
+        "the dropped client left the pool"
+    );
     clients.end();
 }
 
@@ -356,23 +475,60 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     // The accept prompt says what the client declared, and the pool remembers it.
     let mut att = Attachments::new(true, false);
     let now = Instant::now();
-    let asked = att.request_attach("claude-b", None, &[], (Some(4242), Some("/work/b"), Some("opus")), &[], now).unwrap();
+    let asked = att
+        .request_attach(
+            "claude-b",
+            None,
+            &[],
+            (Some(4242), Some("/work/b"), Some("opus")),
+            &[],
+            now,
+        )
+        .unwrap();
     let banner = att.banner().unwrap();
-    assert!(banner.contains("opus") && banner.contains("declared by the client"), "{banner}");
+    assert!(
+        banner.contains("opus") && banner.contains("declared by the client"),
+        "{banner}"
+    );
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 
     // Over the socket: claude-a runs on sonnet, claude-b on opus, and the step wants opus.
     let rig = rig(8);
     let clients = two_clients(&rig, [Some("sonnet"), Some("opus")], false).await;
-    let models: Vec<(String, String)> = rig.pool.with(|p| p.sessions().iter().map(|s| (s.name.clone(), s.model.clone())).collect());
-    assert_eq!(models, [("claude-a".to_owned(), "sonnet".to_owned()), ("claude-b".to_owned(), "opus".to_owned())]);
+    let models: Vec<(String, String)> = rig.pool.with(|p| {
+        p.sessions()
+            .iter()
+            .map(|s| (s.name.clone(), s.model.clone()))
+            .collect()
+    });
+    assert_eq!(
+        models,
+        [
+            ("claude-a".to_owned(), "sonnet".to_owned()),
+            ("claude-b".to_owned(), "opus".to_owned())
+        ]
+    );
     let (tool, cx, _dir) = tool_for(OPUS_LANE, rig.dispatch.clone(), rig.pool.clone());
     clients.go.store(true, Ordering::SeqCst);
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 1 steps"), "{content}");
-    let who: Vec<String> = rig.seen.lock().unwrap().pulled.iter().map(|p| p.0.clone()).collect();
-    assert_eq!(who, ["claude-b"], "only the opus session was given the opus step");
-    assert_eq!(rig.pool.with(|p| p.rows())[0].session.as_deref(), Some("claude-b"));
+    let who: Vec<String> = rig
+        .seen
+        .lock()
+        .unwrap()
+        .pulled
+        .iter()
+        .map(|p| p.0.clone())
+        .collect();
+    assert_eq!(
+        who,
+        ["claude-b"],
+        "only the opus session was given the opus step"
+    );
+    assert_eq!(
+        rig.pool.with(|p| p.rows())[0].session.as_deref(),
+        Some("claude-b")
+    );
     clients.end();
 }
 
@@ -402,10 +558,16 @@ fn j479_a_headless_run_refuses_an_attached_step_before_it_starts() {
     let out = busfactory(h, &["run", "--workflow", "pool-fanout", "--", "the bug"]);
     assert_ne!(out.status.code(), Some(0), "{}", stderr(&out));
     let err = stderr(&out);
-    assert!(err.contains("attached") && err.contains("nothing was started"), "{err}");
+    assert!(
+        err.contains("attached") && err.contains("nothing was started"),
+        "{err}"
+    );
     // The plan step in front of the lanes never ran: no run was made.
     let runs = h.join(".local/share/busfactory/workflow-runs");
-    assert!(!runs.exists() || std::fs::read_dir(&runs).unwrap().next().is_none(), "a run was started: {err}");
+    assert!(
+        !runs.exists() || std::fs::read_dir(&runs).unwrap().next().is_none(),
+        "a run was started: {err}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -436,7 +598,10 @@ async fn j479_the_client_name_flag_and_variable_name_the_connection() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let connected = rig.seen.lock().unwrap().connected.clone();
-        assert!(connected.iter().any(|n| n == want), "{want} not in {connected:?}");
+        assert!(
+            connected.iter().any(|n| n == want),
+            "{want} not in {connected:?}"
+        );
         drop(c);
     }
 }

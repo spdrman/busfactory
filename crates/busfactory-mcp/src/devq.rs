@@ -517,7 +517,9 @@ impl Server {
     /// The pool the devq tools act on (`--devq`). Without it none of them is listed.
     pub fn with_devq(mut self, devq: Devq) -> Self {
         self.devq = Some(devq);
-        self.shared.devq.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.shared
+            .devq
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self
     }
 

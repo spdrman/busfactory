@@ -146,7 +146,9 @@ impl Global {
     }
 
     /// The XDG paths from the environment, with `--config` standing in for `BUSFACTORY_CONFIG`.
-    pub fn paths(&self) -> Result<busfactory_core::persist::paths::Paths, busfactory_core::BusfactoryError> {
+    pub fn paths(
+        &self,
+    ) -> Result<busfactory_core::persist::paths::Paths, busfactory_core::BusfactoryError> {
         let mut paths = busfactory_core::persist::paths::Paths::from_env()
             .map_err(|e| std::io::Error::other(e.to_string()))?;
         if let Some(c) = &self.config {
@@ -1194,8 +1196,20 @@ mod tests {
 
     #[test]
     fn doctor_takes_a_session_and_the_name_helpers_parse() {
-        let cli = Cli::try_parse_from(["busfactory", "doctor", "--session", "01JC0000000000000000000000"]).unwrap();
-        let Some(Command::Doctor { session, devq: false }) = cli.command else { panic!() };
+        let cli = Cli::try_parse_from([
+            "busfactory",
+            "doctor",
+            "--session",
+            "01JC0000000000000000000000",
+        ])
+        .unwrap();
+        let Some(Command::Doctor {
+            session,
+            devq: false,
+        }) = cli.command
+        else {
+            panic!()
+        };
         assert_eq!(session.as_deref(), Some("01JC0000000000000000000000"));
         for sub in ["agent", "account", "session", "workflow"] {
             assert!(

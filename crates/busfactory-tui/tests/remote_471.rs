@@ -51,7 +51,10 @@ fn call(r: &mut Rig, line: &str) -> Result<Json, String> {
         ask: Ask::Command { line: line.into() },
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     r.settle();
     rx.try_recv().expect("every call is answered at once")
 }
@@ -77,10 +80,17 @@ fn j471_workflow_list_answers_with_the_workflows_and_opens_nothing() {
         .iter()
         .filter_map(|w| w["name"].as_str())
         .collect();
-    assert_eq!(names, ["fix", "build", "review", "explore", "resolve-issues"], "{out}");
+    assert_eq!(
+        names,
+        ["fix", "build", "review", "explore", "resolve-issues"],
+        "{out}"
+    );
     assert_eq!(out["workflows"][0]["agents"][0], "explore", "{out}");
     assert_eq!(modal(&r), None, "no screen opened");
-    assert_eq!(r.ui.prompt.text, "half a sentence", "the user's typing is untouched");
+    assert_eq!(
+        r.ui.prompt.text, "half a sentence",
+        "the user's typing is untouched"
+    );
 }
 
 #[test]
@@ -88,7 +98,10 @@ fn j471_workflow_show_answers_one_workflow_and_names_the_one_that_is_missing() {
     let mut r = rig();
     let out = call(&mut r, "/workflow show resolve-issues").expect("show answers");
     assert_eq!(out["workflow"]["name"], "resolve-issues", "{out}");
-    assert_eq!(out["workflow"]["description"], "the resolve-issues workflow", "{out}");
+    assert_eq!(
+        out["workflow"]["description"], "the resolve-issues workflow",
+        "{out}"
+    );
     assert_eq!(modal(&r), None);
     let why = call(&mut r, "/workflow show nope").unwrap_err();
     assert!(why.contains("no workflow named nope"), "{why}");
@@ -105,13 +118,19 @@ fn j471_agents_and_accounts_answer_without_a_key_or_a_screen() {
         .iter()
         .filter_map(|a| a["name"].as_str())
         .collect();
-    assert!(names.contains(&"explore") && names.contains(&"search"), "{agents}");
+    assert!(
+        names.contains(&"explore") && names.contains(&"search"),
+        "{agents}"
+    );
 
     let accounts = call(&mut r, "/accounts").expect("accounts answers");
     let row = &accounts["accounts"][0];
     assert_eq!(row["name"], "work", "{accounts}");
     assert_eq!(row["provider"], "anthropic", "{accounts}");
-    assert!(!accounts.to_string().contains("keyring"), "a key reference is not an answer: {accounts}");
+    assert!(
+        !accounts.to_string().contains("keyring"),
+        "a key reference is not an answer: {accounts}"
+    );
     assert_eq!(modal(&r), None);
 }
 
@@ -130,7 +149,13 @@ fn j471_log_answers_with_the_transcript_session_transcript_gives() {
     text_stream(&mut r.app, 1, "I read the failing test first.");
     r.settle();
     let out = call(&mut r, "/log").expect("log answers");
-    assert!(out["transcript"].as_str().unwrap_or("").contains("I read the failing test first."), "{out}");
+    assert!(
+        out["transcript"]
+            .as_str()
+            .unwrap_or("")
+            .contains("I read the failing test first."),
+        "{out}"
+    );
     assert!(out["log"].is_array(), "{out}");
     assert_eq!(modal(&r), None);
 }
@@ -142,7 +167,11 @@ fn j471_an_answered_command_is_tagged_mcp_in_the_session_log() {
     for line in ["/workflow list", "/agents", "/accounts"] {
         call(&mut r, line).unwrap();
         let rows = tagged_rows(&r);
-        assert!(rows.iter().any(|t| t.contains("editor") && t.contains(line)), "{line}: {rows:?}");
+        assert!(
+            rows.iter()
+                .any(|t| t.contains("editor") && t.contains(line)),
+            "{line}: {rows:?}"
+        );
     }
 }
 
@@ -220,11 +249,20 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
     ];
     let listed: Vec<String> = commands::help_lines()
         .iter()
-        .map(|(l, _)| l.split_whitespace().next().unwrap_or("").trim_start_matches('/').to_owned())
+        .map(|(l, _)| {
+            l.split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('/')
+                .to_owned()
+        })
         .collect();
     let covered: Vec<&str> = table.iter().map(|t| t.0).collect();
     for name in &listed {
-        assert!(covered.contains(&name.as_str()), "/{name} is on the slash line but in neither bucket");
+        assert!(
+            covered.contains(&name.as_str()),
+            "/{name} is on the slash line but in neither bucket"
+        );
     }
     let mut wrong = Vec::new();
     for (name, line, refusal) in table {
@@ -234,7 +272,9 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
             (Err(why), false) if why.contains(refusal) && why.contains("keyboard") => {}
             (got, _) => wrong.push(format!("/{name} ({line}): wanted {refusal:?}, got {got:?}")),
         }
-        if modal(&r).is_some_and(|m| !["help", "cost"].contains(&m.as_str()) && !m.starts_with("status")) {
+        if modal(&r)
+            .is_some_and(|m| !["help", "cost"].contains(&m.as_str()) && !m.starts_with("status"))
+        {
             wrong.push(format!("/{name} left screen {:?} open", modal(&r)));
         }
     }

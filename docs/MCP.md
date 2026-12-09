@@ -397,7 +397,7 @@ Relaying a run's own permission prompts to the client through the same mechanism
 |---|---|---|
 | `busfactory://workflows` | `application/json` | the `workflow_list` result |
 | `busfactory://workflows/{scope}/{name}` | `application/toml` | the workflow file, redacted |
-| `busfactory://schema/workflow` | `application/schema+json` | `docs/schemas/workflow/v1.json`, byte for byte |
+| `busfactory://schema/workflow` | `application/schema+json` | `crates/busfactory-mcp/schemas/workflow/v1.json`, byte for byte |
 | `busfactory://agents` | `application/json` | the `agent_list` result |
 | `busfactory://runs/{run}` (`--allow run`) | `application/json` | the `run_status` body without `tail` |
 | `busfactory://runs/{run}/log` (`--allow run`) | `text/plain` | the redacted output of the run, see below |

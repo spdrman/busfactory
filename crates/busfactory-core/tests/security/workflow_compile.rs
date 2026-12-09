@@ -336,7 +336,7 @@ fn thirty_thousand_random_workflows_never_panic_the_compiler() {
     let mut seeds: Vec<String> = Vec::new();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for dir in [
-        "examples/workflows",
+        "crates/busfactory-core/assets/workflows",
         "fixtures/workflows/graph",
         "fixtures/workflows/graph-invalid",
         "fixtures/workflows/valid",

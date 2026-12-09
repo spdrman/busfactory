@@ -43,14 +43,27 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
     Some(take(args, name, &[]).map(|_| {
         let shown = |p: &std::path::Path| server.shorten(&p.to_string_lossy());
         if name == "config_path" {
-            let project = busfactory_core::persist::paths::project_dir(&server.project).join("settings.toml");
-            return server.data_result("where the config lives", json!({ "user": shown(&server.paths.config_file()), "project": shown(&project) }));
+            let project =
+                busfactory_core::persist::paths::project_dir(&server.project).join("settings.toml");
+            return server.data_result(
+                "where the config lives",
+                json!({ "user": shown(&server.paths.config_file()), "project": shown(&project) }),
+            );
         }
         match (super::load_config(server), name) {
-            (Ok(l), "config_show") => server.data_result("the merged config", json!({ "config": l.config, "warnings": l.warnings })),
-            (Ok(l), _) => server.data_result("the result of checking the config", json!({ "ok": true, "warnings": l.warnings })),
+            (Ok(l), "config_show") => server.data_result(
+                "the merged config",
+                json!({ "config": l.config, "warnings": l.warnings }),
+            ),
+            (Ok(l), _) => server.data_result(
+                "the result of checking the config",
+                json!({ "ok": true, "warnings": l.warnings }),
+            ),
             (Err(e), "config_show") => failed(server, &e),
-            (Err(e), _) => server.data_result("the result of checking the config", json!({ "ok": false, "warnings": [], "error": server.shorten(&e) })),
+            (Err(e), _) => server.data_result(
+                "the result of checking the config",
+                json!({ "ok": false, "warnings": [], "error": server.shorten(&e) }),
+            ),
         }
     }))
 }

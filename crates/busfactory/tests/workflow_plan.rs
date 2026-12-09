@@ -89,7 +89,7 @@ fn plan_dry_run_prints_the_same_plan_every_time() {
 fn plan_without_dry_run_is_a_usage_error_and_starts_nothing() {
     let home = xdg_temp();
     let h = home.path();
-    install(h, "examples/workflows/fix.toml", "fix");
+    install(h, "crates/busfactory-core/assets/workflows/fix.toml", "fix");
     let out = busfactory(h, &["workflow", "plan", "fix"]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(stderr(&out).contains("--dry-run"), "{}", stderr(&out));
@@ -407,7 +407,7 @@ fn plan_and_diff_print_no_escape_sequences_and_a_bundled_name_plans() {
     let esc = "name = \"esc\"\ndescription = \"d\"\n\n[[step]]\nagent = \"explore\"\nprompt = \"look \\u001b[2J{{input}}\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"{{prev.summary}}\"\ngate = \"printf '\\u001b]0;owned\\u0007'; exit 0\"\n";
     fs::write(dir.join("esc.toml"), esc).unwrap();
     fs::copy(
-        root().join("examples/workflows/fix.toml"),
+        root().join("crates/busfactory-core/assets/workflows/fix.toml"),
         dir.join("fix.toml"),
     )
     .unwrap();

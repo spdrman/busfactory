@@ -63,7 +63,7 @@ Every capability field is optional and the layers merge field by field, so an ol
 * `[[account]] fallback = ["other-account"]` and `[defaults] fallback_on = [...]` move a run to the next account when one runs out of quota or is overloaded before the first token. Off unless you write it.
 * More `auth` forms: `oauth = true` (where a vendor publishes a login for third-party apps), `sigv4`, `aws_env` and `aws_profile` (Bedrock), `gcloud` (Vertex). The old forms are untouched.
 * More providers: `gemini` (the native API), `bedrock` and `vertex` (Claude on those clouds), and the presets in `docs/CAPABILITIES.md`.
-* The built-in model tables moved to `catalog/` at the repo root. Nothing about `models()` or prices changes, and I fetch no third-party catalog at run time.
+* The built-in model tables moved to `catalog/` inside the provider crate (`crates/busfactory-provider/catalog/`). Nothing about `models()` or prices changes, and I fetch no third-party catalog at run time.
 * `busfactory doctor` prints a row per provider and warns about a `[[provider]]` no account uses. A `base_url` that is plain `http://` to an address that is not this machine or a private network gets a warning when the config loads.
 
 # From 0.2.x to the EPIC A model (assumption, #295)

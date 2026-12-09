@@ -50,7 +50,13 @@ pub struct SessionMeta {
 }
 
 impl SessionMeta {
-    pub fn new(id: SessionId, started: String, topic: Option<String>, cwd: PathBuf, lead: &str) -> Self {
+    pub fn new(
+        id: SessionId,
+        started: String,
+        topic: Option<String>,
+        cwd: PathBuf,
+        lead: &str,
+    ) -> Self {
         Self {
             schema_version: SCHEMA,
             id: id.to_string(),
@@ -154,7 +160,13 @@ impl SessionWriter {
 
     /// The message a run was started with (the lead's prompt, or a worker's task). `via` is the
     /// client that sent it, from the run's meta (#274).
-    pub fn prompt(&mut self, run: RunId, at: SystemTime, text: &str, via: Option<&str>) -> io::Result<()> {
+    pub fn prompt(
+        &mut self,
+        run: RunId,
+        at: SystemTime,
+        text: &str,
+        via: Option<&str>,
+    ) -> io::Result<()> {
         match self.runs.get_mut(&run) {
             Some(t) => t.user(at, text, via),
             None => Ok(()),
@@ -181,14 +193,23 @@ impl SessionWriter {
                 Msg::Via { client, .. } => Some(client.as_str()),
                 _ => None,
             };
-            let message = !text.starts_with('/') && crate::orchestrator::parse_mentions(text).is_empty();
+            let message =
+                !text.starts_with('/') && crate::orchestrator::parse_mentions(text).is_empty();
             if let (true, Some(t)) = (message, self.lead.and_then(|l| self.runs.get_mut(&l))) {
                 t.user(at, text, via)?;
             }
         }
         match msg {
-            Msg::RunStarted { run, role: crate::Role::Lead, .. } => self.lead = Some(*run),
-            Msg::RunFinished { run, .. } | Msg::RunFailed { run, .. } if self.lead == Some(*run) => self.lead = None,
+            Msg::RunStarted {
+                run,
+                role: crate::Role::Lead,
+                ..
+            } => self.lead = Some(*run),
+            Msg::RunFinished { run, .. } | Msg::RunFailed { run, .. }
+                if self.lead == Some(*run) =>
+            {
+                self.lead = None
+            }
             _ => {}
         }
         if let Some(mut line) = msg_to_json(msg) {

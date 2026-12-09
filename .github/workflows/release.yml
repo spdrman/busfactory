@@ -2,18 +2,24 @@ name: release
 
 # A push to the `release` branch is the whole release: prepare checks, build packages six targets,
 # package writes the SBOM and SHA256SUMS, publish signs, tags and creates the GitHub release,
-# verify downloads what was published and checks it, finalize renders the Homebrew formula onto
-# `release` and merges `release` into `main`. docs/RELEASE.md has the procedure, the failure story
+# verify downloads what was published and checks it, finalize merges `release` into `main` and commits
+# the rendered Homebrew formulae on `main` (nothing is pushed to `release`, so requiring the gate check
+# there cannot stop it). docs/RELEASE.md has the procedure, the failure story
 # and the rollback steps.
 #
 # prepare also runs tools/release-attest/verify.sh: the release commit must carry a signed local run of
 # the suites in docs/TESTING.md, or a push stops there and publish never starts (a dry run only warns).
 #
+# crates publishes the Rust crates to the private cargo registry `busfactory` once verify has passed, from
+# the `release` environment that holds BUSFACTORY_CARGO_TOKEN. finalize then moves the `latest` tag to the
+# release commit, before it merges release into main. The PR gate in front of all this is release-verify.yml;
+# release-open.yml opens that PR.
+#
 # `workflow_dispatch` is a dry run: prepare, build and package run, and nothing else. Every job that
 # tags, signs, publishes or merges has the push-to-release condition on the job itself (and the
 # steps that do the writing repeat it), so a dispatch, from any ref, skips them whatever the inputs.
 #
-# Pushes made with GITHUB_TOKEN (the formula commit and the merge into main) do not start new workflow
+# Pushes made with GITHUB_TOKEN (the merge into main and the formula commit on top of it) do not start new workflow
 # runs, so finalize cannot retrigger this workflow. If a token that does retrigger ever replaces it,
 # the second run stops in prepare anyway, because the tag it would create already exists.
 
@@ -193,11 +199,70 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The desktop GUI build for the Homebrew formula busfactory-gui: the CLI and busfactory-desktop in one
+  # archive, macOS arm64 only (the only target the GUI has been built and tried on). The artifact name
+  # starts with busfactory-, so package picks it up with the rest and it is hashed, signed and checked
+  # like every other asset.
+  desktop:
+    name: desktop aarch64-apple-darwin
+    needs: prepare
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Rust toolchains
+        run: |
+          # the CLI is pinned to 1.89 by rust-toolchain.toml, the desktop crate to 1.90 by its own
+          rustup toolchain install 1.89 --profile minimal --no-self-update
+          rustup toolchain install 1.90 --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: desktop
+          workspaces: |
+            .
+            desktop/src-tauri
+      - name: Front end
+        run: |
+          (cd shared-ui && npm ci && npm run build)
+          (cd desktop && npm ci)
+      - name: Desktop app
+        # --locked stays on: a lockfile that disagrees with the manifests must fail the release.
+        run: cd desktop && npx tauri build --no-bundle -- --locked
+      - name: CLI
+        env:
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$PUBLISH" = true ]; then export BUSFACTORY_TAG="$TAG"; fi
+          export BUSFACTORY_COMMIT="${SHA:0:12}"
+          cargo build --release --locked -p busfactory
+      - name: Package
+        run: |
+          name=busfactory-desktop-aarch64-apple-darwin
+          mkdir -p "dist/$name"
+          cp target/release/busfactory desktop/src-tauri/target/release/busfactory-desktop LICENSE README.md "dist/$name/"
+          cd dist
+          tar czf "$name.tar.gz" "$name"
+          rm -r "$name"
+          ls -l
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: busfactory-desktop-aarch64-apple-darwin
+          path: dist/*
+          if-no-files-found: error
+
   # Read-only: collects the archives, writes the SBOM, copies the installers and writes SHA256SUMS.
   # The dry run ends here.
   package:
     name: package
-    needs: [prepare, build]
+    needs: [prepare, build, desktop]
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -226,6 +291,15 @@ jobs:
           for f in install.sh install.ps1; do
             if [ -f "$f" ]; then cp "$f" dist/; else echo "::warning::$f not on this commit"; fi
           done
+      - name: Desktop formula
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          # busfactory-gui.rb is rendered here, before SHA256SUMS, so it is hashed and signed with the rest.
+          (cd dist && sha256sum busfactory-desktop-aarch64-apple-darwin.tar.gz) > "$RUNNER_TEMP/desktop-sums"
+          sh packaging/homebrew/render-gui-formula.sh "$VERSION" "$RUNNER_TEMP/desktop-sums" dist/busfactory-gui.rb
+          ruby -c dist/busfactory-gui.rb
+          if grep -q 'PLACEHOLDER CHECKSUMS' dist/busfactory-gui.rb; then echo "::error::placeholder desktop formula"; exit 1; fi
       - name: SHA256SUMS
         working-directory: dist
         run: |
@@ -325,6 +399,7 @@ jobs:
             for f in busfactory-aarch64-apple-darwin.tar.gz busfactory-x86_64-apple-darwin.tar.gz \
                      busfactory-x86_64-unknown-linux-gnu.tar.gz busfactory-aarch64-unknown-linux-gnu.tar.gz \
                      busfactory-x86_64-unknown-linux-musl.tar.gz busfactory-x86_64-pc-windows-msvc.zip \
+                     busfactory-desktop-aarch64-apple-darwin.tar.gz busfactory-gui.rb \
                      busfactory.cdx.json SHA256SUMS install.sh install.ps1; do
               echo "$f"
               echo "$f.sigstore.json"
@@ -345,6 +420,15 @@ jobs:
           expected=$(find . -maxdepth 1 -type f ! -name '*.sigstore.json' ! -name SHA256SUMS -printf '%P\n' | sort)
           [ "$covered" = "$expected" ]
           sha256sum -c SHA256SUMS
+      - name: The GUI formula names the archive it ships with
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          cd rel
+          ruby -c busfactory-gui.rb
+          sum=$(sha256sum busfactory-desktop-aarch64-apple-darwin.tar.gz | cut -d' ' -f1)
+          grep -q "sha256 \"$sum\"" busfactory-gui.rb
+          grep -q "version \"${TAG#v}\"" busfactory-gui.rb
       - name: Signatures verify against this workflow
         env:
           REPO: ${{ github.repository }}
@@ -369,17 +453,86 @@ jobs:
           echo "$out"
           case "$out" in *"tag $TAG, commit ${SHA:0:12}"*) ;; *) echo "::error::unexpected version output"; exit 1 ;; esac
 
+  # Publishes the crates, dependencies first, to the registry in .cargo/config.toml. The only job that sees
+  # the registry token: it comes from the `release` environment, never from the repository.
+  crates:
+    name: crates
+    needs: [prepare, verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install 1.89 --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Publish
+        env:
+          # Gitea wants "Bearer <token>" as the cargo token.
+          CARGO_REGISTRIES_BUSFACTORY_TOKEN: Bearer ${{ secrets.BUSFACTORY_CARGO_TOKEN }}
+          BUSFACTORY_CARGO_TOKEN_SET: ${{ secrets.BUSFACTORY_CARGO_TOKEN != '' }}
+        run: |
+          if [ "$BUSFACTORY_CARGO_TOKEN_SET" != true ]; then echo "::error::secret BUSFACTORY_CARGO_TOKEN is not set in the release environment"; exit 1; fi
+          tools/release-gate/publish-crates.sh
+
+  # Optional: pushes the busfactory-gui formula to a separate tap repository. It only runs when the
+  # repository variable HOMEBREW_TAP_REPO (owner/name) is set; the token is HOMEBREW_TAP_TOKEN in the
+  # `release` environment. Without it the formula is still a release asset, and finalize commits it to
+  # Formula/ on `main`, which makes this repository a tap for it too.
+  tap:
+    name: tap
+    needs: [prepare, verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release' && vars.HOMEBREW_TAP_REPO != ''
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Push the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAP: ${{ vars.HOMEBREW_TAP_REPO }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$TAP_TOKEN" ]; then echo "::error::secret HOMEBREW_TAP_TOKEN is not set in the release environment"; exit 1; fi
+          gh release download "$TAG" --pattern busfactory-gui.rb --dir "$RUNNER_TEMP"
+          ruby -c "$RUNNER_TEMP/busfactory-gui.rb"
+          # The token goes in an http header for these two commands, not in the clone URL, so it is not in .git/config.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          git -c "http.extraheader=$auth" clone --depth 1 "https://github.com/${TAP}.git" "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          mkdir -p Formula
+          cp "$RUNNER_TEMP/busfactory-gui.rb" Formula/busfactory-gui.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/busfactory-gui.rb
+          git commit -m "busfactory-gui $VERSION"
+          git -c "http.extraheader=$auth" push origin HEAD
+
   # Only runs when prepare, build, package, publish and verify all succeeded (a skipped or failed
-  # need stops it), and the conditions are spelled out so that stays true if someone adds an
-  # `always()` here. It commits the formula to `release`, then merges `release` into `main`.
+  # need stops it). `tap` is skipped unless HOMEBREW_TAP_REPO is set, and an `if:` with no status function
+  # gets an implicit `success()`, which is false when a need was skipped: so the condition starts with
+  # `!cancelled()` and checks each need's result itself. It merges `release` into `main`, then commits the
+  # formulae on `main`; it never pushes to `release`.
   finalize:
     name: finalize
-    needs: [prepare, build, package, publish, verify]
+    needs: [prepare, build, package, publish, verify, crates, tap]
     if: >-
+      !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/release' &&
       needs.prepare.result == 'success' && needs.build.result == 'success' &&
       needs.package.result == 'success' && needs.publish.result == 'success' &&
-      needs.verify.result == 'success'
+      needs.verify.result == 'success' && needs.crates.result == 'success' &&
+      (needs.tap.result == 'success' || needs.tap.result == 'skipped')
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -389,7 +542,7 @@ jobs:
           fetch-depth: 0
           # The one place the checkout token is kept: this job pushes.
           persist-credentials: true
-      - name: Formula on release, then release into main
+      - name: Release into main, then the formulae on main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -410,27 +563,41 @@ jobs:
           # The checksums of the published release, not the build artefacts.
           gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           # Overwrites the committed placeholder Formula/busfactory.rb with one rendered from the real sums.
+          # The render script lives in the release tree, so it runs here; the result is kept aside and
+          # committed on main below.
           sh packaging/homebrew/render-formula.sh "$VERSION" "$RUNNER_TEMP/SHA256SUMS"
           test -s Formula/busfactory.rb
           if grep -q 'PLACEHOLDER CHECKSUMS' Formula/busfactory.rb; then echo "::error::placeholder formula left in place"; exit 1; fi
           ruby -c Formula/busfactory.rb
-          git add Formula/busfactory.rb
-          git commit -m "Formula: busfactory $VERSION"
-          git push origin HEAD:refs/heads/release
-          tip=$(git rev-parse HEAD)
+          mkdir "$RUNNER_TEMP/formulae"
+          cp Formula/busfactory.rb "$RUNNER_TEMP/formulae/busfactory.rb"
+          git checkout -- Formula/busfactory.rb
+          # The GUI formula is the signed release asset, as published.
+          gh release download "$TAG" --pattern busfactory-gui.rb --dir "$RUNNER_TEMP"
+          ruby -c "$RUNNER_TEMP/busfactory-gui.rb"
+          cp "$RUNNER_TEMP/busfactory-gui.rb" "$RUNNER_TEMP/formulae/busfactory-gui.rb"
+
+          # `latest` follows the release commit, the one the version tag names. Moving it is a forced push of
+          # a tag, which is the point of it.
+          git tag -f latest "$SHA"
+          git push --force origin refs/tags/latest
 
           git checkout -B main origin/main
-          git merge --no-ff -m "Merge release $TAG into main" "$tip"
+          git merge --no-ff -m "Merge release $TAG into main" "$SHA"
+          # `brew tap` reads the default branch, so the formulae go on main, on top of the merge.
+          cp "$RUNNER_TEMP/formulae/busfactory.rb" "$RUNNER_TEMP/formulae/busfactory-gui.rb" Formula/
+          git add Formula/busfactory.rb Formula/busfactory-gui.rb
+          git commit -m "Formulae: busfactory and busfactory-gui $VERSION"
           git push origin HEAD:refs/heads/main
           {
             echo "### finalize"
-            echo "formula committed to release (\`${tip:0:12}\`), release merged into main"
+            echo "release merged into main, formulae committed on main (\`$(git rev-parse --short=12 HEAD)\`), \`latest\` moved to \`${SHA:0:12}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Says why in the run summary when a real release did not get all the way through.
   summary:
     name: summary
-    needs: [prepare, build, package, publish, verify, finalize]
+    needs: [prepare, build, desktop, package, publish, verify, crates, tap, finalize]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/release'
     runs-on: ubuntu-22.04
     permissions: {}
@@ -440,9 +607,12 @@ jobs:
           RESULTS: |
             prepare ${{ needs.prepare.result }}
             build ${{ needs.build.result }}
+            desktop ${{ needs.desktop.result }}
             package ${{ needs.package.result }}
             publish ${{ needs.publish.result }}
             verify ${{ needs.verify.result }}
+            crates ${{ needs.crates.result }}
+            tap ${{ needs.tap.result }}
             finalize ${{ needs.finalize.result }}
         run: |
           {

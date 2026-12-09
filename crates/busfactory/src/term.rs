@@ -65,8 +65,14 @@ mod tests {
     #[test]
     fn escapes_and_controls_are_stripped_and_plain_text_is_not_copied() {
         assert!(matches!(strip_ansi("plain\ttext\n"), Cow::Borrowed(_)));
-        assert_eq!(strip_ansi("\u{1b}[31mred\u{1b}[0m and \u{1b}[1;32mgreen\u{1b}[m"), "red and green");
-        assert_eq!(strip_ansi("a\u{1b}]0;title\u{7}b\u{1b}]8;;http://x\u{1b}\\c"), "abc");
+        assert_eq!(
+            strip_ansi("\u{1b}[31mred\u{1b}[0m and \u{1b}[1;32mgreen\u{1b}[m"),
+            "red and green"
+        );
+        assert_eq!(
+            strip_ansi("a\u{1b}]0;title\u{7}b\u{1b}]8;;http://x\u{1b}\\c"),
+            "abc"
+        );
         assert_eq!(strip_ansi("bell\u{7}\r\nline"), "bell\nline");
         assert_eq!(strip_ansi("é\u{1b}Mü"), "éü");
     }

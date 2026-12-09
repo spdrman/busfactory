@@ -43,8 +43,21 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         return None;
     }
     Some((|| {
-        let map = take(args, name, if name == "handoff_show" { &["path", "topic"] } else { &["topic"] })?;
-        let topic = match map.get("topic").and_then(Value::as_str).map(clean_topic).transpose() {
+        let map = take(
+            args,
+            name,
+            if name == "handoff_show" {
+                &["path", "topic"]
+            } else {
+                &["topic"]
+            },
+        )?;
+        let topic = match map
+            .get("topic")
+            .and_then(Value::as_str)
+            .map(clean_topic)
+            .transpose()
+        {
             Ok(t) => t,
             Err(e) => return Ok(failed(server, &e)),
         };
@@ -69,13 +82,25 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         let path: PathBuf = match map.get("path").and_then(Value::as_str) {
             // A client names a file, so it has to be one of the handoffs, not any file.
             Some(p) => match std::fs::canonicalize(p) {
-                Ok(c) if std::fs::canonicalize(layout.handoffs()).is_ok_and(|r| c.starts_with(r)) && c.extension().is_some_and(|e| e == "yaml") => c,
-                _ => return Ok(failed(server, "path: not a handoff under the handoff directory (handoff_list shows them)")),
+                Ok(c)
+                    if std::fs::canonicalize(layout.handoffs()).is_ok_and(|r| c.starts_with(r))
+                        && c.extension().is_some_and(|e| e == "yaml") =>
+                {
+                    c
+                }
+                _ => {
+                    return Ok(failed(
+                        server,
+                        "path: not a handoff under the handoff directory (handoff_list shows them)",
+                    ))
+                }
             },
             None => match found.into_iter().next() {
                 Some(p) => p,
                 // Asking for "the newest" of nothing is an empty answer; a topic that was named is a miss.
-                None if topic.is_none() => return Ok(server.data_result("no handoff yet", json!({ "path": null }))),
+                None if topic.is_none() => {
+                    return Ok(server.data_result("no handoff yet", json!({ "path": null })))
+                }
                 None => return Ok(failed(server, "no handoff yet for that topic")),
             },
         };
@@ -88,12 +113,30 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
                 let mut v = h.to_json();
                 // The keys the schema names stay at the top; whatever else the file has goes under `extra`.
                 let known = [
-                    "session", "date", "status", "outcome", "goal", "now", "test", "done_this_session", "blockers", "questions",
-                    "decisions", "findings", "worked", "failed", "next", "files",
+                    "session",
+                    "date",
+                    "status",
+                    "outcome",
+                    "goal",
+                    "now",
+                    "test",
+                    "done_this_session",
+                    "blockers",
+                    "questions",
+                    "decisions",
+                    "findings",
+                    "worked",
+                    "failed",
+                    "next",
+                    "files",
                 ];
                 let mut extra = serde_json::Map::new();
                 if let Some(m) = v.as_object_mut() {
-                    let odd: Vec<String> = m.keys().filter(|k| !known.contains(&k.as_str())).cloned().collect();
+                    let odd: Vec<String> = m
+                        .keys()
+                        .filter(|k| !known.contains(&k.as_str()))
+                        .cloned()
+                        .collect();
                     for k in odd {
                         extra.insert(k.clone(), m.remove(&k).unwrap_or_default());
                     }

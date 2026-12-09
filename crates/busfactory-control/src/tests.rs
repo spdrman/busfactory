@@ -273,29 +273,65 @@ fn one_client_controls_the_session_at_a_time() {
     let (mut first, answer) = raw_hello(&ep.socket(), token.trim());
     assert_eq!(answer["ok"], true);
     let mut first_reader = BufReader::new(first.try_clone().unwrap());
-    let took = ask_line(&mut first, &mut first_reader, json!({"id": 1, "op": "send", "text": "go"}));
+    let took = ask_line(
+        &mut first,
+        &mut first_reader,
+        json!({"id": 1, "op": "send", "text": "go"}),
+    );
     assert_eq!(took["ok"], true, "{took}");
     // The same name twice is refused at hello.
     let (_dup, answer) = raw_hello(&ep.socket(), token.trim());
     assert_eq!(answer["ok"], false, "{answer}");
-    assert!(answer["error"].as_str().unwrap().contains("--client-name"), "{answer}");
+    assert!(
+        answer["error"].as_str().unwrap().contains("--client-name"),
+        "{answer}"
+    );
     // Another name connects, and is refused only when it tries to control.
     let mut second = UnixStream::connect(ep.socket()).unwrap();
-    second.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    writeln!(second, "{}", json!({"hello": 1, "token": token.trim(), "client": "other"})).unwrap();
+    second
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    writeln!(
+        second,
+        "{}",
+        json!({"hello": 1, "token": token.trim(), "client": "other"})
+    )
+    .unwrap();
     let mut second_reader = BufReader::new(second.try_clone().unwrap());
     let mut line = String::new();
     second_reader.read_line(&mut line).unwrap();
     assert!(line.contains("\"ok\":true"), "{line}");
-    let refused = ask_line(&mut second, &mut second_reader, json!({"id": 1, "op": "send", "text": "me too"}));
+    let refused = ask_line(
+        &mut second,
+        &mut second_reader,
+        json!({"id": 1, "op": "send", "text": "me too"}),
+    );
     assert_eq!(refused["ok"], false, "{refused}");
-    assert!(refused["error"].as_str().unwrap().contains("another client (raw)"), "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("another client (raw)"),
+        "{refused}"
+    );
     // Once the first one goes, the slot is free and the session saw both ends of the first.
     drop((first, first_reader));
-    assert!(wait_for(&l.seen, "disconnected raw"), "{:?}", l.seen.lock().unwrap());
-    let took = ask_line(&mut second, &mut second_reader, json!({"id": 2, "op": "send", "text": "now me"}));
+    assert!(
+        wait_for(&l.seen, "disconnected raw"),
+        "{:?}",
+        l.seen.lock().unwrap()
+    );
+    let took = ask_line(
+        &mut second,
+        &mut second_reader,
+        json!({"id": 2, "op": "send", "text": "now me"}),
+    );
     assert_eq!(took["ok"], true, "{took}");
-    assert!(wait_for(&l.seen, "controls raw") && wait_for(&l.seen, "controls other"), "{:?}", l.seen.lock().unwrap());
+    assert!(
+        wait_for(&l.seen, "controls raw") && wait_for(&l.seen, "controls other"),
+        "{:?}",
+        l.seen.lock().unwrap()
+    );
 }
 
 #[test]

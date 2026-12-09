@@ -9,7 +9,14 @@ use busfactory_core::attach::{Accepted, Attachments, Interrupt, Shown, StepState
 
 fn pending_code(a: &mut Attachments, client: &str, now: Instant) -> String {
     let out = a
-        .request_attach(client, None, &[], (Some(4123), Some("~/work/app"), None), &[], now)
+        .request_attach(
+            client,
+            None,
+            &[],
+            (Some(4123), Some("~/work/app"), None),
+            &[],
+            now,
+        )
         .unwrap();
     assert_eq!(out["status"], "pending", "{out}");
     out["code"].as_str().unwrap().to_owned()
@@ -84,7 +91,11 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     assert_eq!(asked["status"], "pending");
     a.accept(asked["code"].as_str().unwrap(), now).unwrap();
     assert_eq!(a.status()["sessions"].as_array().map(Vec::len), Some(2));
-    assert_eq!(a.attached().map(|(_, c)| c), Some("claude-code"), "the first one stays the first");
+    assert_eq!(
+        a.attached().map(|(_, c)| c),
+        Some("claude-code"),
+        "the first one stays the first"
+    );
     // The same client asking again just hears it is attached.
     let again = a
         .request_attach("claude-code", None, &[], (None, None, None), &[], now)
@@ -97,7 +108,13 @@ fn a_step_goes_out_through_a_pull_and_a_result_comes_back_with_evidence() {
     let now = Instant::now();
     let mut a = attached(now);
     let token = a
-        .dispatch(None, "review", "review the diff", Duration::from_secs(600), now)
+        .dispatch(
+            None,
+            "review",
+            "review the diff",
+            Duration::from_secs(600),
+            now,
+        )
         .unwrap();
     assert!(token.starts_with("st-"));
     assert_eq!(a.steps()[0].state, StepState::Queued);
@@ -264,7 +281,9 @@ fn a_session_that_goes_away_fails_its_steps_as_unavailable_and_is_removed() {
     assert!(!notes.is_empty());
     assert!(a.attached().is_none());
     assert_eq!(a.steps()[0].state, StepState::Unavailable);
-    assert!(a.dispatch(None, "x", "y", Duration::from_secs(60), now).is_err());
+    assert!(a
+        .dispatch(None, "x", "y", Duration::from_secs(60), now)
+        .is_err());
 }
 
 #[test]

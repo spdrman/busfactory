@@ -225,5 +225,5 @@ A bundled workflow with a `gate` is listed but does not run (`workflow run`, `ru
 
 `busfactory workflow export <target>` shows the Claude Code agent files (`.claude/agents/<key>.md`, or `--dir`) the workflow's native subagents would become, as a diff against what is there, and writes nothing. `--apply <hash>` writes them only when `<hash>` is the hash of the diff that preview printed and the files are still what it showed; a symlink or anything not a plain file is refused. A plan needs none of this: the invocation passes native subagents inline with `--agents`, which writes no file.
 
-The format is in `docs/spec/01-agents-and-continuity.md` section 8.4 and `docs/schemas/workflow/v1.json`.
+The format is in `docs/spec/01-agents-and-continuity.md` section 8.4 and `crates/busfactory-mcp/schemas/workflow/v1.json`.
 

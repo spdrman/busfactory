@@ -53,11 +53,13 @@ fn listen() -> (tempfile::TempDir, PathBuf, UnixListener) {
 /// The first hook event of a session that was already open, as the hook script posts it.
 fn first_event(e: &Env, socket: Option<&Path>) {
     let mut t = tap::Tap::open(&e.taps(), S, &Redactor::new()).unwrap();
-    let mut v = json!({"session_id": S, "hook_event_name": "SessionStart", "cwd": "/nonexistent-project"});
+    let mut v =
+        json!({"session_id": S, "hook_event_name": "SessionStart", "cwd": "/nonexistent-project"});
     if let Some(s) = socket {
         v["messagingSocketPath"] = json!(format!("uds:{}", s.display()));
     }
-    t.ingest(v.to_string().as_bytes(), SystemTime::now()).unwrap();
+    t.ingest(v.to_string().as_bytes(), SystemTime::now())
+        .unwrap();
 }
 
 #[test]
@@ -84,10 +86,7 @@ fn j478_each_reason_goes_away_on_its_own() {
     let tmp2 = tempfile::tempdir().unwrap();
     let mut s = open_session();
     s.socket = Some("/tmp/x.sock".into());
-    assert_eq!(
-        connect::missing(&env(tmp2.path()), &s, true),
-        ["no hooks"]
-    );
+    assert_eq!(connect::missing(&env(tmp2.path()), &s, true), ["no hooks"]);
 }
 
 #[test]
@@ -118,7 +117,8 @@ fn j478_a_relative_or_foreign_socket_in_an_event_is_not_learned() {
     let e = env(tmp.path());
     let mut t = tap::Tap::open(&e.taps(), S, &Redactor::new()).unwrap();
     let body = json!({"session_id": S, "hook_event_name": "SessionStart", "messagingSocketPath": "uds:relative/x.sock"});
-    t.ingest(body.to_string().as_bytes(), SystemTime::now()).unwrap();
+    t.ingest(body.to_string().as_bytes(), SystemTime::now())
+        .unwrap();
     let mut s = open_session();
     connect::learn_socket(&e, &mut s);
     assert!(s.socket.is_none());
@@ -139,16 +139,30 @@ fn j478_a_session_open_before_busfactory_started_receives_a_send() {
         got
     });
     let mut shown = String::new();
-    let said = control::send(&e, &s, "look at the parser", &Redactor::new(), Some(&tmp.path().join("none.json")), 1_000, &mut |p| {
-        shown = p.to_owned();
-        true
-    })
+    let said = control::send(
+        &e,
+        &s,
+        "look at the parser",
+        &Redactor::new(),
+        Some(&tmp.path().join("none.json")),
+        1_000,
+        &mut |p| {
+            shown = p.to_owned();
+            true
+        },
+    )
     .unwrap();
     assert!(said.starts_with("sent"), "{said}");
-    assert!(shown.contains("look at the parser"), "the exact text is confirmed: {shown}");
+    assert!(
+        shown.contains("look at the parser"),
+        "the exact text is confirmed: {shown}"
+    );
     let got = reader.join().unwrap();
     let line: Value = serde_json::from_str(got.trim()).unwrap();
-    assert!(line["text"].as_str().unwrap().contains("look at the parser"));
+    assert!(line["text"]
+        .as_str()
+        .unwrap()
+        .contains("look at the parser"));
 }
 
 #[test]
@@ -182,11 +196,27 @@ fn j478_nothing_sent_to_an_attached_session_answers_a_permission_prompt() {
         c.read_to_string(&mut got).unwrap();
         got
     });
-    control::send(&e, &s, "yes allow it", &Redactor::new(), Some(&tmp.path().join("none.json")), 1_000, &mut |_| true).unwrap();
+    control::send(
+        &e,
+        &s,
+        "yes allow it",
+        &Redactor::new(),
+        Some(&tmp.path().join("none.json")),
+        1_000,
+        &mut |_| true,
+    )
+    .unwrap();
     let line: Value = serde_json::from_str(reader.join().unwrap().trim()).unwrap();
     let keys: Vec<&String> = line.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["text"], "the line carries text and nothing a prompt could read as an answer");
-    assert!(line["text"].as_str().unwrap().contains("not a permission answer"));
+    assert_eq!(
+        keys,
+        ["text"],
+        "the line carries text and nothing a prompt could read as an answer"
+    );
+    assert!(line["text"]
+        .as_str()
+        .unwrap()
+        .contains("not a permission answer"));
     // The hook script never prints, and no permission event is hooked.
     assert!(!busfactory_tap::hooks::EVENTS.contains(&"PermissionRequest"));
 }

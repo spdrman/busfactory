@@ -21,8 +21,8 @@ wasm = ["dep:wasmtime"]
 
 [dependencies]
 busfactory-core.workspace = true
-busfactory-supervisor = { path = "../busfactory-supervisor" }
-busfactory-trace = { path = "../busfactory-trace" }
+busfactory-supervisor = { path = "../busfactory-supervisor", version = "0.3.0", registry = "busfactory" }
+busfactory-trace = { path = "../busfactory-trace", version = "0.3.0", registry = "busfactory" }
 regex = "1"
 # Pinned to the 36.0.x long-term-support line: it still gets security fixes and its MSRV (1.86) fits
 # the workspace's 1.89, while 40.0.4 (the newest 1.89 release) has open advisories. No default features:

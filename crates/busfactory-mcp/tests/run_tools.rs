@@ -158,7 +158,13 @@ fn run_tools_need_the_flag_and_the_session_starts_lazily() {
         .collect();
     assert_eq!(
         listed[listed.len() - 5..],
-        ["workflow_run", "agent_run", "run_status", "run_cancel", "workflow_resume"]
+        [
+            "workflow_run",
+            "agent_run",
+            "run_status",
+            "run_cancel",
+            "workflow_resume"
+        ]
     );
     assert!(!rig.fake_dir().join("argv.txt").exists());
     assert!(!rig.fake_dir().join("session").exists());

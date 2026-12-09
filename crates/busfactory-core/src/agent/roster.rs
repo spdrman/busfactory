@@ -24,7 +24,10 @@ pub fn text_with<'a>(
     recent: impl Fn(&AgentName) -> Option<(u32, u32)>,
 ) -> String {
     let mut out = String::new();
-    for d in defs.into_iter().filter(|d| d.source.scope != Scope::Builtin) {
+    for d in defs
+        .into_iter()
+        .filter(|d| d.source.scope != Scope::Builtin)
+    {
         out.push_str(&format!("- {}: {}", d.name, d.description.trim()));
         if let Some((runs, completed)) = recent(&d.name).filter(|(runs, _)| *runs > 0) {
             let runs = runs.min(RECENT_RUNS);

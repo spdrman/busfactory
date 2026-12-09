@@ -119,7 +119,10 @@ async fn live_codex_to_claude_with_a_recorded_consent() {
     let context = Context {
         run_id: Uuid::now_v7().to_string(),
         plan_hash: content_hash(
-            &fs::read_to_string(repo().join("examples/workflows/cross-provider.toml")).unwrap(),
+            &fs::read_to_string(
+                repo().join("crates/busfactory-core/assets/workflows/cross-provider.toml"),
+            )
+            .unwrap(),
         ),
         from: Party {
             step: "draft".into(),

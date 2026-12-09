@@ -140,7 +140,8 @@ fn effect(m: &Msg) -> Effect {
 /// What the user is in the middle of, if anything: a screen or a menu open, a field being edited,
 /// the log filter or the prompt line being typed. A client may not open a screen under that.
 pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
-    busy_screen(cx, ui).or_else(|| (!ui.prompt.is_empty()).then_some("the user is typing on the prompt line"))
+    busy_screen(cx, ui)
+        .or_else(|| (!ui.prompt.is_empty()).then_some("the user is typing on the prompt line"))
 }
 
 /// `busy` without the prompt line: what a first request may not open its pop-up over.
@@ -169,7 +170,10 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
     // The MCP tool that does the job, or the plain fact that none does yet.
     let covered_by = || {
-        let has = |f: fn(&Command) -> bool| msgs.iter().any(|m| matches!(m.inner(), Msg::Command(c) if f(c)));
+        let has = |f: fn(&Command) -> bool| {
+            msgs.iter()
+                .any(|m| matches!(m.inner(), Msg::Command(c) if f(c)))
+        };
         if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
             "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
         } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
@@ -181,7 +185,9 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
         } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
             "devq_list, devq_status and devq_workers (--devq) cover it"
         } else if has(|c| matches!(c, Command::Permission { .. }))
-            || msgs.iter().any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
+            || msgs
+                .iter()
+                .any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
         {
             "session_status lists the prompts and session_permission answers one (--allow permission)"
         } else if has(|c| matches!(c, Command::Runs(_))) {
@@ -368,7 +374,11 @@ fn text_of(app: &App<impl Graph>, v: Option<&Value>) -> String {
 }
 
 /// What the screen holds: the lead, the cards, the open permission prompts and the client.
-pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_core::attach::Attachments) -> Json {
+pub fn status<G: Graph>(
+    app: &App<G>,
+    client: Option<&str>,
+    attach: &busfactory_core::attach::Attachments,
+) -> Json {
     let cx = Context::read(&app.graph);
     let cards: Vec<Json> = cx
         .runs
@@ -578,7 +588,9 @@ pub fn handle<G: Graph>(
                 _ if shown.is_some() => match shown {
                     Some(Ok(mut out)) => {
                         mask_json(&mut out);
-                        let Ask::Command { line } = &ask else { unreachable!("only a command is answered") };
+                        let Ask::Command { line } = &ask else {
+                            unreachable!("only a command is answered")
+                        };
                         let said = format!("answered {}", short(line, 80));
                         note_row(app, step, &name, said)?;
                         Ok(out)
@@ -595,12 +607,23 @@ pub fn handle<G: Graph>(
                     }
                     None => Err(String::new()),
                 },
-                Ask::Capabilities { token, base, tools, devq } => {
+                Ask::Capabilities {
+                    token,
+                    base,
+                    tools,
+                    devq,
+                } => {
                     ui.mcp.report(base, tools, *devq);
-                    let accepted = token.as_deref().is_some_and(|t| ui.attach.accepted(&name, t));
+                    let accepted = token
+                        .as_deref()
+                        .is_some_and(|t| ui.attach.accepted(&name, t));
                     Ok(ui.mcp.view(&name, accepted))
                 }
-                Ask::Capability { token, capability, on } => {
+                Ask::Capability {
+                    token,
+                    capability,
+                    on,
+                } => {
                     let answer = if ui.attach.accepted(&name, token) {
                         ui.mcp.change(&name, capability, *on)
                     } else {
@@ -608,7 +631,10 @@ pub fn handle<G: Graph>(
                     };
                     match &answer {
                         Ok(out) if out["changed"] == true => {
-                            let what = format!("{} {capability} for itself", if *on { "allowed" } else { "denied" });
+                            let what = format!(
+                                "{} {capability} for itself",
+                                if *on { "allowed" } else { "denied" }
+                            );
                             note_row(app, step, &name, what.clone())?;
                             ui.toast = Some((format!("{name} {what}"), Instant::now()));
                         }
@@ -624,18 +650,31 @@ pub fn handle<G: Graph>(
                     answer
                 }
                 Ask::Tool { request } => {
-                    let action = request.get("action").and_then(Json::as_str).unwrap_or("").to_owned();
-                    match busfactory_core::live_tools::LiveTools::session().apply(request, Some(&name)) {
+                    let action = request
+                        .get("action")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    match busfactory_core::live_tools::LiveTools::session()
+                        .apply(request, Some(&name))
+                    {
                         Ok(done) => {
                             if action != "list" {
-                                let tool = request.get("pattern").and_then(Json::as_str).unwrap_or("");
+                                let tool =
+                                    request.get("pattern").and_then(Json::as_str).unwrap_or("");
                                 let tool = short(tool, 80);
                                 note_row(app, step, &name, format!("tool {action} {tool}, added over mcp and held at ask until /tool allow"))?;
                             }
                             Ok(done)
                         }
                         Err(why) => {
-                            step(app, Msg::Client { name: name.clone(), event: ClientEvent::Refused(why.clone()) })?;
+                            step(
+                                app,
+                                Msg::Client {
+                                    name: name.clone(),
+                                    event: ClientEvent::Refused(why.clone()),
+                                },
+                            )?;
                             Err(why)
                         }
                     }
@@ -904,7 +943,12 @@ fn attached<G: Graph>(
         Ask::Resume { token } => {
             let out = ui.attach.resume(client, token, now);
             if out.is_ok() {
-                note_row(app, step, client, format!("{client} is known again, not asked"))?;
+                note_row(
+                    app,
+                    step,
+                    client,
+                    format!("{client} is known again, not asked"),
+                )?;
             }
             out
         }
@@ -925,13 +969,24 @@ pub fn keyboard<G: Graph>(
 ) -> Option<Result<String, String>> {
     // `/mcp ...` (#476): what clients may do. The session holds the policy, so a change is a line in
     // the log and `busfactory mcp` learns of it on its next ask.
-    if let Some(args) = line.trim().strip_prefix("/mcp").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+    if let Some(args) = line
+        .trim()
+        .strip_prefix("/mcp")
+        .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+    {
         let said = match commands::parse_mcp(args) {
             Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;
                 ui.mcp.lock(lock);
-                Ok(format!("the session is {}", if lock { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" }))
+                Ok(format!(
+                    "the session is {}",
+                    if lock {
+                        "locked: no client can change capabilities until /mcp unlock"
+                    } else {
+                        "unlocked"
+                    }
+                ))
             }
             Ok(McpCmd::Allow { cap, client }) => ui.mcp.keyboard(true, &cap, client.as_deref()),
             Ok(McpCmd::Deny { cap, client }) => ui.mcp.keyboard(false, &cap, client.as_deref()),

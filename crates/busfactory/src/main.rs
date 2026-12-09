@@ -60,7 +60,9 @@ fn main() -> std::process::ExitCode {
             .next()
             .is_some_and(|a| a == busfactory_supervisor::reaper::MARKER)
         {
-            return std::process::ExitCode::from(busfactory_supervisor::reaper::run(args.collect()));
+            return std::process::ExitCode::from(busfactory_supervisor::reaper::run(
+                args.collect(),
+            ));
         }
     }
     // devq (#409) has a parser of its own: `--devq` first hands it the rest of the line, so its
@@ -178,7 +180,15 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             locked,
             attached_now,
             session,
-        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), attached_now, session.as_deref(), redactor),
+        })) => workflow_plan::plan(
+            &cli.global,
+            &target,
+            dry_run,
+            locked.as_deref(),
+            attached_now,
+            session.as_deref(),
+            redactor,
+        ),
         Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
             workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }
@@ -223,8 +233,8 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             script,
         })) => {
             let root = cli.global.paths()?.state.join("workflow-runs");
-            let (name, input) =
-                busfactory_core::workflow::host::saved(&root, run_id).map_err(BusfactoryError::Usage)?;
+            let (name, input) = busfactory_core::workflow::host::saved(&root, run_id)
+                .map_err(BusfactoryError::Usage)?;
             let reconcile = applied
                 .into_iter()
                 .map(|s| (s, true))
@@ -244,12 +254,19 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         }
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
-        Some(Command::Doctor { devq: true, .. }) => {
-            Ok(busfactory_devq::cli::doctor(cli.global.config.as_deref(), cli.global.json))
-        }
-        Some(Command::Doctor { session, devq: false }) => {
-            doctor::doctor(&cli.global, session.as_deref(), redactor, &keychain::OsKeychain)
-        }
+        Some(Command::Doctor { devq: true, .. }) => Ok(busfactory_devq::cli::doctor(
+            cli.global.config.as_deref(),
+            cli.global.json,
+        )),
+        Some(Command::Doctor {
+            session,
+            devq: false,
+        }) => doctor::doctor(
+            &cli.global,
+            session.as_deref(),
+            redactor,
+            &keychain::OsKeychain,
+        ),
         Some(Command::Demo { text }) => busfactory_tui::demo::print(text, std::io::stdout().lock())
             .map(|()| 0)
             .map_err(|e| BusfactoryError::Io(std::io::Error::other(e))),

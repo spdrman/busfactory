@@ -65,7 +65,7 @@ fn the_schema_accepts_an_attached_step_and_the_chain_runner_does_not_call_it_pla
     );
     // The JSON schemas list it too.
     for rel in [
-        "docs/schemas/workflow/v1.json",
+        "crates/busfactory-mcp/schemas/workflow/v1.json",
         "docs/schemas/workflow/plan-v1.json",
     ] {
         let text = std::fs::read_to_string(

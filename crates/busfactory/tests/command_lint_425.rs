@@ -6,7 +6,10 @@ use std::path::Path;
 #[test]
 fn the_package_builds_one_binary_called_busfactory() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest: toml::Value = fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
+    let manifest: toml::Value = fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
     let bins: Vec<&str> = manifest
         .get("bin")
         .and_then(|b| b.as_array())

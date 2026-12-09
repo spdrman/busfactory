@@ -636,7 +636,7 @@ Snapshots: regenerated with `BUSFACTORY_UPDATE_SNAPSHOTS=1` on arm64 (MERCURY) a
 
 **Context.** Eleven scenarios under `fixtures/mcp-server/`; only `list.jsonl` existed, and it listed one tool.
 
-**Decision.** I recorded all of them with `BUSFACTORY_UPDATE_TRANSCRIPTS=1` after the mcp crate fixes landed, twice in separate runs (byte-identical), then once more in compare mode (both protocols against the one file). I read each for secrets, host paths and addresses: the only hit for the author's name is the public schema URL in `$id`. The run scenarios carry the default fake script's text (`Done.`), so a change to `fixtures/scripts/explore.ron` means re-recording `run_status_cancel` and `run_resources`.
+**Decision.** I recorded all of them with `BUSFACTORY_UPDATE_TRANSCRIPTS=1` after the mcp crate fixes landed, twice in separate runs (byte-identical), then once more in compare mode (both protocols against the one file). I read each for secrets, host paths and addresses: the only hit for the author's name is the public schema URL in `$id`. The run scenarios carry the default fake script's text (`Done.`), so a change to `crates/busfactory/assets/explore.ron` means re-recording `run_status_cancel` and `run_resources`.
 
 **Alternatives.** Hand-write the goldens (rejected: they would encode what I expected, not what the server says).
 
@@ -1171,7 +1171,7 @@ One checklist for both EPICs, as #318 asks.
 | Performance | `docs/desktop/PERF-316.md`, `docs/devq/RESULTS.md` | measured, not a pass or fail gate; nothing on macOS |
 | Integration | `docs/desktop/TESTING.md`, `release_workflows_318` | per pull request; the full run is the box above |
 
-**Real-world workflows.** `examples/workflows` build, explore, fix and review run to the end through the
+**Real-world workflows.** `crates/busfactory-core/assets/workflows` build, explore, fix and review run to the end through the
 scheduler host on Linux, in step order, each step's output journaled, and fix stops at its gate on
 `RISK: HIGH` (`release_workflows_318`, 2026-12-08). The model is the scripted fake, so this is evidence
 that the files and the host work, not that the answers are any good. I collected no usability evidence

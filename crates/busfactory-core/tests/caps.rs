@@ -9,8 +9,8 @@ use std::sync::Arc;
 use busfactory_core::tools::Bash;
 use busfactory_core::*;
 use busfactory_graph::mini::MiniGraph;
-use serde_json::json;
 use busfactory_testkit::xdg_temp;
+use serde_json::json;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio_util::sync::CancellationToken;
 
@@ -19,7 +19,8 @@ fn the_loop_channel_takes_4096_messages_and_then_says_full() {
     let app = App::new(MiniGraph::new(), || 0);
     let tx = app.sender();
     for n in 0..4096 {
-        tx.try_send(Msg::Tick).unwrap_or_else(|e| panic!("message {n} should fit: {e}"));
+        tx.try_send(Msg::Tick)
+            .unwrap_or_else(|e| panic!("message {n} should fit: {e}"));
     }
     assert!(matches!(tx.try_send(Msg::Tick), Err(TrySendError::Full(_))));
 }
@@ -33,9 +34,18 @@ async fn bash_output_over_256_kib_keeps_its_tail_with_a_head_marker() {
         .iter()
         .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
         .collect();
-    let bash = Arc::new(Bash::new(60, Vec::new(), env, dir.path().to_path_buf(), "sess-1".into()));
+    let bash = Arc::new(Bash::new(
+        60,
+        Vec::new(),
+        env,
+        dir.path().to_path_buf(),
+        "sess-1".into(),
+    ));
     let ex = ToolExecutor::new(ToolRegistry::standard(bash));
-    let eff = EffectiveTools { allow: vec!["bash".parse().unwrap()], deny: vec![] };
+    let eff = EffectiveTools {
+        allow: vec!["bash".parse().unwrap()],
+        deny: vec![],
+    };
     let cx = ToolCx {
         run: RunId::new(),
         cwd: Path::new(dir.path()).to_path_buf(),
@@ -47,14 +57,23 @@ async fn bash_output_over_256_kib_keeps_its_tail_with_a_head_marker() {
     assert_eq!(cx.limits.bash_max_output_bytes, 256 * 1024);
 
     let out = ex
-        .call_gated(&eff, &cx, PermissionMode::Bypass, "bash", json!({"command": "seq 1 100000"}), |_| async {
-            Decision::Deny
-        })
+        .call_gated(
+            &eff,
+            &cx,
+            PermissionMode::Bypass,
+            "bash",
+            json!({"command": "seq 1 100000"}),
+            |_| async { Decision::Deny },
+        )
         .await
         .unwrap();
     assert!(out.truncated);
     assert!(out.content.len() <= 256 * 1024, "{}", out.content.len());
-    assert!(out.content.len() > 200 * 1024, "the cap is filled, not just hit: {}", out.content.len());
+    assert!(
+        out.content.len() > 200 * 1024,
+        "the cap is filled, not just hit: {}",
+        out.content.len()
+    );
     assert!(out.content.starts_with("[... "));
     assert!(out.content.trim_end().ends_with("100000"));
     assert_eq!(out.content.matches("bytes truncated").count(), 1);

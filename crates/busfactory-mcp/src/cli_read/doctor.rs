@@ -28,20 +28,55 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
     }
     Some(take(args, name, &[]).map(|_| {
         if name == "version" {
-            return server.data_result("the version", json!({ "version": env!("CARGO_PKG_VERSION") }));
+            return server.data_result(
+                "the version",
+                json!({ "version": env!("CARGO_PKG_VERSION") }),
+            );
         }
         let os = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
         let config = match super::load_config(server) {
-            Ok(l) => ("config", true, format!("{} ok, {} warnings", server.shorten(&server.paths.config_file().to_string_lossy()), l.warnings.len())),
+            Ok(l) => (
+                "config",
+                true,
+                format!(
+                    "{} ok, {} warnings",
+                    server.shorten(&server.paths.config_file().to_string_lossy()),
+                    l.warnings.len()
+                ),
+            ),
             Err(e) => ("config", false, server.shorten(&e)),
         };
-        let dirs = [("config", &server.paths.config), ("data", &server.paths.data), ("state", &server.paths.state)];
-        let missing: Vec<&str> = dirs.iter().filter(|(_, d)| !d.is_dir()).map(|(n, _)| *n).collect();
-        let dirs = ("dirs", true, if missing.is_empty() { "config, data and state exist".to_owned() } else { format!("not made yet: {}", missing.join(", ")) });
-        let checks: Vec<Value> = [("build", true, format!("{} on {os}", env!("CARGO_PKG_VERSION"))), config, dirs]
-            .into_iter()
-            .map(|(name, ok, detail)| json!({ "name": name, "ok": ok, "detail": detail }))
+        let dirs = [
+            ("config", &server.paths.config),
+            ("data", &server.paths.data),
+            ("state", &server.paths.state),
+        ];
+        let missing: Vec<&str> = dirs
+            .iter()
+            .filter(|(_, d)| !d.is_dir())
+            .map(|(n, _)| *n)
             .collect();
+        let dirs = (
+            "dirs",
+            true,
+            if missing.is_empty() {
+                "config, data and state exist".to_owned()
+            } else {
+                format!("not made yet: {}", missing.join(", "))
+            },
+        );
+        let checks: Vec<Value> = [
+            (
+                "build",
+                true,
+                format!("{} on {os}", env!("CARGO_PKG_VERSION")),
+            ),
+            config,
+            dirs,
+        ]
+        .into_iter()
+        .map(|(name, ok, detail)| json!({ "name": name, "ok": ok, "detail": detail }))
+        .collect();
         server.data_result("the checks of the install", json!({ "checks": checks }))
     }))
 }

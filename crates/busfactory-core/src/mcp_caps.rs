@@ -11,12 +11,37 @@ use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
 pub const ALL: [&str; 31] = [
-    "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
-    "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control",
+    "write",
+    "gates",
+    "run",
+    "session-list",
+    "session-status",
+    "session-send",
+    "session-command",
+    "session-cancel",
+    "session-transcript",
+    "permission",
+    "attach",
+    "present",
+    "devq-control",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
-    "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
-    "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
-    "memory-index", "skill-import", "session-prune", "extensions-test",
+    "workflow-pack",
+    "workflow-install",
+    "workflow-diff",
+    "workflow-manifest",
+    "workflow-export",
+    "agent-new",
+    "agent-import",
+    "config-init",
+    "project-init",
+    "handoff-create",
+    "ledger-new",
+    "ledger-update",
+    "memory-add",
+    "memory-index",
+    "skill-import",
+    "session-prune",
+    "extensions-test",
     // The tool and extension tools (#477): the keyboard's too (client_can).
     "tools",
 ];
@@ -26,7 +51,8 @@ pub const ALL: [&str; 31] = [
 /// someone decides otherwise (permission, attach, present and devq-control are the session's own
 /// say-so and a pool's token).
 pub fn client_can(cap: &str) -> bool {
-    matches!(cap, "run" | "write" | "gates") || (cap.starts_with("session-") && cap != "session-prune")
+    matches!(cap, "run" | "write" | "gates")
+        || (cap.starts_with("session-") && cap != "session-prune")
 }
 
 #[cfg(test)]
@@ -35,27 +61,75 @@ mod tests {
 
     #[test]
     fn j476_client_can_is_an_allow_list() {
-        for cap in ["run", "write", "gates", "session-list", "session-status", "session-send", "session-command", "session-cancel", "session-transcript"] {
+        for cap in [
+            "run",
+            "write",
+            "gates",
+            "session-list",
+            "session-status",
+            "session-send",
+            "session-command",
+            "session-cancel",
+            "session-transcript",
+        ] {
             assert!(client_can(cap), "{cap}");
         }
-        for cap in ["permission", "attach", "present", "devq-control", "tools", "workflow-pack", "ledger-update", "", "runs", "sessions-list", "write "] {
+        for cap in [
+            "permission",
+            "attach",
+            "present",
+            "devq-control",
+            "tools",
+            "workflow-pack",
+            "ledger-update",
+            "",
+            "runs",
+            "sessions-list",
+            "write ",
+        ] {
             assert!(!client_can(cap), "{cap:?} must stay the keyboard's");
         }
-        assert!(ALL.iter().filter(|c| !client_can(c)).take(4).eq(["permission", "attach", "present", "devq-control"].iter()));
+        assert!(ALL.iter().filter(|c| !client_can(c)).take(4).eq([
+            "permission",
+            "attach",
+            "present",
+            "devq-control"
+        ]
+        .iter()));
     }
 
     #[test]
     fn j476_every_command_cap_is_known_and_keyboard_only() {
         for cap in [
-            "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
-            "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
-            "memory-index", "skill-import", "session-prune", "extensions-test",
+            "workflow-pack",
+            "workflow-install",
+            "workflow-diff",
+            "workflow-manifest",
+            "workflow-export",
+            "agent-new",
+            "agent-import",
+            "config-init",
+            "project-init",
+            "handoff-create",
+            "ledger-new",
+            "ledger-update",
+            "memory-add",
+            "memory-index",
+            "skill-import",
+            "session-prune",
+            "extensions-test",
         ] {
-            assert!(ALL.contains(&cap), "{cap} is a command capability and must be known");
+            assert!(
+                ALL.contains(&cap),
+                "{cap} is a command capability and must be known"
+            );
             assert!(!client_can(cap), "{cap} stays the keyboard's");
         }
         // #477: the tool and extension tools are one capability, and a client cannot switch it on.
-        assert!(ALL.contains(&"tools"), "tools is a capability the keyboard can switch on");
+        assert!(
+            ALL.contains(&"tools"),
+            "tools is a capability the keyboard can switch on"
+        );
         assert!(!client_can("tools"), "tools stays the keyboard's");
         let mut p = Policy::default();
         let refused = p.change("claude-code", "tools", true).unwrap_err();
@@ -103,14 +177,26 @@ impl Policy {
     /// What `client` is told: the revision (it bumps on every change), the lock, whether the
     /// client is accepted, what the keyboard allowed and denied, and what the client has of its own.
     pub fn view(&self, client: &str, accepted: bool) -> Value {
-        let own: Vec<&String> = self.grants.get(client).filter(|_| accepted).map_or_else(Vec::new, |g| g.iter().collect());
+        let own: Vec<&String> = self
+            .grants
+            .get(client)
+            .filter(|_| accepted)
+            .map_or_else(Vec::new, |g| g.iter().collect());
         json!({ "rev": self.rev, "locked": self.locked, "accepted": accepted, "allowed": self.allowed, "denied": self.denied, "own": own })
     }
 
     /// `/mcp allow|deny <cap> [client]`: the whole session's set, or one client's own.
-    pub fn keyboard(&mut self, allow: bool, cap: &str, client: Option<&str>) -> Result<String, String> {
+    pub fn keyboard(
+        &mut self,
+        allow: bool,
+        cap: &str,
+        client: Option<&str>,
+    ) -> Result<String, String> {
         if !ALL.contains(&cap) {
-            return Err(format!("{cap:.40} is not a capability. They are: {}", ALL.join(", ")));
+            return Err(format!(
+                "{cap:.40} is not a capability. They are: {}",
+                ALL.join(", ")
+            ));
         }
         let mut gone = vec![cap];
         if !allow && cap == "write" {
@@ -121,9 +207,18 @@ impl Policy {
                 return Err("gates needs write: allow write first".into());
             }
             let set = self.grants.entry(client.to_owned()).or_default();
-            let changed = gone.iter().fold(false, |any, c| (if allow { set.insert((*c).to_owned()) } else { set.remove(*c) }) || any);
+            let changed = gone.iter().fold(false, |any, c| {
+                (if allow {
+                    set.insert((*c).to_owned())
+                } else {
+                    set.remove(*c)
+                }) || any
+            });
             self.rev += u64::from(changed);
-            return Ok(format!("{client}: {cap} is {}", if allow { "on" } else { "off" }));
+            return Ok(format!(
+                "{client}: {cap} is {}",
+                if allow { "on" } else { "off" }
+            ));
         }
         if allow {
             if cap == "gates" && !self.on("write") {
@@ -139,7 +234,12 @@ impl Policy {
             self.allowed.insert(cap.to_owned());
         } else {
             let was = gone.iter().any(|c| self.on(c));
-            let held = gone.iter().fold(false, |any, c| self.grants.values_mut().fold(false, |any, g| g.remove(*c) || any) || any);
+            let held = gone.iter().fold(false, |any, c| {
+                self.grants
+                    .values_mut()
+                    .fold(false, |any, g| g.remove(*c) || any)
+                    || any
+            });
             for c in &gone {
                 self.allowed.remove(*c);
                 self.denied.insert((*c).to_owned());
@@ -167,10 +267,15 @@ impl Policy {
             return Err("the session is locked: the user froze the capabilities at the keyboard, so no client can change them until /mcp unlock".into());
         }
         if !ALL.contains(&cap) {
-            return Err(format!("{cap:.40} is not a capability. They are: {}", ALL.join(", ")));
+            return Err(format!(
+                "{cap:.40} is not a capability. They are: {}",
+                ALL.join(", ")
+            ));
         }
         if !client_can(cap) {
-            return Err(format!("{cap} is the user's to change at the keyboard (/mcp allow {cap}), not a client's"));
+            return Err(format!(
+                "{cap} is the user's to change at the keyboard (/mcp allow {cap}), not a client's"
+            ));
         }
         let own = self.grants.get(client).is_some_and(|g| g.contains(cap));
         let changed = if on {
@@ -196,7 +301,10 @@ impl Policy {
             }
             self.rev += 1;
         }
-        let own: Vec<&String> = self.grants.get(client).map_or_else(Vec::new, |g| g.iter().collect());
+        let own: Vec<&String> = self
+            .grants
+            .get(client)
+            .map_or_else(Vec::new, |g| g.iter().collect());
         Ok(json!({ "capability": cap, "on": on, "changed": changed, "rev": self.rev, "own": own }))
     }
 
@@ -211,9 +319,28 @@ impl Policy {
             };
             out += &format!("  {cap}: {how}\n");
         }
-        out += &format!("the session is {}\n", if self.locked { "locked: no client can change capabilities (/mcp unlock)" } else { "not locked (/mcp lock freezes it)" });
-        let held: Vec<String> = self.grants.iter().filter(|(_, g)| !g.is_empty()).map(|(c, g)| format!("{c}: {}", g.iter().cloned().collect::<Vec<_>>().join(", "))).collect();
-        out += &format!("switched on by clients for themselves: {}\n", if held.is_empty() { "none".into() } else { held.join("; ") });
+        out += &format!(
+            "the session is {}\n",
+            if self.locked {
+                "locked: no client can change capabilities (/mcp unlock)"
+            } else {
+                "not locked (/mcp lock freezes it)"
+            }
+        );
+        let held: Vec<String> = self
+            .grants
+            .iter()
+            .filter(|(_, g)| !g.is_empty())
+            .map(|(c, g)| format!("{c}: {}", g.iter().cloned().collect::<Vec<_>>().join(", ")))
+            .collect();
+        out += &format!(
+            "switched on by clients for themselves: {}\n",
+            if held.is_empty() {
+                "none".into()
+            } else {
+                held.join("; ")
+            }
+        );
         if self.devq.is_none() {
             out += "tools/list: not reported yet (no busfactory mcp has asked)\n";
         } else {

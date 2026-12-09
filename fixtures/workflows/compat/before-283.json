@@ -1,5 +1,5 @@
 {
-  "examples/workflows/build.toml": {
+  "crates/busfactory-core/assets/workflows/build.toml": {
     "parse": {
       "description": "Plan a change, implement it, verify it",
       "name": "build",
@@ -50,7 +50,7 @@
       ]
     }
   },
-  "examples/workflows/explore.toml": {
+  "crates/busfactory-core/assets/workflows/explore.toml": {
     "parse": {
       "description": "Map the code, find the call sites, summarise",
       "name": "explore",
@@ -96,7 +96,7 @@
       "warnings": []
     }
   },
-  "examples/workflows/fix.toml": {
+  "crates/busfactory-core/assets/workflows/fix.toml": {
     "parse": {
       "description": "Diagnose, assess risk, fix, verify",
       "name": "fix",
@@ -163,7 +163,7 @@
       ]
     }
   },
-  "examples/workflows/review.toml": {
+  "crates/busfactory-core/assets/workflows/review.toml": {
     "parse": {
       "description": "Find what changed, then review it",
       "name": "review",

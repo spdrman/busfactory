@@ -65,7 +65,14 @@ pub(crate) fn call(server: &Server, name: &str, args: &Value) -> Answer {
 
 /// A read-only tool: `input` and `output` are the `properties` of its two schemas, and neither
 /// takes a field it does not name.
-pub(super) fn tool(name: &'static str, about: &'static str, input: Value, required: &[&str], output: Value, always: &[&str]) -> Tool {
+pub(super) fn tool(
+    name: &'static str,
+    about: &'static str,
+    input: Value,
+    required: &[&str],
+    output: Value,
+    always: &[&str],
+) -> Tool {
     Tool::new(
         name,
         about,
@@ -84,23 +91,42 @@ pub(super) fn tool(name: &'static str, about: &'static str, input: Value, requir
         "required": always,
         "additionalProperties": false,
     })))
-    .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false))
+    .with_annotations(
+        ToolAnnotations::new()
+            .read_only(true)
+            .destructive(false)
+            .idempotent(true)
+            .open_world(false),
+    )
 }
 
 /// The argument `key` of `tool`, which the tool cannot do without.
-pub(super) fn needs<'a>(map: &'a Map<String, Value>, tool: &str, key: &str) -> Result<&'a str, ErrorData> {
-    text_of(map, key).ok_or_else(|| ErrorData::invalid_params(format!("{tool} needs a {key}"), None))
+pub(super) fn needs<'a>(
+    map: &'a Map<String, Value>,
+    tool: &str,
+    key: &str,
+) -> Result<&'a str, ErrorData> {
+    text_of(map, key)
+        .ok_or_else(|| ErrorData::invalid_params(format!("{tool} needs a {key}"), None))
 }
 
 /// `take` for a tool that also has whole-number arguments (`numbers`); the others are strings.
-pub(super) fn take_n(args: &Value, tool: &str, strings: &[&str], numbers: &[&str]) -> Result<Map<String, Value>, ErrorData> {
+pub(super) fn take_n(
+    args: &Value,
+    tool: &str,
+    strings: &[&str],
+    numbers: &[&str],
+) -> Result<Map<String, Value>, ErrorData> {
     let mut rest = args.clone();
     let mut found = Map::new();
     if let Some(m) = rest.as_object_mut() {
         for k in numbers {
             if let Some(v) = m.remove(*k) {
                 if v.as_u64().is_none() {
-                    return Err(ErrorData::invalid_params(format!("{tool}: {k} must be a whole number"), None));
+                    return Err(ErrorData::invalid_params(
+                        format!("{tool}: {k} must be a whole number"),
+                        None,
+                    ));
                 }
                 found.insert((*k).to_owned(), v);
             }
@@ -113,8 +139,11 @@ pub(super) fn take_n(args: &Value, tool: &str, strings: &[&str], numbers: &[&str
 
 /// The merged user and project config, or why it does not load. Never reads a credential.
 pub(super) fn load_config(server: &Server) -> Result<core_config::Loaded, String> {
-    core_config::load(&server.paths.config_file(), Some(&project_dir(&server.project).join("settings.toml")))
-        .map_err(|e| e.to_string())
+    core_config::load(
+        &server.paths.config_file(),
+        Some(&project_dir(&server.project).join("settings.toml")),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// The continuity layout for `topic` (the newest ledger's when it is left out) and the config it
@@ -126,7 +155,9 @@ pub(super) fn layout(server: &Server, topic: Option<&str>) -> Result<(Layout, Co
 }
 
 /// An index in memory over the saved sessions, so the file on disk is never opened or changed.
-pub(super) fn sessions_index(server: &Server) -> io::Result<busfactory_core::persist::index::Index> {
+pub(super) fn sessions_index(
+    server: &Server,
+) -> io::Result<busfactory_core::persist::index::Index> {
     let mut index = busfactory_core::persist::index::Index::in_memory()?;
     let dir = server.paths.state.join("sessions");
     if dir.is_dir() {

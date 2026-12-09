@@ -639,7 +639,10 @@ impl Runs {
         // once. A wider workflow is held to it (the scheduler obeys `--max-parallel`), and one that
         // finds none left is refused.
         let live: Vec<&Arc<Entry>> = entries.values().filter(|e| !e.ended()).collect();
-        let budget = self.cfg.max_concurrent.saturating_sub(live.iter().map(|e| e.width).sum());
+        let budget = self
+            .cfg
+            .max_concurrent
+            .saturating_sub(live.iter().map(|e| e.width).sum());
         if budget == 0 {
             return Err(format!(
                 "{} run(s) are live and hold every slot, the most at once is {} (--max-concurrent-runs)",
@@ -651,8 +654,13 @@ impl Runs {
         if s.width > 1 {
             // What the child may run at once: its own width, or what is left of the cap. It goes
             // before the `--` that ends the options; the plan itself is not touched.
-            let at = s.tail.iter().position(|a| a == "--").unwrap_or(s.tail.len());
-            s.tail.splice(at..at, ["--max-parallel".to_owned(), width.to_string()]);
+            let at = s
+                .tail
+                .iter()
+                .position(|a| a == "--")
+                .unwrap_or(s.tail.len());
+            s.tail
+                .splice(at..at, ["--max-parallel".to_owned(), width.to_string()]);
         }
         let spent: f64 = entries
             .values()
@@ -839,7 +847,9 @@ impl Runs {
         let steps: Vec<Value> = sched
             .steps()
             .map(|(key, status)| {
-                let planned = plan["steps"].as_array().and_then(|all| all.iter().find(|p| p["key"] == key));
+                let planned = plan["steps"]
+                    .as_array()
+                    .and_then(|all| all.iter().find(|p| p["key"] == key));
                 let label = match status {
                     Status::Pending | Status::Ready => "queued",
                     Status::WaitingApproval => "held",
@@ -863,7 +873,11 @@ impl Runs {
                 row
             })
             .collect();
-        let running: Vec<&Value> = steps.iter().filter(|s| s["status"] == "running").map(|s| &s["step"]).collect();
+        let running: Vec<&Value> = steps
+            .iter()
+            .filter(|s| s["status"] == "running")
+            .map(|s| &s["step"])
+            .collect();
         Some(json!({
             "run_id": id.to_string(),
             "state": sched.state(),
@@ -996,13 +1010,21 @@ impl Runs {
 
 /// The `approve` argument: step keys, at most 32, none twice.
 fn approvals(tool: &str, map: &serde_json::Map<String, Value>) -> Result<Vec<String>, ErrorData> {
-    let Some(given) = map.get("approve") else { return Ok(Vec::new()) };
-    let bad = || ErrorData::invalid_params(format!("{tool}: approve is a list of step names"), None);
+    let Some(given) = map.get("approve") else {
+        return Ok(Vec::new());
+    };
+    let bad =
+        || ErrorData::invalid_params(format!("{tool}: approve is a list of step names"), None);
     let list: Vec<String> = given
         .as_array()
         .ok_or_else(bad)?
         .iter()
-        .map(|s| s.as_str().filter(|s| s.len() <= 64).map(str::to_owned).ok_or_else(bad))
+        .map(|s| {
+            s.as_str()
+                .filter(|s| s.len() <= 64)
+                .map(str::to_owned)
+                .ok_or_else(bad)
+        })
         .collect::<Result<_, _>>()?;
     if list.len() > 32 {
         return Err(bad());
@@ -1018,7 +1040,12 @@ impl Server {
         now: Instant,
         run: &mut Option<String>,
     ) -> Result<CallToolResult, ErrorData> {
-        let map = arguments("workflow_run", args, &["name", "scope", "input"], &["approve"])?;
+        let map = arguments(
+            "workflow_run",
+            args,
+            &["name", "scope", "input"],
+            &["approve"],
+        )?;
         let (name, scope, input) = (
             text("workflow_run", map, "name")?,
             text("workflow_run", map, "scope")?,
@@ -1097,7 +1124,11 @@ impl Server {
             if parsed.index(step).is_none() {
                 return Ok(self.fail(format!("{name} has no step {step}, so nothing was started")));
             }
-            let held = plan.as_ref().is_some_and(|p| p["approvals"]["steps"][step.as_str()].as_array().is_some_and(|a| !a.is_empty()));
+            let held = plan.as_ref().is_some_and(|p| {
+                p["approvals"]["steps"][step.as_str()]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            });
             if held {
                 return Ok(self.fail(format!(
                     "step {step} is held for the keyboard: a person approves it with busfactory workflow run --approve {step}, not a client; no run was started"
@@ -1113,12 +1144,32 @@ impl Server {
         // included), and the most it runs at once.
         let (width, charge) = match &plan {
             Some(plan) if runner == "scheduler" => (
-                parsed.limits.as_ref().and_then(|l| l.max_parallel).unwrap_or(1).max(1),
-                plan["envelope"]["worst_case_agent_runs"].as_u64().map_or(u32::MAX, |n| u32::try_from(n).unwrap_or(u32::MAX)).max(1),
+                parsed
+                    .limits
+                    .as_ref()
+                    .and_then(|l| l.max_parallel)
+                    .unwrap_or(1)
+                    .max(1),
+                plan["envelope"]["worst_case_agent_runs"]
+                    .as_u64()
+                    .map_or(u32::MAX, |n| u32::try_from(n).unwrap_or(u32::MAX))
+                    .max(1),
             ),
             _ => (1, 1),
         };
-        self.begin(now, run, Start { tail, input: input.to_owned(), steps, width, charge, scheduled: true, journal: None })
+        self.begin(
+            now,
+            run,
+            Start {
+                tail,
+                input: input.to_owned(),
+                steps,
+                width,
+                charge,
+                scheduled: true,
+                journal: None,
+            },
+        )
     }
 
     /// The plan `parsed` (read from `file`) compiles to against this project's agents.
@@ -1179,11 +1230,20 @@ impl Server {
         let steps = sched["steps"].as_array().cloned().unwrap_or_default();
         for step in &approve {
             let Some(row) = steps.iter().find(|s| s["step"] == step.as_str()) else {
-                return Ok(self.fail(format!("the run has no step {step}, so nothing was started")));
+                return Ok(self.fail(format!(
+                    "the run has no step {step}, so nothing was started"
+                )));
             };
-            let held: Vec<&str> = row["held_for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let held: Vec<&str> = row["held_for"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
             if held.is_empty() {
-                return Ok(self.fail(format!("step {step} is not waiting for approval, so nothing was started")));
+                return Ok(self.fail(format!(
+                    "step {step} is not waiting for approval, so nothing was started"
+                )));
             }
             if held.iter().any(|h| !h.starts_with("handoff:")) {
                 return Ok(self.fail(format!(
@@ -1192,13 +1252,24 @@ impl Server {
                 )));
             }
         }
-        let agents: Vec<String> = steps.iter().map(|s| s["agent"].as_str().unwrap_or_default().to_owned()).collect();
+        let agents: Vec<String> = steps
+            .iter()
+            .map(|s| s["agent"].as_str().unwrap_or_default().to_owned())
+            .collect();
         // What a resume may still start is what the workflow could start in all (routes back and
         // retries included) less what this run has started already, never less than one.
-        let worst = plan["envelope"]["worst_case_agent_runs"].as_u64().unwrap_or(u64::MAX);
-        let started = durable::peek(&runs.cfg.journals, id)
-            .map_or(0, |p| p.scheduler.events().iter().filter(|e| e.kind == EventKind::Started).count());
-        let left = worst.saturating_sub(u64::try_from(started).unwrap_or(u64::MAX));        let mut tail = vec!["workflow".to_owned(), "resume".into(), id.to_string()];
+        let worst = plan["envelope"]["worst_case_agent_runs"]
+            .as_u64()
+            .unwrap_or(u64::MAX);
+        let started = durable::peek(&runs.cfg.journals, id).map_or(0, |p| {
+            p.scheduler
+                .events()
+                .iter()
+                .filter(|e| e.kind == EventKind::Started)
+                .count()
+        });
+        let left = worst.saturating_sub(u64::try_from(started).unwrap_or(u64::MAX));
+        let mut tail = vec!["workflow".to_owned(), "resume".into(), id.to_string()];
         for step in approve {
             tail.extend(["--approve".to_owned(), step]);
         }
@@ -1206,7 +1277,10 @@ impl Server {
             tail,
             input: String::new(),
             steps: agents,
-            width: plan["envelope"]["max_parallel"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
+            width: plan["envelope"]["max_parallel"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(1),
             charge: u32::try_from(left).unwrap_or(u32::MAX).max(1),
             scheduled: true,
             journal: Some(id),
@@ -1242,8 +1316,18 @@ impl Server {
         if !roster.iter().any(|a| a.as_str() == name) {
             return Ok(self.fail(format!("no agent named {name}")));
         }
-        let tail = ["--agent", name, "run", "--", "-"].map(str::to_owned).to_vec();
-        let start = Start { tail, input: input.to_owned(), steps: vec![name.to_owned()], width: 1, charge: 1, scheduled: false, journal: None };
+        let tail = ["--agent", name, "run", "--", "-"]
+            .map(str::to_owned)
+            .to_vec();
+        let start = Start {
+            tail,
+            input: input.to_owned(),
+            steps: vec![name.to_owned()],
+            width: 1,
+            charge: 1,
+            scheduled: false,
+            journal: None,
+        };
         self.begin(now, run, start)
     }
 
@@ -1270,7 +1354,12 @@ impl Server {
                 "rate limit: at most {RUNS_PER_MINUTE} runs a minute, try again in {secs} s"
             )));
         }
-        match runs.start(start, &self.project, &self.caps().allow_tools, &self.redactor) {
+        match runs.start(
+            start,
+            &self.project,
+            &self.caps().allow_tools,
+            &self.redactor,
+        ) {
             Err(why) => Ok(self.fail(why)),
             Ok(id) => {
                 *run = Some(id.clone());

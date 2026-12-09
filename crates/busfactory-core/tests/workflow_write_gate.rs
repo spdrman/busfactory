@@ -31,14 +31,21 @@ impl Tool for Spy {
         self.name
     }
     fn spec(&self) -> ToolSpec {
-        ToolSpec { name: self.name.into(), description: String::new(), schema: json!({}) }
+        ToolSpec {
+            name: self.name.into(),
+            description: String::new(),
+            schema: json!({}),
+        }
     }
     fn needs_permission(&self, _: &Value, _: PermissionMode) -> Need {
         Need::Ask
     }
     async fn call(&self, _: &ToolCx, _: Value) -> Result<ToolOutput, ToolError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(ToolOutput { content: "written".into(), ..Default::default() })
+        Ok(ToolOutput {
+            content: "written".into(),
+            ..Default::default()
+        })
     }
 }
 
@@ -54,22 +61,38 @@ fn cx(cwd: &Path) -> ToolCx {
 }
 
 fn allow(tool: &str) -> ToolPattern {
-    ToolPattern { tool: tool.into(), spec: None }
+    ToolPattern {
+        tool: tool.into(),
+        spec: None,
+    }
 }
 
 /// An executor that starts with no write tool, as a session does, with `mcp:*` pre-approved the
 /// way a careless `[tools] allow` would.
 fn executor() -> (ToolExecutor, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
-    let gate = Gate { allow: vec![allow("mcp:*")], tty: true, ..Gate::default() };
+    let gate = Gate {
+        allow: vec![allow("mcp:*")],
+        tty: true,
+        ..Gate::default()
+    };
     let exec = ToolExecutor::with_gate(ToolRegistry::default(), gate).unwrap();
-    exec.register_late(Arc::new(Spy { name: CREATE, calls: calls.clone() }));
-    exec.register_late(Arc::new(Spy { name: UPDATE, calls: calls.clone() }));
+    exec.register_late(Arc::new(Spy {
+        name: CREATE,
+        calls: calls.clone(),
+    }));
+    exec.register_late(Arc::new(Spy {
+        name: UPDATE,
+        calls: calls.clone(),
+    }));
     (exec, calls)
 }
 
 fn eff(patterns: &[&str]) -> EffectiveTools {
-    EffectiveTools { allow: patterns.iter().map(|p| allow(p)).collect(), deny: vec![] }
+    EffectiveTools {
+        allow: patterns.iter().map(|p| allow(p)).collect(),
+        deny: vec![],
+    }
 }
 
 fn create_input() -> Value {
@@ -77,14 +100,26 @@ fn create_input() -> Value {
 }
 
 /// Calls `tool` and answers its question with `answer`; returns the result and the lines asked.
-async fn call(exec: &ToolExecutor, tool: &str, input: Value, answer: Decision) -> (Result<ToolOutput, ToolError>, Vec<String>) {
+async fn call(
+    exec: &ToolExecutor,
+    tool: &str,
+    input: Value,
+    answer: Decision,
+) -> (Result<ToolOutput, ToolError>, Vec<String>) {
     let asked = Mutex::new(Vec::new());
     let dir = tempfile::tempdir().unwrap();
     let got = exec
-        .call_gated(&eff(&["mcp:busfactory-write:*"]), &cx(dir.path()), PermissionMode::Default, tool, input, |line| {
-            asked.lock().unwrap().push(line);
-            async move { answer }
-        })
+        .call_gated(
+            &eff(&["mcp:busfactory-write:*"]),
+            &cx(dir.path()),
+            PermissionMode::Default,
+            tool,
+            input,
+            |line| {
+                asked.lock().unwrap().push(line);
+                async move { answer }
+            },
+        )
         .await;
     (got, asked.into_inner().unwrap())
 }
@@ -96,10 +131,18 @@ async fn create_asks_and_y_writes_n_denies_as_data() {
     assert_eq!(got.unwrap().content, "written");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     // The pre-approved `mcp:*` did not skip the question, and the line says what is being written.
-    assert_eq!(asked, [format!("{CREATE}: create review (project), 2 steps, no gate")]);
+    assert_eq!(
+        asked,
+        [format!(
+            "{CREATE}: create review (project), 2 steps, no gate"
+        )]
+    );
 
     let (got, asked) = call(&exec, CREATE, create_input(), Decision::Deny).await;
-    assert!(matches!(got, Err(ToolError::Denied { ref reason }) if reason == "permission denied"), "{got:?}");
+    assert!(
+        matches!(got, Err(ToolError::Denied { ref reason }) if reason == "permission denied"),
+        "{got:?}"
+    );
     assert_eq!(asked.len(), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "a refusal writes nothing");
 }
@@ -114,7 +157,11 @@ async fn always_is_not_offered_for_write_tools() {
     assert!(second.is_ok());
     assert_eq!((asked_first.len(), asked_second.len()), (1, 1));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    assert!(exec.session_allow().is_empty(), "no session pattern was added: {:?}", exec.session_allow());
+    assert!(
+        exec.session_allow().is_empty(),
+        "no session pattern was added: {:?}",
+        exec.session_allow()
+    );
     // Nor is the modal's key a way in: the tool name is what the modal reads.
     assert!(asks_every_time(CREATE) && asks_every_time(UPDATE));
     assert!(!asks_every_time("mcp__busfactory__workflow_validate"));
@@ -127,7 +174,10 @@ async fn an_update_names_the_workflow_and_the_revision_it_expects() {
     let (exec, _) = executor();
     let input = json!({"name": "review", "scope": "project", "toml": TWO_STEPS, "expected_revision": "ab12cd34ef56"});
     let (_, asked) = call(&exec, UPDATE, input, Decision::Deny).await;
-    assert_eq!(asked, [format!("{UPDATE}: update review, revision ab12cd34...")]);
+    assert_eq!(
+        asked,
+        [format!("{UPDATE}: update review, revision ab12cd34...")]
+    );
 }
 
 #[test]
@@ -138,6 +188,9 @@ fn without_the_flag_the_write_tools_are_not_in_the_list_the_agent_sees() {
     // A write run's list names them, and a deny for them (every other agent's) hides them again.
     let with = exec.specs(&eff(&["mcp:busfactory-write:*"]));
     assert_eq!(with.len(), 2, "{with:?}");
-    let denied = EffectiveTools { allow: vec![allow("mcp:*")], deny: vec![allow(&format!("mcp:{WRITE_SERVER}:*"))] };
+    let denied = EffectiveTools {
+        allow: vec![allow("mcp:*")],
+        deny: vec![allow(&format!("mcp:{WRITE_SERVER}:*"))],
+    };
     assert!(exec.specs(&denied).is_empty());
 }

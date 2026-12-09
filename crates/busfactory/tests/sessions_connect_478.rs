@@ -45,7 +45,12 @@ fn j478_list_json_names_what_is_missing_for_each_session() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["client"] == "claude" && r["session_id"].as_str().is_some_and(|s| s.starts_with("2222")))
+        .find(|r| {
+            r["client"] == "claude"
+                && r["session_id"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("2222"))
+        })
         .unwrap();
     assert_eq!(
         row["missing"],
@@ -81,7 +86,9 @@ fn j478_hooks_install_finds_claude_config_dir_without_config_dir() {
         .env("CLAUDE_CONFIG_DIR", &cfg)
         .env("BUSFACTORY_CONFIG", home.path().join("none.toml"));
     let o = c
-        .args(["sessions", "hooks", "install", "--client", "claude", "--yes"])
+        .args([
+            "sessions", "hooks", "install", "--client", "claude", "--yes",
+        ])
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", stderr(&o));
@@ -100,7 +107,10 @@ fn j478_hooks_uninstall_with_claude_config_dir_takes_the_entries_out() {
         c.env("XDG_STATE_HOME", home.path().join("state"))
             .env("CLAUDE_CONFIG_DIR", &cfg)
             .env("BUSFACTORY_CONFIG", home.path().join("none.toml"));
-        let o = c.args(["sessions", "hooks", what, "--client", "claude", "--yes"]).output().unwrap();
+        let o = c
+            .args(["sessions", "hooks", what, "--client", "claude", "--yes"])
+            .output()
+            .unwrap();
         assert!(o.status.success(), "{}", stderr(&o));
     };
     run("install");
@@ -111,19 +121,37 @@ fn j478_hooks_uninstall_with_claude_config_dir_takes_the_entries_out() {
 
 #[test]
 fn j478_the_docs_say_the_attached_sessions_own_allow_list_applies() {
-    let docs = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md")).unwrap();
-    assert!(docs.contains("## Connecting to a session that is already open"), "heading");
+    let docs =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md"))
+            .unwrap();
     assert!(
-        docs.contains("allow list of the attached session applies") && docs.contains("not the agent's tool list"),
+        docs.contains("## Connecting to a session that is already open"),
+        "heading"
+    );
+    assert!(
+        docs.contains("allow list of the attached session applies")
+            && docs.contains("not the agent's tool list"),
         "the allow list rule is written down"
     );
 }
 
 #[test]
 fn j478_coverage_map_rows_for_sessions_send_and_hooks_are_decided() {
-    let doc = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md")).unwrap();
-    for cmd in ["sessions send", "sessions hooks install", "sessions hooks uninstall"] {
-        let row = doc.lines().find(|l| l.starts_with(&format!("| `{cmd}` |"))).unwrap_or_else(|| panic!("no row for {cmd}"));
-        assert!(!row.contains("#478"), "`{cmd}` is still planned in #478: {row}");
+    let doc =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/MCP.md"))
+            .unwrap();
+    for cmd in [
+        "sessions send",
+        "sessions hooks install",
+        "sessions hooks uninstall",
+    ] {
+        let row = doc
+            .lines()
+            .find(|l| l.starts_with(&format!("| `{cmd}` |")))
+            .unwrap_or_else(|| panic!("no row for {cmd}"));
+        assert!(
+            !row.contains("#478"),
+            "`{cmd}` is still planned in #478: {row}"
+        );
     }
 }

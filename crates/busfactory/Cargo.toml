@@ -20,7 +20,7 @@ wasm = ["busfactory-extension/wasm"]
 busfactory-core.workspace = true
 busfactory-devq.workspace = true
 busfactory-devq-core.workspace = true
-busfactory-extension = { path = "../busfactory-extension" }
+busfactory-extension = { path = "../busfactory-extension", version = "0.3.0", registry = "busfactory" }
 busfactory-graph.workspace = true
 busfactory-mcp.workspace = true
 busfactory-provider.workspace = true
@@ -29,9 +29,9 @@ busfactory-provider-gemini.workspace = true
 busfactory-provider-http.workspace = true
 busfactory-provider-openai.workspace = true
 # `sessions fork` (#429) and the hidden subreaper helper mode of main.rs (D-352).
-busfactory-supervisor = { path = "../busfactory-supervisor" }
-busfactory-trace = { path = "../busfactory-trace" }
-busfactory-tap = { path = "../busfactory-tap" }
+busfactory-supervisor = { path = "../busfactory-supervisor", version = "0.3.0", registry = "busfactory" }
+busfactory-trace = { path = "../busfactory-trace", version = "0.3.0", registry = "busfactory" }
+busfactory-tap = { path = "../busfactory-tap", version = "0.3.0", registry = "busfactory" }
 busfactory-tui.workspace = true
 busfactory-control.workspace = true
 async-trait = "0.1"

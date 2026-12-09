@@ -27,9 +27,9 @@ fn roster() -> Vec<AgentName> {
 fn old_files() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     // Written after #283 (cross-provider came with #360), so the code before it never saw them.
-    let newer = ["examples/workflows/cross-provider.toml"];
+    let newer = ["crates/busfactory-core/assets/workflows/cross-provider.toml"];
     let dirs = [
-        "examples/workflows",
+        "crates/busfactory-core/assets/workflows",
         "fixtures/workflows/valid",
         "fixtures/workflows/invalid",
         "fixtures/workflows/semantic",
