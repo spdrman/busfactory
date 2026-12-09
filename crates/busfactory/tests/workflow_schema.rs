@@ -34,7 +34,10 @@ fn toml_files(dir: &Path) -> Vec<(String, String)> {
 }
 
 fn schema_errors(text: &str) -> Vec<String> {
-    let schema = load_from("workflow", "v1");
+    let schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo("crates/busfactory-mcp/schemas/workflow/v1.json")).unwrap(),
+    )
+    .unwrap();
     let doc: Value = toml::from_str(text).unwrap();
     check_against(&schema, &doc)
 }
