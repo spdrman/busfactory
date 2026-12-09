@@ -234,14 +234,17 @@ pub struct McpArgs {
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
-    /// terminal session that is already open (docs/MCP.md, Live sessions).
+    /// terminal session that is already open (docs/MCP.md, Live sessions). `tools` lists
+    /// tool_add, tool_list, tool_remove and the extension_* tools: add and remove a tool or an
+    /// extension on the running session; what a client adds asks until `/tool allow` at the
+    /// keyboard, and `/mcp lock` freezes the switch (docs/MCP.md, Tools and extensions).
     #[arg(
         long,
         value_name = "CAP",
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "devq-control",
+            "attach", "present", "devq-control", "tools",
         ],
         action = ArgAction::Append
     )]

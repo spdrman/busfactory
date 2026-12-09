@@ -166,8 +166,17 @@ impl std::str::FromStr for ToolPattern {
 
 /// What a reload changed, one phrase each: `added x`, `changed y`, `removed z`.
 pub fn reload_summary(old: &[AgentDef], new: &[AgentDef]) -> Vec<String> {
-    let _ = (old, new);
-    unimplemented!("J7")
+    let find = |defs: &[AgentDef], name: &AgentName| defs.iter().find(|d| d.name == *name).cloned();
+    let mut out = Vec::new();
+    for d in new {
+        match find(old, &d.name) {
+            None => out.push(format!("added {}", d.name)),
+            Some(was) if was != *d => out.push(format!("changed {}", d.name)),
+            Some(_) => {}
+        }
+    }
+    out.extend(old.iter().filter(|d| find(new, &d.name).is_none()).map(|d| format!("removed {}", d.name)));
+    out
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]

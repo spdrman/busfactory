@@ -45,6 +45,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow permission` | `session_permission`: answer a permission prompt, only in a session started with `--control-permission` | yes |
 | `--allow attach` | `busfactory_attach`, `next_step`, `step_result`: attach an open agent session to a live session and run steps on it, only in a session started with `--control-attach` (see Attached sessions) | yes |
 | `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
+| `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
@@ -332,6 +333,25 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 * Job output, names and reasons are data. The text block of every answer says so.
 * A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
 * No tool touches Docker, mounts a host path or asks for privileges.
+
+## Tools and extensions (`--allow tools`)
+
+`--allow tools` (or `capability_allow` with `tools`, or `/mcp allow tools` at the keyboard) lets a client set up what a session needs without a restart. At the keyboard the same thing is `/tool add tea`, `/tool list`, `/tool remove tea` and `/tool allow tea`. A tool is a command line allow pattern: `tea` stands for `bash(tea *)`, and a full pattern such as `bash(tea issues *)` is taken as written. It is one program, never a glob in the program name, a second command, or a program that runs its arguments (`sh`, `sudo`, `env`...). `--agents a,b` limits it to named agents (all of them otherwise), `--desc` gives it a line of text, `--grants network` names a capability a workflow step may `require` that it grants, and `--save` keeps it in `<config>/live-tools.toml` for the next start. The next run of an agent sees a change with no restart, and `workflow validate` counts the saved tools when it checks `requires`.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `tool_add` | `pattern`, `description`, `agents`, `grants`, `save` | the tool, with `approved: false` |
+| `tool_list` | none | the tools of the session, who added each and whether the keyboard allowed it |
+| `tool_remove` | `pattern` | the pattern removed (and from the saved file) |
+| `extension_search` | `query` | the registry entries that match |
+| `extension_install` | `spec` (`id` or `id@x.y.z`) | installed, verified, and left disabled |
+| `extension_verify` | `id` | the recorded hash checked again, with the registry's revocations and the policy |
+| `extension_update` | `id` | the newest version that passes, verified |
+| `extension_remove` | `id` | removed |
+
+What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until you run `busfactory extensions enable <id>`.
+
+With `tools` off, every one of these calls is refused with a sentence that names `/mcp allow tools`. When the session is locked with `/mcp lock`, a client cannot switch `tools` on, and `/mcp unlock` lifts it.
 
 ## Streamable HTTP (`--http`)
 

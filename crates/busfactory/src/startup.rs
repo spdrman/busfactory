@@ -817,7 +817,11 @@ impl Step for EnterLoop {
             tty: ctx.control.is_some() || ctx.interactive,
             redactor: Some(ctx.redactor.clone()),
             home: std::env::var_os("HOME").map(PathBuf::from),
+            live: busfactory_core::live_tools::LiveTools::session().clone(),
         };
+        if let Err(e) = busfactory_core::live_tools::LiveTools::session().bind(&paths.config.join("live-tools.toml")) {
+            eprintln!("busfactory: warning: saved tools not loaded: {e}");
+        }
         // `--no-hooks` leaves the runner's default in place, which runs nothing; the trigger
         // hints run nothing either, so they stay.
         let (triggers, trigger_warnings) =
@@ -1157,12 +1161,22 @@ impl Step for EnterLoop {
                 .into_iter()
                 .map(|(_, d)| d)
                 .collect();
+            let said = tx.downgrade();
+            let known = std::sync::Mutex::new(ctx.agents.as_ref().map_or_else(Vec::new, |a| a.agents.values().cloned().collect::<Vec<busfactory_core::AgentDef>>()));
             let reload = move || {
                 let found = discover(cli_json.as_deref(), &cwd, Some(&user_dir), &extra, &trusted).ok()?;
-                Some(Msg::AgentsReloaded {
-                    defs: found.agents.values().cloned().collect(),
-                    warnings: found.warnings,
-                })
+                let defs: Vec<busfactory_core::AgentDef> = found.agents.values().cloned().collect();
+                // The session says what it reloaded, not only that it did (#477).
+                let changed = {
+                    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let changed = busfactory_core::agent::reload_summary(&known, &defs);
+                    known.clone_from(&defs);
+                    changed
+                };
+                if let (false, Some(tx)) = (changed.is_empty(), said.upgrade()) {
+                    let _ = tx.blocking_send(Msg::Said { text: format!("reloaded agents: {}", changed.join(", ")) });
+                }
+                Some(Msg::AgentsReloaded { defs, warnings: found.warnings })
             };
             match agent_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
                 Ok(w) => ctx.agent_watch = Some(w),
