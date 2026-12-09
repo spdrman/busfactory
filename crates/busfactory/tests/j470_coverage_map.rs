@@ -2,8 +2,12 @@
 //! The test walks `--help` of the built binary recursively, so a new subcommand cannot ship
 //! without a decision: an MCP tool, a reason it is left out, or the issue that will fill it.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::process::Command;
+
+use common::mcp_client::McpClient;
 
 fn help(path: &[String]) -> String {
     let home = busfactory_testkit::xdg_temp();
@@ -46,14 +50,35 @@ fn leaves(path: &mut Vec<String>, found: &mut BTreeSet<String>) {
     }
 }
 
+/// The "Coverage map" section of docs/MCP.md.
+fn section() -> String {
+    let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/MCP.md")).unwrap();
+    md.split("\n## ")
+        .find(|s| s.starts_with("Coverage map"))
+        .expect("docs/MCP.md has no \"## Coverage map\" section (#470)")
+        .to_string()
+}
+
+/// The tools the server lists when every `--allow` value is on (the pool behind `--devq` needs a
+/// config with a token, so its tools are not in this list).
+fn listed_tools() -> BTreeSet<String> {
+    let home = busfactory_testkit::xdg_temp();
+    let args: Vec<&str> = [
+        "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
+        "session-cancel", "session-transcript", "permission", "attach", "present",
+    ]
+    .iter()
+    .flat_map(|a| ["--allow", *a])
+    .collect();
+    let mut client = McpClient::v2025_11_25(home.path(), &args);
+    let names = client.list_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    client.finish();
+    names
+}
+
 /// The rows of the "Coverage map" table: (command, tool, capability, reason, planned).
 fn rows() -> Vec<[String; 5]> {
-    let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/MCP.md")).unwrap();
-    let section = md
-        .split("\n## ")
-        .find(|s| s.starts_with("Coverage map"))
-        .expect("docs/MCP.md has no \"## Coverage map\" section (#470)");
-    section
+    section()
         .lines()
         .filter(|l| l.starts_with("| `"))
         .map(|l| {
@@ -95,9 +120,33 @@ fn j470_every_row_has_exactly_one_decision() {
 }
 
 #[test]
-fn j470_the_other_j_tasks_link_to_their_rows() {
-    let planned: BTreeSet<String> = rows().into_iter().map(|r| r[4].clone()).collect();
-    for issue in ["#472", "#473", "#477", "#478"] {
-        assert!(planned.contains(issue), "no row is planned in {issue}");
+fn j470_every_tool_a_row_names_is_one_the_server_lists() {
+    let listed = listed_tools();
+    for [cmd, tool, ..] in rows() {
+        let named = tool.trim_matches('`');
+        assert!(tool == "-" || listed.contains(named), "`{cmd}` names `{named}`, which the server does not list: {listed:?}");
+    }
+}
+
+#[test]
+fn j470_every_tool_the_server_lists_has_a_row() {
+    let named: BTreeSet<String> = rows().into_iter().map(|r| r[1].trim_matches('`').to_string()).collect();
+    let bare: Vec<_> = listed_tools().into_iter().filter(|t| !named.contains(t)).collect();
+    assert!(bare.is_empty(), "tools with no row in docs/MCP.md, Coverage map (#470): {bare:?}");
+}
+
+#[test]
+fn j470_a_planned_cell_names_an_epic_j_issue() {
+    // The issues the section's own text names (the epic's tasks) are the ones a row may plan for.
+    let section = section();
+    let intro = section.split("\n|").next().unwrap();
+    let epic: BTreeSet<String> = intro
+        .split(|c: char| !(c == '#' || c.is_ascii_digit()))
+        .filter(|w| w.len() > 1 && w.starts_with('#') && w[1..].chars().all(|c| c.is_ascii_digit()))
+        .map(String::from)
+        .collect();
+    assert!(epic.len() >= 5, "the Coverage map text names no epic J issues: {epic:?}");
+    for [cmd, .., planned] in rows() {
+        assert!(planned == "-" || epic.contains(&planned), "`{cmd}` is planned in {planned}, which the Coverage map text does not name as an epic J issue ({epic:?})");
     }
 }
