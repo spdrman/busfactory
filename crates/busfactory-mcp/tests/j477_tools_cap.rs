@@ -108,12 +108,40 @@ fn j477_a_tool_added_over_mcp_cannot_run_unattended() {
 fn j477_with_tools_off_every_call_is_refused_and_names_the_command_that_enables_it() {
     let (s, _home, live) = server(false);
     for name in TOOL_TOOLS.iter().chain(&EXT_TOOLS) {
-        let r = call(&s, name, json!({})).unwrap();
-        assert_eq!(r.is_error, Some(true), "{name}");
-        let said = text(&r);
-        assert!(said.contains("/mcp allow tools"), "{name}: {said}");
+        let e = call(&s, name, json!({})).expect_err(name);
+        assert_eq!(e.code.0, -32602, "{name}");
+        assert!(e.message.contains("/mcp allow tools"), "{name}: {}", e.message);
     }
     assert!(live.list().is_empty());
+}
+
+#[test]
+fn j477_a_client_cannot_switch_tools_on_for_itself_and_the_keyboard_can() {
+    let (s, _home, live) = server(false);
+    let r = call(&s, "capability_allow", json!({"capability": "tools"})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("/mcp allow tools"), "{}", text(&r));
+    assert!(call(&s, "tool_add", json!({"pattern": "tea"})).is_err());
+    // The keyboard switches it on, the tools show up for the client, and they work.
+    let said = s.control().command("/mcp allow tools");
+    assert!(!said.contains("not a capability"), "{said}");
+    assert!(s.tools_for("claude-code").iter().any(|t| t.name == "tool_add"));
+    ok(&s, "tool_add", json!({"pattern": "tea"}));
+    assert_eq!(live.list().len(), 1);
+}
+
+#[test]
+fn j477_with_the_session_locked_the_tools_stay_as_the_keyboard_left_them() {
+    let (s, _home, _live) = server(false);
+    s.control().command("/mcp lock");
+    let r = call(&s, "capability_allow", json!({"capability": "tools"})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("locked") && text(&r).contains("/mcp unlock"), "{}", text(&r));
+    let e = call(&s, "tool_add", json!({"pattern": "tea"})).expect_err("refused");
+    assert!(e.message.contains("/mcp allow tools"), "{}", e.message);
+    s.control().command("/mcp unlock");
+    s.control().command("/mcp allow tools");
+    ok(&s, "tool_add", json!({"pattern": "tea"}));
 }
 
 #[test]

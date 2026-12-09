@@ -336,7 +336,7 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 
 ## Tools and extensions (`--allow tools`)
 
-`--allow tools` (or `capability_allow` with `tools`, or `/mcp allow tools` at the keyboard) lets a client set up what a session needs without a restart. At the keyboard the same thing is `/tool add tea`, `/tool list`, `/tool remove tea` and `/tool allow tea`. A tool is a command line allow pattern: `tea` stands for `bash(tea *)`, and a full pattern such as `bash(tea issues *)` is taken as written. It is one program, never a glob in the program name, a second command, or a program that runs its arguments (`sh`, `sudo`, `env`...). `--agents a,b` limits it to named agents (all of them otherwise), `--desc` gives it a line of text, `--grants network` names a capability a workflow step may `require` that it grants, and `--save` keeps it in `<config>/live-tools.toml` for the next start. The next run of an agent sees a change with no restart, and `workflow validate` counts the saved tools when it checks `requires`.
+`--allow tools` (or `/mcp allow tools` at the keyboard; `tools` is not one a client can switch on for itself) lets a client set up what a session needs without a restart. At the keyboard the same thing is `/tool add tea`, `/tool list`, `/tool remove tea` and `/tool allow tea`. A tool is a command line allow pattern: `tea` stands for `bash(tea *)`, and a full pattern such as `bash(tea issues *)` is taken as written. It is one program, never a glob in the program name, a second command, or a program that runs its arguments (`sh`, `sudo`, `env`...). `--agents a,b` limits it to named agents (all of them otherwise), `--desc` gives it a line of text, `--grants network` names a capability a workflow step may `require` that it grants, and `--save` keeps it in `<config>/live-tools.toml` for the next start. The next run of an agent sees a change with no restart, and `workflow validate` counts the saved tools when it checks `requires`.
 
 | Tool | Arguments | Answer |
 | --- | --- | --- |
@@ -351,7 +351,7 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 
 What a client adds starts at ask. The permission mode and the sandbox apply to the new tool as they do to any `bash` call, and a command that only a tool a client added covers asks in every mode that can ask (bypass included) until you type `/tool allow tea`, or answer a prompt for it with "allow for the session". There is no tool for allowing: that stays at the keyboard, and `session_command` refuses `/tool` lines. The log row says `mcp` and the client's name, and the audit line carries the client too. An extension install keeps what the CLI checks (`busfactory extensions install`: the policy, the signature, the per-CLI flag allowlist), verifies the package before anything else, takes no secret and no `accept` list (an escalation is refused with the CLI's own message), and leaves the extension disabled until you run `busfactory extensions enable <id>`.
 
-With `tools` off, every one of these calls is refused with a sentence that names `/mcp allow tools`. When the session is locked with `/mcp lock`, a client cannot switch `tools` on, and `/mcp unlock` lifts it.
+With `tools` off, every one of these calls is refused with a sentence that names `/mcp allow tools`. `/mcp lock` freezes the capabilities, so a client cannot change what the keyboard left, and `/mcp unlock` lifts it. `/mcp deny tools` takes the tools away again.
 
 ## Streamable HTTP (`--http`)
 
@@ -389,3 +389,28 @@ ssh -N -L 7777:127.0.0.1:7777 me@the-busfactory-machine
 with `busfactory mcp --http 127.0.0.1:7777` running on that machine. The client talks to `http://127.0.0.1:7777/mcp` on its own side with the same bearer token, and the request still arrives on the loopback interface, so every check above holds. Put the token in the client's configuration, not on the command line of a shared machine.
 
 A full OAuth 2.1 resource server is a non-goal: busfactory has one user, so one token.
+
+## Capabilities at runtime (#476)
+
+What a client may do is no longer fixed when the process starts. The `--allow` values still set where it begins, and then I can move every one of them while it runs, from the keyboard or (for some) from the client.
+
+At the keyboard:
+
+- `/mcp status` lists every capability, whether it is on and the tools it adds, whether the session is locked, and the exact `tools/list` a client with no grants of its own gets.
+- `/mcp allow <cap>` and `/mcp deny <cap>` change the process's set. The next call sees it, and clients that listed the tools get a `notifications/tools/list_changed`. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
+- `devq-control` can be switched on this way, but it needs the devq pool. When there is none, the command says it needs `--devq` and a config with `client.token_file` instead of the server exiting.
+- `/mcp lock` freezes the capabilities: `capability_allow` and `capability_deny` refuse, and say the session is locked, until `/mcp unlock`. It works at any time. Lock, unlock and the saved default are keyboard only and have no MCP tool.
+
+Over MCP, three tools are always listed:
+
+| Tool | What it does |
+| --- | --- |
+| `capability_list` | every capability, whether it is on for the caller, and the tools the caller can call now |
+| `capability_allow` | switch a capability on for this client only |
+| `capability_deny` | switch off a capability this client switched on for itself |
+
+A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `devq-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in memory and dies with the process.
+
+A client that calls a tool it is not allowed gets a refusal that names the command (`/mcp allow run`, plus `capability_allow` when it may do that itself).
+
+Every change shows on the busfactory screen as a log line and a toast, tagged `mcp: <client>` when a client made it (`keyboard:` otherwise), and leaves an audit line. The host reads the lines with `Control::take_notices`, runs `Control::command` for the `/mcp` line, and calls `Control::notify_changed` after a keyboard change.

@@ -951,7 +951,7 @@ impl Server {
             input,
             steps,
             &self.project,
-            &self.caps.allow_tools,
+            &self.caps().allow_tools,
             &self.redactor,
         ) {
             Err(why) => Ok(self.fail(why)),
