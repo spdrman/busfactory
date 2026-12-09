@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use aibus_trace::replay::Replay;
-use aibus_trace::view::{self, clean, millis, Recorded, RunRow, LEVELS_LEGEND, PARENT_UNAVAILABLE};
+use aibus_trace::view::{self, millis, Recorded, RunRow, LEVELS_LEGEND, PARENT_UNAVAILABLE};
 use aibus_trace::{EventKind, Projector, TraceEvent};
 use uuid::Uuid;
 
@@ -28,8 +28,6 @@ pub const MAX_ROWS: u32 = 500;
 /// is dropped and read again if it is asked for; the run being asked for always stays.
 const MAX_CACHED_RUNS: usize = 4;
 pub const MAX_CACHED_EVENTS: usize = 200_000;
-/// Longest piece of trace text sent to the UI.
-const TEXT: usize = 160;
 
 /// The tool calls of one agent, kept up to date as events arrive.
 #[derive(Default)]
@@ -176,7 +174,7 @@ impl Run {
             .find(|e| e.kind == EventKind::AgentStopped);
         GraphNodeDto {
             attempt_id: a.attempt_id.to_string(),
-            agent_id: a.agent_id.clone(),
+            agent_id: clean(&a.agent_id, TEXT),
             provider: first
                 .map(|e| clean(&e.provider_extension, TEXT))
                 .filter(|p| !p.is_empty()),
@@ -184,8 +182,14 @@ impl Run {
             status: a.status.as_deref().map(|s| clean(s, TEXT)),
             started_at: first.map(|e| clean(&e.observed_at, TEXT)),
             ended_at: ended.map(|e| clean(&e.observed_at, TEXT)),
-            parent: edge.as_ref().and_then(|e| e.parent.clone()),
-            via_tool_use_id: edge.as_ref().and_then(|e| e.via_tool_use_id.clone()),
+            parent: edge
+                .as_ref()
+                .and_then(|e| e.parent.as_deref())
+                .map(|p| clean(p, TEXT)),
+            via_tool_use_id: edge
+                .as_ref()
+                .and_then(|e| e.via_tool_use_id.as_deref())
+                .map(|v| clean(v, TEXT)),
             level: edge.as_ref().map(|e| e.level.into()),
             cross_checked: edge.as_ref().is_some_and(|e| e.cross_checked),
             sources: edge.as_ref().map_or(0, |e| e.sources.len() as u32),
@@ -261,7 +265,18 @@ impl Run {
         attempt_id
             .parse()
             .ok()
-            .and_then(|a| self.projector.agent_index(a, agent_id))
+            .and_then(|a| {
+                // The webview sends back the cleaned id it was given. `clean` cuts at TEXT characters,
+                // so two raw ids with the same first TEXT characters read as one and the first one
+                // wins. Only the person's own traces can do that.
+                self.projector.agent_index(a, agent_id).or_else(|| {
+                    self.projector
+                        .so_far()
+                        .agents
+                        .iter()
+                        .position(|x| x.attempt_id == a && clean(&x.agent_id, TEXT) == agent_id)
+                })
+            })
             .ok_or_else(|| {
                 err(
                     ErrorCode::BadRequest,
@@ -347,7 +362,7 @@ impl Bridge {
         let cached = self.runs.remove(name);
         let dir = match &cached {
             Some(r) => r.dir.clone(),
-            None => view::resolve(&self.root, name).map_err(|m| err(ErrorCode::UnknownRun, m))?,
+            None => resolve(&self.root, name)?,
         };
         let meta = fs::symlink_metadata(dir.join("events.jsonl")).map_err(io)?;
         let file = identity(&meta);
@@ -428,11 +443,11 @@ impl Bridge {
                 limit,
             } => {
                 let r = self.follow(run)?;
-                r.agent(run, attempt_id, agent_id)?;
-                let attempt: Uuid = attempt_id.parse().unwrap_or_default();
+                let i = r.agent(run, attempt_id, agent_id)?;
+                let a = &r.projector.so_far().agents[i];
                 let calls = r
                     .tools
-                    .get(&(attempt, agent_id.clone()))
+                    .get(&(a.attempt_id, a.agent_id.clone()))
                     .map_or(&[][..], |t| &t.calls);
                 let n = limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE) as usize;
                 let all = &r.projector.so_far().tools;

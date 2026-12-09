@@ -12,6 +12,18 @@ pub mod commands;
 pub mod controls;
 pub mod host;
 
+use tauri::Url;
+
+/// Whether the window may navigate to `url`: the app's own pages, plus Vite under `tauri dev`. The
+/// CSP does not cover navigation, so without this a link or a script could replace the app with a
+/// remote page in the same window.
+pub fn allowed_navigation(url: &Url, dev: bool) -> bool {
+    matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
+    ) || (dev && url.as_str().starts_with("http://localhost:5173/"))
+}
+
 pub fn run() {
     let paths = aibus_core::persist::paths::Paths::from_env()
         .expect("the busfactory desktop host needs a home directory");
@@ -42,6 +54,13 @@ pub fn run() {
         paths.cache.join("desktop-launch"),
     );
     tauri::Builder::default()
+        // A plugin only because that is where tauri takes a navigation hook for configured windows. It
+        // has no commands, so it needs no permission.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_, url| allowed_navigation(url, tauri::is_dev()))
+                .build(),
+        )
         .manage(controls)
         .manage(host::Host::new(
             paths.state.join("traces"),

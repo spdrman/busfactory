@@ -3,4 +3,4 @@ import type { Draft } from "./Draft";
 import type { WorkflowRef } from "./WorkflowRef";
 import type { WorkflowScope } from "./WorkflowScope";
 
-export type DesignerCommand = { "op": "list" } | { "op": "open", from: WorkflowRef, } | { "op": "check", to: WorkflowRef, from: WorkflowRef | null, draft: Draft, } | { "op": "save", to: WorkflowRef, from: WorkflowRef | null, draft: Draft, expected: string | null, allow_gates: boolean, } | { "op": "export", from: WorkflowRef, } | { "op": "import", scope: WorkflowScope, bytes: Array<number>, };
+export type DesignerCommand = { "op": "list" } | { "op": "open", from: WorkflowRef, } | { "op": "check", to: WorkflowRef, from: WorkflowRef | null, draft: Draft, } | { "op": "save", to: WorkflowRef, from: WorkflowRef | null, draft: Draft, expected: string | null, } | { "op": "export", from: WorkflowRef, } | { "op": "import", scope: WorkflowScope, bytes: Array<number>, };

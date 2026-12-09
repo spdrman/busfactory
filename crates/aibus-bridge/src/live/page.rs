@@ -66,11 +66,16 @@ fn matches(
     notes: &mut HashMap<String, bool>,
 ) -> bool {
     let mut id = Uuid::encode_buffer();
+    // The webview filters by the cleaned ids it was given (#317).
+    let other = |want: &Option<String>, have: Option<&str>| {
+        want.as_deref()
+            .is_some_and(|w| have.map(|h| clean(h, TEXT)).as_deref() != Some(w))
+    };
     if f.attempt_id
         .as_ref()
         .is_some_and(|a| e.attempt_id.as_hyphenated().encode_lower(&mut id) != a)
-        || (f.agent_id.is_some() && e.agent_id != f.agent_id)
-        || (f.tool_use_id.is_some() && e.native.tool_use_id != f.tool_use_id)
+        || other(&f.agent_id, e.agent_id.as_deref())
+        || other(&f.tool_use_id, e.native.tool_use_id.as_deref())
         || (f.kind.is_some() && kind != Some(e.kind))
         || f.level.is_some_and(|l| Visibility::from(e.visibility) != l)
         || (f.failures && !failed(e))
@@ -164,7 +169,15 @@ impl Run {
                 .as_ref()
                 .and_then(|a| a.parse::<Uuid>().ok())
                 .zip(filter.agent_id.clone())
-                .map(|key| self.by_agent.get(&key).map_or(&[][..], Vec::as_slice));
+                .map(|(a, id)| {
+                    // The webview sends the cleaned id it was given (#317); the index has the raw one.
+                    let raw = self
+                        .by_agent
+                        .keys()
+                        .find(|(at, k)| *at == a && clean(k, TEXT) == id)
+                        .map_or(id, |(_, k)| k.clone());
+                    self.by_agent.get(&(a, raw)).map_or(&[][..], Vec::as_slice)
+                });
             let end = own.map_or(total, <[u32]>::len);
             let mut notes = HashMap::new();
             for j in m.scanned..end {
@@ -260,7 +273,8 @@ impl Run {
                 }
                 rows.push((item, depth, under[i].len() as u32));
                 let a = &p.agents[i];
-                if folded.contains(format!("{}/{}", a.attempt_id, a.agent_id).as_str()) {
+                let key = format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT));
+                if folded.contains(key.as_str()) {
                     // Folded away, not lost: nothing below may come back as a root.
                     let mut below = vec![i];
                     while let Some(k) = below.pop() {
@@ -372,13 +386,13 @@ impl Run {
         let end_ms = end.and_then(at);
         let collapsed = matches!(item, Item::Agent(i) if w.collapsed.iter().any(|k| {
             let a = &p.agents[i];
-            *k == format!("{}/{}", a.attempt_id, a.agent_id)
+            *k == format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT))
         }));
         SpanDto {
             kind,
             attempt_id: attempt.to_string(),
-            agent_id: agent,
-            tool_use_id: tool,
+            agent_id: agent.map(|a| clean(&a, TEXT)),
+            tool_use_id: tool.map(|t| clean(&t, TEXT)),
             event_id: first.map(|e| e.event_id.to_string()),
             depth,
             label: redacted(&label),
@@ -414,8 +428,10 @@ impl Run {
         let p = self.projector.so_far();
         let reveal = reveal.and_then(|key| {
             w.rows.iter().position(|(item, ..)| {
-                matches!(item, Item::Agent(i)
-                    if format!("{}/{}", p.agents[*i].attempt_id, p.agents[*i].agent_id) == key)
+                matches!(item, Item::Agent(i) if {
+                    let a = &p.agents[*i];
+                    format!("{}/{}", a.attempt_id, clean(&a.agent_id, TEXT)) == key
+                })
             })
         });
         let reply = Reply::Spans {
@@ -444,9 +460,18 @@ impl Run {
         let attempt: Uuid = attempt_id
             .parse()
             .map_err(|_| err(ErrorCode::BadRequest, format!("{run} has no such attempt")))?;
+        // `agent_id` is the cleaned id the webview was given (#317); the indexes use the raw one.
+        let raw = match agent_id {
+            Some(id) => {
+                let i = self.agent(run, attempt_id, id)?;
+                Some(self.projector.so_far().agents[i].agent_id.clone())
+            }
+            None => None,
+        };
         // One agent's events, from its index; none for the whole attempt, whose numbers are kept.
-        let mine: Vec<&TraceEvent> = agent_id
-            .and_then(|a| self.by_agent.get(&(attempt, a.to_owned())))
+        let mine: Vec<&TraceEvent> = raw
+            .as_ref()
+            .and_then(|a| self.by_agent.get(&(attempt, a.clone())))
             .into_iter()
             .flatten()
             .map(|i| &self.events[*i as usize])
@@ -494,8 +519,10 @@ impl Run {
             }
         }
         let (duration, calls, bad) = match agent_id {
-            Some(id) => {
-                let t = self.tools.get(&(attempt, id.to_owned()));
+            Some(_) => {
+                let t = raw
+                    .as_ref()
+                    .and_then(|r| self.tools.get(&(attempt, r.clone())));
                 (
                     view::elapsed(&mine),
                     t.map_or(0, |t| t.calls.len() as u32),
