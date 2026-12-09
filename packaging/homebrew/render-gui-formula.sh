@@ -17,10 +17,11 @@ sums=$2
 here=$(cd "$(dirname "$0")" && pwd)
 out=${3:-$here/../../Formula/busfactory-gui.rb}
 
-case $version in
-  [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "render-gui-formula: bad version '$1'" >&2; exit 2 ;;
-esac
+# digits and dots, with an optional -prerelease: nothing that could mean anything to sed
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+  echo "render-gui-formula: bad version '$1'" >&2
+  exit 2
+fi
 [ -r "$sums" ] || { echo "render-gui-formula: cannot read $sums" >&2; exit 2; }
 
 sum=$(awk '{n=$2; sub(/^\*/, "", n)} n == "busfactory-desktop-aarch64-apple-darwin.tar.gz" {print $1; exit}' "$sums")
@@ -30,12 +31,15 @@ esac
 [ ${#sum} -eq 64 ] || { echo "render-gui-formula: the sha256 is not 64 hex characters" >&2; exit 1; }
 
 notice=$(mktemp)
-trap 'rm -f "$notice"' EXIT
+stage=$(mktemp)
+trap 'rm -f "$notice" "$stage"' EXIT
 case $sum in *[1-9a-f]*) ;; *)
   printf '%s\n' '# PLACEHOLDER CHECKSUMS: the sha256 below is all zeros, do not publish this file.' >"$notice" ;;
 esac
 
 mkdir -p "$(dirname "$out")"
-sed -e "s/@VERSION@/$version/" -e "s/@SHA256_AARCH64_APPLE_DARWIN@/$sum/" "$here/busfactory-gui.rb.in" |
-  sed -e '/^@NOTICE@$/{r '"$notice" -e 'd;}' >"$out"
+# Two steps through a file, so a sed that fails stops the script (set -e) before $out is touched.
+sed -e "s/@VERSION@/$version/" -e "s/@SHA256_AARCH64_APPLE_DARWIN@/$sum/" "$here/busfactory-gui.rb.in" >"$stage"
+sed -e '/^@NOTICE@$/{r '"$notice" -e 'd;}' "$stage" >"$out.tmp"
+mv "$out.tmp" "$out"
 echo "rendered $out for $version"
