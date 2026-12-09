@@ -182,8 +182,8 @@ fn case_and_unicode_lookalikes_never_match_and_never_parse() {
     Policy::parse(&key("k1", 1, "ids = [\"org.devshell.busfactory.alpha\"]")).unwrap();
     for scope in [
         "ids = [\"Org.Devshell.Busfactory.alpha\"]",
-        "ids = [\"org.devshell.\u{430}ibus.alpha\"]",
-        "prefixes = [\"org.devshell.\u{430}ibus\"]",
+        "ids = [\"org.devshell.busf\u{430}ctory.alpha\"]",
+        "prefixes = [\"org.devshell.busf\u{430}ctory\"]",
         "prefixes = [\"ORG.devshell\"]",
         "ids = [\"org.devshell.busfactory.alpha\u{200b}\"]",
     ] {
@@ -194,7 +194,7 @@ fn case_and_unicode_lookalikes_never_match_and_never_parse() {
     w.signed(A, "0.1.0", "k1", 1);
     for lookalike in [
         "Org.Devshell.Busfactory.alpha",
-        "org.devshell.\u{430}ibus.alpha",
+        "org.devshell.busf\u{430}ctory.alpha",
     ] {
         w.edit_entry(A, "0.1.0", |e| e["id"] = lookalike.into());
         assert!(Registry::open(&w.reg()).is_err(), "{lookalike:?}");
