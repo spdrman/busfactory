@@ -25,7 +25,7 @@ cd "$(git rev-parse --show-toplevel)"
 DH=${DH_SH:-/Users/rom/workspace/dh.sh}
 SLOT=${SLOT_SH:-/Users/rom/workspace/slot-run.sh}
 CONF=${E2E_CONF:-tools/release-gate/e2e-units.conf}
-PREFIX=${E2E_VOLUME_PREFIX:-aibus-e2e}
+PREFIX=${E2E_VOLUME_PREFIX:-busfactory-e2e}
 TIMEOUT=${E2E_TIMEOUT:-14400}
 unset DH_UNFENCED
 refuse() { echo "refused: $1" >&2; exit 2; }
