@@ -303,12 +303,14 @@ pub(super) fn check(wf: &Workflow) -> Result<(), WorkflowError> {
                         ),
                     ))
                 }
-                Some(j) if native[j] => return Err(step(
-                    i,
-                    format!(
+                Some(j) if native[j] => {
+                    return Err(step(
+                        i,
+                        format!(
                         "parent `{p}` is a native subagent; busfactory does not nest under those"
                     ),
-                )),
+                    ))
+                }
                 Some(j) => Some(j),
             },
         };

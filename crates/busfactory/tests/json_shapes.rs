@@ -6,10 +6,10 @@ mod common;
 
 use std::fs;
 
+use busfactory_testkit::xdg_temp;
 use common::schema::{assert_valid, check};
 use common::{busfactory, command, ndjson, stderr};
 use serde_json::{json, Value};
-use busfactory_testkit::xdg_temp;
 
 fn out_json(out: &std::process::Output) -> Value {
     serde_json::from_slice(&out.stdout)
@@ -18,14 +18,29 @@ fn out_json(out: &std::process::Output) -> Value {
 
 #[test]
 fn the_checker_catches_what_the_schemas_ask_for() {
-    assert!(check("doctor", &json!({"checks": [{"name": "a", "ok": true, "detail": "x"}]})).is_empty());
+    assert!(check(
+        "doctor",
+        &json!({"checks": [{"name": "a", "ok": true, "detail": "x"}]})
+    )
+    .is_empty());
     assert!(!check("doctor", &json!({"checks": []})).is_empty());
-    assert!(!check("doctor", &json!({"checks": [{"name": "a", "ok": "yes", "detail": "x"}]})).is_empty());
+    assert!(!check(
+        "doctor",
+        &json!({"checks": [{"name": "a", "ok": "yes", "detail": "x"}]})
+    )
+    .is_empty());
     assert!(!check("session-list", &json!([{"id": "x"}])).is_empty());
     let finished = json!({"type": "RunFinished", "t": "2026-11-08T00:00:00.000Z"});
-    assert!(!check("run-event", &finished).is_empty(), "missing fields must fail");
+    assert!(
+        !check("run-event", &finished).is_empty(),
+        "missing fields must fail"
+    );
     // An event of a type the schema does not list only needs `type` and `t`.
-    assert!(check("run-event", &json!({"type": "HookFired", "t": "2026-11-08T00:00:00.000Z"})).is_empty());
+    assert!(check(
+        "run-event",
+        &json!({"type": "HookFired", "t": "2026-11-08T00:00:00.000Z"})
+    )
+    .is_empty());
     assert!(!check("run-event", &json!({"type": "HookFired", "t": "yesterday"})).is_empty());
     assert!(!check("account-test", &json!({"name": "a", "ok": false})).is_empty());
 }
@@ -33,13 +48,23 @@ fn the_checker_catches_what_the_schemas_ask_for() {
 #[test]
 fn every_event_of_a_run_validates_and_the_listed_ones_carry_their_fields() {
     let home = xdg_temp();
-    let out = busfactory(home.path(), &["run", "--json", "--agent", "explore", "map this repo"]);
+    let out = busfactory(
+        home.path(),
+        &["run", "--json", "--agent", "explore", "map this repo"],
+    );
     assert!(out.status.success(), "{}", stderr(&out));
     let lines = ndjson(&out);
     for l in &lines {
         assert_valid("run-event", l);
     }
-    for kind in ["RunStarted", "Stream", "ToolCallRequested", "ToolCallFinished", "RunFinished", "SessionEnd"] {
+    for kind in [
+        "RunStarted",
+        "Stream",
+        "ToolCallRequested",
+        "ToolCallFinished",
+        "RunFinished",
+        "SessionEnd",
+    ] {
         assert!(lines.iter().any(|l| l["type"] == kind), "no {kind}");
     }
 }
@@ -61,12 +86,18 @@ fn the_events_the_fake_run_does_not_produce_validate_too() {
 fn a_tool_input_over_result_max_bytes_is_not_inlined() {
     let home = xdg_temp();
     fs::create_dir_all(home.path().join(".config/busfactory")).unwrap();
-    fs::write(home.path().join(".config/busfactory/config.toml"), "[limits]\nresult_max_bytes = 256\n").unwrap();
+    fs::write(
+        home.path().join(".config/busfactory/config.toml"),
+        "[limits]\nresult_max_bytes = 256\n",
+    )
+    .unwrap();
     let big = "x".repeat(2000);
     let script = home.path().join("big.ron");
     fs::write(
         &script,
-        format!(r#"[ToolCall(name: "ls", input: {{"path": "{big}"}}), Stop(ToolUse), Text("done")]"#),
+        format!(
+            r#"[ToolCall(name: "ls", input: {{"path": "{big}"}}), Stop(ToolUse), Text("done")]"#
+        ),
     )
     .unwrap();
     let out = command(home.path())
@@ -76,7 +107,10 @@ fn a_tool_input_over_result_max_bytes_is_not_inlined() {
         .output()
         .unwrap();
     let lines = ndjson(&out);
-    let req = lines.iter().find(|l| l["type"] == "ToolCallRequested").unwrap();
+    let req = lines
+        .iter()
+        .find(|l| l["type"] == "ToolCallRequested")
+        .unwrap();
     assert_eq!(req["call"]["input"]["truncated"], true);
     assert!(!String::from_utf8_lossy(&out.stdout).contains(&big));
     for l in &lines {
@@ -123,21 +157,44 @@ fn workflow_validate_and_show_match_their_schemas() {
     assert!(!v["warnings"].as_array().unwrap().is_empty());
 
     let dir = home.path().join("proj/.busfactory/workflows");
-    fs::write(dir.join("bad.toml"), "[[step]]\nagent = \"ghost\"\nprompt = \"x\"\n").unwrap();
+    fs::write(
+        dir.join("bad.toml"),
+        "[[step]]\nagent = \"ghost\"\nprompt = \"x\"\n",
+    )
+    .unwrap();
     let bad = busfactory(home.path(), &["workflow", "validate", "bad", "--json"]);
     assert_eq!(bad.status.code(), Some(12));
     let v = out_json(&bad);
     assert_valid("workflow-validate", &v);
     assert_eq!(v["errors"][0]["step"], 1);
-    assert!(v["errors"][0]["message"].as_str().unwrap().contains("ghost"));
+    assert!(v["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("ghost"));
 }
 
 #[test]
 fn account_commands_validate() {
     let home = xdg_temp();
     let key = "sk-cli-0123456789abcdef";
-    let with_key = |args: &[&str]| command(home.path()).env("WORK_KEY", key).args(args).output().unwrap();
-    let add = with_key(&["account", "add", "work", "--provider", "fake", "--env", "WORK_KEY", "--label", "Work"]);
+    let with_key = |args: &[&str]| {
+        command(home.path())
+            .env("WORK_KEY", key)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let add = with_key(&[
+        "account",
+        "add",
+        "work",
+        "--provider",
+        "fake",
+        "--env",
+        "WORK_KEY",
+        "--label",
+        "Work",
+    ]);
     assert!(add.status.success(), "{}", stderr(&add));
     let list = with_key(&["account", "list", "--json"]);
     assert_valid("account-list", &out_json(&list));
@@ -156,9 +213,17 @@ fn account_commands_validate() {
 #[test]
 fn session_commands_validate_after_a_run() {
     let home = xdg_temp();
-    let run = busfactory(home.path(), &["run", "--json", "--agent", "explore", "--topic", "mapping", "hi"]);
+    let run = busfactory(
+        home.path(),
+        &[
+            "run", "--json", "--agent", "explore", "--topic", "mapping", "hi",
+        ],
+    );
     assert!(run.status.success(), "{}", stderr(&run));
-    let id = ndjson(&run).last().unwrap()["session"].as_str().unwrap().to_owned();
+    let id = ndjson(&run).last().unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let list = busfactory(home.path(), &["session", "list", "--json"]);
     let rows = out_json(&list);
@@ -189,7 +254,10 @@ fn session_commands_validate_after_a_run() {
     // A name that is not a session id never becomes a path.
     let bad = busfactory(home.path(), &["session", "show", "../../etc", "--json"]);
     assert_eq!(bad.status.code(), Some(2));
-    let missing = busfactory(home.path(), &["session", "show", "01JC0000000000000000000000"]);
+    let missing = busfactory(
+        home.path(),
+        &["session", "show", "01JC0000000000000000000000"],
+    );
     assert_eq!(missing.status.code(), Some(2));
 }
 
@@ -197,18 +265,49 @@ fn session_commands_validate_after_a_run() {
 fn doctor_and_config_show_validate() {
     let home = xdg_temp();
     let doctor = busfactory(home.path(), &["doctor", "--json"]);
-    assert_eq!(doctor.status.code(), Some(0), "{}", String::from_utf8_lossy(&doctor.stdout));
+    assert_eq!(
+        doctor.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&doctor.stdout)
+    );
     let v = out_json(&doctor);
     assert_valid("doctor", &v);
-    let names: Vec<&str> = v["checks"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-    for want in ["config", "credential store", "shell sandbox", "worktrees", "index", "xdg dirs"] {
+    let names: Vec<&str> = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    for want in [
+        "config",
+        "credential store",
+        "shell sandbox",
+        "worktrees",
+        "index",
+        "xdg dirs",
+    ] {
         assert!(names.contains(&want), "{names:?}");
     }
-    let by = |n: &str| v["checks"].as_array().unwrap().iter().find(|c| c["name"] == n).unwrap().clone();
+    let by = |n: &str| {
+        v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == n)
+            .unwrap()
+            .clone()
+    };
     assert_eq!(by("shell sandbox")["detail"], "none");
     // No keychain in a container: the spec's wording; on a desktop it names the keyring.
-    let store = by("credential store")["detail"].as_str().unwrap().to_owned();
-    assert!(store == "unavailable, env/file only" || store.starts_with("keyring ("), "{store}");
+    let store = by("credential store")["detail"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        store == "unavailable, env/file only" || store.starts_with("keyring ("),
+        "{store}"
+    );
 
     let config = busfactory(home.path(), &["config", "show", "--json"]);
     assert_valid("config-show", &out_json(&config));

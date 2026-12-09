@@ -11,7 +11,9 @@ use common::schema::{check_against, load_from};
 use serde_json::Value;
 
 fn repo(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(sub)
 }
 
 fn toml_files(dir: &Path) -> Vec<(String, String)> {
@@ -19,7 +21,12 @@ fn toml_files(dir: &Path) -> Vec<(String, String)> {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap()))
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&p).unwrap(),
+            )
+        })
         .collect();
     out.sort();
     assert!(!out.is_empty(), "{}", dir.display());
@@ -33,9 +40,11 @@ fn schema_errors(text: &str) -> Vec<String> {
 }
 
 fn roster() -> Vec<AgentName> {
-    ["lead", "explore", "plan", "general", "advisor", "router", "search", "grep", "audit"]
-        .map(|n| AgentName::new(n).unwrap())
-        .to_vec()
+    [
+        "lead", "explore", "plan", "general", "advisor", "router", "search", "grep", "audit",
+    ]
+    .map(|n| AgentName::new(n).unwrap())
+    .to_vec()
 }
 
 #[test]
@@ -87,8 +96,14 @@ fn the_graph_fixtures_pass_the_v1_schema_and_closed_sets_are_enforced() {
         let errors = schema_errors(&text);
         assert!(errors.is_empty(), "{file}: {errors:?}");
     }
-    for file in ["unknown-runtime.toml", "unknown-capability.toml", "bad-schema-version.toml", "limits-zero.toml"] {
-        let text = std::fs::read_to_string(repo("fixtures/workflows/graph-invalid").join(file)).unwrap();
+    for file in [
+        "unknown-runtime.toml",
+        "unknown-capability.toml",
+        "bad-schema-version.toml",
+        "limits-zero.toml",
+    ] {
+        let text =
+            std::fs::read_to_string(repo("fixtures/workflows/graph-invalid").join(file)).unwrap();
         assert!(!schema_errors(&text).is_empty(), "{file} passes the schema");
         assert!(Workflow::parse("t", &text).is_err(), "{file}");
     }
@@ -102,16 +117,32 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
     use busfactory_core::workflow::manifest::{run_manifest, RunFacts};
     let plan_schema = load_from("workflow", "plan-v1");
     let manifest_schema = load_from("workflow", "run-manifest-v1");
-    let (request, decision) = (load_from("jev", "decision-request-v1"), load_from("jev", "decision-v1"));
+    let (request, decision) = (
+        load_from("jev", "decision-request-v1"),
+        load_from("jev", "decision-v1"),
+    );
     for s in [&plan_schema, &manifest_schema, &request, &decision] {
-        assert_eq!(common::schema::lint_2020_12(s), Vec::<String>::new(), "{}", s["$id"]);
+        assert_eq!(
+            common::schema::lint_2020_12(s),
+            Vec::<String>::new(),
+            "{}",
+            s["$id"]
+        );
     }
     let mut n = 0;
     for e in std::fs::read_dir(repo("fixtures/workflows/plans")).unwrap() {
         let path = e.unwrap().path();
         let plan: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(check_against(&plan_schema, &plan), Vec::<String>::new(), "{}", path.display());
-        for (input, commit) in [(Some("task".to_owned()), Ok("abc".to_owned())), (None, Err("not a repository".to_owned()))] {
+        assert_eq!(
+            check_against(&plan_schema, &plan),
+            Vec::<String>::new(),
+            "{}",
+            path.display()
+        );
+        for (input, commit) in [
+            (Some("task".to_owned()), Ok("abc".to_owned())),
+            (None, Err("not a repository".to_owned())),
+        ] {
             let facts = RunFacts {
                 rerun_of: input.as_ref().map(|_| "run-before".into()),
                 input,
@@ -124,7 +155,12 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
                 budgets: serde_json::json!({}),
             };
             let m = run_manifest(&plan, &facts);
-            assert_eq!(check_against(&manifest_schema, &m), Vec::<String>::new(), "{}", path.display());
+            assert_eq!(
+                check_against(&manifest_schema, &m),
+                Vec::<String>::new(),
+                "{}",
+                path.display()
+            );
         }
         n += 1;
     }
@@ -132,7 +168,17 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
     for e in std::fs::read_dir(repo("fixtures/jev")).unwrap() {
         let path = e.unwrap().path();
         let case: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(check_against(&request, &case["request"]), Vec::<String>::new(), "{}", path.display());
-        assert_eq!(check_against(&decision, &case["decision"]), Vec::<String>::new(), "{}", path.display());
+        assert_eq!(
+            check_against(&request, &case["request"]),
+            Vec::<String>::new(),
+            "{}",
+            path.display()
+        );
+        assert_eq!(
+            check_against(&decision, &case["decision"]),
+            Vec::<String>::new(),
+            "{}",
+            path.display()
+        );
     }
 }

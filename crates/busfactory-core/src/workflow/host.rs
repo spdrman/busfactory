@@ -375,7 +375,9 @@ pub async fn run(
                     )))
                 }
                 Runtime::Busfactory if step.isolation == StepIsolation::GitWorktree => {
-                    steps.run_isolated(&step.agent, step.model.as_deref(), prompt).await
+                    steps
+                        .run_isolated(&step.agent, step.model.as_deref(), prompt)
+                        .await
                 }
                 Runtime::Busfactory => steps.run(&step.agent, step.model.as_deref(), prompt).await,
                 runtime => {

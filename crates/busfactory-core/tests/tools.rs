@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use busfactory_core::*;
 use busfactory_provider::ToolSpec;
-use serde_json::{json, Value};
 use busfactory_testkit::{xdg_temp, Xdg};
+use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -179,7 +179,11 @@ fn deny_beats_allow_and_roles_shape_the_list() {
         3,
     );
     assert_eq!(e.allow, vec![pat("bash(git *)")]);
-    assert_eq!(e.deny, vec![pat("bash(git push *)")], "kept for the runtime check");
+    assert_eq!(
+        e.deny,
+        vec![pat("bash(git push *)")],
+        "kept for the runtime check"
+    );
 
     let lead = effective_tools(&def(None, &[]), Role::Lead, 0, false, 3);
     let worker = effective_tools(&def(None, &[]), Role::Worker, 0, false, 3);
@@ -188,12 +192,24 @@ fn deny_beats_allow_and_roles_shape_the_list() {
     assert!(names(&worker).contains(&"delegate".into()));
 
     let deep = effective_tools(&def(None, &[]), Role::Worker, 3, false, 3);
-    assert!(!names(&deep).contains(&"delegate".into()), "no delegate at the depth limit");
+    assert!(
+        !names(&deep).contains(&"delegate".into()),
+        "no delegate at the depth limit"
+    );
     let shallow = effective_tools(&def(None, &[]), Role::Worker, 1, false, 1);
-    assert!(!names(&shallow).contains(&"delegate".into()), "the limit is a setting");
+    assert!(
+        !names(&shallow).contains(&"delegate".into()),
+        "the limit is a setting"
+    );
 
     // An allow-list cannot grant what the role lacks.
-    let w = effective_tools(&def(Some(&["fork", "read"]), &[]), Role::Worker, 0, false, 3);
+    let w = effective_tools(
+        &def(Some(&["fork", "read"]), &[]),
+        Role::Worker,
+        0,
+        false,
+        3,
+    );
     assert_eq!(names(&w), ["read"]);
 }
 
@@ -203,7 +219,10 @@ fn background_runs_lose_the_interactive_tools() {
     let bg = effective_tools(&def(None, &[]), Role::Lead, 0, true, 3);
     for t in ["ask_user", "enter_plan_mode", "exit_plan_mode"] {
         assert!(names(&fg).contains(&t.into()), "{t} in foreground");
-        assert!(!names(&bg).contains(&t.into()), "{t} stripped in background");
+        assert!(
+            !names(&bg).contains(&t.into()),
+            "{t} stripped in background"
+        );
     }
     assert!(names(&bg).contains(&"plan".into()));
 }
@@ -213,14 +232,26 @@ async fn unknown_names_are_denied_before_dispatch() {
     let (ex, calls) = spy_executor("bash", "ran", false);
     let tmp = xdg_temp();
     let r = ex
-        .call(&eff(&["read"]), &cx(tmp.path()), "bash", json!({"command": "ls"}))
+        .call(
+            &eff(&["read"]),
+            &cx(tmp.path()),
+            "bash",
+            json!({"command": "ls"}),
+        )
         .await;
     assert!(is_denied(&r), "{r:?}");
-    let r = ex.call(&eff(&["bash"]), &cx(tmp.path()), "nope", json!({})).await;
+    let r = ex
+        .call(&eff(&["bash"]), &cx(tmp.path()), "nope", json!({}))
+        .await;
     assert!(is_denied(&r));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let r = ex
-        .call(&eff(&["bash"]), &cx(tmp.path()), "bash", json!({"command": "ls"}))
+        .call(
+            &eff(&["bash"]),
+            &cx(tmp.path()),
+            "bash",
+            json!({"command": "ls"}),
+        )
         .await;
     assert_eq!(r.unwrap().content, "ran");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -248,7 +279,12 @@ async fn bash_specifiers_follow_the_09_examples() {
     for (cmd, ok) in table {
         let (ex, calls) = spy_executor("bash", "", false);
         let r = ex
-            .call(&eff(&["bash(git *)"]), &cx(tmp.path()), "bash", json!({ "command": cmd }))
+            .call(
+                &eff(&["bash(git *)"]),
+                &cx(tmp.path()),
+                "bash",
+                json!({ "command": cmd }),
+            )
             .await;
         assert_eq!(!is_denied(&r), ok, "{cmd:?}: {r:?}");
         assert_eq!(calls.load(Ordering::SeqCst), usize::from(ok), "{cmd:?}");
@@ -260,8 +296,24 @@ async fn bash_specifiers_follow_the_09_examples() {
         allow: vec![pat("bash")],
         deny: vec![pat("bash(git push *)")],
     };
-    assert!(ex.call(&both, &cx(tmp.path()), "bash", json!({"command": "git  push -f"})).await.is_err());
-    assert!(ex.call(&both, &cx(tmp.path()), "bash", json!({"command": "git pull"})).await.is_ok());
+    assert!(ex
+        .call(
+            &both,
+            &cx(tmp.path()),
+            "bash",
+            json!({"command": "git  push -f"})
+        )
+        .await
+        .is_err());
+    assert!(ex
+        .call(
+            &both,
+            &cx(tmp.path()),
+            "bash",
+            json!({"command": "git pull"})
+        )
+        .await
+        .is_ok());
 }
 
 fn project() -> Xdg {
@@ -291,20 +343,30 @@ async fn run(tool: &str, cwd: &Path, input: Value) -> Result<ToolOutput, ToolErr
 #[tokio::test]
 async fn read_pages_by_lines() {
     let tmp = project();
-    let out = run("read", tmp.path(), json!({"path": "long.txt"})).await.unwrap();
+    let out = run("read", tmp.path(), json!({"path": "long.txt"}))
+        .await
+        .unwrap();
     assert_eq!(out.content.lines().count(), 2000);
     assert!(out.truncated);
     assert!(out.content.starts_with("     1\tl1\n"));
 
-    let out = run("read", tmp.path(), json!({"path": "long.txt", "offset": 2499}))
-        .await
-        .unwrap();
+    let out = run(
+        "read",
+        tmp.path(),
+        json!({"path": "long.txt", "offset": 2499}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out.content, "  2499\tl2499\n  2500\tl2500\n");
     assert!(!out.truncated);
 
-    let out = run("read", tmp.path(), json!({"path": "long.txt", "offset": 10, "limit": 2}))
-        .await
-        .unwrap();
+    let out = run(
+        "read",
+        tmp.path(),
+        json!({"path": "long.txt", "offset": 10, "limit": 2}),
+    )
+    .await
+    .unwrap();
     assert_eq!(out.content, "    10\tl10\n    11\tl11\n");
     assert!(out.truncated);
 }
@@ -312,9 +374,13 @@ async fn read_pages_by_lines() {
 #[tokio::test]
 async fn glob_ls_and_grep_stay_in_the_project() {
     let tmp = project();
-    let g = run("glob", tmp.path(), json!({"pattern": "src/**/*.rs"})).await.unwrap();
+    let g = run("glob", tmp.path(), json!({"pattern": "src/**/*.rs"}))
+        .await
+        .unwrap();
     assert_eq!(g.content, "src/a.rs\nsrc/deep/b.rs");
-    let g = run("glob", tmp.path(), json!({"pattern": "*.txt"})).await.unwrap();
+    let g = run("glob", tmp.path(), json!({"pattern": "*.txt"}))
+        .await
+        .unwrap();
     assert_eq!(g.content, "long.txt\nnotes.txt");
     assert!(matches!(
         run("glob", tmp.path(), json!({"pattern": "../*"})).await,
@@ -325,15 +391,33 @@ async fn glob_ls_and_grep_stay_in_the_project() {
     // xdg_temp puts its `home/` next to the files.
     assert_eq!(l.content, "home/\nlong.txt\nnotes.txt\nsrc/");
 
-    let r = run("grep", tmp.path(), json!({"pattern": "beta"})).await.unwrap();
-    for hit in ["notes.txt:1:beta notes", "src/a.rs:2:fn beta() {}", "src/deep/b.rs:1:// beta lives here"] {
+    let r = run("grep", tmp.path(), json!({"pattern": "beta"}))
+        .await
+        .unwrap();
+    for hit in [
+        "notes.txt:1:beta notes",
+        "src/a.rs:2:fn beta() {}",
+        "src/deep/b.rs:1:// beta lives here",
+    ] {
         assert!(r.content.contains(hit), "{hit}");
     }
     assert_eq!(r.content.lines().count(), 3);
-    let r = run("grep", tmp.path(), json!({"pattern": "beta", "glob": "*.rs"})).await.unwrap();
+    let r = run(
+        "grep",
+        tmp.path(),
+        json!({"pattern": "beta", "glob": "*.rs"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.content.lines().count(), 2);
     assert!(r.content.contains("src/a.rs:2:fn beta() {}"));
-    let r = run("grep", tmp.path(), json!({"pattern": "beta", "path": "src"})).await.unwrap();
+    let r = run(
+        "grep",
+        tmp.path(),
+        json!({"pattern": "beta", "path": "src"}),
+    )
+    .await
+    .unwrap();
     assert_eq!(r.content.lines().count(), 2);
 }
 
@@ -343,7 +427,11 @@ async fn symlinks_cannot_leave_the_project() {
     let tmp = project();
     let outside = xdg_temp();
     std::fs::write(outside.path().join("secret.txt"), "beta secret\n").unwrap();
-    std::os::unix::fs::symlink(outside.path().join("secret.txt"), tmp.path().join("link.txt")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("secret.txt"),
+        tmp.path().join("link.txt"),
+    )
+    .unwrap();
     std::os::unix::fs::symlink(outside.path(), tmp.path().join("linkdir")).unwrap();
 
     for (tool, input) in [
@@ -354,12 +442,19 @@ async fn symlinks_cannot_leave_the_project() {
         ("read", json!({"path": "../../../../etc/hostname"})),
     ] {
         let r = run(tool, tmp.path(), input.clone()).await;
-        assert!(is_denied(&r) || matches!(r, Err(ToolError::Io(_))), "{tool} {input}: {r:?}");
+        assert!(
+            is_denied(&r) || matches!(r, Err(ToolError::Io(_))),
+            "{tool} {input}: {r:?}"
+        );
     }
     // A project-wide grep and glob never follow the links.
-    let r = run("grep", tmp.path(), json!({"pattern": "secret"})).await.unwrap();
+    let r = run("grep", tmp.path(), json!({"pattern": "secret"}))
+        .await
+        .unwrap();
     assert_eq!(r.content, "");
-    let g = run("glob", tmp.path(), json!({"pattern": "**/*.txt"})).await.unwrap();
+    let g = run("glob", tmp.path(), json!({"pattern": "**/*.txt"}))
+        .await
+        .unwrap();
     assert!(!g.content.contains("link"));
 }
 
@@ -372,17 +467,26 @@ async fn an_abs_specifier_admits_an_outside_path() {
     let abs = outside_dir.join("x.txt");
     let input = json!({"path": abs});
 
-    let r = ro().call(&eff(&["read"]), &cx(tmp.path()), "read", input.clone()).await;
+    let r = ro()
+        .call(&eff(&["read"]), &cx(tmp.path()), "read", input.clone())
+        .await;
     assert!(is_denied(&r), "bare read is project-only: {r:?}");
 
     let spec = format!("read({}/**)", outside_dir.display());
-    let r = ro().call(&eff(&[&spec]), &cx(tmp.path()), "read", input.clone()).await;
+    let r = ro()
+        .call(&eff(&[&spec]), &cx(tmp.path()), "read", input.clone())
+        .await;
     assert_eq!(r.unwrap().content, "     1\thello\n");
 
     let other = xdg_temp();
     std::fs::write(other.path().join("y.txt"), "no\n").unwrap();
     let r = ro()
-        .call(&eff(&[&spec]), &cx(tmp.path()), "read", json!({"path": other.path().join("y.txt")}))
+        .call(
+            &eff(&[&spec]),
+            &cx(tmp.path()),
+            "read",
+            json!({"path": other.path().join("y.txt")}),
+        )
         .await;
     assert!(is_denied(&r), "{r:?}");
 }
@@ -393,9 +497,16 @@ async fn output_keeps_the_tail_behind_a_head_marker() {
     let tmp = xdg_temp();
     let mut c = cx(tmp.path());
     c.limits.bash_max_output_bytes = 100;
-    let out = ex.call(&eff(&["bash"]), &c, "bash", json!({"command": "echo"})).await.unwrap();
+    let out = ex
+        .call(&eff(&["bash"]), &c, "bash", json!({"command": "echo"}))
+        .await
+        .unwrap();
     assert!(out.truncated);
-    assert!(out.content.starts_with("[... 903 bytes truncated ...]\n"), "{}", out.content);
+    assert!(
+        out.content.starts_with("[... 903 bytes truncated ...]\n"),
+        "{}",
+        out.content
+    );
     assert!(out.content.ends_with("xxxEND"));
     assert_eq!(out.content.lines().nth(1).unwrap().len(), 100);
 }
@@ -415,7 +526,9 @@ async fn cancelling_a_hanging_call_returns_within_100ms() {
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     cancel.cancel();
-    let r = tokio::time::timeout(Duration::from_millis(100), call).await.expect("returned in time");
+    let r = tokio::time::timeout(Duration::from_millis(100), call)
+        .await
+        .expect("returned in time");
     assert!(matches!(r, Err(ToolError::Cancelled)));
 }
 

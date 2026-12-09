@@ -11,8 +11,16 @@ use crate::cli::{Cli, Shell};
 /// helper that lists them).
 const POSITIONAL: [(&str, &[&str], &str); 5] = [
     ("agent", &["show"], "agent"),
-    ("account", &["show", "test", "remove", "enable", "disable"], "account"),
-    ("session", &["show", "resume", "export", "log", "replay"], "session"),
+    (
+        "account",
+        &["show", "test", "remove", "enable", "disable"],
+        "account",
+    ),
+    (
+        "session",
+        &["show", "resume", "export", "log", "replay"],
+        "session",
+    ),
     ("workflow", &["run", "show", "validate"], "workflow"),
     ("runs", &["inspect", "replay", "rerun"], "runs"),
 ];
@@ -75,12 +83,16 @@ fn zsh() -> String {
         .replace("_busfactory", "_busfactory_static");
     let mut flags = String::new();
     for (flag, kind) in FLAGS {
-        flags.push_str(&format!("        --{flag}) _busfactory_names {kind}; return ;;\n"));
+        flags.push_str(&format!(
+            "        --{flag}) _busfactory_names {kind}; return ;;\n"
+        ));
     }
     let mut pairs = String::new();
     for (sub, verbs, kind) in POSITIONAL {
         for v in verbs {
-            pairs.push_str(&format!("            \"{sub} {v}\") _busfactory_names {kind}; return ;;\n"));
+            pairs.push_str(&format!(
+                "            \"{sub} {v}\") _busfactory_names {kind}; return ;;\n"
+            ));
         }
     }
     format!(
@@ -111,7 +123,8 @@ fi
 }
 
 fn fish() -> String {
-    let mut extra = String::from("\n# Names come from the hidden `busfactory <kind> list --names` helpers.\n");
+    let mut extra =
+        String::from("\n# Names come from the hidden `busfactory <kind> list --names` helpers.\n");
     for (flag, kind) in FLAGS {
         extra.push_str(&format!(
             "complete -c busfactory -l {flag} -x -a '(busfactory {kind} list --names 2>/dev/null)'\n"
@@ -194,7 +207,10 @@ mod tests {
                 assert!(text.contains(&wanted), "{shell:?} misses {wanted}");
             }
             for (flag, _) in FLAGS {
-                assert!(text.contains(&format!("--{flag}")) || text.contains(&format!("-l {flag}")), "{shell:?} {flag}");
+                assert!(
+                    text.contains(&format!("--{flag}")) || text.contains(&format!("-l {flag}")),
+                    "{shell:?} {flag}"
+                );
             }
         }
     }

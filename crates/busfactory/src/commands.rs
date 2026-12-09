@@ -24,8 +24,11 @@ pub fn account(cmd: &AccountCmd, g: &Global, redactor: &Redactor) -> Result<u8, 
     // `--oauth` never reads the key from stdin, and its paste fallback reads a line itself, so
     // the lock stays free for it.
     let oauth_add = matches!(cmd, AccountCmd::Add(a) if a.oauth);
-    let mut input: Box<dyn std::io::Read> =
-        if oauth_add { Box::new(std::io::empty()) } else { Box::new(stdin.lock()) };
+    let mut input: Box<dyn std::io::Read> = if oauth_add {
+        Box::new(std::io::empty())
+    } else {
+        Box::new(stdin.lock())
+    };
     let mut stdout = std::io::stdout().lock();
     let ask = || rpassword::prompt_password("key (input hidden): ");
     let mut io = Io {
@@ -62,7 +65,10 @@ pub fn workflow_list(g: &Global, names: bool) -> Result<u8, BusfactoryError> {
     let found = busfactory_core::workflow::list(&dirs);
     if names {
         // A refused bundle's row is named after its file, which is nothing to complete.
-        for f in found.iter().filter(|f| f.bundle.is_none() || f.parsed.is_ok()) {
+        for f in found
+            .iter()
+            .filter(|f| f.bundle.is_none() || f.parsed.is_ok())
+        {
             println!("{}", f.name);
         }
         return Ok(0);
@@ -99,10 +105,17 @@ pub fn workflow_list(g: &Global, names: bool) -> Result<u8, BusfactoryError> {
         match (&f.parsed, f.runnable()) {
             (Ok(w), Ok(_)) => {
                 let agents: Vec<&str> = w.steps.iter().map(|s| s.agent.as_str()).collect();
-                out(format!("{name}\t{}\t{}\t{source}", w.description, agents.join(" > ")));
+                out(format!(
+                    "{name}\t{}\t{}\t{source}",
+                    w.description,
+                    agents.join(" > ")
+                ));
             }
             (Ok(_), Err(why)) => out(format!("{name}\t(not runnable: {why})\t\t{source}")),
-            (Err(e), _) => out(format!("{name}\t(invalid: {e})\t{}\t{source}", f.path.display())),
+            (Err(e), _) => out(format!(
+                "{name}\t(invalid: {e})\t{}\t{source}",
+                f.path.display()
+            )),
         }
     }
     Ok(0)
@@ -236,43 +249,78 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
     // that is refused is an error on its own path.
     let mut units: Vec<(std::path::PathBuf, String, String, Option<String>)> = Vec::new();
     let mut errors: Vec<(std::path::PathBuf, Problem)> = Vec::new();
-    let problem = |message: String| Problem { step: None, field: None, message };
+    let problem = |message: String| Problem {
+        step: None,
+        field: None,
+        message,
+    };
     let add_bundle = |path: std::path::PathBuf, units: &mut Vec<_>, errors: &mut Vec<_>| {
         let file = path.file_name().map(|f| f.to_string_lossy().into_owned());
         match bundle::read_file(&path, &Redactor::new()) {
-            Ok(b) => units.extend(b.workflows.into_iter().map(|(n, t)| (path.clone(), n, t, file.clone()))),
+            Ok(b) => units.extend(
+                b.workflows
+                    .into_iter()
+                    .map(|(n, t)| (path.clone(), n, t, file.clone())),
+            ),
             Err(e) => errors.push((path, problem(format!("bundle refused: {e}")))),
         }
     };
     match target {
-        Some(t) if t.ends_with(&format!(".{}", bundle::EXTENSION)) => add_bundle(cwd.join(t), &mut units, &mut errors),
-        Some(t) if t.ends_with(".toml") || t.contains(std::path::MAIN_SEPARATOR) || cwd.join(t).is_file() => {
+        Some(t) if t.ends_with(&format!(".{}", bundle::EXTENSION)) => {
+            add_bundle(cwd.join(t), &mut units, &mut errors)
+        }
+        Some(t)
+            if t.ends_with(".toml")
+                || t.contains(std::path::MAIN_SEPARATOR)
+                || cwd.join(t).is_file() =>
+        {
             let path = cwd.join(t);
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-            let text = std::fs::read_to_string(&path).map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
             units.push((path, stem, text, None));
         }
         Some(name) => {
             let found = workflow::list(&dirs)
                 .into_iter()
                 .find(|f| f.name == name)
-                .ok_or_else(|| BusfactoryError::Usage(format!("no workflow named {name} (busfactory workflow list)")))?;
+                .ok_or_else(|| {
+                    BusfactoryError::Usage(format!(
+                        "no workflow named {name} (busfactory workflow list)"
+                    ))
+                })?;
             let text = found.text.clone().ok_or_else(|| {
-                let why = found.parsed.as_ref().err().map(ToString::to_string).unwrap_or_default();
+                let why = found
+                    .parsed
+                    .as_ref()
+                    .err()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
                 BusfactoryError::Usage(format!("{}: {why}", found.path.display()))
             })?;
             units.push((found.path, found.name, text, found.bundle));
         }
         None => {
             for dir in &dirs {
-                let Ok(read) = std::fs::read_dir(dir) else { continue };
+                let Ok(read) = std::fs::read_dir(dir) else {
+                    continue;
+                };
                 let mut here: Vec<_> = read.flatten().map(|e| e.path()).collect();
                 here.sort();
                 for path in here {
                     if path.extension().is_some_and(|x| x == "toml") {
-                        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
-                        let text = std::fs::read_to_string(&path)
-                            .map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
+                        let stem = path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        let text = std::fs::read_to_string(&path).map_err(|e| {
+                            BusfactoryError::Usage(format!("{}: {e}", path.display()))
+                        })?;
                         units.push((path, stem, text, None));
                     } else if path.extension().is_some_and(|x| x == bundle::EXTENSION) {
                         add_bundle(path, &mut units, &mut errors);
@@ -289,9 +337,14 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
         let mut v = workflow::validate(text, stem, &roster);
         // A step that requires what its agent can't do (#283) is an error too.
         if let Ok(wf) = workflow::Workflow::parse(stem, text) {
-            v.errors.extend(workflow::compile::capability_problems(&wf, &agents));
+            v.errors
+                .extend(workflow::compile::capability_problems(&wf, &agents));
         }
-        let tag = |list: Vec<Problem>| list.into_iter().map(|p| (path.clone(), p)).collect::<Vec<_>>();
+        let tag = |list: Vec<Problem>| {
+            list.into_iter()
+                .map(|p| (path.clone(), p))
+                .collect::<Vec<_>>()
+        };
         errors.extend(tag(v.errors));
         warnings.extend(tag(v.warnings));
         // A gate from a bundle is someone else's shell command: listed, never run, until trusted.
@@ -311,9 +364,7 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
             }
         }
     }
-    let row = |(path, p): &(std::path::PathBuf, busfactory_core::workflow::Problem)| {
-        json!({"path": path, "step": p.step, "field": p.field, "message": p.message})
-    };
+    let row = |(path, p): &(std::path::PathBuf, busfactory_core::workflow::Problem)| json!({"path": path, "step": p.step, "field": p.field, "message": p.message});
     let ok = errors.is_empty();
     if g.json {
         let report = json!({
@@ -326,8 +377,15 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
         for (kind, list) in [("error", &errors), ("warning", &warnings)] {
             for (path, p) in list {
                 let step = p.step.map_or(String::new(), |n| format!("step {n}: "));
-                let field = p.field.as_deref().map_or(String::new(), |f| format!("{f}: "));
-                out(format!("{kind}: {}: {step}{field}{}", path.display(), p.message));
+                let field = p
+                    .field
+                    .as_deref()
+                    .map_or(String::new(), |f| format!("{f}: "));
+                out(format!(
+                    "{kind}: {}: {step}{field}{}",
+                    path.display(),
+                    p.message
+                ));
             }
         }
         if ok {
@@ -343,10 +401,16 @@ pub fn workflow_show(g: &Global, name: &str) -> Result<u8, BusfactoryError> {
     let found = busfactory_core::workflow::list(&dirs)
         .into_iter()
         .find(|f| f.name == name)
-        .ok_or_else(|| BusfactoryError::Usage(format!("no workflow named {name} (busfactory workflow list)")))?;
+        .ok_or_else(|| {
+            BusfactoryError::Usage(format!(
+                "no workflow named {name} (busfactory workflow list)"
+            ))
+        })?;
     let (path, source) = (found.path.clone(), found.source());
     let not_runnable = found.runnable().err();
-    let w = found.parsed.map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
+    let w = found
+        .parsed
+        .map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
     let on_fail = |retries: u32| (retries > 0).then(|| format!("retry:{retries}"));
     if g.json {
         let steps: Vec<_> = w
@@ -412,7 +476,13 @@ pub fn workflow_pack(
         .and_then(|f| f.to_str())
         .and_then(|f| f.strip_suffix(&format!(".{}", bundle::EXTENSION)))
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| usage(format!("{} is not a <name>.{} file", output.display(), bundle::EXTENSION)))?;
+        .ok_or_else(|| {
+            usage(format!(
+                "{} is not a <name>.{} file",
+                output.display(),
+                bundle::EXTENSION
+            ))
+        })?;
     if !workflow::valid_name(stem) {
         return Err(usage(format!(
             "`{stem}` is the bundle's name and is not a name: lowercase letters, digits, - and _, starting with a letter or digit"
@@ -426,43 +496,78 @@ pub fn workflow_pack(
         if flows.iter().any(|(n, _)| n == name) {
             continue;
         }
-        let f = found
-            .iter()
-            .find(|f| f.name == *name)
-            .ok_or_else(|| usage(format!("no workflow named {name} (busfactory workflow list)")))?;
+        let f = found.iter().find(|f| f.name == *name).ok_or_else(|| {
+            usage(format!(
+                "no workflow named {name} (busfactory workflow list)"
+            ))
+        })?;
         let (Ok(w), Some(text)) = (&f.parsed, &f.text) else {
-            let why = f.parsed.as_ref().err().map(ToString::to_string).unwrap_or_default();
+            let why = f
+                .parsed
+                .as_ref()
+                .err()
+                .map(ToString::to_string)
+                .unwrap_or_default();
             return Err(usage(format!("{name} does not parse: {why}")));
         };
-        named.extend(w.steps.iter().map(|s| s.agent.clone()).filter(|a| !named.contains(a)).collect::<Vec<_>>());
+        named.extend(
+            w.steps
+                .iter()
+                .map(|s| s.agent.clone())
+                .filter(|a| !named.contains(a))
+                .collect::<Vec<_>>(),
+        );
         flows.push((name.clone(), text.clone()));
     }
     let mut agents: Vec<(String, String)> = Vec::new();
     if with_agents {
         let found = crate::agent_cmd::Env::load(g)?.discover(g)?;
         for a in &named {
-            let Some(def) = found.agents.get(a) else { continue };
-            if let (Scope::Project | Scope::User, Some(path)) = (&def.source.scope, &def.source.path) {
-                let text = std::fs::read_to_string(path).map_err(|e| usage(format!("{}: {e}", path.display())))?;
+            let Some(def) = found.agents.get(a) else {
+                continue;
+            };
+            if let (Scope::Project | Scope::User, Some(path)) =
+                (&def.source.scope, &def.source.path)
+            {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| usage(format!("{}: {e}", path.display())))?;
                 agents.push((a.to_string(), text));
             }
         }
     }
-    let bytes = bundle::pack(stem, description, &flows, &agents, None, redactor).map_err(|e| usage(e.to_string()))?;
+    let bytes = bundle::pack(stem, description, &flows, &agents, None, redactor)
+        .map_err(|e| usage(e.to_string()))?;
     match std::fs::symlink_metadata(output) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(usage(format!("{}: {e}", output.display()))),
         Ok(md) if md.file_type().is_symlink() || !md.is_file() => {
-            return Err(usage(format!("{} is not a plain file, refusing to write through it", output.display())))
+            return Err(usage(format!(
+                "{} is not a plain file, refusing to write through it",
+                output.display()
+            )))
         }
-        Ok(_) if !force => return Err(usage(format!("{} exists, pack again with --force to replace it", output.display()))),
+        Ok(_) if !force => {
+            return Err(usage(format!(
+                "{} exists, pack again with --force to replace it",
+                output.display()
+            )))
+        }
         Ok(_) => {}
     }
-    busfactory_core::persist::fs::write_atomic(output, &bytes).map_err(|e| usage(format!("{}: {e}", output.display())))?;
+    busfactory_core::persist::fs::write_atomic(output, &bytes)
+        .map_err(|e| usage(format!("{}: {e}", output.display())))?;
     if g.json {
-        println!("{}", json!({"path": output, "name": stem, "workflows": names_of(&flows), "agents": names_of(&agents)}));
+        println!(
+            "{}",
+            json!({"path": output, "name": stem, "workflows": names_of(&flows), "agents": names_of(&agents)})
+        );
     } else {
-        println!("wrote {} ({} workflow(s), {} agent(s))", output.display(), flows.len(), agents.len());
+        println!(
+            "wrote {} ({} workflow(s), {} agent(s))",
+            output.display(),
+            flows.len(),
+            agents.len()
+        );
     }
     Ok(0)
 }
@@ -487,7 +592,11 @@ pub fn workflow_install(
     let usage = |m: String| BusfactoryError::Usage(format!("workflow install: {m}"));
     let md = std::fs::metadata(file).map_err(|e| usage(format!("{}: {e}", file.display())))?;
     if !md.is_file() || md.len() > bundle::MAX_BUNDLE_BYTES as u64 {
-        return Err(usage(format!("{} is not a bundle file of at most {} bytes", file.display(), bundle::MAX_BUNDLE_BYTES)));
+        return Err(usage(format!(
+            "{} is not a bundle file of at most {} bytes",
+            file.display(),
+            bundle::MAX_BUNDLE_BYTES
+        )));
     }
     let bytes = std::fs::read(file).map_err(|e| usage(format!("{}: {e}", file.display())))?;
     let paths = g.paths()?;
@@ -499,7 +608,11 @@ pub fn workflow_install(
     } else {
         project_dir(&g.project_dir()?)
     };
-    let roster: Vec<_> = crate::agent_cmd::Env::load(g)?.discover(g)?.agents.into_keys().collect();
+    let roster: Vec<_> = crate::agent_cmd::Env::load(g)?
+        .discover(g)?
+        .agents
+        .into_keys()
+        .collect();
     let to = Install {
         workflows_dir: base.join("workflows"),
         agents_dir: base.join("agents"),
@@ -510,7 +623,10 @@ pub fn workflow_install(
     let wrote = bundle::install(&bytes, &to, redactor).map_err(|e| usage(e.to_string()))?;
     let builtins = busfactory_core::agent::builtin::names();
     for p in wrote.iter().filter(|p| p.starts_with(&to.agents_dir)) {
-        let name = p.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let name = p
+            .file_stem()
+            .map(|s| s.to_string_lossy())
+            .unwrap_or_default();
         if builtins.iter().any(|b| b.as_str() == name) {
             eprintln!(
                 "busfactory: warning: {} replaces the built-in {name} for every session that reads this directory",

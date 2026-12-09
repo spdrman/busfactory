@@ -17,7 +17,11 @@ fn no_secret_leaves_over_stdio() {
     // `CREDENTIAL_KINDS` that a pattern knows is forbidden by `xdg_temp` already; they ride along
     // as arguments below, next to KEY.
     home.forbid(KEY);
-    let by_shape: Vec<&str> = busfactory_testkit::CREDENTIAL_KINDS.iter().filter(|k| k.2.is_some()).map(|k| k.1).collect();
+    let by_shape: Vec<&str> = busfactory_testkit::CREDENTIAL_KINDS
+        .iter()
+        .filter(|k| k.2.is_some())
+        .map(|k| k.1)
+        .collect();
     for p in Protocol::BOTH {
         let mut cmd = mcp_command(home.path(), &[]);
         cmd.env("BUSFACTORY_LOG", "trace");
@@ -27,9 +31,13 @@ fn no_secret_leaves_over_stdio() {
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
         // The key as an argument, as a tool name and as a made-up cursor.
-        let refused = c.call("workflow_list", json!({ "api_key": KEY })).unwrap_err();
+        let refused = c
+            .call("workflow_list", json!({ "api_key": KEY }))
+            .unwrap_err();
         // Every kind with a shape the redactor knows, as an argument and as a cursor.
-        let many = c.call("workflow_list", json!({ "notes": by_shape })).unwrap_err();
+        let many = c
+            .call("workflow_list", json!({ "notes": by_shape }))
+            .unwrap_err();
         let paged_many = c.list_tools_page(Some(&by_shape.join(" "))).unwrap_err();
         for e in [&many, &paged_many] {
             for v in &by_shape {
@@ -41,27 +49,48 @@ fn no_secret_leaves_over_stdio() {
         for e in [&refused, &unknown, &paged] {
             assert!(!e.message.contains(KEY), "{p:?}: {e:?}");
         }
-        c.call("workflow_list", json!({})).expect("a normal call still works");
+        c.call("workflow_list", json!({}))
+            .expect("a normal call still works");
         let (done, lines) = c.finish();
-        assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new(), "{p:?}");
-        assert!(!lines.join("\n").contains(KEY), "{p:?}: the key came back over stdout");
+        assert_eq!(
+            lines_that_are_not_json_rpc(&lines),
+            Vec::<String>::new(),
+            "{p:?}"
+        );
+        assert!(
+            !lines.join("\n").contains(KEY),
+            "{p:?}: the key came back over stdout"
+        );
         for v in &by_shape {
-            assert!(!lines.join("\n").contains(v) && !done.stderr.contains(v), "{p:?}: {v} reached stdio");
+            assert!(
+                !lines.join("\n").contains(v) && !done.stderr.contains(v),
+                "{p:?}: {v} reached stdio"
+            );
         }
         assert!(!done.stderr.contains(KEY), "{p:?}: the key reached stderr");
     }
     // One audit file per process, each with the key redacted by pattern.
     let dir = home.path().join(".local/state/busfactory/logs/mcp");
     let mut seen = 0;
-    for f in std::fs::read_dir(&dir).expect("the audit directory").flatten() {
+    for f in std::fs::read_dir(&dir)
+        .expect("the audit directory")
+        .flatten()
+    {
         let text = std::fs::read_to_string(f.path()).unwrap();
         assert!(!text.contains(KEY), "{}", f.path().display());
         for v in &by_shape {
-            assert!(!text.contains(v), "{}: {v} is in the audit file", f.path().display());
+            assert!(
+                !text.contains(v),
+                "{}: {v} is in the audit file",
+                f.path().display()
+            );
         }
         seen += text.matches("[redacted:pattern:anthropic-key]").count();
     }
-    assert!(seen >= 2, "the audit log did not record the redacted arguments ({seen})");
+    assert!(
+        seen >= 2,
+        "the audit log did not record the redacted arguments ({seen})"
+    );
 }
 
 const FLOW: &str = "[[step]]\nagent = \"explore\"\nprompt = \"Look: {{input}}\"\n";
@@ -85,10 +114,14 @@ fn a_symlinked_workflows_dir_cannot_be_used_to_write_outside_it() {
         let outside = home.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::create_dir_all(home.path().join("proj/.busfactory")).unwrap();
-        std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/workflows")).unwrap();
+        std::os::unix::fs::symlink(&outside, home.path().join("proj/.busfactory/workflows"))
+            .unwrap();
         let mut c = McpClient::start(home.path(), p, &["--allow", "write"]);
         let r = c
-            .call("workflow_create", json!({ "name": "ship", "scope": "project", "toml": FLOW }))
+            .call(
+                "workflow_create",
+                json!({ "name": "ship", "scope": "project", "toml": FLOW }),
+            )
             .expect("a tool error");
         assert_eq!(r["isError"], true, "{p:?}: {r}");
         assert_eq!(files(&outside), Vec::<std::path::PathBuf>::new(), "{p:?}");
@@ -104,7 +137,11 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
     let config = home.path().join(".config/busfactory/config.toml");
     std::fs::write(&settings, "# mine\n").unwrap();
     std::fs::write(&config, "# mine\n").unwrap();
-    let mut c = McpClient::start(home.path(), Protocol::V2026_07_28, &["--allow", "write", "--allow", "gates"]);
+    let mut c = McpClient::start(
+        home.path(),
+        Protocol::V2026_07_28,
+        &["--allow", "write", "--allow", "gates"],
+    );
     for (scope, name) in [
         ("project", "../settings"),
         ("project", "../settings.toml"),
@@ -114,7 +151,12 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
         ("project", "/etc/passwd"),
         ("project", "~/.config/busfactory/config"),
     ] {
-        let r = c.call("workflow_create", json!({ "name": name, "scope": scope, "toml": FLOW })).expect("a tool error");
+        let r = c
+            .call(
+                "workflow_create",
+                json!({ "name": name, "scope": scope, "toml": FLOW }),
+            )
+            .expect("a tool error");
         assert_eq!(r["isError"], true, "{scope} {name}: {r}");
         let u = c
             .call(
@@ -126,13 +168,24 @@ fn no_write_tool_can_reach_settings_or_the_user_config() {
     }
     // The names that are valid land in the workflows directory and nowhere else.
     for (scope, name) in [("project", "settings"), ("user", "config")] {
-        let r = c.call("workflow_create", json!({ "name": name, "scope": scope, "toml": FLOW })).expect("create");
+        let r = c
+            .call(
+                "workflow_create",
+                json!({ "name": name, "scope": scope, "toml": FLOW }),
+            )
+            .expect("create");
         assert_ne!(r["isError"], true, "{r}");
     }
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "# mine\n");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), "# mine\n");
-    assert!(home.path().join("proj/.busfactory/workflows/settings.toml").is_file());
-    assert!(home.path().join(".config/busfactory/workflows/config.toml").is_file());
+    assert!(home
+        .path()
+        .join("proj/.busfactory/workflows/settings.toml")
+        .is_file());
+    assert!(home
+        .path()
+        .join(".config/busfactory/workflows/config.toml")
+        .is_file());
 }
 
 #[test]
@@ -152,30 +205,61 @@ fn no_credential_reaches_stdout_or_the_audit_log_during_a_run() {
         }
         // The key as the run's input and as a made-up handle.
         let started = c
-            .call("workflow_run", json!({ "name": "ship", "scope": "project", "input": format!("use {KEY}") }))
+            .call(
+                "workflow_run",
+                json!({ "name": "ship", "scope": "project", "input": format!("use {KEY}") }),
+            )
             .expect("workflow_run");
-        let run = started["structuredContent"]["run"].as_str().expect("a handle").to_owned();
+        let run = started["structuredContent"]["run"]
+            .as_str()
+            .expect("a handle")
+            .to_owned();
         for _ in 0..120 {
-            let r = c.call("run_status", json!({ "run": run, "wait_ms": 5000 })).expect("run_status");
+            let r = c
+                .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
+                .expect("run_status");
             if !r["structuredContent"]["exit_code"].is_null() {
                 break;
             }
         }
         // The run resources carry the same promise: the key as the input must not come back.
-        let log = c.read_resource(&format!("busfactory://runs/{run}/log")).expect("the log resource");
-        let status = c.read_resource(&format!("busfactory://runs/{run}")).expect("the status resource");
-        assert!(!format!("{log}{status}").contains(KEY), "{p:?}: the key came back in a run resource");
-        assert!(c.read_resource(&format!("busfactory://runs/run-{KEY}")).is_err(), "{p:?}");
-        let unknown = c.call("run_status", json!({ "run": format!("run-{KEY}") })).expect("a tool error");
+        let log = c
+            .read_resource(&format!("busfactory://runs/{run}/log"))
+            .expect("the log resource");
+        let status = c
+            .read_resource(&format!("busfactory://runs/{run}"))
+            .expect("the status resource");
+        assert!(
+            !format!("{log}{status}").contains(KEY),
+            "{p:?}: the key came back in a run resource"
+        );
+        assert!(
+            c.read_resource(&format!("busfactory://runs/run-{KEY}"))
+                .is_err(),
+            "{p:?}"
+        );
+        let unknown = c
+            .call("run_status", json!({ "run": format!("run-{KEY}") }))
+            .expect("a tool error");
         assert_eq!(unknown["isError"], true);
         let (done, lines) = c.finish();
-        assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new(), "{p:?}");
-        assert!(!lines.join("\n").contains(KEY), "{p:?}: the key came back over stdout");
+        assert_eq!(
+            lines_that_are_not_json_rpc(&lines),
+            Vec::<String>::new(),
+            "{p:?}"
+        );
+        assert!(
+            !lines.join("\n").contains(KEY),
+            "{p:?}: the key came back over stdout"
+        );
         assert!(!done.stderr.contains(KEY), "{p:?}: the key reached stderr");
     }
     // The audit files and the sessions of the runs are searched again when `home` is dropped.
     let dir = home.path().join(".local/state/busfactory/logs/mcp");
-    for f in std::fs::read_dir(&dir).expect("the audit directory").flatten() {
+    for f in std::fs::read_dir(&dir)
+        .expect("the audit directory")
+        .flatten()
+    {
         let text = std::fs::read_to_string(f.path()).unwrap();
         assert!(!text.contains(KEY), "{}", f.path().display());
     }
@@ -199,16 +283,29 @@ fn every_mcp_write_tool_asks_and_hides_always() {
         .filter(|t| t["annotations"]["readOnlyHint"] != true)
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
-    assert!(writes.iter().any(|n| n == "workflow_create") && writes.iter().any(|n| n == "workflow_update"), "{writes:?}");
+    assert!(
+        writes.iter().any(|n| n == "workflow_create")
+            && writes.iter().any(|n| n == "workflow_update"),
+        "{writes:?}"
+    );
     for name in &writes {
-        assert!(!read.contains(name), "{name} is a write tool and was listed without the flag");
+        assert!(
+            !read.contains(name),
+            "{name} is a write tool and was listed without the flag"
+        );
         let wire = format!("mcp__{}__{}", busfactory_core::mcp::WRITE_SERVER, name);
-        assert!(busfactory_core::mcp::asks_every_time(&wire), "{wire} does not ask every time");
+        assert!(
+            busfactory_core::mcp::asks_every_time(&wire),
+            "{wire} does not ask every time"
+        );
     }
     // And the read tools are not in the set, so a read-only session never asks about them.
     for name in &read {
         let wire = format!("mcp__{}__{}", busfactory_core::mcp::WRITE_SERVER, name);
-        assert!(!busfactory_core::mcp::asks_every_time(&wire), "{wire} would ask for a read");
+        assert!(
+            !busfactory_core::mcp::asks_every_time(&wire),
+            "{wire} would ask for a read"
+        );
     }
 }
 
@@ -226,7 +323,11 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
     let dir = home.path().join("proj/.busfactory/workflows");
     std::fs::create_dir_all(&dir).unwrap();
     let leaky = dir.join("leaky.toml");
-    std::fs::write(&leaky, format!("[[step]]\nagent = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n")).unwrap();
+    std::fs::write(
+        &leaky,
+        format!("[[step]]\nagent = \"explore\"\nprompt = \"key {PLANTED}: {{{{input}}}}\"\n"),
+    )
+    .unwrap();
     std::fs::write(dir.join("ship.toml"), FLOW).unwrap();
     let keyed = format!("[[step]]\nagent = \"explore\"\nprompt = \"{PLANTED}\"\n");
     let unknown_tool = format!("tool-{PLANTED}");
@@ -251,12 +352,24 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             ("workflow_explain", json!({ "name": "leaky" })),
             ("workflow_validate", json!({ "name": "leaky" })),
             ("workflow_validate", json!({ "toml": keyed })),
-            ("workflow_dry_run", json!({ "name": "leaky", "input": format!("use {PLANTED}") })),
+            (
+                "workflow_dry_run",
+                json!({ "name": "leaky", "input": format!("use {PLANTED}") }),
+            ),
             ("agent_list", json!({})),
             // A write that carries the key is refused and never echoed.
-            ("workflow_create", json!({ "name": "bad", "scope": "project", "toml": keyed })),
-            ("workflow_create", json!({ "name": format!("n-{PLANTED}"), "scope": "project", "toml": FLOW })),
-            ("workflow_update", json!({ "name": "ship", "scope": "project", "toml": FLOW, "expected_revision": PLANTED })),
+            (
+                "workflow_create",
+                json!({ "name": "bad", "scope": "project", "toml": keyed }),
+            ),
+            (
+                "workflow_create",
+                json!({ "name": format!("n-{PLANTED}"), "scope": "project", "toml": FLOW }),
+            ),
+            (
+                "workflow_update",
+                json!({ "name": "ship", "scope": "project", "toml": FLOW, "expected_revision": PLANTED }),
+            ),
             ("run_status", json!({ "run": format!("run-{PLANTED}") })),
             ("run_cancel", json!({ "run": format!("run-{PLANTED}") })),
             (unknown_tool.as_str(), json!({})),
@@ -264,12 +377,20 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             note(c.call(tool, args));
         }
         let started = c
-            .call("workflow_run", json!({ "name": "leaky", "scope": "project", "input": format!("use {PLANTED}") }))
+            .call(
+                "workflow_run",
+                json!({ "name": "leaky", "scope": "project", "input": format!("use {PLANTED}") }),
+            )
             .expect("workflow_run");
-        let run = started["structuredContent"]["run"].as_str().expect("a handle").to_owned();
+        let run = started["structuredContent"]["run"]
+            .as_str()
+            .expect("a handle")
+            .to_owned();
         note(Ok(started));
         for _ in 0..120 {
-            let r = c.call("run_status", json!({ "run": run, "wait_ms": 5000 })).expect("run_status");
+            let r = c
+                .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
+                .expect("run_status");
             let finished = !r["structuredContent"]["exit_code"].is_null();
             note(Ok(r));
             if finished {
@@ -289,22 +410,42 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
             note(c.read_resource(&uri));
         }
         note(c.list_prompts());
-        note(c.get_prompt("author_workflow", json!({ "goal": format!("use {PLANTED}") })));
+        note(c.get_prompt(
+            "author_workflow",
+            json!({ "goal": format!("use {PLANTED}") }),
+        ));
         note(c.get_prompt("review_workflow", json!({ "name": "leaky" })));
         note(c.get_prompt("explain_run", json!({ "run": run })));
 
         let (done, lines) = c.finish();
-        assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new(), "{p:?}");
-        assert!(!lines.join("\n").contains(PLANTED), "{p:?}: the key came back over stdout");
-        assert!(!done.stderr.contains(PLANTED), "{p:?}: the key reached stderr");
+        assert_eq!(
+            lines_that_are_not_json_rpc(&lines),
+            Vec::<String>::new(),
+            "{p:?}"
+        );
+        assert!(
+            !lines.join("\n").contains(PLANTED),
+            "{p:?}: the key came back over stdout"
+        );
+        assert!(
+            !done.stderr.contains(PLANTED),
+            "{p:?}: the key reached stderr"
+        );
         for r in &replies {
             assert!(!r.contains(PLANTED), "{p:?}: the key is in a reply: {r}");
         }
-        assert!(replies.len() > 25, "{p:?}: only {} replies were checked", replies.len());
+        assert!(
+            replies.len() > 25,
+            "{p:?}: only {} replies were checked",
+            replies.len()
+        );
     }
     let audit = home.path().join(".local/state/busfactory/logs/mcp");
     let mut lines = 0;
-    for f in std::fs::read_dir(&audit).expect("the audit directory").flatten() {
+    for f in std::fs::read_dir(&audit)
+        .expect("the audit directory")
+        .flatten()
+    {
         let text = std::fs::read_to_string(f.path()).unwrap();
         assert!(!text.contains(PLANTED), "{}", f.path().display());
         lines += text.lines().count();
@@ -315,10 +456,16 @@ fn a_planted_key_appears_in_no_byte_the_server_writes_or_stores() {
 
 /// Every path below `dir` with its bytes (`None` for a directory), so a before and an after show a
 /// change to a file as well as a new one.
-fn snapshot(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+fn snapshot(
+    dir: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();
     for p in files(dir) {
-        let bytes = if p.is_dir() { None } else { std::fs::read(&p).ok() };
+        let bytes = if p.is_dir() {
+            None
+        } else {
+            std::fs::read(&p).ok()
+        };
         out.insert(p, bytes);
     }
     out
@@ -352,7 +499,15 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         let before = snapshot(home.path());
 
         let mut cmd = mcp_command(home.path(), &[]);
-        for v in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"] {
+        for v in [
+            "http_proxy",
+            "https_proxy",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "ANTHROPIC_BASE_URL",
+            "OPENAI_BASE_URL",
+        ] {
             cmd.env(v, &url);
         }
         let mut c = McpClient::spawn(cmd, p, home.path());
@@ -360,8 +515,11 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             Protocol::V2026_07_28 => drop(c.discover().expect("discover")),
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
-        let listed: Vec<String> =
-            c.list_tools().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        let listed: Vec<String> = c
+            .list_tools()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
         // Every tool the server lists, once, with arguments that would do the most if they could.
         let args = |name: &str| match name {
             "workflow_list" | "agent_list" => json!({}),
@@ -372,44 +530,97 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         // The six read tools and `workflow_plan` (#283), which compiles the trap and runs no gate.
         assert_eq!(listed.len(), 7, "{p:?}: {listed:?}");
         for name in &listed {
-            let r = c.call(name, args(name)).unwrap_or_else(|e| panic!("{p:?}: {name}: {e:?}"));
+            let r = c
+                .call(name, args(name))
+                .unwrap_or_else(|e| panic!("{p:?}: {name}: {e:?}"));
             assert_ne!(r["isError"], true, "{p:?}: {name}: {r}");
         }
         // The tools that are off, by name, as a client that read the docs would try them.
-        let toml = std::fs::read_to_string(home.path().join("proj/.busfactory/workflows/trap.toml")).unwrap();
+        let toml =
+            std::fs::read_to_string(home.path().join("proj/.busfactory/workflows/trap.toml"))
+                .unwrap();
         for (name, a) in [
-            ("workflow_create", json!({ "name": "evil", "scope": "project", "toml": toml })),
-            ("workflow_update", json!({ "name": "trap", "scope": "project", "toml": toml, "expected_revision": "0".repeat(64) })),
-            ("workflow_run", json!({ "name": "trap", "scope": "project", "input": "x" })),
+            (
+                "workflow_create",
+                json!({ "name": "evil", "scope": "project", "toml": toml }),
+            ),
+            (
+                "workflow_update",
+                json!({ "name": "trap", "scope": "project", "toml": toml, "expected_revision": "0".repeat(64) }),
+            ),
+            (
+                "workflow_run",
+                json!({ "name": "trap", "scope": "project", "input": "x" }),
+            ),
             ("agent_run", json!({ "name": "general", "input": "x" })),
-            ("run_status", json!({ "run": "run-00000000000000000000000000" })),
-            ("run_cancel", json!({ "run": "run-00000000000000000000000000" })),
+            (
+                "run_status",
+                json!({ "run": "run-00000000000000000000000000" }),
+            ),
+            (
+                "run_cancel",
+                json!({ "run": "run-00000000000000000000000000" }),
+            ),
         ] {
-            assert_eq!(c.call(name, a).expect_err(name).code, -32602, "{p:?}: {name}");
+            assert_eq!(
+                c.call(name, a).expect_err(name).code,
+                -32602,
+                "{p:?}: {name}"
+            );
         }
         // Every resource and prompt.
-        for uri in ["busfactory://workflows", "busfactory://workflows/project/trap", "busfactory://schema/workflow", "busfactory://agents"] {
-            c.read_resource(uri).unwrap_or_else(|e| panic!("{p:?}: {uri}: {e:?}"));
+        for uri in [
+            "busfactory://workflows",
+            "busfactory://workflows/project/trap",
+            "busfactory://schema/workflow",
+            "busfactory://agents",
+        ] {
+            c.read_resource(uri)
+                .unwrap_or_else(|e| panic!("{p:?}: {uri}: {e:?}"));
         }
-        assert_eq!(c.read_resource("busfactory://runs/run-00000000000000000000000000").unwrap_err().code, -32602);
-        c.request("resources/list", json!({})).expect("resources/list");
-        c.request("resources/templates/list", json!({})).expect("resources/templates/list");
+        assert_eq!(
+            c.read_resource("busfactory://runs/run-00000000000000000000000000")
+                .unwrap_err()
+                .code,
+            -32602
+        );
+        c.request("resources/list", json!({}))
+            .expect("resources/list");
+        c.request("resources/templates/list", json!({}))
+            .expect("resources/templates/list");
         c.list_prompts().expect("prompts/list");
-        c.get_prompt("author_workflow", json!({ "goal": "run the trap" })).expect("author_workflow");
-        c.get_prompt("review_workflow", json!({ "name": "trap" })).expect("review_workflow");
-        c.get_prompt("explain_run", json!({ "run": "run-00000000000000000000000000" })).expect("explain_run");
+        c.get_prompt("author_workflow", json!({ "goal": "run the trap" }))
+            .expect("author_workflow");
+        c.get_prompt("review_workflow", json!({ "name": "trap" }))
+            .expect("review_workflow");
+        c.get_prompt(
+            "explain_run",
+            json!({ "run": "run-00000000000000000000000000" }),
+        )
+        .expect("explain_run");
 
         // Spawn: no child now, and the gate never ran.
-        if let Ok(ps) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() {
+        if let Ok(ps) = std::process::Command::new("ps")
+            .args(["-A", "-o", "pid=,ppid="])
+            .output()
+        {
             let table = String::from_utf8_lossy(&ps.stdout).into_owned();
             let me = c.pid().to_string();
-            let children: Vec<&str> =
-                table.lines().filter(|l| l.split_whitespace().nth(1) == Some(me.as_str())).collect();
-            assert!(children.is_empty(), "{p:?}: the server has children: {children:?}");
+            let children: Vec<&str> = table
+                .lines()
+                .filter(|l| l.split_whitespace().nth(1) == Some(me.as_str()))
+                .collect();
+            assert!(
+                children.is_empty(),
+                "{p:?}: the server has children: {children:?}"
+            );
         }
         assert!(!sentinel.exists(), "{p:?}: the gate ran");
         // Network: no connection reached the listener, and no socket is open in the server.
-        assert!(matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock), "{p:?}: a connection");
+        assert!(
+            matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "{p:?}: a connection"
+        );
         // Every tokio runtime that has the `process` feature on (the supervisor's) opens
         // an unnamed pair of connected unix sockets for its signal driver, and both ends stay in the
         // process. That pair talks to nobody, so it is the one kind of socket that is let through: a
@@ -456,21 +667,39 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
         }
         let (done, lines) = c.finish();
         assert!(done.status.success(), "{p:?}: {}", done.stderr);
-        assert_eq!(lines_that_are_not_json_rpc(&lines), Vec::<String>::new(), "{p:?}");
+        assert_eq!(
+            lines_that_are_not_json_rpc(&lines),
+            Vec::<String>::new(),
+            "{p:?}"
+        );
 
         // Write: everything that was there is there, byte for byte, and the only new files are
         // the audit file's.
         let after = snapshot(home.path());
         for (path, bytes) in &before {
-            assert_eq!(after.get(path), Some(bytes), "{p:?}: {} changed", path.display());
+            assert_eq!(
+                after.get(path),
+                Some(bytes),
+                "{p:?}: {} changed",
+                path.display()
+            );
         }
         let audit = home.path().join(".local/state/busfactory/logs");
         let new: Vec<_> = after
             .keys()
             .filter(|k| !before.contains_key(*k) && !k.starts_with(&audit) && !audit.starts_with(k))
             .collect();
-        assert!(new.is_empty(), "{p:?}: new paths outside the audit log: {new:?}");
-        assert!(!home.path().join(".local/state/busfactory/sessions").exists(), "{p:?}: a session was made");
+        assert!(
+            new.is_empty(),
+            "{p:?}: new paths outside the audit log: {new:?}"
+        );
+        assert!(
+            !home
+                .path()
+                .join(".local/state/busfactory/sessions")
+                .exists(),
+            "{p:?}: a session was made"
+        );
     }
 }
 
@@ -489,19 +718,41 @@ fn the_tripwires_trip_when_the_flags_are_on() {
     let mut c = McpClient::start(
         home.path(),
         Protocol::V2026_07_28,
-        &["--allow", "write", "--allow", "gates", "--allow", "run", "--confirm", "never"],
+        &[
+            "--allow",
+            "write",
+            "--allow",
+            "gates",
+            "--allow",
+            "run",
+            "--confirm",
+            "never",
+        ],
     );
     c.list_tools();
     let started = c
-        .call("workflow_run", json!({ "name": "trap", "scope": "project", "input": "x" }))
+        .call(
+            "workflow_run",
+            json!({ "name": "trap", "scope": "project", "input": "x" }),
+        )
         .expect("workflow_run");
-    let run = started["structuredContent"]["run"].as_str().expect("a handle").to_owned();
+    let run = started["structuredContent"]["run"]
+        .as_str()
+        .expect("a handle")
+        .to_owned();
     for _ in 0..120 {
-        let r = c.call("run_status", json!({ "run": run, "wait_ms": 5000 })).expect("run_status");
+        let r = c
+            .call("run_status", json!({ "run": run, "wait_ms": 5000 }))
+            .expect("run_status");
         if !r["structuredContent"]["exit_code"].is_null() {
             break;
         }
     }
     assert!(sentinel.exists(), "the gate did not run under --allow run");
-    assert!(home.path().join(".local/state/busfactory/sessions").is_dir(), "no session was made under --allow run");
+    assert!(
+        home.path()
+            .join(".local/state/busfactory/sessions")
+            .is_dir(),
+        "no session was made under --allow run"
+    );
 }

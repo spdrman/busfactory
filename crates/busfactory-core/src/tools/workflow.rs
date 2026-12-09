@@ -138,7 +138,8 @@ impl StepHost for Host<'_> {
         model: Option<&str>,
         prompt: String,
     ) -> Result<StepOutcome, HostError> {
-        self.delegate(agent, model, prompt, Isolation::Worktree).await
+        self.delegate(agent, model, prompt, Isolation::Worktree)
+            .await
     }
 
     async fn run_attached(
