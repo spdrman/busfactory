@@ -356,6 +356,28 @@ fn j476_gates_needs_write_and_denying_write_takes_gates_with_it() {
     assert!(!global(&server).on("gates"), "gates cannot outlive write");
 }
 
+/// J4's command capabilities are known to the session: the keyboard switches each on and off, a
+/// client is told it is not theirs to change, and `capability_list` shows every one.
+#[test]
+fn j476_every_command_capability_is_known_to_the_session() {
+    let (server, tui, _home) = rig();
+    let listed = call(&server, "capability_list", json!({})).unwrap();
+    let text = format!("{listed:?}");
+    for cap in [
+        "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
+        "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
+        "memory-index", "skill-import", "session-prune", "extensions-test",
+    ] {
+        assert!(text.contains(cap), "capability_list shows {cap}");
+        tui.keyboard(true, cap).unwrap_or_else(|e| panic!("{cap} is known: {e}"));
+        assert!(global(&server).on(cap), "{cap} is on");
+        let r = call(&server, "capability_deny", json!({"capability": cap})).unwrap();
+        assert_eq!(r.is_error, Some(true), "{cap} is not a client's to change");
+        tui.keyboard(false, cap).unwrap();
+        assert!(!global(&server).on(cap), "{cap} is off");
+    }
+}
+
 #[test]
 fn j476_an_unknown_capability_is_said_not_ignored() {
     let (server, tui, _home) = rig();

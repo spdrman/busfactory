@@ -37,6 +37,23 @@ mod tests {
         }
         assert!(ALL.iter().filter(|c| !client_can(c)).eq(["permission", "attach", "present", "devq-control"].iter()));
     }
+
+    #[test]
+    fn j476_every_command_cap_is_known_and_keyboard_only() {
+        for cap in [
+            "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
+            "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
+            "memory-index", "skill-import", "session-prune", "extensions-test",
+        ] {
+            assert!(ALL.contains(&cap), "{cap} is a command capability and must be known");
+            assert!(!client_can(cap), "{cap} stays the keyboard's");
+        }
+        assert!(!ALL.contains(&"tools"), "tools is #490's");
+        let mut all = ALL.to_vec();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), ALL.len(), "no capability twice");
+    }
 }
 
 /// The lock, the keyboard's grants and denials, the clients' own grants, and what the last
