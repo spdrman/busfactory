@@ -45,6 +45,22 @@ pub enum Ask {
     StepAck { token: String },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StepToolCall { token: String, name: String },
+    /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
+    /// keyboard handed it when it accepted it: without it the session does not know the client.
+    Capability {
+        token: String,
+        capability: String,
+        on: bool,
+    },
+    /// The session's capability state as `busfactory mcp` caches it: the revision, the lock, what the
+    /// keyboard allowed and denied, and what this client holds of its own. The server says what
+    /// it started with and lists, so `/mcp status` can show what `tools/list` returns (#476).
+    Capabilities {
+        token: Option<String>,
+        base: Vec<String>,
+        tools: Vec<String>,
+        devq: bool,
+    },
     /// A read-only panel on the screen: a message and a table, never a screen with live keys.
     Present {
         title: String,

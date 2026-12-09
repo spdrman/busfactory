@@ -1270,7 +1270,7 @@ impl Server {
                 "rate limit: at most {RUNS_PER_MINUTE} runs a minute, try again in {secs} s"
             )));
         }
-        match runs.start(start, &self.project, &self.caps.allow_tools, &self.redactor) {
+        match runs.start(start, &self.project, &self.caps().allow_tools, &self.redactor) {
             Err(why) => Ok(self.fail(why)),
             Ok(id) => {
                 *run = Some(id.clone());

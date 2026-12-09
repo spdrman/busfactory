@@ -25,7 +25,7 @@ use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
 
 use crate::app::StepFn;
-use crate::commands;
+use crate::commands::{self, McpCmd};
 use crate::input::Context;
 use crate::prompt::Sent;
 use crate::ui::Ui;
@@ -161,6 +161,11 @@ fn busy_screen(cx: &Context, ui: &Ui) -> Option<&'static str> {
 /// The messages of a line a client sent, unless one of them would do what only the keyboard may.
 fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, String> {
     let word = line.split_whitespace().next().unwrap_or(line);
+    // What clients may do is the keyboard's alone: a client that could send `/mcp unlock` would
+    // unlock itself (#476).
+    if word == "/mcp" {
+        return Err("/mcp is the keyboard's: a client that could send it could unlock itself, so only the keyboard can change what clients may do (capability_list shows it, and capability_allow switches a capability on for an accepted client)".into());
+    }
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
     // The MCP tool that does the job, or the plain fact that none does yet.
     let covered_by = || {
@@ -272,6 +277,8 @@ pub fn msgs(
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
         | Ask::StepToolCall { .. }
+        | Ask::Capability { .. }
+        | Ask::Capabilities { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -570,6 +577,34 @@ pub fn handle<G: Graph>(
                     }
                     None => Err(String::new()),
                 },
+                Ask::Capabilities { token, base, tools, devq } => {
+                    ui.mcp.report(base, tools, *devq);
+                    let accepted = token.as_deref().is_some_and(|t| ui.attach.accepted(&name, t));
+                    Ok(ui.mcp.view(&name, accepted))
+                }
+                Ask::Capability { token, capability, on } => {
+                    let answer = if ui.attach.accepted(&name, token) {
+                        ui.mcp.change(&name, capability, *on)
+                    } else {
+                        Err("this client is not accepted: ask the user to accept it at the busfactory keyboard (/attach accept <code>), then ask again".to_owned())
+                    };
+                    match &answer {
+                        Ok(out) if out["changed"] == true => {
+                            let what = format!("{} {capability} for itself", if *on { "allowed" } else { "denied" });
+                            note_row(app, step, &name, what.clone())?;
+                            ui.toast = Some((format!("{name} {what}"), Instant::now()));
+                        }
+                        Ok(_) => {}
+                        Err(why) => step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?,
+                    }
+                    answer
+                }
                 Ask::Status => Ok(status(app, ui.remote.as_deref())),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
@@ -852,6 +887,25 @@ pub fn keyboard<G: Graph>(
     now: Instant,
     step: &mut StepFn<G>,
 ) -> Option<Result<String, String>> {
+    // `/mcp ...` (#476): what clients may do. The session holds the policy, so a change is a line in
+    // the log and `busfactory mcp` learns of it on its next ask.
+    if let Some(args) = line.trim().strip_prefix("/mcp").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        let said = match commands::parse_mcp(args) {
+            Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
+            Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
+                let lock = cmd == McpCmd::Lock;
+                ui.mcp.lock(lock);
+                Ok(format!("the session is {}", if lock { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" }))
+            }
+            Ok(McpCmd::Allow { cap, client }) => ui.mcp.keyboard(true, &cap, client.as_deref()),
+            Ok(McpCmd::Deny { cap, client }) => ui.mcp.keyboard(false, &cap, client.as_deref()),
+            Err(why) => Err(why),
+        };
+        if let Ok(said) = &said {
+            let _ = note_row(app, step, "keyboard", said.clone());
+        }
+        return Some(said);
+    }
     let rest = line.trim().strip_prefix("/attach")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;

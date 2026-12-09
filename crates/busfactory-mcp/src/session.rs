@@ -22,6 +22,11 @@ pub trait SessionLink: Send + Sync {
     fn target(&self) -> Result<String, String>;
     /// One request (`{op, ...}`) to that session, from `client`; the session's answer.
     fn call(&self, client: &str, request: Value) -> Result<Value, String>;
+    /// `call` for a question about the session's state, which must not hold a tool call up: a link
+    /// that can bound the wait does (#476). The default is `call`.
+    fn call_quick(&self, client: &str, request: Value) -> Result<Value, String> {
+        self.call(client, request)
+    }
 }
 
 /// The session tools: name, the `--allow` value that lists it, whether it changes the session,

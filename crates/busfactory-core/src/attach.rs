@@ -449,6 +449,13 @@ impl Attachments {
         self.grants.iter_mut().find(|g| g.client == client)?.handout.take()
     }
 
+    /// Whether `token` is the one this process handed `client`. Nothing changes: `resume` is the call
+    /// that attaches.
+    pub fn accepted(&self, client: &str, token: &str) -> bool {
+        let want = digest(&self.boot, client, token);
+        self.grants.iter().any(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
+    }
+
     /// A client shows the token it was handed: it is attached again, or its panels show again,
     /// without being asked. A token that is not the one this process gave this name is refused.
     pub fn resume(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {

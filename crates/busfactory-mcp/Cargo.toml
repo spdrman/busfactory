@@ -28,3 +28,5 @@ uuid = "1"
 
 [dev-dependencies]
 busfactory-testkit.workspace = true
+busfactory-devq-core.workspace = true
+tokio = { version = "1", features = ["rt", "time", "io-util", "macros"] }

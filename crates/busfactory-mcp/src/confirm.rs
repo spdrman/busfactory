@@ -305,7 +305,7 @@ impl Server {
     ) -> Option<CallToolResponse> {
         let tool = request.name.as_ref();
         let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
-        if !self.confirm.config.elicit || !gated || !self.tools().iter().any(|t| t.name == tool) {
+        if !self.confirm.config.elicit || !gated || !self.shared.tools_for(client.map_or("client", |c| c.name.as_str())).iter().any(|t| t.name == tool) {
             return None;
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);

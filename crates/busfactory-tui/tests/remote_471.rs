@@ -207,6 +207,7 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
         ("exit", "/exit", "no MCP tool covers"),
         ("q", "/q", "no MCP tool covers"),
         ("cancel", "/cancel", "session_cancel"),
+        ("mcp", "/mcp status", "capability_list"),
         ("resume", "/resume @explore go on", ""),
         ("status", "/status", ""),
         ("cost", "/cost", ""),
