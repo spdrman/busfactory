@@ -2,8 +2,8 @@
 // every control is a button, so the keyboard reaches all of it.
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Handle, Position, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 import { memo } from "react";
-import type { GraphNodeDto } from "../../../../../crates/aibus-bridge/bindings/GraphNodeDto";
-import type { Visibility } from "../../../../../crates/aibus-bridge/bindings/Visibility";
+import type { GraphNodeDto } from "../../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
+import type { Visibility } from "../../../../../crates/busfactory-bridge/bindings/Visibility";
 import { duration } from "../../../data/format";
 import { statusOf } from "./model";
 

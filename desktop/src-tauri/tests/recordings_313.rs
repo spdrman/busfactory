@@ -7,12 +7,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use aibus_bridge::controls::{ControlsDto, Dirs};
-use aibus_bridge::designer::Designer;
-use aibus_core::workflow::durable::{Input, Run};
-use aibus_core::workflow::sched::Outcome;
-use aibus_desktop_lib::controls::{Answer, Controls};
-use aibus_desktop_lib::host::{Host, Source};
+use busfactory_bridge::controls::{ControlsDto, Dirs};
+use busfactory_bridge::designer::Designer;
+use busfactory_core::workflow::durable::{Input, Run};
+use busfactory_core::workflow::sched::Outcome;
+use busfactory_desktop_lib::controls::{Answer, Controls};
+use busfactory_desktop_lib::host::{Host, Source};
 use serde_json::{json, Value};
 
 /// The replay's run name holds the process id.
@@ -148,7 +148,7 @@ impl Stage<'_> {
 fn step(prompt: &str) -> Value {
     json!({
         "origin": null, "id": null, "agent": "general", "prompt": prompt, "model": null,
-        "gate": null, "retries": 0, "runtime": "aibus", "mode": "aibus_managed",
+        "gate": null, "retries": 0, "runtime": "busfactory", "mode": "busfactory_managed",
         "parent": null, "requires": [], "isolation": "none", "output": "summary",
         "position": null,
     })
@@ -233,18 +233,22 @@ fn authoring_held(root: &Path, project: &Path) -> Value {
 fn journal(dirs: &Dirs, name: &str) -> Run {
     let source = fs::read_to_string(
         dirs.project
-            .join(".aibus/workflows")
+            .join(".busfactory/workflows")
             .join(format!("{name}.toml")),
     )
     .unwrap();
-    let wf = aibus_core::workflow::Workflow::parse(name, &source).unwrap();
+    let wf = busfactory_core::workflow::Workflow::parse(name, &source).unwrap();
     let empty = tempfile::tempdir().unwrap();
-    let agents = aibus_core::agent::discover::discover(None, empty.path(), None, &[], &[])
+    let agents = busfactory_core::agent::discover::discover(None, empty.path(), None, &[], &[])
         .unwrap()
         .agents;
-    let plan =
-        aibus_core::workflow::compile::compile(&wf, &source, &agents, &aibus_core::Redactor::new())
-            .unwrap();
+    let plan = busfactory_core::workflow::compile::compile(
+        &wf,
+        &source,
+        &agents,
+        &busfactory_core::Redactor::new(),
+    )
+    .unwrap();
     let mut run = Run::create(&dirs.runs, &plan).unwrap();
     // The host names each step's account before it can be started or held.
     let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
@@ -374,7 +378,7 @@ fn controlling(root: &Path, project: &Path) -> Value {
     let cancelled = until(&controls, idle);
     call("run_cancel", json!({ "run": second }), cancelled);
 
-    let providers = aibus_bridge::controls::providers(&dirs);
+    let providers = busfactory_bridge::controls::providers(&dirs);
     let text = json!({ "providers": providers, "views": views, "calls": calls }).to_string();
     // uuid v7 run ids change every time; the recording keeps fixed ones.
     serde_json::from_str(
@@ -445,7 +449,7 @@ fn record(root: &Path) -> Value {
         stages.push(stage.out);
     }
     let project = root.join("project");
-    fs::create_dir_all(project.join(".aibus")).unwrap();
+    fs::create_dir_all(project.join(".busfactory")).unwrap();
     let designer = authoring(root, &project);
     let held = authoring_held(root, &project);
     let controls = controlling(root, &project);

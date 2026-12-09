@@ -42,7 +42,7 @@ key=$(tree_key "$tree")
 sdir=$(stamp_dir)
 work=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/release-e2e.XXXXXX") || refuse "could not make a temp directory; nothing ran"
 [ -n "$work" ] && [ -d "$work" ] || refuse "the temp directory is unusable; nothing ran"
-job=aibus-reh-${key:0:8}-$$
+job=busfactory-reh-${key:0:8}-$$
 pushed=0
 cleanup() { [ $pushed = 0 ] || "$DH" clean "$host" "$job" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT

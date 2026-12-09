@@ -1,8 +1,8 @@
-![aibus — AI agent orchestration](assets/aibus-logo.svg)
+![busfactory — AI agent orchestration](assets/busfactory-logo.svg)
 
 A terminal app for running AI agents with sub-agents, an advisor and continuity across sessions. Rust, ratatui, rataflow, crossterm.
 
-![The aibus dashboard in a 10 second session: a lead plans, the advisor rail speaks, the router answers, three workers fill their cards one after the other, then a card is selected and its menu opens](docs/media/aibus-ui.gif)
+![The busfactory dashboard in a 10 second session: a lead plans, the advisor rail speaks, the router answers, three workers fill their cards one after the other, then a card is selected and its menu opens](docs/media/busfactory-ui.gif)
 
 That is the dashboard on the built-in fake provider, so no account or network is involved: the lead makes a plan, the advisor rail on the left comments on it, the router answers a small decision, three workers take a card each, and the last two seconds are the mouse (hover, click, right click). The recording is made by a script, see [docs/media/README.md](docs/media/README.md).
 
@@ -36,11 +36,11 @@ What the installers do:
 
 * `install.sh` puts the binary in `$HOME/.local/bin` (no `sudo`). On Linux x86_64 it installs the musl build, which runs on any distro; `--gnu` asks for the glibc build, and aarch64 only has the glibc one. It uses `curl` or `wget`, and if `cosign` is on your `PATH` it also verifies the signature bundle (otherwise it says it skipped that). It never edits a shell startup file unless you pass `--modify-path`, and prints the `export PATH=...` line when the directory is not on your `PATH`.
 * `install.ps1` puts `busfactory.exe` in `%LOCALAPPDATA%\Programs\busfactory\bin` and adds that directory to your user `PATH`. It checks the SHA-256 only (no cosign step). There is no arm64 build, so on Windows on Arm it installs the x86_64 one.
-* Both read the same knobs: `AIBUS_VERSION` (for example `0.1.0`, default the latest release), `AIBUS_INSTALL_DIR`, and `AIBUS_NO_MODIFY_PATH=1`.
+* Both read the same knobs: `BUSFACTORY_VERSION` (for example `0.1.0`, default the latest release), `BUSFACTORY_INSTALL_DIR`, and `BUSFACTORY_NO_MODIFY_PATH=1`.
 
 ```sh
 # a specific version, somewhere else
-curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | AIBUS_VERSION=0.1.0 AIBUS_INSTALL_DIR=/opt/busfactory/bin sh
+curl -fsSL https://raw.githubusercontent.com/spdrman/busfactory/main/install.sh | BUSFACTORY_VERSION=0.1.0 BUSFACTORY_INSTALL_DIR=/opt/busfactory/bin sh
 ```
 
 ### First checks
@@ -60,7 +60,7 @@ With no account configured, `busfactory` starts on the built-in fake provider. A
 {"command": "busfactory", "args": ["mcp"]}
 ```
 
-By default it is read-only: it lists and explains workflows, validates a draft against your real agents, shows what a workflow would do for an input without calling a model, and serves the workflow schema and an authoring prompt. `--allow write` adds creating and updating workflows (a gate needs `--allow gates` as well), and `--allow run` adds starting, watching and cancelling runs under the tightest settings aibus has. A client that can be asked (MCP elicitation) is asked to retype the workflow name before a create, an update or a run; `--confirm never` turns that off for scripts. The server speaks stdio, or loopback HTTP with a bearer token when you pass `--http 127.0.0.1:<port>`. Setup for a few clients, the tool list and what the server logs are in [docs/MCP.md](docs/MCP.md).
+By default it is read-only: it lists and explains workflows, validates a draft against your real agents, shows what a workflow would do for an input without calling a model, and serves the workflow schema and an authoring prompt. `--allow write` adds creating and updating workflows (a gate needs `--allow gates` as well), and `--allow run` adds starting, watching and cancelling runs under the tightest settings busfactory has. A client that can be asked (MCP elicitation) is asked to retype the workflow name before a create, an update or a run; `--confirm never` turns that off for scripts. The server speaks stdio, or loopback HTTP with a bearer token when you pass `--http 127.0.0.1:<port>`. Setup for a few clients, the tool list and what the server logs are in [docs/MCP.md](docs/MCP.md).
 
 ### Upgrade
 
@@ -108,7 +108,7 @@ target/release/busfactory version
 
 * No real provider has been exercised end to end: the tests and the demo run on the fake provider, and the live provider run is a separate nightly job.
 * No live run against Gemini, Bedrock or Vertex has happened in CI. Those adapters are proven against recorded cassettes and a scripted server, the OAuth flows against a fake authorization server, and the Vertex token path against a stand-in for `gcloud`. The OpenRouter login in particular has not been tried against openrouter.ai from a release build.
-* The capability columns for a preset are its adapter's default for a model its table says nothing about. A row of the catalog can differ, and a provider can change a model under me, so `docs/CAPABILITIES.md` is what aibus assumes, not what the vendor guarantees.
+* The capability columns for a preset are its adapter's default for a model its table says nothing about. A row of the catalog can differ, and a provider can change a model under me, so `docs/CAPABILITIES.md` is what busfactory assumes, not what the vendor guarantees.
 * Windows is unverified. The binary is built, but nobody has run it on a Windows machine yet (see [docs/RELEASE.md](docs/RELEASE.md)), and the `PATH` change in `install.ps1` is the part the container tests could not exercise.
 * The release pipeline and the installers have only run against fake releases in containers until the first real release is cut.
 * Only the Linux and macOS terminals I own have been tried by eye; the rest of the checklist in [docs/RELEASE.md](docs/RELEASE.md) is open.
@@ -121,7 +121,7 @@ An unsigned desktop app for Linux and macOS that designs workflows, runs them, a
 
 Everything below is typed in the prompt line of the dashboard. `/` and then `Tab` lists what is on offer right now, and a command that cannot run says why in a notice (`/retry` on a run that did not fail, `/resume` on one that is still going, `/workflow new` and `/review` once the lead has finished, since they hand their call to the lead). The table is generated from the command registry, the one place a command is declared, so it cannot drift from `/help` or from the spec (a test fails with the diff when it does).
 
-<!-- aibus:commands:start -->
+<!-- busfactory:commands:start -->
 | Command | Arguments | What it does | Asks first |
 |---|---|---|---|
 | `/fork` | `<task>` | fork the lead with a new task | no |
@@ -158,7 +158,7 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/sessions` |  | the Claude Code sessions open in other terminals (read-only) | no |
 | `/tap` | `<session>` | watch one open Claude Code session: its graph, timeline and plan; no control in this phase | no |
 | `/devq` |  | the devq pool: workers, reservations and the job queue | no |
-<!-- aibus:commands:end -->
+<!-- busfactory:commands:end -->
 
 The ones that act on a run take an optional `@target` first: `@lead`, `@advisor` or `@router`, an agent name for its newest run (`@grep`), or a prefix of a run id. With no target they act on the focused card, and on the lead when no card is focused.
 
@@ -168,7 +168,7 @@ Three short flows...
 
 **Act on one agent.** `/status @grep` opens that run's numbers (model, account, turns, tokens, cost, elapsed). `/cancel @grep` stops it at once, where the same on the lead asks first. `/model @grep haiku` moves just that run to another model, again from its next request.
 
-**Build a workflow and run it.** `/workflow new review a PR and leave a summary` has the built-in `workflow-author` agent draft one, read-only, checked against the agents you actually have. `/workflow save pr-review` writes the latest valid draft to `.aibus/workflows/pr-review.toml` (`--user` puts it in your config directory, `--force` replaces a file that exists), and `/workflow run pr-review the diff of my branch` runs it. If you want the author to save for you, `/workflow new --write ...` (and `/workflow edit <name> <change>`) lets it, one run at a time, and every save asks in the permission modal first with no "always".
+**Build a workflow and run it.** `/workflow new review a PR and leave a summary` has the built-in `workflow-author` agent draft one, read-only, checked against the agents you actually have. `/workflow save pr-review` writes the latest valid draft to `.busfactory/workflows/pr-review.toml` (`--user` puts it in your config directory, `--force` replaces a file that exists), and `/workflow run pr-review the diff of my branch` runs it. If you want the author to save for you, `/workflow new --write ...` (and `/workflow edit <name> <change>`) lets it, one run at a time, and every save asks in the permission modal first with no "always".
 
 ## devq
 
@@ -177,18 +177,18 @@ Three short flows...
 ## Layout
 
 ```
-crates/aibus                      the binary
-crates/aibus-core                 engine: definitions, runs, tools, hooks, continuity
-crates/aibus-graph                Causl contract, mini engine, causl-engine-core host
-crates/aibus-provider             Provider trait, accounts, fake provider
-crates/aibus-provider-anthropic
-crates/aibus-provider-openai      OpenAI, Kimi/Moonshot and OpenAI-compatible dialects
-crates/aibus-provider-gemini      Google's native Gemini API
-crates/aibus-tui                  ratatui widgets and view model
-crates/aibus-testkit
-crates/aibus-devq-core            devq: contracts, job states, snapshots
-crates/aibus-devq                 devq: coordinator, API, Swarm backend, CLI
-crates/aibus-devq-runner          devq: what runs inside a job container
+crates/busfactory                      the binary
+crates/busfactory-core                 engine: definitions, runs, tools, hooks, continuity
+crates/busfactory-graph                Causl contract, mini engine, causl-engine-core host
+crates/busfactory-provider             Provider trait, accounts, fake provider
+crates/busfactory-provider-anthropic
+crates/busfactory-provider-openai      OpenAI, Kimi/Moonshot and OpenAI-compatible dialects
+crates/busfactory-provider-gemini      Google's native Gemini API
+crates/busfactory-tui                  ratatui widgets and view model
+crates/busfactory-testkit
+crates/busfactory-devq-core            devq: contracts, job states, snapshots
+crates/busfactory-devq                 devq: coordinator, API, Swarm backend, CLI
+crates/busfactory-devq-runner          devq: what runs inside a job container
 ```
 
 ## Licence

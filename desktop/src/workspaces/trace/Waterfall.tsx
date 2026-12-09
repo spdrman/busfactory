@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
-import type { SpanDto } from "../../../../crates/aibus-bridge/bindings/SpanDto";
-import { loadSpans } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { SpanDto } from "../../../../crates/busfactory-bridge/bindings/SpanDto";
+import { loadSpans } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { keyOf } from "../../data/graph";
 import { useWindow } from "../../data/useWindow";
 import { useTrace } from "./context";
@@ -46,7 +46,7 @@ export function Waterfall() {
   return (
     <>
       <div className="timeline__bar">
-        <span role="status" className="muted">{list.count} rows over {(runMs / 1000).toFixed(3)} s on aibus's clock</span>
+        <span role="status" className="muted">{list.count} rows over {(runMs / 1000).toFixed(3)} s on busfactory's clock</span>
       </div>
       {list.error && <p role="alert" className="timeline__error">{list.error}</p>}
       <div ref={scroll} className="timeline__scroll" role="treegrid" aria-label="Waterfall of agents, tools and handoffs" aria-rowcount={list.count}>

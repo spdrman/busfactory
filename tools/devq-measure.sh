@@ -7,14 +7,14 @@
 set -euo pipefail
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-target}
 build() {
-  cargo build --release --locked -p aibus
-  cargo test --release --locked -p aibus-devq --test measure_424 --no-run
+  cargo build --release --locked -p busfactory
+  cargo test --release --locked -p busfactory-devq --test measure_424 --no-run
 }
 if [ "${1:-run}" = build ]; then build; exit; fi
 
 echo "MEASURE host: $(uname -m), $(nproc) CPUs visible, kernel $(uname -r), $(date -u +%Y-%m-%dT%H:%MZ)"
 echo "MEASURE cgroup: cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null) memory.max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)"
-cargo test --release --locked -p aibus-devq --test measure_424 -- --ignored --nocapture 2>&1 | grep -E '^MEASURE|test result|panicked|^error'
+cargo test --release --locked -p busfactory-devq --test measure_424 -- --ignored --nocapture 2>&1 | grep -E '^MEASURE|test result|panicked|^error'
 
 # The real binary: its memory idle with 100 queued jobs, and while a large snapshot goes up. There
 # is no Docker here, so the jobs stay queued, which is the point.

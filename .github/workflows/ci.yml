@@ -52,9 +52,9 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-graph
+      - run: cargo test --locked -p busfactory-graph
 
-  # Engine integration (10 section 4): aibus-core/tests/integration/.
+  # Engine integration (10 section 4): busfactory-core/tests/integration/.
   integration:
     runs-on: ubuntu-latest
     steps:
@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-core --test integration
+      - run: cargo test --locked -p busfactory-core --test integration
 
   # TestBackend frame snapshots (10 section 6).
   tui-snapshots:
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-tui
+      - run: cargo test --locked -p busfactory-tui
 
   # The binary under assert-style tests (10 section 7).
   cli:
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus --tests
+      - run: cargo test --locked -p busfactory --tests
 
   # Recorded Msg streams (10 section 5): hash, view: nodes, under a second each.
   replay:
@@ -96,11 +96,11 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-testkit --test replay --test session
-      - run: cargo test --locked -p aibus-core --test replay
+      - run: cargo test --locked -p busfactory-testkit --test replay --test session
+      - run: cargo test --locked -p busfactory-core --test replay
 
   # docs/CAPABILITIES.md is generated; this fails when the committed page is stale because
-  # AIBUS_WRITE_CAPABILITIES stays unset (10 section 1, Capability matrix row).
+  # BUSFACTORY_WRITE_CAPABILITIES stays unset (10 section 1, Capability matrix row).
   capability-matrix:
     runs-on: ubuntu-latest
     steps:
@@ -109,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-testkit --test capability_matrix
+      - run: cargo test --locked -p busfactory-testkit --test capability_matrix
 
   # Provider cassettes (10 section 3.1). The live half is in nightly.yml.
   provider-contract:
@@ -120,7 +120,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-provider -p aibus-provider-http -p aibus-provider-anthropic -p aibus-provider-openai -p aibus-provider-gemini
+      - run: cargo test --locked -p busfactory-provider -p busfactory-provider-http -p busfactory-provider-anthropic -p busfactory-provider-openai -p busfactory-provider-gemini
 
   # The evidence trace and the CLI supervisor (#282): the spike fixtures replayed, the store, the
   # process host against stand-in CLIs, and the seeded fuzz run. Never the real vendor CLI.
@@ -132,7 +132,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --locked -p aibus-trace -p aibus-supervisor
+      - run: cargo test --locked -p busfactory-trace -p busfactory-supervisor
 
   # The workspace boundary tests and everything not named above.
   workspace:
@@ -149,7 +149,7 @@ jobs:
   # `causl-differential` job in causl-spike.yml, so the private source is fetched in one workflow
   # only. That file is the one that is already dispatchable from main.
 
-  # shared-ui (B1.2): build, unit tests, the aibus consumer build and the npm licence gate. The webapp
+  # shared-ui (B1.2): build, unit tests, the busfactory consumer build and the npm licence gate. The webapp
   # consumer check needs a checkout of the private webapp, so it is run by hand (shared-ui/README.md).
   shared-ui:
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The B1.5 (#308) timing probe, from a checkout to a number. It builds the `timing_probe` test of
-# crates/aibus-bridge/tests/phase1_gate_308.rs in a container (release, locked), ships the binary to
+# crates/busfactory-bridge/tests/phase1_gate_308.rs in a container (release, locked), ships the binary to
 # the host that does the measuring and runs it three times while holding the bench queue's turn.
 #
 # Needs two helpers from the machine you run it on (set both, there are no defaults):
@@ -31,13 +31,13 @@ trap cleanup EXIT
 "$DH" push "$build" "$job-src" "$repo" >&2
 DH_CACHE_VOLUMES="$job-target:/tmp/target $job-registry:/usr/local/cargo/registry" \
   "$DH" run "$build" "$job-src" rust:1.89-bookworm sh -c \
-  'CARGO_TARGET_DIR=/tmp/target cargo test --release --locked -p aibus-bridge --test phase1_gate_308 --no-run \
+  'CARGO_TARGET_DIR=/tmp/target cargo test --release --locked -p busfactory-bridge --test phase1_gate_308 --no-run \
    && cp /tmp/target/release/deps/phase1_gate_308-???????????????? /work/probe' >&2
 "$DH" d "$build" run --rm -v "j-$job-src:/w" alpine:3.20 cat /w/probe > "$tmp/probe"
 chmod +x "$tmp/probe"
 
 # 2. The run host gets the binary and the one fixture it reads, at /work.
-mkdir -p "$tmp/crates/aibus-bridge" "$tmp/fixtures/claude-code/traces-284"
+mkdir -p "$tmp/crates/busfactory-bridge" "$tmp/fixtures/claude-code/traces-284"
 cp -R "$repo/fixtures/claude-code/traces-284/07-deleg" "$tmp/fixtures/claude-code/traces-284/"
 "$DH" push "$run" "$job" "$tmp" >&2
 

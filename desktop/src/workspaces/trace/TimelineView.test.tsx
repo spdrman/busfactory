@@ -5,10 +5,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Command } from "../../../../crates/aibus-bridge/bindings/Command";
-import type { RowDto } from "../../../../crates/aibus-bridge/bindings/RowDto";
-import type { SpanDto } from "../../../../crates/aibus-bridge/bindings/SpanDto";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { Command } from "../../../../crates/busfactory-bridge/bindings/Command";
+import type { RowDto } from "../../../../crates/busfactory-bridge/bindings/RowDto";
+import type { SpanDto } from "../../../../crates/busfactory-bridge/bindings/SpanDto";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import type { Graph } from "../../data/graph";
 import { agent } from "../run/testNodes";
 import { TraceContext, type Selection, type TraceState } from "./context";

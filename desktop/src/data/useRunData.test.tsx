@@ -2,7 +2,7 @@
 // #310: following a run by cursor, and starting over when the trace under it is replaced.
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Invoke } from "../../../crates/aibus-bridge/ts/bridge";
+import type { Invoke } from "../../../crates/busfactory-bridge/ts/bridge";
 import { agent } from "../workspaces/run/testNodes";
 import { useRunData } from "./useRunData";
 

@@ -4,9 +4,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { DesignerCommand } from "../../../../crates/aibus-bridge/bindings/DesignerCommand";
-import type { DesignerReply } from "../../../../crates/aibus-bridge/bindings/DesignerReply";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
+import type { DesignerCommand } from "../../../../crates/busfactory-bridge/bindings/DesignerCommand";
+import type { DesignerReply } from "../../../../crates/busfactory-bridge/bindings/DesignerReply";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
 import { newDraft } from "./designer";
 import { WorkflowWorkspace } from "./index";
 
@@ -36,7 +36,7 @@ function host() {
     runnable_now: true,
     plan_only_because: null,
     notes: [],
-    steps: [{ key: draft.steps[0].agent, plan_only: draft.steps[0].runtime === "aibus" ? [] : ["a runtime other than aibus"], approvals: [] }],
+    steps: [{ key: draft.steps[0].agent, plan_only: draft.steps[0].runtime === "busfactory" ? [] : ["a runtime other than busfactory"], approvals: [] }],
     plan_hash: null,
   });
   const answer = (command: DesignerCommand): DesignerReply => {

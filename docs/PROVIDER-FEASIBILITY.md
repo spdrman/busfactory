@@ -1,6 +1,6 @@
 # Provider feasibility register
 
-A dated yes or no on whether a first-party agent CLI exists that aibus may launch (an official,
+A dated yes or no on whether a first-party agent CLI exists that busfactory may launch (an official,
 unmodified executable, a documented automation surface, and a permitted way to use it). A "no"
 means the provider stays `unavailable` and there is no fallback to an undocumented endpoint. A
 "yes" is only a yes for that date, and it is not a build decision on its own...
@@ -28,9 +28,9 @@ I could not read at the source are listed as unverified, not guessed.
 
 ## Unverified
 
-- xAI terms of service and the consumer or enterprise usage terms for running `grok` from another program, and whether a SuperGrok subscription login may be driven that way: `https://x.ai/cli` and `https://x.ai/legal/terms-of-service` both returned HTTP 403 to my fetch, so I read neither. The yes above covers existence, provenance and surface only, not permission to embed. Per aibus invariant 5 the row stays `disabled` until someone reads those terms.
-- Whether `grok login` has a status command aibus can call without touching `auth.json`: not found in E4.
-- DeepSeek Harness: the CLI README has no license or terms text for running `dsh` from another program, and no login or API key instructions (the quickstart says the key goes in Settings, Models, E6), so I do not know how a headless run authenticates or whether embedding is allowed. The README does not describe the ACP or SDK message formats, the stdout format or exit codes of `acp` and `sdk`, or a stable-versus-preview split for the profiles, and the repo README (E6) still warns of breaking changes. The yes covers existence, provenance and surface only, so the row stays `disabled` (same as xAI, invariant 5). The trademark rule (E7) applies to any aibus naming.
+- xAI terms of service and the consumer or enterprise usage terms for running `grok` from another program, and whether a SuperGrok subscription login may be driven that way: `https://x.ai/cli` and `https://x.ai/legal/terms-of-service` both returned HTTP 403 to my fetch, so I read neither. The yes above covers existence, provenance and surface only, not permission to embed. Per busfactory invariant 5 the row stays `disabled` until someone reads those terms.
+- Whether `grok login` has a status command busfactory can call without touching `auth.json`: not found in E4.
+- DeepSeek Harness: the CLI README has no license or terms text for running `dsh` from another program, and no login or API key instructions (the quickstart says the key goes in Settings, Models, E6), so I do not know how a headless run authenticates or whether embedding is allowed. The README does not describe the ACP or SDK message formats, the stdout format or exit codes of `acp` and `sdk`, or a stable-versus-preview split for the profiles, and the repo README (E6) still warns of breaking changes. The yes covers existence, provenance and surface only, so the row stays `disabled` (same as xAI, invariant 5). The trademark rule (E7) applies to any busfactory naming.
 - No CLI was installed or run, and no vendor was contacted.
 
 Owner step: read xAI's terms and the DeepSeek Harness terms and login flow, then change the rows. No

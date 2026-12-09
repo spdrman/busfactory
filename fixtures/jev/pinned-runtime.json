@@ -10,7 +10,7 @@
   },
   "decision": {
     "selected_runtime": "cli.claude",
-    "execution_mode": "aibus_managed",
+    "execution_mode": "busfactory_managed",
     "reason_code": "pinned_runtime",
     "policy_evidence": ["risk:read_only", "status:cli.claude=experimental", "mode:as_requested"],
     "decision_source": "jev_deterministic"

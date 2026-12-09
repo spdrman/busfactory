@@ -1,7 +1,7 @@
 # Gemini CLI extension
 
-The official Google Gemini CLI as an aibus extension (#358). Local, opt-in use of your own
-installed CLI only: it signs in on its own first run, and aibus never reads or stores the token.
+The official Google Gemini CLI as a busfactory extension (#358). Local, opt-in use of your own
+installed CLI only: it signs in on its own first run, and busfactory never reads or stores the token.
 
 **Unverified.** No Gemini CLI was installed where this was written, so the CLI was never run and
 no stream was recorded. The fixtures are built from the event types in the CLI's own source

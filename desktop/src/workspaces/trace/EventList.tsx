@@ -1,9 +1,9 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
-import type { RowDto } from "../../../../crates/aibus-bridge/bindings/RowDto";
-import type { RowFilter } from "../../../../crates/aibus-bridge/bindings/RowFilter";
-import type { Visibility } from "../../../../crates/aibus-bridge/bindings/Visibility";
-import { loadRows } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { RowDto } from "../../../../crates/busfactory-bridge/bindings/RowDto";
+import type { RowFilter } from "../../../../crates/busfactory-bridge/bindings/RowFilter";
+import type { Visibility } from "../../../../crates/busfactory-bridge/bindings/Visibility";
+import { loadRows } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { keyOf } from "../../data/graph";
 import { useWindow } from "../../data/useWindow";
 import { useTrace } from "./context";

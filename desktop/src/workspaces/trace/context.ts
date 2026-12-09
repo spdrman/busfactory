@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import type { Graph } from "../../data/graph";
 import type { ArtifactAction } from "../../data/ipc";
 

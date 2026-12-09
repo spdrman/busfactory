@@ -1,17 +1,17 @@
 {
   "first": {
     "events": 7,
-    "extension": "org.devshell.aibus.codex-cli",
+    "extension": "org.devshell.busfactory.codex-cli",
     "status": "completed"
   },
   "handoff": {
     "consent": {
       "at_unix": 1794793941,
-      "by": "test operator, AIBUS_HANDOFF_CONSENT in the environment",
+      "by": "test operator, BUSFACTORY_HANDOFF_CONSENT in the environment",
       "state": "granted"
     },
     "id": "01a1e20e-28a6-7787-9240-d8b4622dafbb",
-    "kind": "aibus.workflow.handoff",
+    "kind": "busfactory.workflow.handoff",
     "preview_sha256": "sha256:b7b2f4770053073181a90a8477fcafd44b7fb0267f072cd5a73530a7a7ec2075",
     "transfer": {
       "context": {
@@ -43,7 +43,7 @@
   "note": "One live pair, n=1. The consent is a test operator's environment variable, not a person answering a prompt. No text is recorded, only hashes and sizes.",
   "second": {
     "events": 6,
-    "extension": "org.devshell.aibus.reference-cli",
+    "extension": "org.devshell.busfactory.reference-cli",
     "status": "completed"
   }
 }

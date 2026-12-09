@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aibus_bridge::Bridge;
+use busfactory_bridge::Bridge;
 use serde::{Deserialize, Serialize};
 
 use crate::artifacts::{self, Action};

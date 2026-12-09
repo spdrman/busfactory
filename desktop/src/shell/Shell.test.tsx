@@ -48,10 +48,10 @@ describe("shell", () => {
   });
 
   it("falls back to the first workspace when the saved one is gone or corrupt", () => {
-    window.localStorage.setItem("aibus.desktop.v1.workspace", JSON.stringify("removed"));
+    window.localStorage.setItem("busfactory.desktop.v1.workspace", JSON.stringify("removed"));
     render(<Shell workspaces={list()} />);
     expect(screen.getByRole("button", { name: "Workflow" })).toHaveAttribute("aria-current", "page");
-    window.localStorage.setItem("aibus.desktop.v1.workspace", "{not json");
+    window.localStorage.setItem("busfactory.desktop.v1.workspace", "{not json");
     expect(loadPref("workspace", "x")).toBe("x");
   });
 

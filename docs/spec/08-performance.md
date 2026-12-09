@@ -64,7 +64,7 @@ A session running for 12 hours with 300 runs must stay under 500 MiB resident. T
 
 ## 6. Tracing
 
-`--trace <file>` writes Chrome trace events: one span per commit (`intent`, `changed`, `recompute_us`), per effect, per provider call (`ttfb_ms`, `tokens`), per tool call, per hook. `chrome://tracing` or Perfetto opens it. The `tracing` subscriber for the log file is level-filtered by `AIBUS_LOG`; the trace writer is separate and off unless asked for, so it costs nothing normally.
+`--trace <file>` writes Chrome trace events: one span per commit (`intent`, `changed`, `recompute_us`), per effect, per provider call (`ttfb_ms`, `tokens`), per tool call, per hook. `chrome://tracing` or Perfetto opens it. The `tracing` subscriber for the log file is level-filtered by `BUSFACTORY_LOG`; the trace writer is separate and off unless asked for, so it costs nothing normally.
 
 ## 7. Provider-side costs
 

@@ -1,6 +1,6 @@
 16:27:11 build swarm_lab_413 with bf-gate:1.89
-   Compiling aibus-devq-core v0.2.1 (/tmp/src/crates/aibus-devq-core)
-   Compiling aibus-devq v0.2.1 (/tmp/src/crates/aibus-devq)
+   Compiling busfactory-devq-core v0.2.1 (/tmp/src/crates/busfactory-devq-core)
+   Compiling busfactory-devq v0.2.1 (/tmp/src/crates/busfactory-devq)
     Finished `test` profile [unoptimized] target(s) in 4m 10s
   Executable tests/swarm_lab_413.rs (/tmp/target/debug/deps/swarm_lab_413-96eaf8f3da2171a4)
 16:32:45 lab i14 is up: job image 10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/extension/event-v1.json",
-  "title": "aibus extension event contract v1",
-  "description": "What an extension's engine hands the host for each raw line: events in the trace envelope of aibus-trace (schema_version 2). The ids are uuid v7 and ascend in the order the events were made (D-319). Every event carries an evidence level in visibility; a number is always a metric with a data quality; a line the engine cannot map is a trace_warning or a gap_detected and is never dropped.",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/extension/event-v1.json",
+  "title": "busfactory extension event contract v1",
+  "description": "What an extension's engine hands the host for each raw line: events in the trace envelope of busfactory-trace (schema_version 2). The ids are uuid v7 and ascend in the order the events were made (D-319). Every event carries an evidence level in visibility; a number is always a metric with a data quality; a line the engine cannot map is a trace_warning or a gap_detected and is never dropped.",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -37,7 +37,7 @@
     "origin": {
       "type": "string",
       "enum": [
-        "aibus_scheduler",
+        "busfactory_scheduler",
         "jev",
         "cli_stream",
         "hook",

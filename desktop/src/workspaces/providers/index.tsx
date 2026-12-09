@@ -2,9 +2,9 @@
 // the person start, carry on, approve and cancel. Provider credentials stay in Rust and in the
 // vendor CLIs; nothing here ever receives one.
 import { useCallback, useEffect, useState } from "react";
-import type { ControlsDto } from "../../../../crates/aibus-bridge/bindings/ControlsDto";
-import type { ProbeDto } from "../../../../crates/aibus-bridge/bindings/ProbeDto";
-import type { ProvidersDto } from "../../../../crates/aibus-bridge/bindings/ProvidersDto";
+import type { ControlsDto } from "../../../../crates/busfactory-bridge/bindings/ControlsDto";
+import type { ProbeDto } from "../../../../crates/busfactory-bridge/bindings/ProbeDto";
+import type { ProvidersDto } from "../../../../crates/busfactory-bridge/bindings/ProvidersDto";
 import { controlsApi, type ControlsApi } from "../../data/controls";
 import { inTauri } from "../../data/ipc";
 import { StateNotice } from "../../shell/StateNotice";

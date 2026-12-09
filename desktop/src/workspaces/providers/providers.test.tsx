@@ -2,9 +2,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ControlsDto } from "../../../../crates/aibus-bridge/bindings/ControlsDto";
-import type { ProvidersDto } from "../../../../crates/aibus-bridge/bindings/ProvidersDto";
-import type { ScheduledRunDto } from "../../../../crates/aibus-bridge/bindings/ScheduledRunDto";
+import type { ControlsDto } from "../../../../crates/busfactory-bridge/bindings/ControlsDto";
+import type { ProvidersDto } from "../../../../crates/busfactory-bridge/bindings/ProvidersDto";
+import type { ScheduledRunDto } from "../../../../crates/busfactory-bridge/bindings/ScheduledRunDto";
 import type { ControlsApi } from "../../data/controls";
 import { ProvidersWorkspace } from ".";
 
@@ -13,7 +13,7 @@ const providers: ProvidersDto = {
   policy: { jev_revision: "rev-1", runtimes: [], require_signature: false, allow_publishers: null, extra_clis: [], revocations: 0 },
   providers: [
     {
-      id: "org.devshell.aibus.codex-cli",
+      id: "org.devshell.busfactory.codex-cli",
       name: "Codex CLI",
       provider: "OpenAI",
       version: "0.1.0",
@@ -53,14 +53,14 @@ const run: ScheduledRunDto = {
   answer_blocked: null,
   cancel_blocked: "no process is running it",
   steps: [{ key: "search", status: "waiting_approval", detail: null, holds: [{ id: "handoff:general->search", text: "send the output of general to search" }] }],
-  decisions: [{ step: "search", reason_code: "preferred", runtime: "aibus", mode: "aibus_managed", source: "jev_deterministic", evidence: ["risk:read_only"] }],
+  decisions: [{ step: "search", reason_code: "preferred", runtime: "busfactory", mode: "busfactory_managed", source: "jev_deterministic", evidence: ["risk:read_only"] }],
   problem: null,
 };
 
 const controls: ControlsDto = {
   project: "demo",
   workflows: [
-    { name: "hand", scope: "project", runtimes: ["aibus"], start_blocked: null },
+    { name: "hand", scope: "project", runtimes: ["busfactory"], start_blocked: null },
     { name: "vendor", scope: "user", runtimes: ["cli.codex"], start_blocked: "cli.codex needs the extension, which is not installed" },
   ],
   runs: [run],
@@ -126,7 +126,7 @@ describe("providers workspace (#312)", () => {
     expect(codex.getByText("codex login status")).toBeInTheDocument();
     expect(codex.getByText("unsigned")).toBeInTheDocument();
     await userEvent.click(codex.getByRole("button", { name: "Check codex" }));
-    expect(fake.probe).toHaveBeenCalledWith("org.devshell.aibus.codex-cli");
+    expect(fake.probe).toHaveBeenCalledWith("org.devshell.busfactory.codex-cli");
     expect(await codex.findByText("the CLI's --help does not list it")).toBeInTheDocument();
   });
 

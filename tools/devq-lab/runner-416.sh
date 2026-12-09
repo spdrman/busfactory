@@ -38,4 +38,4 @@ tar -cf - -C "$root" Cargo.toml Cargo.lock rust-toolchain.toml crates \
   | dk run --rm -i --platform "$PLATFORM" --network "container:$NODE_A" --memory 6g --memory-swap 6g --cpus 4 \
       -v bf-cargo-registry:/usr/local/cargo/registry -v bf-cargo-git:/usr/local/cargo/git -v bf-sccache:/sccache \
       -v bf-t-i7:/tmp/target -e CARGO_TARGET_DIR=/tmp/target -e DEVQ_LAB_IMAGE="$ref" -e DEVQ_LAB_HOST_IP="$IP_A" \
-      "$GATE_IMAGE" sh -c 'mkdir -p /work && cd /work && tar -xf - && cargo test --locked -p aibus-devq --test lab_cargo_416 -- --ignored --nocapture'
+      "$GATE_IMAGE" sh -c 'mkdir -p /work && cd /work && tar -xf - && cargo test --locked -p busfactory-devq --test lab_cargo_416 -- --ignored --nocapture'

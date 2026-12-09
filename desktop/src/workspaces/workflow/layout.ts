@@ -1,7 +1,7 @@
 // Where a node goes when nobody has put it anywhere: a top to bottom DAG layout. A position set by
 // hand (kept in the file's [ui] table) always wins.
 import dagre from "@dagrejs/dagre";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
 import { chain, keys } from "./designer";
 
 export const STEP_W = 240;

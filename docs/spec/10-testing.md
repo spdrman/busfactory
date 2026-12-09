@@ -7,12 +7,12 @@ The strategy leans on two things the architecture gives for free: a fake provide
 | Layer | Where | Runs on | Tool |
 |---|---|---|---|
 | Unit | each crate's `src/**/tests` | every push | `cargo test` |
-| Graph conformance | `aibus-graph/tests/conformance/` | every push, both backends | `proptest` |
-| Engine integration | `aibus-core/tests/` | every push | fake provider, temp XDG dirs |
-| TUI snapshots | `aibus-tui/tests/snapshots/` | every push | `TestBackend` + `insta` |
-| CLI | `crates/aibus/tests/cli/` | every push | `assert_cmd`, `predicates` |
+| Graph conformance | `busfactory-graph/tests/conformance/` | every push, both backends | `proptest` |
+| Engine integration | `busfactory-core/tests/` | every push | fake provider, temp XDG dirs |
+| TUI snapshots | `busfactory-tui/tests/snapshots/` | every push | `TestBackend` + `insta` |
+| CLI | `crates/busfactory/tests/cli/` | every push | `assert_cmd`, `predicates` |
 | Replay | `tests/replay/` | every push | recorded `msgs.jsonl` fixtures |
-| Provider contract | `aibus-provider-*/tests/` | every push (recorded), nightly (live, opt-in) | `wiremock` cassettes |
+| Provider contract | `busfactory-provider-*/tests/` | every push (recorded), nightly (live, opt-in) | `wiremock` cassettes |
 | Benchmarks | `benches/` | nightly and on PRs touching `state/`, `tui/` | `criterion`, CI gate on p99 |
 | Fuzz | `fuzz/` | nightly | `cargo-fuzz` on frontmatter, handoff YAML, redactor, tool-pattern matcher |
 
@@ -34,7 +34,7 @@ Each module tests its own contract. The ones the panel called out:
 
 ## 3. The fake provider
 
-`aibus_provider::fake::FakeProvider` implements `Provider` with no network and deterministic behaviour driven by a script:
+`busfactory_provider::fake::FakeProvider` implements `Provider` with no network and deterministic behaviour driven by a script:
 
 ```rust
 pub struct FakeProvider { script: Arc<Mutex<Script>>, clock: FakeClock, logprobs: bool }
@@ -59,11 +59,11 @@ The fake's credential is the fixed string `fake-key-DO-NOT-LOG-7f3a9c`. A test s
 
 ### 3.1 Recorded cassettes for real providers
 
-Each real provider crate ships `wiremock` cassettes of real responses (recorded once with `AIBUS_RECORD=1` against a live account, secrets stripped): a normal streamed completion, a tool call, a 429 with `retry-after`, a 401, a 529 overloaded, a context-too-long 400, a malformed SSE line. The mapping table to `ProviderError` is asserted against them. Live tests (`--features live-tests`, `AIBUS_LIVE_ACCOUNT=<name>`) run nightly only.
+Each real provider crate ships `wiremock` cassettes of real responses (recorded once with `BUSFACTORY_RECORD=1` against a live account, secrets stripped): a normal streamed completion, a tool call, a 429 with `retry-after`, a 401, a 529 overloaded, a context-too-long 400, a malformed SSE line. The mapping table to `ProviderError` is asserted against them. Live tests (`--features live-tests`, `BUSFACTORY_LIVE_ACCOUNT=<name>`) run nightly only.
 
 ## 4. Engine integration
 
-Each test boots `aibus_core::Engine` with temp XDG dirs, the fake provider, and a `Script`, then drives it with `Msg`s and asserts on the graph and the files. The required set:
+Each test boots `busfactory_core::Engine` with temp XDG dirs, the fake provider, and a `Script`, then drives it with `Msg`s and asserts on the graph and the files. The required set:
 
 - lead delegates to a background worker, result arrives as a tool result wrapped and capped
 - foreground delegate blocks the parent's tool call until the child ends
@@ -105,7 +105,7 @@ Animation frames are made deterministic by injecting the tick counter.
 
 ## 8. Graph conformance
 
-`aibus-graph/tests/conformance/` is run against both backends via a generic `fn suite<G: Graph>(mk: fn() -> G)`:
+`busfactory-graph/tests/conformance/` is run against both backends via a generic `fn suite<G: Graph>(mk: fn() -> G)`:
 
 - determinism: random DAGs (proptest, 1,000 trials minimum), random commits, same inputs give same values
 - glitch-freedom: diamond shapes, a derived over two deriveds of one input sees them agree at every commit
@@ -118,7 +118,7 @@ Animation frames are made deterministic by injecting the tick counter.
 
 ## 9. Benchmarks as gates
 
-`criterion` benches with saved baselines in `benches/baselines/` per CI runner class. A PR that regresses `commit_stream`, `render_dashboard` or `hydrate_snapshot` by more than 20 % at p99 fails. The reference session fixture (100k lines, 8 runs, 2,000 log rows) is generated deterministically by `aibus-testkit::big_session()`.
+`criterion` benches with saved baselines in `benches/baselines/` per CI runner class. A PR that regresses `commit_stream`, `render_dashboard` or `hydrate_snapshot` by more than 20 % at p99 fails. The reference session fixture (100k lines, 8 runs, 2,000 log rows) is generated deterministically by `busfactory-testkit::big_session()`.
 
 ## 10. What is not tested automatically
 

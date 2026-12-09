@@ -4,7 +4,7 @@ Each with the panel's recommended default. The default is what gets built unless
 
 | # | Question | Recommended default |
 |---|---|---|
-| 1 | Should aibus read `.claude/agents/` automatically, so existing setups work with zero config? | No. `agents.extra_dirs` is opt-in and hooks from there are stripped. `busfactory agent import` is the migration path. Convenience is not worth running hooks the user never looked at. |
+| 1 | Should busfactory read `.claude/agents/` automatically, so existing setups work with zero config? | No. `agents.extra_dirs` is opt-in and hooks from there are stripped. `busfactory agent import` is the migration path. Convenience is not worth running hooks the user never looked at. |
 | 2 | Frontmatter field names: snake_case canonical with camelCase accepted, or camelCase to match Claude Code exactly? | snake_case canonical, both parsed. `busfactory agent show` prints snake_case. |
 | 3 | Is the router worth its latency on every turn? | Keep it, default on, capped at 10 per turn, off with one config line. The recording makes it a headline feature; measure in M4 and revisit if median added latency per turn exceeds 300 ms. |
 | 4 | Router confidence without logprobs (Anthropic does not expose them): self-reported `p` or a fixed 0.5? | Self-reported through a strict output schema, with the provider name shown next to `p` in the transcript so the user knows it is self-reported. Prefer a logprob-capable account for the router when one exists. |
@@ -26,6 +26,6 @@ Each with the panel's recommended default. The default is what gets built unless
 | 20 | Token counting heuristic for providers without an endpoint. | 4 chars per token with a 10 % margin, per family override table in `providers/<id>/models.json`. |
 | 21 | Windows: is the TUI a v1 target? | Build and smoke-test it; it is not a release blocker until M6. |
 | 22 | The fork layer's label: `ROUTER` or the recording's `JEV`? | `ROUTER`; `router.label` overrides. The recording's name is a product, not a concept. |
-| 23 | Where does the project's `AIBUS.md` sit relative to `CLAUDE.md`? | Both are read (`AIBUS.md` first, then `CLAUDE.md`); `omit_project_rules` skips both. |
+| 23 | Where does the project's `BUSFACTORY.md` sit relative to `CLAUDE.md`? | Both are read (`BUSFACTORY.md` first, then `CLAUDE.md`); `omit_project_rules` skips both. |
 | 24 | Should worker runs see the ledger? | No. The lead does; workers get the task prompt. A worker that needs it can be told in the prompt. |
 | 25 | Cost estimates with unknown prices. | Show tokens only and `cost: n/a`; never guess a price. |

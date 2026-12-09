@@ -1,7 +1,7 @@
 // Follows one run's graph by cursor, never a whole projection. The timeline asks for its own
 // windows of events (#311), so no list of them is held here.
 import { useEffect, useState } from "react";
-import { BridgeFailure, loadGraph, type Invoke } from "../../../crates/aibus-bridge/ts/bridge";
+import { BridgeFailure, loadGraph, type Invoke } from "../../../crates/busfactory-bridge/ts/bridge";
 import { applyDelta, type Graph } from "./graph";
 
 /** Wait between looks at a run that is still going, and at one that has ended and gone quiet. */

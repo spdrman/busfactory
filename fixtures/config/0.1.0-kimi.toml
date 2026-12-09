@@ -2,4 +2,4 @@
 [[account]]
 name = "kimi"
 provider = "kimi"
-auth = { file = "/home/u/.config/aibus/kimi.key" }
+auth = { file = "/home/u/.config/busfactory/kimi.key" }

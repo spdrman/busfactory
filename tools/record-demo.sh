@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuilds the README demo: docs/media/demo/msgs.jsonl and docs/media/aibus-ui.gif.
+# Rebuilds the README demo: docs/media/demo/msgs.jsonl and docs/media/busfactory-ui.gif.
 #
 #   tools/record-demo.sh msgs    run docs/media/demo/script.ron on the fake provider with the real
 #                                engine (`busfactory run --record`) and keep the message stream
@@ -15,10 +15,10 @@ set -euo pipefail
 STAGE=${1:-all}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-/tmp/target}
-AIBUS=$TARGET/debug/busfactory
+BUSFACTORY=$TARGET/debug/busfactory
 DEMO=$ROOT/docs/media/demo
-OUT=$ROOT/docs/media/aibus-ui.gif
-WORK=${WORK:-/tmp/aibus-demo}
+OUT=$ROOT/docs/media/busfactory-ui.gif
+WORK=${WORK:-/tmp/busfactory-demo}
 
 # The renderer: agg (asciinema), the release binary, checked against a pinned digest.
 AGG_VERSION=v1.7.0
@@ -26,24 +26,24 @@ AGG_SHA256=593122aced7f11b367e397c06061eaadb7bd6ef7acde16832a3138d70105d26c
 AGG_URL=https://github.com/asciinema/agg/releases/download/$AGG_VERSION/agg-x86_64-unknown-linux-musl
 # DejaVu Sans Mono draws the box characters; the version is whatever the image's Debian ships.
 FONT="DejaVu Sans Mono"
-COLS=$(sed -n 's/^pub const COLS: u16 = \([0-9]*\);/\1/p' "$ROOT/crates/aibus-tui/src/demo.rs")
-ROWS=$(sed -n 's/^pub const ROWS: u16 = \([0-9]*\);/\1/p' "$ROOT/crates/aibus-tui/src/demo.rs")
-PROMPT=$(sed -n 's/^pub const PROMPT: &str = "\(.*\)";/\1/p' "$ROOT/crates/aibus-tui/src/demo.rs")
+COLS=$(sed -n 's/^pub const COLS: u16 = \([0-9]*\);/\1/p' "$ROOT/crates/busfactory-tui/src/demo.rs")
+ROWS=$(sed -n 's/^pub const ROWS: u16 = \([0-9]*\);/\1/p' "$ROOT/crates/busfactory-tui/src/demo.rs")
+PROMPT=$(sed -n 's/^pub const PROMPT: &str = "\(.*\)";/\1/p' "$ROOT/crates/busfactory-tui/src/demo.rs")
 
-# AIBUS_FEATURES, if set, is passed on to `cargo build --features`.
-build() { (cd "$ROOT" && cargo build --locked -p aibus ${AIBUS_FEATURES:+--features "$AIBUS_FEATURES"}); }
+# BUSFACTORY_FEATURES, if set, is passed on to `cargo build --features`.
+build() { (cd "$ROOT" && cargo build --locked -p busfactory ${BUSFACTORY_FEATURES:+--features "$BUSFACTORY_FEATURES"}); }
 
 msgs() {
   local home=$WORK/home
   rm -rf "$WORK/home" "$WORK/rec"
-  mkdir -p "$home/proj/src" "$home/proj/.aibus/agents"
+  mkdir -p "$home/proj/src" "$home/proj/.busfactory/agents"
   printf '# demo\n\nA tiny project for the README recording.\n' >"$home/proj/README.md"
   printf 'fn main() {\n    println!("hello");\n}\n' >"$home/proj/src/main.rs"
-  cp "$DEMO"/agents/*.md "$home/proj/.aibus/agents/"
+  cp "$DEMO"/agents/*.md "$home/proj/.busfactory/agents/"
   (
     cd "$home/proj"
-    env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u AIBUS_CONFIG \
-      HOME="$home" "$AIBUS" run --json --record "$WORK/rec" --script "$DEMO/script.ron" \
+    env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u BUSFACTORY_CONFIG \
+      HOME="$home" "$BUSFACTORY" run --json --record "$WORK/rec" --script "$DEMO/script.ron" \
       --advisor fake-large --router fake-small "$PROMPT" >"$WORK/out.ndjson" 2>"$WORK/err.txt" \
       || { cat "$WORK/err.txt" >&2; exit 1; }
   )
@@ -65,8 +65,8 @@ gif() {
   mkdir -p "$home"
   for n in 1 2; do
     env -i PATH="$PATH" HOME="$home" TERM=xterm-256color LANG=C.UTF-8 \
-      python3 -I "$ROOT/tools/demo-cast.py" "$COLS" "$ROWS" "$WORK/demo$n.cast" "$AIBUS" demo
-    env -i PATH="$PATH" HOME="$home" "$AIBUS" demo --text >"$WORK/demo$n.txt"
+      python3 -I "$ROOT/tools/demo-cast.py" "$COLS" "$ROWS" "$WORK/demo$n.cast" "$BUSFACTORY" demo
+    env -i PATH="$PATH" HOME="$home" "$BUSFACTORY" demo --text >"$WORK/demo$n.txt"
   done
   cmp "$WORK/demo1.cast" "$WORK/demo2.cast"
   cmp "$WORK/demo1.txt" "$WORK/demo2.txt"

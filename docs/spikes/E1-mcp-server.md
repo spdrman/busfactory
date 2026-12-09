@@ -1,10 +1,10 @@
 # E1: rmcp 3.9 under MSRV 1.89, `cargo deny`, the lock, and where the MCP crate lives
 
-This is the spike for #96 (epic #95). Everything below was measured in docker on MARS (`rust:1.89-bookworm`, `CARGO_TARGET_DIR=/tmp/target`), with a throwaway `crates/aibus-mcp` and a scratch `aibus mcp` subcommand that I did not keep. Only this doc and the decision in `DECISIONS.md` merge. I did not run the workspace test suites (they run once on the release PR), so the two workspace tests the issue asks about are described under "What #99 has to change", not run.
+This is the spike for #96 (epic #95). Everything below was measured in docker on MARS (`rust:1.89-bookworm`, `CARGO_TARGET_DIR=/tmp/target`), with a throwaway `crates/busfactory-mcp` and a scratch `busfactory mcp` subcommand that I did not keep. Only this doc and the decision in `DECISIONS.md` merge. I did not run the workspace test suites (they run once on the release PR), so the two workspace tests the issue asks about are described under "What #99 has to change", not run.
 
 ## Result in one line
 
-`rmcp` 3.9.0 builds on 1.89 with no `--precise` pin, passes `cargo deny check` with the current `deny.toml` unchanged, adds no network or UI crate to the closure, and answers both a `2026-07-28` `server/discover` and a legacy `2025-11-25` `initialize` out of the box. Use it, in a new `aibus-mcp` crate.
+`rmcp` 3.9.0 builds on 1.89 with no `--precise` pin, passes `cargo deny check` with the current `deny.toml` unchanged, adds no network or UI crate to the closure, and answers both a `2026-07-28` `server/discover` and a legacy `2025-11-25` `initialize` out of the box. Use it, in a new `busfactory-mcp` crate.
 
 ## The scratch crate
 
@@ -13,10 +13,10 @@ rmcp = { version = "3.9", default-features = false, features = ["server", "macro
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-std"] }
-aibus-core.workspace = true
+busfactory-core.workspace = true
 ```
 
-One tool, served with `#[tool_router(server_handler)]` and `Aibus.serve(stdio()).await?.waiting().await?` on a current-thread runtime. `aibus mcp` was a new `Command::Mcp` arm calling it. `schemars` is not a separate dependency: `server` pulls it in and `rmcp::schemars` re-exports it.
+One tool, served with `#[tool_router(server_handler)]` and `Busfactory.serve(stdio()).await?.waiting().await?` on a current-thread runtime. `busfactory mcp` was a new `Command::Mcp` arm calling it. `schemars` is not a separate dependency: `server` pulls it in and `rmcp::schemars` re-exports it.
 
 Features to enable: `server`, `macros`, `transport-io`. Never enable `client`, `auth*`, `reqwest`, `transport-streamable-http-*` or `transport-child-process` (the first four bring `reqwest` 0.13 or an HTTP stack, and `reqwest` is `deny-multiple-versions`). `default-features = false` matters: the defaults add `base64`, which we do not need.
 
@@ -54,18 +54,18 @@ No new licence, so the `[licenses]` allow-list is enough (Apache-2.0 was already
 
 Nothing is denied, and `tokio`, `reqwest`, `serde` and `ratatui` still have one version each. The two `license-not-encountered` warnings are allow-list entries nothing uses; every new crate is MIT or Apache-2.0 so they are not new from rmcp. `deny.toml` needs no change.
 
-## Closure of `aibus-mcp`
+## Closure of `busfactory-mcp`
 
-`cargo tree -p aibus-mcp -e normal --target all` gives 173 crates (most of them `aibus-core`'s). `reqwest`, `hyper`, `h2`, `rustls`, `ratatui`, `crossterm` and all three `aibus-provider-*` crates are absent. `sha2`, `chrono`, `uuid` and `schemars` are present, as expected.
+`cargo tree -p busfactory-mcp -e normal --target all` gives 173 crates (most of them `busfactory-core`'s). `reqwest`, `hyper`, `h2`, `rustls`, `ratatui`, `crossterm` and all three `busfactory-provider-*` crates are absent. `sha2`, `chrono`, `uuid` and `schemars` are present, as expected.
 
 ## Release-shaped numbers
 
-`cargo build --release --locked -p aibus --target x86_64-unknown-linux-musl`, one run each on a cold container (registry already fetched), `rust:1.89-bookworm` plus `musl-tools`:
+`cargo build --release --locked -p busfactory --target x86_64-unknown-linux-musl`, one run each on a cold container (registry already fetched), `rust:1.89-bookworm` plus `musl-tools`:
 
 | | build time | binary | stripped |
 |---|---|---|---|
-| without `aibus-mcp` | 93 s | 25,215,112 B | 20,781,240 B |
-| with `aibus-mcp` (one tool) | 99 s | 27,925,392 B | 22,854,840 B |
+| without `busfactory-mcp` | 93 s | 25,215,112 B | 20,781,240 B |
+| with `busfactory-mcp` (one tool) | 99 s | 27,925,392 B | 22,854,840 B |
 | delta | +6 s | +2.71 MB | +2.07 MB |
 
 One run each, so the time delta is within noise; the size delta is stable. The growth is rmcp's model types, `schemars`, `chrono` and a second `sha2`, and it will grow with real tools. That is about 11 % of the unstripped binary, which I think is fine for a first-class feature, but it is the number to watch.
@@ -77,20 +77,20 @@ I drove the scratch server over stdio with a script (not the red harness, which 
 * `2026-07-28`: `server/discover` answers `supportedVersions` (`2024-11-05` through `2026-07-28`), capabilities and `_meta.io.modelcontextprotocol/serverInfo`. Every request needs `_meta` with `io.modelcontextprotocol/protocolVersion` **and** `io.modelcontextprotocol/clientCapabilities`; without the second the server answers `-32602` ("request _meta is missing or has malformed required fields"). The harness client has to send both. Results carry `resultType`, `ttlMs` and `cacheScope`.
 * `2025-11-25`: `initialize`, `notifications/initialized`, `tools/list`, `tools/call` all work.
 * Both: `tools/list` returns `inputSchema` and an `outputSchema` tagged `https://json-schema.org/draft/2020-12/schema`, `tools/call` returns `content` plus `structuredContent`, and an unknown tool is `-32602` ("tool not found").
-* `serverInfo.name` defaults to `rmcp` and the version to `3.9.0`. #99 must override `get_info` and `discover` to say `aibus` and our version.
+* `serverInfo.name` defaults to `rmcp` and the version to `3.9.0`. #99 must override `get_info` and `discover` to say `busfactory` and our version.
 
 ## Recommendation: rmcp or hand-rolled
 
-rmcp. The protocol surface that costs the most to get right (the two lifecycles, the `_meta` checks, paging, `outputSchema` generation, `-32602` mapping) works on the first try, and the build fits the MSRV, `deny.toml` and the no-network-crates rules without any change. The price is about 2 MB, 28 lock entries and one new Apache-2.0 dependency whose release cadence we do not control. The fallback is a hand-rolled stdio server in the style of `crates/aibus-core/src/mcp.rs` (newline JSON-RPC on plain threads, hand-written schemas). I did not build it: it would be a few hundred lines for `tools/list` and `tools/call` alone, and it would own both protocol versions forever. Switch to it only if rmcp stops fitting the MSRV or a duplicate becomes a `deny` hit, because the tool handlers in #99 can sit behind a plain function table either way.
+rmcp. The protocol surface that costs the most to get right (the two lifecycles, the `_meta` checks, paging, `outputSchema` generation, `-32602` mapping) works on the first try, and the build fits the MSRV, `deny.toml` and the no-network-crates rules without any change. The price is about 2 MB, 28 lock entries and one new Apache-2.0 dependency whose release cadence we do not control. The fallback is a hand-rolled stdio server in the style of `crates/busfactory-core/src/mcp.rs` (newline JSON-RPC on plain threads, hand-written schemas). I did not build it: it would be a few hundred lines for `tools/list` and `tools/call` alone, and it would own both protocol versions forever. Switch to it only if rmcp stops fitting the MSRV or a duplicate becomes a `deny` hit, because the tool handlers in #99 can sit behind a plain function table either way.
 
 ## Recommendation: where the crate lives
 
-A new `crates/aibus-mcp`, depending on `aibus-core` (and nothing above it), with `aibus` calling a single `aibus_mcp::serve` from a new `mcp` subcommand. Reasons: rmcp's tokio, schemars and chrono then stay out of `aibus-core` and `aibus-tui`, so their existing closure tests keep meaning something; the crate can carry its own `forbid(unsafe_code)` and a closure test that bans transports and UI; and the crate is easy to drop if the fallback is ever needed. Putting it inside `aibus-core` would put the dependencies in front of every crate. Putting it in `aibus` would make the handler untestable without the binary.
+A new `crates/busfactory-mcp`, depending on `busfactory-core` (and nothing above it), with `busfactory` calling a single `busfactory_mcp::serve` from a new `mcp` subcommand. Reasons: rmcp's tokio, schemars and chrono then stay out of `busfactory-core` and `busfactory-tui`, so their existing closure tests keep meaning something; the crate can carry its own `forbid(unsafe_code)` and a closure test that bans transports and UI; and the crate is easy to drop if the fallback is ever needed. Putting it inside `busfactory-core` would put the dependencies in front of every crate. Putting it in `busfactory` would make the handler untestable without the binary.
 
 ## What #99 has to change (not done here)
 
-* `Cargo.toml`: add `aibus-mcp` to `[workspace.dependencies]`; `crates/aibus-mcp/Cargo.toml` as above; `aibus` depends on it. Commit the resulting `Cargo.lock` additions (28 entries, no pins).
-* `crates/aibus-testkit/tests/workspace.rs`: `every_crate_forbids_unsafe_code` counts 10 root files and goes to 11, and the new `lib.rs` needs `#![forbid(unsafe_code)]`. Add `mcp_crate_never_sees_a_transport_or_ui_crate` banning `reqwest`, `hyper`, `h2`, `rustls`, `ratatui` and the `aibus-provider-*` crates (today's closure passes that).
+* `Cargo.toml`: add `busfactory-mcp` to `[workspace.dependencies]`; `crates/busfactory-mcp/Cargo.toml` as above; `busfactory` depends on it. Commit the resulting `Cargo.lock` additions (28 entries, no pins).
+* `crates/busfactory-testkit/tests/workspace.rs`: `every_crate_forbids_unsafe_code` counts 10 root files and goes to 11, and the new `lib.rs` needs `#![forbid(unsafe_code)]`. Add `mcp_crate_never_sees_a_transport_or_ui_crate` banning `reqwest`, `hyper`, `h2`, `rustls`, `ratatui` and the `busfactory-provider-*` crates (today's closure passes that).
 * `docs/BUILD.md` rows for build-time code: `rmcp` (`build.rs`), `ref-cast` (`build.rs`), `iana-time-zone-haiku` (`build.rs`, Haiku only); proc macros `rmcp-macros`, `schemars_derive`, `pastey`, `ref-cast-impl`, `darling_macro`, `windows-implement`, `windows-interface`. I checked the targets in `cargo metadata`, not the unpacked sources of each `build.rs`, so read `rmcp`'s before writing its reason.
 * `deny.toml`: no change. Expect the seven new duplicate warnings.
 * Override `serverInfo`, keep tracing on stderr, and make the harness send `clientCapabilities` in `_meta`.

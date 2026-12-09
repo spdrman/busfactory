@@ -1,0 +1,27 @@
+[package]
+name = "busfactory-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+busfactory-core.workspace = true
+# The devq tools (#420) go through this crate's client trait, so no transport comes with them.
+busfactory-devq-core.workspace = true
+# D-13: the three features, plus `elicitation` and `request-state` for E12 (the form types, and the
+# HMAC seal for `requestState`; neither pulls a transport) and nothing else. `client`, `auth*`, `reqwest` and the HTTP transports
+# would bring a second `reqwest`, which `deny.toml` bans.
+rmcp = { version = "3.9", default-features = false, features = ["server", "macros", "transport-io", "elicitation", "request-state"] }
+http = "1"
+rand = "0.9"
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "time", "io-std", "sync"] }
+tracing = "0.1"
+ulid = "1"
+
+[dev-dependencies]
+busfactory-testkit.workspace = true

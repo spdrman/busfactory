@@ -3,7 +3,7 @@
   "request": {
     "task_id": "search",
     "requires": ["one_shot"],
-    "candidates": ["aibus"],
+    "candidates": ["busfactory"],
     "policy_revision": "{{policy_revision}}",
     "budget_class": "bounded",
     "risk_class": "read_only",
@@ -13,7 +13,7 @@
     "selected_runtime": null,
     "execution_mode": null,
     "reason_code": "no_candidate",
-    "policy_evidence": ["risk:read_only", "missing:native_child_lineage@aibus"],
+    "policy_evidence": ["risk:read_only", "missing:native_child_lineage@busfactory"],
     "decision_source": "jev_deterministic"
   }
 }

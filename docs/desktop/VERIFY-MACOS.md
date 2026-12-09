@@ -29,7 +29,7 @@ From the repository root. `shared-ui` has to be built before anything in `deskto
 
 ```sh
 git fetch origin && git switch feat/318-release-gate && git pull      # or main once the desktop PRs merge
-cargo build --locked -p aibus                                        # the busfactory the app will start
+cargo build --locked -p busfactory                                        # the busfactory the app will start
 (cd shared-ui && npm ci && npm run build)
 cd desktop
 npm ci                                   # .npmrc sets ignore-scripts, so no install scripts run
@@ -41,18 +41,18 @@ npx tauri build --no-bundle -- --locked
 `recordings_313` (one of the host tests) has only run on Linux. If it alone fails here, write that down
 and carry on.
 
-Start the app from a project directory with a `.aibus` folder, with the `busfactory` you just built
+Start the app from a project directory with a `.busfactory` folder, with the `busfactory` you just built
 first on `PATH`:
 
 ```sh
 repo=$(cd .. && pwd)
-mkdir -p /tmp/bf-verify/.aibus && cd /tmp/bf-verify
+mkdir -p /tmp/bf-verify/.busfactory && cd /tmp/bf-verify
 PATH="$repo/target/debug:$PATH" "$repo/desktop/src-tauri/target/release/busfactory-desktop"
 ```
 
 If you ever ran the early spike build, its webview data is still under
-`org.devshell.aibus.desktop-spike` in `~/Library`. Nothing reads it now: the app is
-`org.devshell.aibus.desktop` and starts with the default theme and layout.
+`org.devshell.busfactory.desktop-spike` in `~/Library`. Nothing reads it now: the app is
+`org.devshell.busfactory.desktop` and starts with the default theme and layout.
 
 ## What to check and write down
 

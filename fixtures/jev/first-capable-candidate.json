@@ -3,16 +3,16 @@
   "request": {
     "task_id": "build",
     "requires": ["one_shot", "workspace_control"],
-    "candidates": ["cli.claude", "aibus"],
+    "candidates": ["cli.claude", "busfactory"],
     "policy_revision": "{{policy_revision}}",
     "budget_class": "bounded",
     "risk_class": "side_effects"
   },
   "decision": {
-    "selected_runtime": "aibus",
-    "execution_mode": "aibus_managed",
+    "selected_runtime": "busfactory",
+    "execution_mode": "busfactory_managed",
     "reason_code": "capability_match",
-    "policy_evidence": ["risk:side_effects", "missing:workspace_control@cli.claude", "status:aibus=available", "mode:as_requested"],
+    "policy_evidence": ["risk:side_effects", "missing:workspace_control@cli.claude", "status:busfactory=available", "mode:as_requested"],
     "decision_source": "jev_deterministic"
   }
 }

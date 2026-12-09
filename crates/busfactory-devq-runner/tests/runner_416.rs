@@ -1,0 +1,482 @@
+//! #416: the runner against a stand-in coordinator. The command runs for real in this container.
+#![cfg(unix)]
+
+mod stub;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use busfactory_devq_core::report::{
+    FinalReport, RunnerManifest, Termination, ATTEMPT_ENV, URL_ENV,
+};
+use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
+use busfactory_devq_core::{
+    ArtifactPattern, AttemptId, ErrorCode, JobId, OomEvidence, OutcomeKind,
+};
+use tempfile::TempDir;
+
+const TOKEN: &str = "attempt-token-9f2c";
+
+struct Job {
+    stub: stub::Stub,
+    id: String,
+    dir: TempDir,
+}
+
+impl Job {
+    fn new(argv: &[&str], tls: bool) -> Self {
+        let stub = stub::serve("127.0.0.1:0", tls.then_some("127.0.0.1"));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
+        if let Some(ca) = &stub.ca_pem {
+            std::fs::write(dir.path().join("ca"), ca).unwrap();
+        }
+        let attempt_id = AttemptId::new();
+        let id = attempt_id.to_string();
+        let manifest = RunnerManifest {
+            job_id: JobId::new(),
+            attempt_id,
+            argv: argv.iter().map(|a| a.to_string()).collect(),
+            cwd: ".".into(),
+            env: BTreeMap::new(),
+            snapshot: None,
+            execution_timeout_seconds: 60,
+            artifacts: Vec::new(),
+            max_log_bytes: 1 << 20,
+            max_artifact_bytes: 1 << 20,
+        };
+        stub.attempts.lock().unwrap().insert(
+            id.clone(),
+            stub::Attempt {
+                token: TOKEN.into(),
+                manifest: Some(manifest),
+                ..Default::default()
+            },
+        );
+        Self { stub, id, dir }
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut RunnerManifest)) {
+        let mut attempts = self.stub.attempts.lock().unwrap();
+        change(
+            attempts
+                .get_mut(&self.id)
+                .unwrap()
+                .manifest
+                .as_mut()
+                .unwrap(),
+        );
+    }
+
+    fn snapshot(&self, manifest: SnapshotManifest, archive: Vec<u8>) {
+        self.edit(|m| m.snapshot = Some(manifest.digest()));
+        let mut attempts = self.stub.attempts.lock().unwrap();
+        attempts.get_mut(&self.id).unwrap().snapshot = Some((manifest, archive));
+    }
+
+    fn command(&self) -> Command {
+        let scheme = if self.stub.ca_pem.is_some() {
+            "https"
+        } else {
+            "http"
+        };
+        let mut command = Command::new(env!("CARGO_BIN_EXE_devq-runner"));
+        command
+            .env(URL_ENV, format!("{scheme}://{}", self.stub.address))
+            .env(ATTEMPT_ENV, &self.id)
+            .env("DEVQ_TOKEN_FILE", self.dir.path().join("token"))
+            .env("DEVQ_CA_FILE", self.dir.path().join("ca"))
+            .env("DEVQ_WORK_DIR", self.dir.path().join("work"))
+            .env("DEVQ_MEMORY_EVENTS", self.dir.path().join("memory.events"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// The runner's own exit code, and the one report it sent.
+    fn run(&self) -> (i32, FinalReport) {
+        let status = self.command().output().unwrap();
+        let code = status.status.code().unwrap();
+        (code, self.report(&String::from_utf8_lossy(&status.stderr)))
+    }
+
+    fn report(&self, stderr: &str) -> FinalReport {
+        let attempts = self.stub.attempts.lock().unwrap();
+        let reports = &attempts[&self.id].reports;
+        assert_eq!(reports.len(), 1, "one report; runner said: {stderr}");
+        reports[0].clone()
+    }
+
+    fn output(&self) -> String {
+        self.stub.attempts.lock().unwrap()[&self.id].output()
+    }
+
+    fn wait_for_output(&self, text: &str, child: &mut Child) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !self.output().contains(text) {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "the runner ended early"
+            );
+            assert!(Instant::now() < end, "{text:?} never arrived");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// A repository with one committed file that has since changed, and one that was never added.
+fn worktree() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let ok = Command::new("git")
+            .current_dir(dir.path())
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    };
+    git(&["init", "-q"]);
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub/tracked"), "committed\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "one"]);
+    std::fs::write(dir.path().join("sub/tracked"), "uncommitted\n").unwrap();
+    std::fs::write(dir.path().join("sub/untracked"), "never added\n").unwrap();
+    dir
+}
+
+fn packed(tree: &Path) -> (SnapshotManifest, Vec<u8>) {
+    let out = tempfile::tempdir().unwrap();
+    let archive = out.path().join("a.tar.zst");
+    let packed = pack(
+        tree,
+        &archive,
+        &PackOptions {
+            exclude: &[],
+            limits: Default::default(),
+            progress: None,
+        },
+    )
+    .unwrap();
+    (packed.manifest, std::fs::read(archive).unwrap())
+}
+
+fn alive(pid: &str) -> bool {
+    // A zombie still has a /proc entry; it is not running.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| !stat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
+}
+
+#[test]
+fn arguments_stay_literal_without_a_shell() {
+    let job = Job::new(
+        &[
+            "printf",
+            "[%s]\\n",
+            "a b",
+            "$HOME",
+            "; echo injected",
+            "*",
+            "`id`",
+            "",
+            "'q\"",
+        ],
+        false,
+    );
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.termination, Termination::Exited);
+    assert_eq!(report.outcome().outcome, OutcomeKind::Succeeded);
+    assert_eq!(
+        job.output(),
+        "[a b]\n[$HOME]\n[; echo injected]\n[*]\n[`id`]\n[]\n['q\"]\n"
+    );
+}
+
+#[test]
+fn the_uncommitted_tree_is_what_runs() {
+    let tree = worktree();
+    let (manifest, archive) = packed(tree.path());
+    let job = Job::new(&["cat", "tracked", "untracked"], false);
+    job.snapshot(manifest, archive);
+    job.edit(|m| m.cwd = "sub".into());
+    let (code, _) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(job.output(), "uncommitted\nnever added\n");
+    // The private directory is gone with the attempt.
+    assert!(!job.dir.path().join("work").join(&job.id).exists());
+}
+
+#[test]
+fn the_command_gets_an_allowlisted_environment_and_a_private_home() {
+    let job = Job::new(&["env"], false);
+    job.edit(|m| {
+        m.env.insert("ASKED_FOR".into(), "yes".into());
+        m.env.insert("DEVQ_SNEAKY".into(), "no".into());
+    });
+    let output = job
+        .command()
+        .env("HOST_SECRET", "do-not-pass")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let env = job.output();
+    assert!(env.contains("ASKED_FOR=yes"));
+    assert!(env.contains("PATH="));
+    assert!(env.contains(&format!(
+        "HOME={}",
+        job.dir.path().join("work").join(&job.id).display()
+    )));
+    for absent in ["HOST_SECRET", "do-not-pass", "DEVQ_", TOKEN] {
+        assert!(!env.contains(absent), "{absent} reached the command: {env}");
+    }
+    // And the token is in neither of the runner's own streams.
+    for stream in [output.stdout, output.stderr] {
+        assert!(!String::from_utf8_lossy(&stream).contains(TOKEN));
+    }
+}
+
+#[test]
+fn every_way_of_ending_is_a_different_outcome() {
+    let mut seen = Vec::new();
+    let mut check = |job: Job, code: i32, termination: Termination| {
+        let (got, report) = job.run();
+        assert_eq!((got, report.termination), (code, termination), "{report:?}");
+        let outcome = report.outcome();
+        let key = format!(
+            "{:?}/{:?}/{:?}/{:?}",
+            outcome.outcome, outcome.error_code, report.termination, report.command_exit_code
+        );
+        assert!(!seen.contains(&key), "{key} twice");
+        seen.push(key);
+    };
+
+    check(
+        Job::new(&["sh", "-c", "exit 3"], false),
+        3,
+        Termination::Exited,
+    );
+    check(
+        Job::new(&["sh", "-c", "kill -KILL $$"], false),
+        137,
+        Termination::Signalled,
+    );
+    let timeout = Job::new(&["sleep", "60"], false);
+    timeout.edit(|m| m.execution_timeout_seconds = 1);
+    check(timeout, 204, Termination::TimedOut);
+    check(
+        Job::new(&["/nonexistent/program"], false),
+        127,
+        Termination::SpawnFailed,
+    );
+
+    let tree = worktree();
+    let (manifest, mut archive) = packed(tree.path());
+    let middle = archive.len() / 2;
+    archive[middle] ^= 0xff;
+    let corrupt = Job::new(&["echo", "ran"], false);
+    corrupt.snapshot(manifest, archive);
+    let (code, report) = corrupt.run();
+    assert_eq!(
+        (code, report.termination),
+        (205, Termination::SnapshotInvalid)
+    );
+    assert_eq!(
+        report.outcome().error_code,
+        Some(ErrorCode::SnapshotInvalid)
+    );
+    assert_eq!(report.outcome().outcome, OutcomeKind::InfrastructureFailed);
+    assert_eq!(corrupt.output(), "", "the command must not have run");
+}
+
+#[test]
+fn a_timeout_takes_the_whole_process_group_with_it() {
+    // The child ignores TERM, so only the group kill ends it.
+    let job = Job::new(
+        &[
+            "sh",
+            "-c",
+            "(trap '' TERM; exec sleep 60) & echo pid=$!; sleep 60",
+        ],
+        false,
+    );
+    job.edit(|m| m.execution_timeout_seconds = 1);
+    let started = Instant::now();
+    let (code, report) = job.run();
+    assert_eq!((code, report.termination), (204, Termination::TimedOut));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    assert!(!alive(&pid), "process {pid} survived the timeout");
+}
+
+#[test]
+fn a_command_that_leaves_a_child_behind_does_not_hang_the_runner() {
+    let job = Job::new(&["sh", "-c", "sleep 60 & echo pid=$!"], false);
+    let started = Instant::now();
+    let (code, report) = job.run();
+    assert_eq!((code, report.termination), (0, Termination::Exited));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    assert!(!alive(&pid), "process {pid} was left running");
+}
+
+#[test]
+fn terminating_the_runner_stops_the_command_and_says_cancelled() {
+    let job = Job::new(&["sh", "-c", "echo pid=$$; exec sleep 60"], false);
+    let mut child = job.command().spawn().unwrap();
+    job.wait_for_output("pid=", &mut child);
+    let pid = job.output().trim().trim_start_matches("pid=").to_string();
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    assert_eq!(child.wait().unwrap().code(), Some(203));
+    let report = job.report("");
+    assert_eq!(report.termination, Termination::Cancelled);
+    assert_eq!(report.outcome().outcome, OutcomeKind::Cancelled);
+    assert!(!alive(&pid), "process {pid} survived the cancel");
+}
+
+#[test]
+fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
+    let job = Job::new(
+        &["sh", "-c", "echo 'oom_kill 1' > \"$EVENTS\"; exit 3"],
+        false,
+    );
+    let events = job.dir.path().join("memory.events");
+    std::fs::write(&events, "oom 0\noom_kill 0\n").unwrap();
+    job.edit(|m| {
+        m.env.insert("EVENTS".into(), events.display().to_string());
+    });
+    let (code, report) = job.run();
+    assert_eq!(code, 3);
+    assert!(report.oom_killed);
+    assert_eq!(report.outcome().oom, OomEvidence::Proven);
+    assert_eq!(report.outcome().error_code, Some(ErrorCode::OutOfMemory));
+}
+
+#[test]
+fn logs_are_sequenced_split_by_stream_and_bounded() {
+    let job = Job::new(
+        &[
+            "sh",
+            "-c",
+            "echo out; sleep 0.2; echo err >&2; sleep 0.2; head -c 100000 /dev/zero",
+        ],
+        false,
+    );
+    job.edit(|m| m.max_log_bytes = 4096);
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert!(report.logs_truncated);
+    let attempts = job.stub.attempts.lock().unwrap();
+    let logs = &attempts[&job.id].logs;
+    let seqs: Vec<u64> = logs.iter().map(|c| c.seq).collect();
+    assert_eq!(seqs, (1..=report.last_log_seq).collect::<Vec<_>>());
+    assert_eq!(logs.iter().map(|c| c.data.len()).sum::<usize>(), 4096);
+    assert_eq!(
+        serde_json::to_value(logs[1].stream).unwrap(),
+        serde_json::json!("stderr")
+    );
+}
+
+#[test]
+fn a_required_artifact_is_never_silently_a_success() {
+    let job = Job::new(&["true"], false);
+    job.edit(|m| {
+        m.artifacts = vec![ArtifactPattern {
+            glob: "target/app".into(),
+            required: true,
+        }]
+    });
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.missing_artifacts, ["target/app"]);
+    assert_eq!(report.outcome().outcome, OutcomeKind::CommandFailed);
+    assert_eq!(
+        report.outcome().error_code,
+        Some(ErrorCode::ArtifactMissing)
+    );
+}
+
+// #424: the coordinator takes one upload per attempt at a time, and may still count a try that
+// broke off. The runner asks again instead of losing the artifact.
+#[test]
+fn a_busy_coordinator_is_asked_again_for_an_artifact_424() {
+    let job = Job::new(&["sh", "-c", "echo built > app"], false);
+    job.edit(|m| {
+        m.artifacts = vec![ArtifactPattern {
+            glob: "app".into(),
+            required: true,
+        }]
+    });
+    job.stub
+        .attempts
+        .lock()
+        .unwrap()
+        .get_mut(&job.id)
+        .unwrap()
+        .busy_uploads = 1;
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.collection_error, None);
+    assert_eq!(report.artifacts.len(), 1);
+    assert_eq!(job.stub.attempts.lock().unwrap()[&job.id].uploaded.len(), 1);
+}
+
+#[test]
+fn a_report_that_cannot_be_delivered_is_not_a_zero_exit() {
+    let job = Job::new(&["true"], false);
+    job.stub
+        .attempts
+        .lock()
+        .unwrap()
+        .get_mut(&job.id)
+        .unwrap()
+        .refuse_report = true;
+    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
+}
+
+#[test]
+fn tls_is_checked_against_the_pool_ca() {
+    let job = Job::new(&["echo", "over tls"], true);
+    let (code, _) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(job.output(), "over tls\n");
+
+    // Another pool's CA: nothing is fetched, nothing runs.
+    let job = Job::new(&["echo", "ran"], true);
+    let other = Job::new(&["true"], true);
+    std::fs::copy(other.dir.path().join("ca"), job.dir.path().join("ca")).unwrap();
+    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
+    assert_eq!(job.output(), "");
+    assert!(job.stub.attempts.lock().unwrap()[&job.id]
+        .reports
+        .is_empty());
+}
+
+#[test]
+fn a_token_never_goes_over_plain_http_to_another_machine() {
+    let job = Job::new(&["true"], false);
+    let output = job
+        .command()
+        .env(URL_ENV, "http://coordinator.example:8787")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(205));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("https"));
+}
+
+#[test]
+fn another_attempts_token_gets_nothing() {
+    let job = Job::new(&["echo", "ran"], false);
+    std::fs::write(job.dir.path().join("token"), "someone-else").unwrap();
+    assert_eq!(job.command().output().unwrap().status.code(), Some(205));
+    assert!(job.stub.attempts.lock().unwrap()[&job.id]
+        .reports
+        .is_empty());
+}

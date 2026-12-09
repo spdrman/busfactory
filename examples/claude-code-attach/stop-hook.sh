@@ -1,9 +1,9 @@
 #!/bin/sh
-# Claude Code Stop hook for an attached busfactory session (#322, Phase 1 spike). Example only: aibus
+# Claude Code Stop hook for an attached busfactory session (#322, Phase 1 spike). Example only: busfactory
 # never installs it, you do, in your own settings (see README.md next to this file).
 #
 # When a turn ends and you have switched attaching on (the marker file exists), it asks Claude
-# Code to keep going with one instruction: pull the next step from aibus. It decides nothing else:
+# Code to keep going with one instruction: pull the next step from busfactory. It decides nothing else:
 # it answers no permission prompt and no elicitation, and it never reads a step itself.
 #
 # Bounds: it does nothing without the marker, nothing when the turn is already a continuation
@@ -12,7 +12,7 @@
 # and true on the continuation, see docs/spikes/353-attached-claude-code.md), and at most one continuation every 20 seconds.
 # Claude Code also caps consecutive stop-hook continuations at eight. The input is parsed as JSON
 # (jq, else python3); with neither it does nothing rather than guess.
-marker="${AIBUS_ATTACH_MARKER:-${XDG_STATE_HOME:-$HOME/.local/state}/aibus/attached}"
+marker="${BUSFACTORY_ATTACH_MARKER:-${XDG_STATE_HOME:-$HOME/.local/state}/busfactory/attached}"
 [ -f "$marker" ] || exit 0
 input=$(cat)
 if command -v jq >/dev/null 2>&1; then
@@ -28,4 +28,4 @@ now=$(date +%s)
 last=$(cat "$stamp" 2>/dev/null || echo 0)
 [ $((now - last)) -ge 20 ] || exit 0
 echo "$now" > "$stamp"
-printf '%s\n' '{"decision":"block","reason":"aibus is attached to this session. Call the aibus next_step tool with wait_ms 20000. If it returns a step, carry it out here and answer with step_result (you may decline). If it returns no step, stop."}'
+printf '%s\n' '{"decision":"block","reason":"busfactory is attached to this session. Call the busfactory next_step tool with wait_ms 20000. If it returns a step, carry it out here and answer with step_result (you may decline). If it returns no step, stop."}'

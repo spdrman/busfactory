@@ -1,7 +1,7 @@
 //! Providers and runtime controls (#312). Each command takes ids and text only: no program, no
 //! argument vector and no directory comes from the webview.
 
-use aibus_bridge::controls::{self, ControlsDto, ProbeDto, ProvidersDto};
+use busfactory_bridge::controls::{self, ControlsDto, ProbeDto, ProvidersDto};
 
 use crate::controls::{Answer, Controls};
 

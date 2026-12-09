@@ -1,6 +1,6 @@
 # The desktop toolchain (desktop/Dockerfile.linux, or an image built from it) plus what tauri-driver
 # needs to drive the real shell: WebKitGTK's WebDriver and tauri-driver itself.
-ARG BASE=aibus-desktop-linux
+ARG BASE=busfactory-desktop-linux
 FROM ${BASE}
 RUN apt-get update && apt-get install -y --no-install-recommends webkit2gtk-driver \
     && rm -rf /var/lib/apt/lists/* \

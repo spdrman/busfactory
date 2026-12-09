@@ -3,9 +3,9 @@
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { memo, useEffect, useMemo } from "react";
-import type { CheckDto } from "../../../../crates/aibus-bridge/bindings/CheckDto";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
-import type { DraftStep } from "../../../../crates/aibus-bridge/bindings/DraftStep";
+import type { CheckDto } from "../../../../crates/busfactory-bridge/bindings/CheckDto";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
+import type { DraftStep } from "../../../../crates/busfactory-bridge/bindings/DraftStep";
 import { chain, connect, keys, setStep } from "./designer";
 import { layout, STEP_H, STEP_W } from "./layout";
 

@@ -3,7 +3,7 @@
   "request": {
     "task_id": "lead",
     "requires": ["one_shot"],
-    "candidates": ["aibus"],
+    "candidates": ["busfactory"],
     "policy_revision": "{{policy_revision}}",
     "budget_class": "bounded",
     "risk_class": "whatever"

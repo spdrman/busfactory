@@ -1,5 +1,5 @@
 [package]
-name = "aibus-fuzz"
+name = "busfactory-fuzz"
 version = "0.0.0"
 edition = "2021"
 publish = false
@@ -13,8 +13,8 @@ cargo-fuzz = true
 [workspace]
 
 [dependencies]
-aibus-core = { path = "../crates/aibus-core" }
-aibus-tui = { path = "../crates/aibus-tui" }
+busfactory-core = { path = "../crates/busfactory-core" }
+busfactory-tui = { path = "../crates/busfactory-tui" }
 base64 = "0.22"
 libfuzzer-sys = "0.4"
 

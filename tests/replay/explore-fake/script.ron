@@ -1,4 +1,4 @@
-// What `aibus run --agent explore` plays back against the fake when no --script is given:
+// What `busfactory run --agent explore` plays back against the fake when no --script is given:
 // look at the top of the tree, then answer.
 [
     Text("I'll start with the top level of the repo."),

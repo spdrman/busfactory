@@ -544,12 +544,12 @@
       "warnings": [
         {
           "field": "prompt",
-          "message": "the prompt contains `[hint]`, which has the shape of an aibus marker",
+          "message": "the prompt contains `[hint]`, which has the shape of a busfactory marker",
           "step": 1
         },
         {
           "field": "prompt",
-          "message": "the prompt contains `[run`, which has the shape of an aibus marker",
+          "message": "the prompt contains `[run`, which has the shape of a busfactory marker",
           "step": 1
         }
       ]

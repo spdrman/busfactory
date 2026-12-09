@@ -1,5 +1,5 @@
 [package]
-name = "aibus-desktop"
+name = "busfactory-desktop"
 version = "0.3.0"
 edition = "2021"
 # tauri 2.12 and tauri-build 2.7 need Rust 1.90 themselves, so this crate carries its own toolchain
@@ -15,7 +15,7 @@ publish = false
 resolver = "3"
 
 [lib]
-name = "aibus_desktop_lib"
+name = "busfactory_desktop_lib"
 path = "src/lib.rs"
 
 [[bin]]
@@ -26,14 +26,14 @@ path = "src/main.rs"
 tauri-build = { version = "=2.7.4", features = [] }
 
 # No shell, fs, opener or http plugin: the webview gets the commands under `src/commands` and
-# nothing else. Processes are Rust's job (tokio::process, through aibus-supervisor), never the webview's.
+# nothing else. Processes are Rust's job (tokio::process, through busfactory-supervisor), never the webview's.
 [dependencies]
 tauri = { version = "=2.12.5", features = [] }
-aibus-bridge = { path = "../../crates/aibus-bridge" }
-aibus-core = { path = "../../crates/aibus-core" }
-aibus-extension = { path = "../../crates/aibus-extension" }
-aibus-supervisor = { path = "../../crates/aibus-supervisor" }
-aibus-trace = { path = "../../crates/aibus-trace" }
+busfactory-bridge = { path = "../../crates/busfactory-bridge" }
+busfactory-core = { path = "../../crates/busfactory-core" }
+busfactory-extension = { path = "../../crates/busfactory-extension" }
+busfactory-supervisor = { path = "../../crates/busfactory-supervisor" }
+busfactory-trace = { path = "../../crates/busfactory-trace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rustix = { version = "1", default-features = false, features = ["std", "process"] }

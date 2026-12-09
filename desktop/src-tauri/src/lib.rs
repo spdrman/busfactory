@@ -1,5 +1,5 @@
 //! The busfactory desktop host. Rust owns the data: every run the webview sees is read by
-//! `aibus-bridge` and only its typed replies cross the IPC boundary. The webview cannot name a
+//! `busfactory-bridge` and only its typed replies cross the IPC boundary. The webview cannot name a
 //! file, a command, a program or a directory, and no credential or path is in what it gets. A kept
 //! payload crosses only as a redacted page of one event (#311). What it can start is in `controls`.
 //!
@@ -25,12 +25,12 @@ pub fn allowed_navigation(url: &Url, dev: bool) -> bool {
 }
 
 pub fn run() {
-    let paths = aibus_core::persist::paths::Paths::from_env()
+    let paths = busfactory_core::persist::paths::Paths::from_env()
         .expect("the busfactory desktop host needs a home directory");
-    // The designer's project is where the app was started, when that directory has `.aibus`.
+    // The designer's project is where the app was started, when that directory has `.busfactory`.
     let designed = std::env::current_dir()
         .ok()
-        .filter(|d| aibus_core::persist::paths::project_dir(d).is_dir());
+        .filter(|d| busfactory_core::persist::paths::project_dir(d).is_dir());
     eprintln!(
         "busfactory-desktop: tauri {}, webview {}",
         tauri::VERSION,
@@ -42,7 +42,7 @@ pub fn run() {
         .ok()
         .and_then(|p| p.parent().map(Into::into));
     let controls = controls::Controls::new(
-        aibus_bridge::controls::Dirs {
+        busfactory_bridge::controls::Dirs {
             extensions: paths.data.join("extensions"),
             policy: paths.config.join("extension-policy.toml"),
             config: paths.config.clone(),
@@ -66,7 +66,7 @@ pub fn run() {
             paths.state.join("traces"),
             paths.cache.join("desktop-fixture"),
         ))
-        .manage(aibus_bridge::designer::Designer::new(
+        .manage(busfactory_bridge::designer::Designer::new(
             designed,
             paths.config.clone(),
         ))

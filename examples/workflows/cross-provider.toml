@@ -1,7 +1,7 @@
 name = "cross-provider"
 description = "Draft on one provider's CLI, review on another's; the handoff needs your yes"
 
-# The two steps run on different official CLIs, so the first step's summary is a handoff: aibus
+# The two steps run on different official CLIs, so the first step's summary is a handoff: busfactory
 # shows what would move and to whom, and it moves only after you say yes (#360). Both CLIs use
 # their own sign-in; nothing is shared between them.
 [[step]]

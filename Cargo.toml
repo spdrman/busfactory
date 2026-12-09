@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
-# Own lockfile and the private causl source: see crates/aibus-graph-causl/Cargo.toml. `fuzz` is
+# Own lockfile and the private causl source: see crates/busfactory-graph-causl/Cargo.toml. `fuzz` is
 # cargo-fuzz (nightly) with its own lockfile.
-exclude = ["crates/aibus-graph-causl", "fuzz"]
+exclude = ["crates/busfactory-graph-causl", "fuzz"]
 
 [workspace.package]
 version = "0.3.0"
@@ -14,19 +14,19 @@ repository = "https://github.com/spdrman/busfactory"
 publish = false
 
 [workspace.dependencies]
-aibus-core = { path = "crates/aibus-core" }
-aibus-graph = { path = "crates/aibus-graph" }
-aibus-control = { path = "crates/aibus-control" }
-aibus-devq = { path = "crates/aibus-devq" }
-aibus-devq-core = { path = "crates/aibus-devq-core" }
-aibus-mcp = { path = "crates/aibus-mcp" }
-aibus-provider = { path = "crates/aibus-provider" }
-aibus-provider-anthropic = { path = "crates/aibus-provider-anthropic" }
-aibus-provider-gemini = { path = "crates/aibus-provider-gemini" }
-aibus-provider-http = { path = "crates/aibus-provider-http" }
-aibus-provider-openai = { path = "crates/aibus-provider-openai" }
-aibus-tui = { path = "crates/aibus-tui" }
-aibus-testkit = { path = "crates/aibus-testkit" }
+busfactory-core = { path = "crates/busfactory-core" }
+busfactory-graph = { path = "crates/busfactory-graph" }
+busfactory-control = { path = "crates/busfactory-control" }
+busfactory-devq = { path = "crates/busfactory-devq" }
+busfactory-devq-core = { path = "crates/busfactory-devq-core" }
+busfactory-mcp = { path = "crates/busfactory-mcp" }
+busfactory-provider = { path = "crates/busfactory-provider" }
+busfactory-provider-anthropic = { path = "crates/busfactory-provider-anthropic" }
+busfactory-provider-gemini = { path = "crates/busfactory-provider-gemini" }
+busfactory-provider-http = { path = "crates/busfactory-provider-http" }
+busfactory-provider-openai = { path = "crates/busfactory-provider-openai" }
+busfactory-tui = { path = "crates/busfactory-tui" }
+busfactory-testkit = { path = "crates/busfactory-testkit" }
 
 # wasmtime's compiler is unusably slow in an unoptimised build (seconds per small module), and the
 # WASM host's tests compile real modules. Optimise just the compiler crates in dev and test builds.

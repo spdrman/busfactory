@@ -28,7 +28,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  CAUSL_MANIFEST: crates/aibus-graph-causl/Cargo.toml
+  CAUSL_MANIFEST: crates/busfactory-graph-causl/Cargo.toml
 
 jobs:
   causl:
@@ -99,7 +99,7 @@ jobs:
         run: |
           {
             echo "remote: https://git.opsite.ca/causl/causl-core-rs.git (private, needs CAUSL_CI_BUILD_1)"
-            grep -A3 'name = "causl-engine-core"' crates/aibus-graph-causl/Cargo.lock
+            grep -A3 'name = "causl-engine-core"' crates/busfactory-graph-causl/Cargo.lock
             rustc --version
             cargo +1.99.1 --version
           } | tee results/source.txt
@@ -125,7 +125,7 @@ jobs:
       - name: Stream-commit measurement, mini then causl
         run: |
           set -o pipefail
-          cargo +"$TC" bench --locked -p aibus-core --bench commit_stream 2>&1 | tee results/bench-mini.txt
+          cargo +"$TC" bench --locked -p busfactory-core --bench commit_stream 2>&1 | tee results/bench-mini.txt
           cargo +"$TC" bench --locked --offline --manifest-path "$CAUSL_MANIFEST" --features causl-rs --bench commit_stream 2>&1 | tee results/bench-causl.txt
 
       - name: Clippy on 1.99.1
@@ -142,7 +142,7 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: |
           set -o pipefail
-          cargo deny --config crates/aibus-graph-causl/deny.toml --manifest-path "$CAUSL_MANIFEST" check 2>&1 | tee results/deny.txt
+          cargo deny --config crates/busfactory-graph-causl/deny.toml --manifest-path "$CAUSL_MANIFEST" check 2>&1 | tee results/deny.txt
 
       - name: Summary
         if: always()
@@ -247,7 +247,7 @@ jobs:
         run: |
           {
             echo "remote: https://git.opsite.ca/causl/causl-core-rs.git (private, needs CAUSL_CI_BUILD_1)"
-            grep -A3 'name = "causl-engine-core"' crates/aibus-graph-causl/Cargo.lock
+            grep -A3 'name = "causl-engine-core"' crates/busfactory-graph-causl/Cargo.lock
             rustc --version
           } | tee results/source.txt
 
@@ -286,11 +286,11 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: |
           set -o pipefail
-          cargo deny --config crates/aibus-graph-causl/deny.toml --manifest-path "$CAUSL_MANIFEST" check 2>&1 | tee results/deny.txt
+          cargo deny --config crates/busfactory-graph-causl/deny.toml --manifest-path "$CAUSL_MANIFEST" check 2>&1 | tee results/deny.txt
 
       - name: Keep the resolved lockfile
         if: inputs.refresh_lock && steps.fetch.outcome == 'success'
-        run: cp crates/aibus-graph-causl/Cargo.lock results/Cargo.lock
+        run: cp crates/busfactory-graph-causl/Cargo.lock results/Cargo.lock
 
       - name: Summary
         if: always()

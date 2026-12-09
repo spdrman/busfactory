@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use aibus_desktop_lib::host::{Host, Source};
+use busfactory_desktop_lib::host::{Host, Source};
 use serde_json::{json, Value};
 
 fn here(p: &str) -> String {
@@ -87,7 +87,7 @@ fn the_fixture_replays_through_the_bridge_and_never_shows_up_as_a_recorded_run_3
 /// of every binding, so a new DTO field with a credential's or a payload's name fails here.
 #[test]
 fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/aibus-bridge/bindings");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/busfactory-bridge/bindings");
     let mut fields = BTreeSet::new();
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();

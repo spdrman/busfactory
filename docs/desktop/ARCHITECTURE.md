@@ -6,9 +6,9 @@
 desktop/src            React + TypeScript. Presents, never reads a file or starts a program
    | Tauri IPC         ten commands, each granted by name (SECURITY-317.md)
 desktop/src-tauri      thin host: commands/<area>.rs, one file per area
-crates/aibus-bridge    typed Request/Reply, cursors, bounds, text cleaning
-crates/aibus-trace     the event store and the projections the TUI also renders
-crates/aibus-core      workflows, scheduler, journal, extensions host
+crates/busfactory-bridge    typed Request/Reply, cursors, bounds, text cleaning
+crates/busfactory-trace     the event store and the projections the TUI also renders
+crates/busfactory-core      workflows, scheduler, journal, extensions host
 ```
 
 One Rust core, two frontends. A number or a label that the TUI and the desktop both show is computed
@@ -18,7 +18,7 @@ command, so a run does not depend on the window staying open. The rest of the sy
 
 ## Event schema
 
-The record is `TraceEvent` in `crates/aibus-trace/src/lib.rs`, schema version 2, one JSON object a
+The record is `TraceEvent` in `crates/busfactory-trace/src/lib.rs`, schema version 2, one JSON object a
 line, appended and never rewritten, redacted before it is written. The fields and kinds are described
 in [spec/14-evidence-trace.md](../spec/14-evidence-trace.md).
 
@@ -30,7 +30,7 @@ in [spec/14-evidence-trace.md](../spec/14-evidence-trace.md).
 
 The UI sends one of a closed set of commands and gets a reply built from the projections. A subscriber
 holds a cursor, and each batch names the cursor it continues from, so a lost batch shows as a gap. The
-TypeScript types are generated into `crates/aibus-bridge/bindings/`, and `contract_306` fails when they
+TypeScript types are generated into `crates/busfactory-bridge/bindings/`, and `contract_306` fails when they
 drift from the Rust. A new command is appended to the enum, granted by name in
 `capabilities/default.json` and `build.rs` if it is a new host command, and covered by `clean_317` if
 its reply carries text from outside.

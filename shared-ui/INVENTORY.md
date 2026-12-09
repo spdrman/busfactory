@@ -32,4 +32,4 @@ Classes: **reusable** (domain-free, themeable as is), **adaptable** (a generic i
 
 `AssetGrid`, `DataGrid`, `XLDataGrid`, `grid-shared` (grid engine adapters, imports from `@xldatagrid/*`, row models for assets), `ChangePasswordDialog` (GraphQL), `AdminOverlay`, `FilterPanel`, `SearchOverlay`, `UploadField`, `ColorPalette` (classified from names and imports, not read in detail), plus everything outside `components/common/`: `pages/`, `modules/` (assets, contacts, documents, permissions, plans, readiness, spaces), `state/`, `graphql/`, `layout/Header`, `planView`.
 
-The data grid is not extracted at all. The decision is TanStack Table and TanStack Virtual (both MIT) for aibus, wrapped in a later `data-grid` package, not the webapp's XL engine.
+The data grid is not extracted at all. The decision is TanStack Table and TanStack Virtual (both MIT) for busfactory, wrapped in a later `data-grid` package, not the webapp's XL engine.

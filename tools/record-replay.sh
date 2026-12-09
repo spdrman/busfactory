@@ -6,12 +6,12 @@
 #   tools/record-replay.sh                  record every scenario
 #   tools/record-replay.sh retry-after-429  record one
 #
-# AIBUS=<path to the binary> (default target/debug/busfactory), OUT=<fixture root> (default
+# BUSFACTORY=<path to the binary> (default target/debug/busfactory), OUT=<fixture root> (default
 # tests/replay). Run it in the build container, see docs/TESTING.md. Re-recording changes the
 # run ids and so every hash: commit the whole directory of a fixture together.
 set -euo pipefail
 
-AIBUS=$(realpath "${AIBUS:-target/debug/busfactory}")
+BUSFACTORY=$(realpath "${BUSFACTORY:-target/debug/busfactory}")
 OUT=$(realpath -m "${OUT:-tests/replay}")
 ONLY=${1:-}
 mkdir -p "$OUT"
@@ -33,14 +33,14 @@ rec() {
     args+=(--script "$home/script.ron")
   fi
   if [ "$agent" != - ]; then
-    mkdir -p "$home/proj/.aibus/agents"
-    printf '%s\n' "$agent" >"$home/proj/.aibus/agents/$(sed -n 's/^name: //p' <<<"$agent").md"
+    mkdir -p "$home/proj/.busfactory/agents"
+    printf '%s\n' "$agent" >"$home/proj/.busfactory/agents/$(sed -n 's/^name: //p' <<<"$agent").md"
   fi
   local code=0
   (
     cd "$home/proj"
-    env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u AIBUS_CONFIG \
-      HOME="$home" "$AIBUS" "${args[@]}" "$@" >"$home/out.ndjson" 2>"$home/err.txt"
+    env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u BUSFACTORY_CONFIG \
+      HOME="$home" "$BUSFACTORY" "${args[@]}" "$@" >"$home/out.ndjson" 2>"$home/err.txt"
   ) || code=$?
   if [ "$code" != "$want" ]; then
     echo "$name: exit $code, wanted $want" >&2

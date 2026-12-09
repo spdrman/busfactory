@@ -1,7 +1,7 @@
 // #310: what of a large run is on screen, and where. Counts only.
 import { describe, expect, it } from "vitest";
-import type { GraphDelta } from "../../../../crates/aibus-bridge/bindings/GraphDelta";
-import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
+import type { GraphDelta } from "../../../../crates/busfactory-bridge/bindings/GraphDelta";
+import type { GraphNodeDto } from "../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 import { applyDelta, keyOf } from "../../data/graph";
 import { layout, NODE_H, NODE_W } from "./graph/layout";
 import { FULL_VIEW, MAX_VISIBLE, visibleGraph } from "./graph/model";

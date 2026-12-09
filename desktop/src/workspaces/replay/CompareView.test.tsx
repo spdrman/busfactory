@@ -3,9 +3,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { ComparisonDto } from "../../../../crates/aibus-bridge/bindings/ComparisonDto";
-import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { ComparisonDto } from "../../../../crates/busfactory-bridge/bindings/ComparisonDto";
+import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { CompareView } from "./CompareView";
 
 const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, agents: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });

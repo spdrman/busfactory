@@ -31,7 +31,7 @@ describe("trace dock layout", () => {
   it("saves on every layout change and restores it on the next start", () => {
     render(<TraceWorkspace />);
     layoutListener();
-    const saved = window.localStorage.getItem("aibus.desktop.v1.trace.layout");
+    const saved = window.localStorage.getItem("busfactory.desktop.v1.trace.layout");
     expect(saved).toBe(JSON.stringify({ grid: { w: 1 }, panels: { graph: {} } }));
     calls.length = 0;
     render(<TraceWorkspace />);
@@ -39,12 +39,12 @@ describe("trace dock layout", () => {
   });
 
   it("falls back to the default when the saved layout will not load or is not a layout", () => {
-    window.localStorage.setItem("aibus.desktop.v1.trace.layout", JSON.stringify({ grid: {}, panels: {} }));
+    window.localStorage.setItem("busfactory.desktop.v1.trace.layout", JSON.stringify({ grid: {}, panels: {} }));
     failLoad = true;
     render(<TraceWorkspace />);
     expect(calls).toEqual(["clear", "add:graph", "add:timeline", "add:details"]);
     calls.length = 0;
-    window.localStorage.setItem("aibus.desktop.v1.trace.layout", JSON.stringify("junk"));
+    window.localStorage.setItem("busfactory.desktop.v1.trace.layout", JSON.stringify("junk"));
     render(<TraceWorkspace />);
     expect(calls).toEqual(["add:graph", "add:timeline", "add:details"]);
   });

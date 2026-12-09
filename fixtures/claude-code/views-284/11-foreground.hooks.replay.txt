@@ -1,5 +1,5 @@
 replay of 11-foreground.hooks: 40 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
 #2 observed cli_stream: agent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 started as lead
 #3 observed cli_stream: agent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 delegates via toolu_01Mogri4cjssotDxPiAw6PWk (reader-a)
 #4 observed cli_stream: agent a51dc098ebaef1926 started, child of 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 via toolu_01Mogri4cjssotDxPiAw6PWk
@@ -37,13 +37,13 @@ replay of 11-foreground.hooks: 40 recorded events, offline (no provider, no proc
 #36 correlated hook: agent_stopped confirms #14; no change
 #37 correlated hook: agent_stopped confirms #20; no change
 #38 correlated hook: agent_stopped confirms #20; no change
-#39 observed aibus_scheduler: agent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 stopped: process_exited
-#40 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
+#39 observed busfactory_scheduler: agent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 stopped: process_exited
+#40 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
 final state
 run 11-foreground.hooks
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 40 events, observed 2026-11-14T21:19:41.292Z to 2026-11-14T21:19:45.168Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 40 events, observed 2026-11-14T21:19:41.292Z to 2026-11-14T21:19:45.168Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)

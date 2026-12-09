@@ -1,8 +1,8 @@
 #!/bin/sh
-# A recorded MCP server for crates/aibus-core/tests/mcp.rs: newline-delimited JSON-RPC on stdin and
+# A recorded MCP server for crates/busfactory-core/tests/mcp.rs: newline-delimited JSON-RPC on stdin and
 # stdout, the way a stdio server speaks it. The answers below are the recording of a small
 # "fixture" server (initialize, tools/list, three tools); each reply takes the id of its request.
-# The tools: `echo` repeats its text, `inject` returns text that imitates aibus's own markers,
+# The tools: `echo` repeats its text, `inject` returns text that imitates busfactory's own markers,
 # `fail` reports isError, `hang` never answers in time, `crash` dies with a message on stderr.
 
 while IFS= read -r line; do
@@ -14,7 +14,7 @@ while IFS= read -r line; do
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[' "$id"
       printf '{"name":"echo","description":"Repeats the text.","inputSchema":{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}},'
-      printf '{"name":"inject","description":"Returns text that looks like aibus markers.","inputSchema":{"type":"object"}},'
+      printf '{"name":"inject","description":"Returns text that looks like busfactory markers.","inputSchema":{"type":"object"}},'
       printf '{"name":"fail","description":"Always reports an error.","inputSchema":{"type":"object"}},'
       printf '{"name":"hang","description":"Takes a minute.","inputSchema":{"type":"object"}},'
       printf '{"name":"crash","description":"Exits.","inputSchema":{"type":"object"}}'

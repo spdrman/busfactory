@@ -126,7 +126,7 @@
       "checks": [
         "the attempt is not ended by bad lines",
         "each damaged line is a labelled gap, unavailable not guessed",
-        "an event type aibus has never seen is kept as a warning naming it",
+        "an event type busfactory has never seen is kept as a warning naming it",
         "the damage did not change the graph",
         "a line the CLI printed twice is counted once (duplicate detection)",
         "the broken text is not copied into the trace"
@@ -215,7 +215,7 @@
     "no deterministic re-execution: a rerun starts a new attempt and may differ",
     "no resume of a vendor session: native children die with their process",
     "no model-level cost: the CLI reports aggregate usage only",
-    "no interactive approval through aibus: --permission-prompts host is untested"
+    "no interactive approval through busfactory: --permission-prompts host is untested"
   ],
   "cli": {
     "minimum_supported": "2.1.0",
@@ -280,7 +280,7 @@
       }
     },
     "events_by_origin": {
-      "aibus_scheduler": 30,
+      "busfactory_scheduler": 30,
       "cli_stream": 149,
       "derived": 2,
       "hook": 76
@@ -488,7 +488,7 @@
   "mode": "offline (recorded streams and stand-in CLIs; no provider, no network)",
   "resource_use": {
     "cost_note": "cost_usd is the CLI's list-price estimate (costBasis list), quality estimated, never a bill; billed cost is unknown",
-    "measured_by_aibus": {
+    "measured_by_busfactory": {
       "cli_processes_per_attempt": {
         "quality": "derived",
         "source": "spike runs 08 and 15: ps samples showed one claude process for the lead and both children",
@@ -1204,7 +1204,7 @@
     ]
   },
   "scorecard_version": "1.0.0",
-  "suite": "aibus-reference-285",
+  "suite": "busfactory-reference-285",
   "summary": {
     "of": 10,
     "passed": 10

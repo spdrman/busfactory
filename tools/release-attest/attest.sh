@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the release suites in a fenced throw-away container and sign the result.
 #
-#   tools/release-attest/attest.sh [--key ~/.ssh/aibus-release-attest] [--host mercury]
+#   tools/release-attest/attest.sh [--key ~/.ssh/busfactory-release-attest] [--host mercury]
 #       [--out release-attest] [--replace] [--runner-cmd 'sh fake.sh']
 #
 # The suites in config.sh (the 'every push' rows of docs/TESTING.md) run in one container through `/Users/rom/workspace/dh.sh run <host> <job> <image> sh -c ...`,

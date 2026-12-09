@@ -9,16 +9,16 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 ### M0: skeleton and contracts
 
 - Workspace with all crates compiling, `clippy -D warnings`, `cargo-deny` and `cargo-audit` in CI, MSRV pinned, `#![forbid(unsafe_code)]`.
-- `aibus-graph`: the `Graph` trait, the `mini` backend, the conformance suite green.
-- `aibus-provider`: `Provider` trait, `AccountRegistry`, `CredentialStore` with keyring and env and file backends, the fake provider with scripts and `FakeClock`.
-- `aibus-core`: ids, `AgentDef` parsing and discovery, config loading, XDG paths, the redactor, `Msg`/`reduce` for the agent and account facts.
+- `busfactory-graph`: the `Graph` trait, the `mini` backend, the conformance suite green.
+- `busfactory-provider`: `Provider` trait, `AccountRegistry`, `CredentialStore` with keyring and env and file backends, the fake provider with scripts and `FakeClock`.
+- `busfactory-core`: ids, `AgentDef` parsing and discovery, config loading, XDG paths, the redactor, `Msg`/`reduce` for the agent and account facts.
 - `busfactory version`, `busfactory config path|show|validate|init`, `busfactory agent list|show|validate`, `busfactory account add|list|test|remove`, `busfactory doctor`.
 - Exit: `busfactory account add fake --provider fake --key-stdin` stores into the keychain; `busfactory agent validate` on the fixture corpus matches the expected output; no secret in any file under the temp dirs in the test suite.
 
 ### M1: one run, headless
 
 - The run loop, `Conversation`, tool executor with `read`, `write`, `edit`, `glob`, `grep`, `ls`, `bash`, tool policy enforcement, permission modes, `pre_tool_use`/`post_tool_use`/`stop` hooks.
-- `aibus-provider-anthropic` with cassettes; `ProviderError` mapping; retries.
+- `busfactory-provider-anthropic` with cassettes; `ProviderError` mapping; retries.
 - `busfactory run` with NDJSON output, the stdin control channel, exit codes.
 - Transcript JSONL, session dir, `session.json`, SQLite index, `busfactory session list|show|export`.
 - Exit: `busfactory run --agent explore "map this repo"` works against a real Anthropic account and against the fake; the replay fixture for it is recorded and green.
@@ -26,13 +26,13 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 ### M2: sub-agents
 
 - `delegate`, `fork`, `resume_run`, `send_message`, background and foreground, nesting and concurrency limits, `model:orchestrator:runnable`, result wrapping and capping, worktree isolation, `subagent_start`/`subagent_stop` hooks, built-in `explore`, `plan`, `general`, `search`, `grep`, `audit`.
-- `aibus-provider-openai` with the `openai`, `kimi` and `openai-compatible` dialects; account selection chain with two accounts of one provider tested.
-- `aibus-graph::causl` host backend behind `causl-rs`, the differential replay test, `docs/BUILD.md` on how to obtain the crate.
+- `busfactory-provider-openai` with the `openai`, `kimi` and `openai-compatible` dialects; account selection chain with two accounts of one provider tested.
+- `busfactory-graph::causl` host backend behind `causl-rs`, the differential replay test, `docs/BUILD.md` on how to obtain the crate.
 - Exit: a lead on Anthropic delegates to three workers on Kimi in parallel, one in a worktree, results come back wrapped; the same session replays identically on both graph backends.
 
 ### M3: the dashboard
 
-- `aibus-tui`: the recorded screen (header, legend, rail, lead box, fork layer, cards, return box, session log, prompt, status bar), transcript view, permission modal, palette, help, themes, key map, `TestBackend` snapshots for the frame set in 10 section 6.
+- `busfactory-tui`: the recorded screen (header, legend, rail, lead box, fork layer, cards, return box, session log, prompt, status bar), transcript view, permission modal, palette, help, themes, key map, `TestBackend` snapshots for the frame set in 10 section 6.
 - Streaming pipeline with coalescing and the block store; the `commit_stream` and `render_dashboard` benches with baselines.
 - Snapshot persistence, `hydrate` on resume, `busfactory session resume`.
 - Exit: the dashboard matches the f01/f02/f03/f04/f09/f21 snapshots; a 100k-line replay fixture renders under budget; `busfactory session resume` restores the dashboard mid-session.
@@ -54,7 +54,7 @@ The milestones are how I read the scope, not how the work is tracked. The tracke
 
 - Optional OS sandbox for `bash` (`bwrap`, `sandbox-exec`), OAuth auth method for providers that offer it, Bedrock/Vertex transport for Anthropic.
 - Prune, log rotation verification over a simulated 12-hour session, memory budget test, fuzz targets running nightly.
-- Signed release binaries for macOS (arm64, x86_64), Linux (x86_64, aarch64, musl), Windows (x86_64, with the TUI tested on Windows Terminal), Homebrew tap, `cargo install aibus`.
+- Signed release binaries for macOS (arm64, x86_64), Linux (x86_64, aarch64, musl), Windows (x86_64, with the TUI tested on Windows Terminal), Homebrew tap, `cargo install busfactory`.
 - Decision gate: switch the default graph backend to `causl-rs` if the crate is obtainable under the supply-chain rules and the differential test has been green since M2; otherwise `mini` stays default and the gate is re-evaluated per release.
 
 ## 2. Out of scope for v1
@@ -64,10 +64,10 @@ Explicitly not in v1, so nobody designs around them by accident:
 - An OS-level sandbox as the default (M6 ships it optional; default on is a later decision).
 - OAuth / subscription logins (M6 adds the method; v1 is API keys).
 - Vector/embedding memory, pgvector, a learning daemon (Continuous-Claude's PostgreSQL memory). `MemoryIndex` is a trait; FTS5 is the only v1 impl.
-- The TLDR five-layer code analysis (AST, call graph, CFG, DFG, PDG) and the semantic index. aibus ships `grep`, `glob`, `read`; structural search is a tool someone can add.
+- The TLDR five-layer code analysis (AST, call graph, CFG, DFG, PDG) and the semantic index. busfactory ships `grep`, `glob`, `read`; structural search is a tool someone can add.
 - The math and proof stack (SymPy, Z3, Lean).
 - Braintrust/Perplexity/Nia/Morph/Firecrawl integrations.
-- Agent teams across processes (Claude Code's teammate feature), cross-terminal file claims and a shared blackboard. Two aibus processes share only handoffs and the index.
+- Agent teams across processes (Claude Code's teammate feature), cross-terminal file claims and a shared blackboard. Two busfactory processes share only handoffs and the index.
 - Windows keychain beyond what `keyring` provides, and Windows OS sandboxing.
 - A plugin system for third-party agents, tools or providers loaded at runtime. Providers are compile-time crates; agents are files; tools are compile-time.
 - Remote or cloud execution of runs.

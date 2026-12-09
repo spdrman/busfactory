@@ -19,7 +19,7 @@ export function StateNotice({ kind, title, children, action }: { kind: NoticeKin
 export function MissingCliNotice({ provider, command }: { provider: string; command: string }) {
   return (
     <StateNotice kind="missing-cli" title={`${provider} CLI not found`}>
-      aibus could not find <code>{command}</code> on your PATH. Install it, then check again.
+      busfactory could not find <code>{command}</code> on your PATH. Install it, then check again.
     </StateNotice>
   );
 }

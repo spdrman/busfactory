@@ -1,14 +1,14 @@
 // Workflow workspace: the designer (#309). It edits a draft; Rust says what is wrong with it, what
 // saving would change in the file, and writes it. Nothing here runs a workflow.
 import { useCallback, useEffect, useState } from "react";
-import type { AgentChoice } from "../../../../crates/aibus-bridge/bindings/AgentChoice";
-import type { CheckDto } from "../../../../crates/aibus-bridge/bindings/CheckDto";
-import type { DesignerReply } from "../../../../crates/aibus-bridge/bindings/DesignerReply";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
-import type { WorkflowEntry } from "../../../../crates/aibus-bridge/bindings/WorkflowEntry";
-import type { WorkflowRef } from "../../../../crates/aibus-bridge/bindings/WorkflowRef";
-import type { WorkflowScope } from "../../../../crates/aibus-bridge/bindings/WorkflowScope";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { AgentChoice } from "../../../../crates/busfactory-bridge/bindings/AgentChoice";
+import type { CheckDto } from "../../../../crates/busfactory-bridge/bindings/CheckDto";
+import type { DesignerReply } from "../../../../crates/busfactory-bridge/bindings/DesignerReply";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
+import type { WorkflowEntry } from "../../../../crates/busfactory-bridge/bindings/WorkflowEntry";
+import type { WorkflowRef } from "../../../../crates/busfactory-bridge/bindings/WorkflowRef";
+import type { WorkflowScope } from "../../../../crates/busfactory-bridge/bindings/WorkflowScope";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { inTauri } from "../../data/ipc";
 import { StateNotice } from "../../shell/StateNotice";
 import { addStep, ask, keys, moveStep, newDraft, removeStep, tauriDesigner } from "./designer";
@@ -155,7 +155,7 @@ function Designer({ invoke }: { invoke: Invoke }) {
           Import bundle{" "}
           <input
             type="file"
-            accept=".aibus"
+            accept=".busfactory"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";

@@ -6,13 +6,13 @@ devq follows the workspace: Rust 1.89, `deny.toml` as it is, one `Cargo.lock`. I
 
 | Crate | Holds | Network and async runtime |
 |---|---|---|
-| `aibus-devq-core` | types, lifecycle, config, `Backend` and `DevqClient` traits and their fakes, snapshot and runner report shapes | none |
-| `aibus-devq` | CLI, and later the coordinator, store, Swarm backend and HTTP client | yes |
-| `aibus-devq-runner` | the `devq-runner` binary in worker images | yes |
+| `busfactory-devq-core` | types, lifecycle, config, `Backend` and `DevqClient` traits and their fakes, snapshot and runner report shapes | none |
+| `busfactory-devq` | CLI, and later the coordinator, store, Swarm backend and HTTP client | yes |
+| `busfactory-devq-runner` | the `devq-runner` binary in worker images | yes |
 
-The crates keep the `aibus-` prefix like the rest of the repo. There is no `devq` executable.
+The crates keep the `busfactory-` prefix like the rest of the repo. There is no `devq` executable.
 
-`aibus-tui` and `aibus-mcp` depend on `aibus-devq-core` only. The workspace tests ban a network stack under both, so the screen and the MCP tools get a `DevqClient` handed to them.
+`busfactory-tui` and `busfactory-mcp` depend on `busfactory-devq-core` only. The workspace tests ban a network stack under both, so the screen and the MCP tools get a `DevqClient` handed to them.
 
 ## What is new in the lockfile
 
@@ -23,6 +23,6 @@ I resolved with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`, so only ve
 ## Choices
 
 - HTTP is `hyper` 1 (server) and `reqwest` 0.12 (client), the stack the repo has. No `axum`.
-- SQLite is `rusqlite` with the bundled library, as in `aibus-core`. No `sqlx`.
+- SQLite is `rusqlite` with the bundled library, as in `busfactory-core`. No `sqlx`.
 - TLS is rustls with ring (docs/BUILD.md). No OpenSSL.
 - No `insta`: screen snapshots follow the repo's `tests/snapshots/*.txt`.

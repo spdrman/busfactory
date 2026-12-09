@@ -1,10 +1,10 @@
 name: bench
 
 # 10 section 9: the p99 gates. Manual only: the local run on MARS in docker is the real gate
-# (AIBUS_RUNNER_CLASS=mars, baselines in benches/baselines/mars/). This workflow is the same
+# (BUSFACTORY_RUNNER_CLASS=mars, baselines in benches/baselines/mars/). This workflow is the same
 # thing on a hosted runner, for when someone wants it. A p99 over its budget, or more than 20 %
 # over the committed baseline for the runner class (see benches/gate.rs), fails. A class with no
-# baseline yet only enforces the budgets; `AIBUS_BENCH_SAVE=1` writes one.
+# baseline yet only enforces the budgets; `BUSFACTORY_BENCH_SAVE=1` writes one.
 
 on:
   workflow_dispatch:
@@ -14,8 +14,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  AIBUS_BENCH_GATE: "1"
-  AIBUS_RUNNER_CLASS: github-ubuntu-latest
+  BUSFACTORY_BENCH_GATE: "1"
+  BUSFACTORY_RUNNER_CLASS: github-ubuntu-latest
 
 jobs:
   bench:
@@ -28,10 +28,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@599c45df1a24c1c63ae1129a7e59f46654b8fb66 # 1.89
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: commit_stream on mini
-        run: cargo bench --locked -p aibus-core --bench commit_stream
+        run: cargo bench --locked -p busfactory-core --bench commit_stream
       - name: hydrate_snapshot
-        run: cargo bench --locked -p aibus-core --bench hydrate_snapshot
+        run: cargo bench --locked -p busfactory-core --bench hydrate_snapshot
       - name: render_dashboard
-        run: cargo bench --locked -p aibus-tui --bench render_dashboard
+        run: cargo bench --locked -p busfactory-tui --bench render_dashboard
       - name: soft gates, logged
-        run: cargo test --locked --release -p aibus-testkit --test startup_time --test streaming_cpu -- --nocapture
+        run: cargo test --locked --release -p busfactory-testkit --test startup_time --test streaming_cpu -- --nocapture

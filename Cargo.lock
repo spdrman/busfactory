@@ -32,464 +32,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aibus"
-version = "0.3.0"
-dependencies = [
- "aibus-bridge",
- "aibus-control",
- "aibus-core",
- "aibus-devq",
- "aibus-devq-core",
- "aibus-extension",
- "aibus-graph",
- "aibus-mcp",
- "aibus-provider",
- "aibus-provider-anthropic",
- "aibus-provider-gemini",
- "aibus-provider-http",
- "aibus-provider-openai",
- "aibus-supervisor",
- "aibus-tap",
- "aibus-testkit",
- "aibus-trace",
- "aibus-tui",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "clap",
- "clap_complete",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "indexmap",
- "keyring",
- "notify",
- "rand 0.9.5",
- "regex",
- "rmcp",
- "rpassword",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "signal-hook",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml",
- "toml_edit 0.22.27",
- "tracing",
- "tracing-subscriber",
- "ulid",
- "uuid",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "aibus-bridge"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-extension",
- "aibus-trace",
- "serde",
- "serde_json",
- "tempfile",
- "ts-rs",
- "uuid",
-]
-
-[[package]]
-name = "aibus-control"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-mcp",
- "aibus-testkit",
- "rand 0.9.5",
- "rustix 1.1.6",
- "serde_json",
- "subtle",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "aibus-core"
-version = "0.3.0"
-dependencies = [
- "aibus-graph",
- "aibus-provider",
- "aibus-provider-anthropic",
- "aibus-provider-openai",
- "aibus-testkit",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "fs4",
- "globset",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "indexmap",
- "regex",
- "rusqlite",
- "rustix 1.1.6",
- "serde",
- "serde_ignored",
- "serde_json",
- "sha2 0.10.9",
- "smol_str",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "toml_edit 0.22.27",
- "tracing",
- "tracing-subscriber",
- "ts-rs",
- "ulid",
- "uuid",
- "yaml-rust2",
- "zstd",
-]
-
-[[package]]
-name = "aibus-devq"
-version = "0.3.0"
-dependencies = [
- "aibus-devq-core",
- "async-trait",
- "base64 0.22.1",
- "bollard",
- "bytes",
- "clap",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "ignore",
- "rand 0.9.5",
- "rcgen",
- "reqwest",
- "rmcp",
- "rusqlite",
- "rustix 1.1.6",
- "rustls",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "tar",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zstd",
-]
-
-[[package]]
-name = "aibus-devq-core"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "ignore",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "uuid",
- "zstd",
-]
-
-[[package]]
-name = "aibus-devq-runner"
-version = "0.3.0"
-dependencies = [
- "aibus-devq",
- "aibus-devq-core",
- "rcgen",
- "reqwest",
- "rustix 1.1.6",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "tokio",
- "tokio-util",
- "zstd",
-]
-
-[[package]]
-name = "aibus-extension"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-supervisor",
- "aibus-trace",
- "regex",
- "ring",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "uuid",
- "wasmtime",
- "wat",
-]
-
-[[package]]
-name = "aibus-graph"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "indexmap",
- "proptest",
- "serde",
- "serde_json",
- "smol_str",
-]
-
-[[package]]
-name = "aibus-mcp"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-devq-core",
- "aibus-testkit",
- "http",
- "rand 0.9.5",
- "rmcp",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "ulid",
-]
-
-[[package]]
-name = "aibus-otel"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-trace",
- "reqwest",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "aibus-provider"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "bytes",
- "ron",
- "serde",
- "serde_json",
- "smol_str",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "zeroize",
-]
-
-[[package]]
-name = "aibus-provider-anthropic"
-version = "0.3.0"
-dependencies = [
- "aibus-provider",
- "aibus-provider-http",
- "aibus-testkit",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "hmac 0.12.1",
- "serde_json",
- "sha2 0.10.9",
- "smol_str",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "wiremock",
- "zeroize",
-]
-
-[[package]]
-name = "aibus-provider-gemini"
-version = "0.3.0"
-dependencies = [
- "aibus-provider",
- "aibus-provider-http",
- "aibus-testkit",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "serde_json",
- "smol_str",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "wiremock",
- "zeroize",
-]
-
-[[package]]
-name = "aibus-provider-http"
-version = "0.3.0"
-dependencies = [
- "aibus-provider",
- "reqwest",
- "serde_json",
- "tokio",
- "tokio-util",
- "tracing",
- "wiremock",
-]
-
-[[package]]
-name = "aibus-provider-openai"
-version = "0.3.0"
-dependencies = [
- "aibus-provider",
- "aibus-provider-http",
- "aibus-testkit",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "serde_json",
- "smol_str",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "wiremock",
- "zeroize",
-]
-
-[[package]]
-name = "aibus-supervisor"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-trace",
- "regex",
- "rustix 1.1.6",
- "serde_json",
- "signal-hook",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "aibus-tap"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-supervisor",
- "aibus-trace",
- "indexmap",
- "rustix 1.1.6",
- "serde_json",
- "subtle",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "aibus-testkit"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-graph",
- "aibus-provider",
- "aibus-provider-anthropic",
- "aibus-provider-gemini",
- "aibus-provider-openai",
- "aibus-tui",
- "async-trait",
- "base64 0.22.1",
- "ratatui",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "ulid",
- "wiremock",
- "zstd",
-]
-
-[[package]]
-name = "aibus-trace"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "fs4",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "aibus-tui"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-devq-core",
- "aibus-graph",
- "aibus-provider",
- "aibus-tap",
- "aibus-testkit",
- "aibus-trace",
- "arboard",
- "crossterm",
- "rataflow",
- "ratatui",
- "serde_json",
- "tempfile",
- "tokio",
- "toml",
- "ulid",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,6 +450,464 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 dependencies = [
  "allocator-api2",
+]
+
+[[package]]
+name = "busfactory"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-bridge",
+ "busfactory-control",
+ "busfactory-core",
+ "busfactory-devq",
+ "busfactory-devq-core",
+ "busfactory-extension",
+ "busfactory-graph",
+ "busfactory-mcp",
+ "busfactory-provider",
+ "busfactory-provider-anthropic",
+ "busfactory-provider-gemini",
+ "busfactory-provider-http",
+ "busfactory-provider-openai",
+ "busfactory-supervisor",
+ "busfactory-tap",
+ "busfactory-testkit",
+ "busfactory-trace",
+ "busfactory-tui",
+ "bytes",
+ "clap",
+ "clap_complete",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap",
+ "keyring",
+ "notify",
+ "rand 0.9.5",
+ "regex",
+ "rmcp",
+ "rpassword",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-subscriber",
+ "ulid",
+ "uuid",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-bridge"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-extension",
+ "busfactory-trace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-control"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-mcp",
+ "busfactory-testkit",
+ "rand 0.9.5",
+ "rustix 1.1.6",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "busfactory-core"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-graph",
+ "busfactory-provider",
+ "busfactory-provider-anthropic",
+ "busfactory-provider-openai",
+ "busfactory-testkit",
+ "bytes",
+ "fs4",
+ "globset",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "indexmap",
+ "regex",
+ "rusqlite",
+ "rustix 1.1.6",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "sha2 0.10.9",
+ "smol_str",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "ulid",
+ "uuid",
+ "yaml-rust2",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-devq"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bollard",
+ "busfactory-devq-core",
+ "bytes",
+ "clap",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ignore",
+ "rand 0.9.5",
+ "rcgen",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "rustix 1.1.6",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-devq-core"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "ignore",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-devq-runner"
+version = "0.3.0"
+dependencies = [
+ "busfactory-devq",
+ "busfactory-devq-core",
+ "rcgen",
+ "reqwest",
+ "rustix 1.1.6",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-extension"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-supervisor",
+ "busfactory-trace",
+ "regex",
+ "ring",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "uuid",
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
+name = "busfactory-graph"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "indexmap",
+ "proptest",
+ "serde",
+ "serde_json",
+ "smol_str",
+]
+
+[[package]]
+name = "busfactory-mcp"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-devq-core",
+ "busfactory-testkit",
+ "http",
+ "rand 0.9.5",
+ "rmcp",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "ulid",
+]
+
+[[package]]
+name = "busfactory-otel"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-trace",
+ "reqwest",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-provider"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "ron",
+ "serde",
+ "serde_json",
+ "smol_str",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "zeroize",
+]
+
+[[package]]
+name = "busfactory-provider-anthropic"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-provider",
+ "busfactory-provider-http",
+ "busfactory-testkit",
+ "bytes",
+ "hmac 0.12.1",
+ "serde_json",
+ "sha2 0.10.9",
+ "smol_str",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "busfactory-provider-gemini"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-provider",
+ "busfactory-provider-http",
+ "busfactory-testkit",
+ "bytes",
+ "serde_json",
+ "smol_str",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "busfactory-provider-http"
+version = "0.3.0"
+dependencies = [
+ "busfactory-provider",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "busfactory-provider-openai"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-provider",
+ "busfactory-provider-http",
+ "busfactory-testkit",
+ "bytes",
+ "serde_json",
+ "smol_str",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
+name = "busfactory-supervisor"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-trace",
+ "regex",
+ "rustix 1.1.6",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-tap"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-supervisor",
+ "busfactory-trace",
+ "indexmap",
+ "rustix 1.1.6",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-testkit"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-core",
+ "busfactory-graph",
+ "busfactory-provider",
+ "busfactory-provider-anthropic",
+ "busfactory-provider-gemini",
+ "busfactory-provider-openai",
+ "busfactory-tui",
+ "ratatui",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "ulid",
+ "wiremock",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-trace"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "fs4",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-tui"
+version = "0.3.0"
+dependencies = [
+ "arboard",
+ "busfactory-core",
+ "busfactory-devq-core",
+ "busfactory-graph",
+ "busfactory-provider",
+ "busfactory-tap",
+ "busfactory-testkit",
+ "busfactory-trace",
+ "crossterm",
+ "rataflow",
+ "ratatui",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+ "ulid",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # Normal subagents vs native agent teams (Claude Code 2.1.311)
 
-Short version: under `claude -p`, which is the only mode aibus can drive headlessly, native agent teams don't exist. A request for a team quietly turns into ordinary subagents, so everything aibus can observe natively is the subagent model in [evidence.md](evidence.md).
+Short version: under `claude -p`, which is the only mode busfactory can drive headlessly, native agent teams don't exist. A request for a team quietly turns into ordinary subagents, so everything busfactory can observe natively is the subagent model in [evidence.md](evidence.md).
 
 ## What the docs say (fetched 2026-11-14)
 
@@ -34,14 +34,14 @@ So the docs and the runs agree: under `-p` you get subagents, whatever you ask f
 | Parent link in events | `task_started.tool_use_id`, child `parent_tool_use_id` and `agent_id` | Not observable headless. Docs list `teammate_name` and `team_name` on task hooks, with `team_name` marked deprecated |
 | Lifecycle events | `task_started`, `task_progress`, `task_updated`, `task_notification`; hooks `SubagentStart`/`SubagentStop` | Hooks `TeammateIdle`, `TaskCreated`, `TaskCompleted`; `SubagentStart` fires per teammate message for in-process teammates (docs) |
 | Communication | Prompt in, final result out (one hand-back) | Shared task list plus mailboxes as files in the user's config dir |
-| Host control | Whole-process only: aibus can kill the `claude` process, and the children have no process of their own to survive it (`15`) | Interactive terminal only |
-| Resume | Not for aibus: `--no-session-persistence` in every run, and the spec forbids assuming vendor resume anyway | Docs: no resumption with in-process teammates |
+| Host control | Whole-process only: busfactory can kill the `claude` process, and the children have no process of their own to survive it (`15`) | Interactive terminal only |
+| Resume | Not for busfactory: `--no-session-persistence` in every run, and the spec forbids assuming vendor resume anyway | Docs: no resumption with in-process teammates |
 
 ## Unavailable event and control paths
 
-What aibus can't get from Claude Code 2.1.311 under `-p`, so the graph and inspector (#284) have to show these as gaps:
+What busfactory can't get from Claude Code 2.1.311 under `-p`, so the graph and inspector (#284) have to show these as gaps:
 
-1. **Any agent-team topology.** No teammates, mailboxes or shared task list in headless mode. If an owner runs a team interactively, aibus sees none of it unless it reads the vendor's files, and it doesn't do that.
+1. **Any agent-team topology.** No teammates, mailboxes or shared task list in headless mode. If an owner runs a team interactively, busfactory sees none of it unless it reads the vendor's files, and it doesn't do that.
 2. **Per-child cancel, pause, retry or steer from the host.** Native children live inside the lead's process. The only host lever is the whole process (spec 5.1's graceful-then-kill applies to the lot). `--input-format stream-json` and its control messages weren't tested in this spike, so whether they add anything is open for #282.
 3. **Forcing foreground or background.** `run_in_background` is chosen by the model. A prompt can ask; the host can't require it.
 4. **Hidden reasoning.** `thinking` blocks arrive empty with an opaque signature.
@@ -50,4 +50,4 @@ What aibus can't get from Claude Code 2.1.311 under `-p`, so the graph and inspe
 7. **Transcripts and task output files** belong to the vendor (under the user's config dir and `/private/tmp/claude-<uid>/`). Reading them isn't a documented integration path, and this spike didn't.
 8. **Billed cost** for subscription users; only the client-side list-price estimate exists.
 
-Spec 2.3's rule holds: aibus can observe native subagents well, but it controls only the process it launched. Anything that needs per-agent control or cross-provider children has to be aibus-managed (separate official CLI invocations with aibus run ids), and it must be labelled that way.
+Spec 2.3's rule holds: busfactory can observe native subagents well, but it controls only the process it launched. Anything that needs per-agent control or cross-provider children has to be busfactory-managed (separate official CLI invocations with busfactory run ids), and it must be labelled that way.

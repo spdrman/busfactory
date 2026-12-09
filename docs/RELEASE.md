@@ -11,19 +11,19 @@ fuzz targets.
 ## Keychain, per OS
 
 The credential store is `keyring`; the tests use an in-memory keychain. On each OS, with a fresh
-user and no `AIBUS_*` key variables set:
+user and no `BUSFACTORY_*` key variables set:
 
 * [ ] `busfactory doctor` names the keychain backend it found, with no warning.
 * [ ] `printf %s "$KEY" | busfactory account add smoke --provider anthropic --key-stdin` succeeds, and
       `busfactory account show smoke` prints the key reference and never the key.
-* [ ] The key is in the OS store, found by hand under the service name `aibus`:
+* [ ] The key is in the OS store, found by hand under the service name `busfactory`:
       macOS Keychain Access, Windows Credential Manager, Linux Secret Service
-      (`secret-tool search service aibus`).
+      (`secret-tool search service busfactory`).
 * [ ] `busfactory account test smoke` reaches the provider. A wrong key reports an auth error.
 * [ ] `busfactory run --agent explore "hello"` works with the key coming from the store.
-* [ ] Nothing under `~/.config/aibus`, `~/.local/share/aibus`, `~/.local/state/aibus` or
-      `~/.cache/aibus` contains the key: `grep -r "$KEY" ~/.config/aibus ~/.local/share/aibus
-      ~/.local/state/aibus ~/.cache/aibus` finds nothing.
+* [ ] Nothing under `~/.config/busfactory`, `~/.local/share/busfactory`, `~/.local/state/busfactory` or
+      `~/.cache/busfactory` contains the key: `grep -r "$KEY" ~/.config/busfactory ~/.local/share/busfactory
+      ~/.local/state/busfactory ~/.cache/busfactory` finds nothing.
 * [ ] `busfactory account remove smoke` removes the entry from the OS store.
 * [ ] Linux without a running Secret Service: `busfactory doctor` says so, and `--env` or `--file`
       accounts still work.
@@ -39,7 +39,7 @@ window, then go through the list. Unix terminals on macOS and Linux, Windows Ter
       glyphs are the box-drawing ones (or the ASCII set with `ascii = true`).
 * [ ] The colours match the recording: the purple of `same_error_x2`, the green and red of the
       status bar. In a 256-colour terminal (`TERM=xterm-256color`) the fallback palette is readable.
-* [ ] Keys: every binding in the key map (`aibus-tui/src/keys.rs`, shown in the help screen) reaches
+* [ ] Keys: every binding in the key map (`busfactory-tui/src/keys.rs`, shown in the help screen) reaches
       the app, in particular `Ctrl-C` (cancel), `Ctrl-B` (background a wait), `Esc` and `Tab`.
       Note any the terminal eats (kitty and WezTerm bind some `Ctrl-Shift` chords).
 * [ ] Mouse: click selects a card, the wheel scrolls the focused pane, the right click opens the
@@ -67,7 +67,7 @@ builds the `x86_64-pc-windows-msvc` binary, but a build is not a smoke run. On W
 * [ ] The binary starts and `busfactory doctor` passes. It names the keychain backend as Windows
       Credential Manager (the `keyring` crate's `windows-native` feature).
 * [ ] The `account add` / `account show` / `account remove` steps of the keychain list above work,
-      and the entry shows up in Credential Manager (service `aibus`, user `account:smoke`).
+      and the entry shows up in Credential Manager (service `busfactory`, user `account:smoke`).
 * [ ] The TUI smoke-renders in Windows Terminal (not a blocker for the tag, Q21): dashboard,
       resize, quit restores the terminal.
 * [ ] `busfactory version` prints the tag and commit of the release.
@@ -88,9 +88,9 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
    version, if the release commit is not a descendant of the tip of `main`, if `install.sh`,
    `install.ps1` or `packaging/homebrew/render-formula.sh` is missing, or if the release commit has
    no valid signed attestation (see "The release attestation" below).
-2. `build` runs `cargo build --release --locked -p aibus` on six runners (aarch64 and x86_64 macOS,
-   x86_64 and aarch64 Linux glibc, x86_64 Linux musl, x86_64 Windows) with `AIBUS_TAG` and
-   `AIBUS_COMMIT` set, runs the binary once (`busfactory version` must show the commit, and the tag on a
+2. `build` runs `cargo build --release --locked -p busfactory` on six runners (aarch64 and x86_64 macOS,
+   x86_64 and aarch64 Linux glibc, x86_64 Linux musl, x86_64 Windows) with `BUSFACTORY_TAG` and
+   `BUSFACTORY_COMMIT` set, runs the binary once (`busfactory version` must show the commit, and the tag on a
    release), and packs `busfactory-<target>.tar.gz` (`.zip` on Windows) holding `busfactory-<target>/` with
    the binary, `LICENSE` and `README.md`.
 3. `package` (read-only) writes the CycloneDX SBOM `busfactory.cdx.json`, copies `install.sh` and
@@ -141,7 +141,7 @@ equal to it so none, CPU quota; `DH_MEMORY` and `DH_CPUS` override the defaults,
 `--host`, default `mercury`). It refuses a dirty tree, a missing key, an existing attestation
 (without `--replace`) and a red run. When it is green it writes `release-attest/attestation.json`
 (commit, tree hash, version, per-suite exit and counts) and a detached `ssh-keygen -Y sign`
-signature next to it. Benchmarks, fuzzing, the live provider run and the `aibus-graph-causl`
+signature next to it. Benchmarks, fuzzing, the live provider run and the `busfactory-graph-causl`
 backend are not part of it.
 
 ```
@@ -164,13 +164,13 @@ it cannot stop someone with write access editing the script or the workflow in t
 
 The signing key is `ssh-ed25519` (public half committed in `packaging/release-attest.pub`,
 fingerprint `SHA256:VqX4OVIeEX8cDiNWiwMIJdcBqZtpGyiUNiOpztMzHT8`); the private half is never
-committed. `attest.sh` looks for the private key at `~/.ssh/aibus-release-attest` with its `.pub`
+committed. `attest.sh` looks for the private key at `~/.ssh/busfactory-release-attest` with its `.pub`
 beside it. If it lives elsewhere, pass `--key <private file>` (the `.pub` must sit next to it) or set
-`AIBUS_ATTEST_KEY`.
+`BUSFACTORY_ATTEST_KEY`.
 
 **The key has to sign without a prompt.** `attest.sh` signs with `ssh-keygen -Y sign -f <private key path>`,
 and nobody is there to type a passphrase during a 15 minute run, so a passphrase-protected key has to be
-loaded in `ssh-agent`: run `ssh-add ~/.ssh/aibus-release-attest` once before the release. A key in the
+loaded in `ssh-agent`: run `ssh-add ~/.ssh/busfactory-release-attest` once before the release. A key in the
 agent signs silently even though the script passes the private key path (checked with a throwaway key:
 with the key in the agent `ssh-keygen -Y sign -f <private path>` signs without asking, without it the same
 command prompts). `release.sh` and `attest.sh` both sign a small scratch file first (same key and namespace,
@@ -311,7 +311,7 @@ the tag `v<version>` when the PR lands on `release`.
    origin; it is greater than the latest `v*` tag and not lower than the workspace version (a
    version equal to the workspace one means the bump was already made, like 0.2.0 now), or pass
    `--allow-downgrade`; `CHANGELOG.md` has the entry (I write it first); the tree is clean; the key
-   exists at `~/.ssh/aibus-release-attest` (or `--key`) and its `.pub` is the one committed in
+   exists at `~/.ssh/busfactory-release-attest` (or `--key`) and its `.pub` is the one committed in
    `packaging/release-attest.pub`. The private key is only checked for existing here; then a scratch
    file is signed with it to prove it signs without a prompt (the sign preflight, see above).
 2. Cuts `release-prep/v<version>` from `origin/main`.
@@ -393,8 +393,8 @@ message too. A bump never rides in a patch release.
   after a release. Install with `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew
   install spdrman/busfactory/busfactory`.
   [ ] On a clean macOS or Linux machine: install as above, then `busfactory version`.
-* crates.io: the workspace sets `publish = false`, so `cargo install aibus` does not work yet. When
-  I decide to publish, `aibus` needs its path dependencies published first (or a single-crate
+* crates.io: the workspace sets `publish = false`, so `cargo install busfactory` does not work yet. When
+  I decide to publish, `busfactory` needs its path dependencies published first (or a single-crate
   package), `publish` turned on, and a crates.io token. None of that is done.
   [ ] On a clean machine: `cargo install busfactory --locked`, then `busfactory version`. A crates.io build
       has no git checkout, so it prints `commit unknown`, which is expected.
@@ -410,7 +410,7 @@ deny check` in the local gate covers the same advisory database.
 `deny.toml` carries one reviewed ignore, RUSTSEC-2026-0543 (`chrono` unmaintained, through `rmcp`, no
 fix exists), with a review-by date of 2027-02-25 in its reason. `cargo-deny` does not expire an ignore
 by itself, so before a tag I check that date, and drop the entry once `rmcp` stops using `chrono`. The
-`aibus-gate:1.89` image has neither `cargo-deny` nor `cargo-audit`; `docs/SECURITY-REVIEW-295.md` says how I
+`busfactory-gate:1.89` image has neither `cargo-deny` nor `cargo-audit`; `docs/SECURITY-REVIEW-295.md` says how I
 ran them in it.
 
 ## Last

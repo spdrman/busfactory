@@ -7,7 +7,7 @@ Everything in 04 section 5 applies. In short:
 1. Storage: OS keychain via `keyring`; `env` and `0600` file as explicit alternatives; nothing else.
 2. In memory: `Secret<String>` with zeroising `Drop`, no `Serialize`, `Debug` prints `***`, resolved per request, cached at most 60 s.
 3. Never in: config, agent definitions, the graph, snapshots, commit logs, `Msg` recordings, transcripts, logs, error messages, `--json` output, hook stdin, hook environment, tool environment.
-4. Hooks and tools run with a scrubbed environment: every variable matching `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `AIBUS_ACCOUNT_*` is removed unless listed in `[hooks] pass_env`. The `bash` tool inherits the same scrubbed environment.
+4. Hooks and tools run with a scrubbed environment: every variable matching `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `BUSFACTORY_ACCOUNT_*` is removed unless listed in `[hooks] pass_env`. The `bash` tool inherits the same scrubbed environment.
 
 ## 2. Tool allow-lists: boundary or advisory
 
@@ -15,16 +15,16 @@ The honest table. "Boundary" means the mechanism holds even if the model is adve
 
 | Mechanism | Kind | Notes |
 |---|---|---|
-| Tool allow-list (`tools`, `disallowed_tools`) | **boundary** inside aibus | The model only receives schemas for allowed tools, and `ToolExecutor::call` rejects any name not in the effective list before dispatch. The model cannot invoke a tool it was not given. |
-| Tool specifiers (`bash(git *)`) | **boundary** inside aibus | Matched as a glob against the `command` argument after shell-word normalisation (collapse whitespace, strip leading env assignments). `bash(git *)` does not stop `git -c core.sshCommand=... push`; it stops `rm`. |
-| `pre_tool_use` hooks exiting 2 | **boundary** inside aibus | Fail closed on timeout. |
-| Permission prompts | **boundary** inside aibus | The call does not execute until a decision arrives. |
-| `read` path restriction | **boundary** inside aibus | Paths are canonicalised; outside the project (or outside `read(/abs/**)` specifiers) is denied. Symlinks are resolved before the check. |
-| `write`/`edit` path restriction | **boundary** inside aibus | Same, plus a deny-list of `.git/**`, `.aibus/settings.toml`, `~/.config/aibus/**` unless explicitly allowed. |
+| Tool allow-list (`tools`, `disallowed_tools`) | **boundary** inside busfactory | The model only receives schemas for allowed tools, and `ToolExecutor::call` rejects any name not in the effective list before dispatch. The model cannot invoke a tool it was not given. |
+| Tool specifiers (`bash(git *)`) | **boundary** inside busfactory | Matched as a glob against the `command` argument after shell-word normalisation (collapse whitespace, strip leading env assignments). `bash(git *)` does not stop `git -c core.sshCommand=... push`; it stops `rm`. |
+| `pre_tool_use` hooks exiting 2 | **boundary** inside busfactory | Fail closed on timeout. |
+| Permission prompts | **boundary** inside busfactory | The call does not execute until a decision arrives. |
+| `read` path restriction | **boundary** inside busfactory | Paths are canonicalised; outside the project (or outside `read(/abs/**)` specifiers) is denied. Symlinks are resolved before the check. |
+| `write`/`edit` path restriction | **boundary** inside busfactory | Same, plus a deny-list of `.git/**`, `.busfactory/settings.toml`, `~/.config/busfactory/**` unless explicitly allowed. |
 | System prompt instructions ("never edit files") | **advisory** | Useful, not security. |
 | Anything a `bash` command does once it runs | **not a boundary in v1** | A process started by `bash` has the user's full rights. The allow-list decides whether it starts, not what it can touch. |
 
-So: the tool policy is a real boundary at the aibus process boundary and nothing more. There is no OS sandbox in v1. The spec says this plainly and the `--help` for `--permission-mode bypass` repeats it. An optional OS sandbox for `bash` (`sandbox-exec` profiles on macOS, `bubblewrap` on Linux, both restricting the filesystem to the project and `$TMPDIR` and optionally cutting network) is M6 (11-delivery section 2), behind `[tools] sandbox = "bwrap"`, and until it lands `busfactory doctor` prints `shell sandbox: none`.
+So: the tool policy is a real boundary at the busfactory process boundary and nothing more. There is no OS sandbox in v1. The spec says this plainly and the `--help` for `--permission-mode bypass` repeats it. An optional OS sandbox for `bash` (`sandbox-exec` profiles on macOS, `bubblewrap` on Linux, both restricting the filesystem to the project and `$TMPDIR` and optionally cutting network) is M6 (11-delivery section 2), behind `[tools] sandbox = "bwrap"`, and until it lands `busfactory doctor` prints `shell sandbox: none`.
 
 ## 3. Who runs shell commands, and with what confirmation
 
@@ -38,9 +38,9 @@ Permission modes decide confirmation:
 | `accept_edits` | allow | allow | ask | |
 | `plan` | allow | deny | deny | read-only; `plan` tool allowed |
 | `dont_ask` | allow | deny if it would ask | deny if it would ask | for unattended runs that should fail closed |
-| `bypass` | allow | allow | allow | needs `AIBUS_I_KNOW=1`; the status bar shows `BYPASS` in red the whole session |
+| `bypass` | allow | allow | allow | needs `BUSFACTORY_I_KNOW=1`; the status bar shows `BYPASS` in red the whole session |
 
-"Always for this pattern" (`a` in the modal) adds a session-scoped allow entry; it is not persisted unless the user confirms `persist to .aibus/settings.toml`.
+"Always for this pattern" (`a` in the modal) adds a session-scoped allow entry; it is not persisted unless the user confirms `persist to .busfactory/settings.toml`.
 
 Background runs surface their prompts in the main session named with the run; a denied call returns `ToolDenied` to the run, it does not kill the run. The `audit` built-in runs in a worktree precisely so `bash(cargo *)` cannot touch the user's checkout.
 
@@ -63,7 +63,7 @@ Web content (`web_fetch`, M5) is wrapped the same way and never merged into a sy
 
 ## 6. Hooks and definitions as code
 
-A hook is a shell command the user configured. aibus treats `~/.config/aibus/` and `.aibus/` as trusted; it does not run hooks from `agents.extra_dirs` without `trusted_dirs`. `busfactory agent import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
+A hook is a shell command the user configured. busfactory treats `~/.config/busfactory/` and `.busfactory/` as trusted; it does not run hooks from `agents.extra_dirs` without `trusted_dirs`. `busfactory agent import .claude/agents` copies definitions and prints every hook it found, disabled, with the command text, so the user can re-enable them deliberately.
 
 Workflows can carry `gate` commands; same rule.
 
@@ -71,12 +71,12 @@ Workflows can carry `gate` commands; same rule.
 
 - Session directories are created `0700`; files `0600`.
 - Worktrees are created from the default branch into the cache dir, never inside the project, and `git worktree remove` runs at cleanup; a dirty worktree is kept and reported.
-- Atomic writes for every file aibus owns (temp, fsync, rename).
-- No file outside `~/.config/aibus`, `~/.local/{share,state}/aibus`, `~/.cache/aibus`, `<project>/.aibus`, `<project>/thoughts` and the run's worktree is written by aibus itself. Tools write where the user allowed.
+- Atomic writes for every file busfactory owns (temp, fsync, rename).
+- No file outside `~/.config/busfactory`, `~/.local/{share,state}/busfactory`, `~/.cache/busfactory`, `<project>/.busfactory`, `<project>/thoughts` and the run's worktree is written by busfactory itself. Tools write where the user allowed.
 
 ## 8. Network
 
-Only provider crates open sockets, plus `web_fetch` when enabled and `http` hooks in M5, and one listener: `busfactory mcp --http` (E11, off unless the flag is given; `busfactory mcp` on stdio opens no socket), which binds a loopback address only, wants a bearer token on every request and checks `Origin` and `Host`; it lives in the `aibus` binary, not in `aibus-core` or `aibus-mcp`. TLS via `rustls` (no OpenSSL). Proxies from `HTTPS_PROXY` honoured. Every request carries `User-Agent: aibus/<version>` and a `RequestMetadata` with session and run ids for provider-side tracing, never usernames or paths. There is no telemetry; `aibus` does not phone home.
+Only provider crates open sockets, plus `web_fetch` when enabled and `http` hooks in M5, and one listener: `busfactory mcp --http` (E11, off unless the flag is given; `busfactory mcp` on stdio opens no socket), which binds a loopback address only, wants a bearer token on every request and checks `Origin` and `Host`; it lives in the `busfactory` binary, not in `busfactory-core` or `busfactory-mcp`. TLS via `rustls` (no OpenSSL). Proxies from `HTTPS_PROXY` honoured. Every request carries `User-Agent: busfactory/<version>` and a `RequestMetadata` with session and run ids for provider-side tracing, never usernames or paths. There is no telemetry; `busfactory` does not phone home.
 
 ## 9. Supply chain
 
@@ -96,8 +96,8 @@ Only provider crates open sockets, plus `web_fetch` when enabled and `http` hook
 | Model exfiltrates a key via a tool | keys are not in the environment or files the tools can read; `env` auth variables are scrubbed from tool env |
 | Model runs a destructive command | allow-lists, deny patterns, permission prompts, worktrees; no OS sandbox in v1 (stated) |
 | Worker output hijacks the lead | wrapped as data, markers escaped, capped |
-| Malicious agent definition in a cloned repo | project definitions' hooks run only from `.aibus/` (trusted by choice); extra dirs stripped; `bypass` clamped |
+| Malicious agent definition in a cloned repo | project definitions' hooks run only from `.busfactory/` (trusted by choice); extra dirs stripped; `bypass` clamped |
 | Malicious dependency | cargo-deny, cargo-audit, locked builds, SBOM |
-| Two aibus processes corrupt shared files | SQLite locking, advisory file locks, atomic writes |
+| Two busfactory processes corrupt shared files | SQLite locking, advisory file locks, atomic writes |
 | Hook hangs | timeouts, fail closed where blocking |
 | Runaway spend | `max_tokens_total`, `max_cost_usd`, `max_turns`, concurrency caps, per-account rate limits; exit 8 |

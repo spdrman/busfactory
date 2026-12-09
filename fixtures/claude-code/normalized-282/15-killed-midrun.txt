@@ -1,5 +1,5 @@
-attempt 00000000-0000-0000-0000-000002820002 status=interrupted reconcile=false evidence=#1:observed/aibus_scheduler,#15:observed/aibus_scheduler
-agent b9e1f467-095e-4945-84ba-12e90536fb30 role=lead status=process_exited evidence=#2:observed/cli_stream,#14:observed/aibus_scheduler
+attempt 00000000-0000-0000-0000-000002820002 status=interrupted reconcile=false evidence=#1:observed/busfactory_scheduler,#15:observed/busfactory_scheduler
+agent b9e1f467-095e-4945-84ba-12e90536fb30 role=lead status=process_exited evidence=#2:observed/cli_stream,#14:observed/busfactory_scheduler
 agent a718fd2cb8d6a06a0 role=reader-a status=ended_with_process evidence=#4:observed/cli_stream,#12:inferred/derived
 agent ad104ff9b55122a27 role=reader-b status=ended_with_process evidence=#7:observed/cli_stream,#13:inferred/derived
 edge b9e1f467-095e-4945-84ba-12e90536fb30 -> a718fd2cb8d6a06a0 via toolu_01LXiivzcBE9A5bA3rsBxAS9 level=observed cross_checked=false sources=#3:observed/cli_stream,#4:observed/cli_stream
@@ -7,7 +7,7 @@ edge b9e1f467-095e-4945-84ba-12e90536fb30 -> ad104ff9b55122a27 via toolu_01FpE8D
 tool toolu_016gxuvDM7gGDyxyqV9fTuQU agent=a718fd2cb8d6a06a0 name=Read outcome=completed evidence=#9:observed/cli_stream,#10:observed/cli_stream
 gap #11 stream_truncated
 timeline
-#1 2026-11-14T21:34:22.867Z - attempt_started observed aibus_scheduler agent=-
+#1 2026-11-14T21:34:22.867Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:34:23.201Z - agent_started observed cli_stream agent=b9e1f467-095e-4945-84ba-12e90536fb30
 #3 2026-11-14T21:34:24.169Z 2026-11-14T21:34:24.168Z task_delegated observed cli_stream agent=b9e1f467-095e-4945-84ba-12e90536fb30
 #4 2026-11-14T21:34:24.194Z - agent_started observed cli_stream agent=a718fd2cb8d6a06a0
@@ -20,5 +20,5 @@ timeline
 #11 2026-11-14T21:34:25.073Z - gap_detected unavailable cli_stream agent=-
 #12 2026-11-14T21:34:25.073Z - agent_stopped inferred derived agent=a718fd2cb8d6a06a0
 #13 2026-11-14T21:34:25.073Z - agent_stopped inferred derived agent=ad104ff9b55122a27
-#14 2026-11-14T21:34:25.073Z - agent_stopped observed aibus_scheduler agent=b9e1f467-095e-4945-84ba-12e90536fb30
-#15 2026-11-14T21:34:25.073Z - attempt_failed observed aibus_scheduler agent=b9e1f467-095e-4945-84ba-12e90536fb30
+#14 2026-11-14T21:34:25.073Z - agent_stopped observed busfactory_scheduler agent=b9e1f467-095e-4945-84ba-12e90536fb30
+#15 2026-11-14T21:34:25.073Z - attempt_failed observed busfactory_scheduler agent=b9e1f467-095e-4945-84ba-12e90536fb30

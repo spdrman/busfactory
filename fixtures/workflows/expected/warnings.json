@@ -1,8 +1,8 @@
 {
   "gate.toml": {"ok": true, "errors": [], "warnings": [{"step": 1, "field": "gate", "message": "runs a shell command after this step: test -s /dev/stdin"}]},
   "markers.toml": {"ok": true, "errors": [], "warnings": [
-    {"step": 1, "field": "prompt", "message": "the prompt contains `[hint]`, which has the shape of an aibus marker"},
-    {"step": 1, "field": "prompt", "message": "the prompt contains `[run`, which has the shape of an aibus marker"}
+    {"step": 1, "field": "prompt", "message": "the prompt contains `[hint]`, which has the shape of a busfactory marker"},
+    {"step": 1, "field": "prompt", "message": "the prompt contains `[run`, which has the shape of a busfactory marker"}
   ]},
   "on_fail_after_gate.toml": {"ok": true, "errors": [], "warnings": [
     {"step": 1, "field": "gate", "message": "runs a shell command after this step: true"},

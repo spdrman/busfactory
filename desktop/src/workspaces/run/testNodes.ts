@@ -1,4 +1,4 @@
-import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
+import type { GraphNodeDto } from "../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 
 /** A graph node as the bridge sends it, for tests. */
 export function agent(id: string, parent: string | null, over: Partial<GraphNodeDto> = {}): GraphNodeDto {

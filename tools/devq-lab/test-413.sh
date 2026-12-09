@@ -25,7 +25,7 @@ main() {
     | dk run --rm -i --name "bf-lab-$LAB_ID-build" --platform "$PLATFORM" --memory 6g --memory-swap 6g --cpus 4 \
         -v bf-cargo-registry:/usr/local/cargo/registry -v bf-cargo-git:/usr/local/cargo/git -v bf-sccache:/sccache \
         -v "${DEVQ_LAB_TARGET_VOLUME:-bf-t-i4}:/tmp/target" -v "$BIN_VOLUME:/out" -e CARGO_TARGET_DIR=/tmp/target "$RUST_IMAGE" \
-        sh -c 'mkdir /tmp/src && cd /tmp/src && tar -xf - && cargo test -p aibus-devq --locked --test swarm_lab_413 --no-run 2>&1 \
+        sh -c 'mkdir /tmp/src && cd /tmp/src && tar -xf - && cargo test -p busfactory-devq --locked --test swarm_lab_413 --no-run 2>&1 \
                && cp "$(ls -t /tmp/target/debug/deps/swarm_lab_413-* | grep -v "\\.d$" | head -1)" /out/swarm_lab_413'
 
   [ "${DEVQ_LAB_KEEP:-}" = 1 ] || trap cleanup EXIT

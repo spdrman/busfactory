@@ -60,7 +60,7 @@ main() {
     | dk run --rm -i --name "bf-lab-$LAB_ID-build" --platform "$PLATFORM" --memory 6g --memory-swap 6g --cpus 4 \
         -v bf-cargo-registry:/usr/local/cargo/registry -v bf-cargo-git:/usr/local/cargo/git -v bf-sccache:/sccache \
         -v "${DEVQ_LAB_TARGET_VOLUME:-bf-t-i12}:/tmp/target" -v "$BIN_VOLUME:/out" -e CARGO_TARGET_DIR=/tmp/target "$RUST_IMAGE" \
-        sh -c 'mkdir /tmp/src && cd /tmp/src && tar -xf - && cargo build -p aibus --locked 2>&1 && cp /tmp/target/debug/busfactory /out/busfactory'
+        sh -c 'mkdir /tmp/src && cd /tmp/src && tar -xf - && cargo build -p busfactory --locked 2>&1 && cp /tmp/target/debug/busfactory /out/busfactory'
 
   trap cleanup EXIT
   ./up.sh

@@ -14,17 +14,17 @@ the same command, started by hand.
 | Layer | Command | When |
 |---|---|---|
 | Unit | `cargo test --workspace --locked --lib --bins` | every push |
-| Graph conformance | `cargo test --locked -p aibus-graph` (mini); `aibus-graph-causl` for the second backend | every push |
-| Engine integration | `cargo test --locked -p aibus-core --test integration` | every push |
-| TUI snapshots | `cargo test --locked -p aibus-tui` | every push |
-| CLI | `cargo test --locked -p aibus --tests` | every push |
-| Replay | `cargo test --locked -p aibus-testkit --test replay --test session` and `-p aibus-core --test replay` | every push |
-| Capability matrix | `cargo test --locked -p aibus-testkit --test capability_matrix` (`docs/CAPABILITIES.md` is current, the renderer matches its golden page) | every push |
-| Provider contract | `cargo test --locked -p aibus-provider-anthropic -p aibus-provider-openai -p aibus-provider-gemini` (cassettes) | every push |
-| Evidence trace and CLI supervisor | `cargo test --locked -p aibus-trace -p aibus-supervisor` (every spike stream replayed against its golden under `fixtures/claude-code/normalized-282/`, the recorded traces of `fixtures/claude-code/traces-284/` against their golden graph, timeline, inspectors and replay under `views-284/` with a seeded 32,000-trace fuzz run through every view (#284), the store's crash and restart cases, the host against stand-in CLIs, a seeded 40,000-line fuzz run; never the real CLI) | every push |
+| Graph conformance | `cargo test --locked -p busfactory-graph` (mini); `busfactory-graph-causl` for the second backend | every push |
+| Engine integration | `cargo test --locked -p busfactory-core --test integration` | every push |
+| TUI snapshots | `cargo test --locked -p busfactory-tui` | every push |
+| CLI | `cargo test --locked -p busfactory --tests` | every push |
+| Replay | `cargo test --locked -p busfactory-testkit --test replay --test session` and `-p busfactory-core --test replay` | every push |
+| Capability matrix | `cargo test --locked -p busfactory-testkit --test capability_matrix` (`docs/CAPABILITIES.md` is current, the renderer matches its golden page) | every push |
+| Provider contract | `cargo test --locked -p busfactory-provider-anthropic -p busfactory-provider-openai -p busfactory-provider-gemini` (cassettes) | every push |
+| Evidence trace and CLI supervisor | `cargo test --locked -p busfactory-trace -p busfactory-supervisor` (every spike stream replayed against its golden under `fixtures/claude-code/normalized-282/`, the recorded traces of `fixtures/claude-code/traces-284/` against their golden graph, timeline, inspectors and replay under `views-284/` with a seeded 32,000-trace fuzz run through every view (#284), the store's crash and restart cases, the host against stand-in CLIs, a seeded 40,000-line fuzz run; never the real CLI) | every push |
 | Provider contract, live | `... --features live-tests --test live`, see `docs/PROVIDERS.md` | nightly, opt-in; locally, or `nightly.yml` by hand |
-| Benchmarks | `cargo bench --locked -p aibus-core` and `-p aibus-tui` with `AIBUS_BENCH_GATE=1` | nightly, and when `state/` or `tui/` changed; locally, or `bench.yml` by hand |
-| Security | `cargo test --locked -p aibus-core --test security`, `-p aibus-tui --test security_commands` and `-p aibus --test mcp_security` (the rows of `docs/SECURITY.md`; `security/commands.rs` and `security_commands.rs` are the cross-cutting rules for the registry's commands) | every push |
+| Benchmarks | `cargo bench --locked -p busfactory-core` and `-p busfactory-tui` with `BUSFACTORY_BENCH_GATE=1` | nightly, and when `state/` or `tui/` changed; locally, or `bench.yml` by hand |
+| Security | `cargo test --locked -p busfactory-core --test security`, `-p busfactory-tui --test security_commands` and `-p busfactory --test mcp_security` (the rows of `docs/SECURITY.md`; `security/commands.rs` and `security_commands.rs` are the cross-cutting rules for the registry's commands) | every push |
 | Fuzz | `cargo fuzz run <target>` for each target in `fuzz/` (`commands_send` included, seeded with every documented command) | nightly; `nightly.yml` by hand (a no-op until `fuzz/` exists) |
 
 Before a release I run the "every push" rows above as one signed attestation, fenced in docker:
@@ -38,22 +38,22 @@ The `pre-commit` hook's rustfmt ratchet (new files and files that were clean mus
 A red e2e run keeps its container log as `release-e2e-log.*` in the caller's `TMPDIR` on purpose (a container killed for memory shows up as a missing EXIT line there); I delete those by hand once I have read them. The release gate scripts and git hooks (`tools/release-attest`, `tools/release-gate`, `.githooks`) call `/usr/bin/mktemp` by absolute path, so a `mktemp` earlier on `PATH` cannot choose what an exit trap removes; the two release runners (`tests/release-gate/run.sh` and `tests/release-attest/run.sh`) put a spy `mktemp` first on `PATH` and fail if any of those calls reaches it. All three runners, `tests/pre-commit/run.sh` included, make their own temp dir with `/usr/bin/mktemp`; the pre-commit runner has no spy: the hook it tests calls `/usr/bin/mktemp` by absolute path (for its rustfmt stderr file), so a `mktemp` earlier on `PATH` cannot reach it, and a spy there would never be hit. The other bare `mktemp` calls (`install.sh`, `packaging/homebrew/render-formula.sh`, `tools/record-replay.sh` and `tests/installers/*.sh`) stay as they are on purpose: the installer runs with the caller's own `PATH` and resolves `curl`, `tar` and `rm` through it as well, so a hostile `PATH` already owns it, and the formula renderer and the installer tests run in throwaway containers (some of them Alpine, where `mktemp` is busybox's and there is no `/usr/bin/mktemp`).
 
 The conformance row says "both backends when available": the `causl-differential` job in
-`.github/workflows/causl-spike.yml` (manual dispatch) runs the `aibus-graph-causl` conformance and
+`.github/workflows/causl-spike.yml` (manual dispatch) runs the `busfactory-graph-causl` conformance and
 differential tests with `--features causl-rs`, plus the side-by-side `commit_stream` bench. The
 crate is private, so the job's fetch step needs the repository secret `CAUSL_CI_BUILD_1` and is the
 only step that sees it. See `docs/BUILD.md`.
 
 ## The evidence trace and the CLI supervisor
 
-`aibus-trace` and `aibus-supervisor` (#282) are tested without the real Claude Code CLI. The spike's captured runs (`fixtures/claude-code/spike-281/`) are fed through the normaliser with the arrival times the spike recorded, so every event is stamped the way a live run would stamp it, and the projection of each one is compared with a golden in `fixtures/claude-code/normalized-282/` (stream alone, and stream plus hooks). A changed golden is rewritten with `AIBUS_BLESS=1 cargo test -p aibus-supervisor --test fixtures`, and read before it is committed. The process host is tested against small shell scripts launched by absolute path the way the real CLI is; `tests/fuzz.rs` is a seeded run of 40,000 random, mutated and shaped lines plus a flood of 100,000 unique ids, every push.
+`busfactory-trace` and `busfactory-supervisor` (#282) are tested without the real Claude Code CLI. The spike's captured runs (`fixtures/claude-code/spike-281/`) are fed through the normaliser with the arrival times the spike recorded, so every event is stamped the way a live run would stamp it, and the projection of each one is compared with a golden in `fixtures/claude-code/normalized-282/` (stream alone, and stream plus hooks). A changed golden is rewritten with `BUSFACTORY_BLESS=1 cargo test -p busfactory-supervisor --test fixtures`, and read before it is committed. The process host is tested against small shell scripts launched by absolute path the way the real CLI is; `tests/fuzz.rs` is a seeded run of 40,000 random, mutated and shaped lines plus a flood of 100,000 unique ids, every push.
 
-The Phase 1 reference suite (#285) is `crates/aibus/tests/reference_285.rs`: ten repo-review cases (native delegation, failed tool, timeout, cancelled run, restart, overlapping output, malformed event, missing usage, approval, trace replay) run offline against the spike's recordings and the stand-in CLIs in `fixtures/claude-code/reference-285/stand-ins/`, and the run has to produce the committed `scorecard.json` and `example-trace/` byte for byte (`AIBUS_BLESS=1 cargo test -p aibus --test reference_285` rewrites them; read the diff). `live_reference` is ignored by default, needs `AIBUS_REFERENCE_LIVE=1` and an `AIBUS_REFERENCE_OUT` directory, runs the real CLIs that are installed and signed in, and is never part of CI. A `defect_*` test is written red and ignored until its issue is fixed, then un-ignored (the one for #324 now passes). The results and the Phase 2 recommendation are in `docs/spikes/A1.5-reference-pilot/`.
+The Phase 1 reference suite (#285) is `crates/busfactory/tests/reference_285.rs`: ten repo-review cases (native delegation, failed tool, timeout, cancelled run, restart, overlapping output, malformed event, missing usage, approval, trace replay) run offline against the spike's recordings and the stand-in CLIs in `fixtures/claude-code/reference-285/stand-ins/`, and the run has to produce the committed `scorecard.json` and `example-trace/` byte for byte (`BUSFACTORY_BLESS=1 cargo test -p busfactory --test reference_285` rewrites them; read the diff). `live_reference` is ignored by default, needs `BUSFACTORY_REFERENCE_LIVE=1` and a `BUSFACTORY_REFERENCE_OUT` directory, runs the real CLIs that are installed and signed in, and is never part of CI. A `defect_*` test is written red and ignored until its issue is fixed, then un-ignored (the one for #324 now passes). The results and the Phase 2 recommendation are in `docs/spikes/A1.5-reference-pilot/`.
 
-The views of #284 (`aibus_trace::view`, `busfactory runs`, `/runs`) are tested on recorded traces rather than on hand-written ones: `aibus-supervisor/tests/traces_284.rs` stores every spike run through the normaliser and a real `TraceStore` under `fixtures/claude-code/traces-284/` (stream alone, stream plus hooks, and one with payloads kept), and checks on every push that the store still writes those exact bytes. `aibus-trace/tests/view.rs` renders every one of them against its golden in `fixtures/claude-code/views-284/` (graph, timeline and an inspector per node in `<run>.txt`, the replay in `<run>.replay.txt`, the fleet in `fleet.txt`), and runs hand-made hostile traces and a seeded 32,000-trace fuzz run through every view. `AIBUS_BLESS=1 cargo test -p aibus-supervisor --test traces_284` rewrites the traces and `AIBUS_BLESS=1 cargo test -p aibus-trace --test view` the goldens; read the diff before committing either. `aibus/tests/runs_cli.rs` checks the commands print the same strings, and `aibus-tui/tests/runs_screen.rs` the screen, with its frames in `tests/snapshots/runs_*.txt`.
+The views of #284 (`busfactory_trace::view`, `busfactory runs`, `/runs`) are tested on recorded traces rather than on hand-written ones: `busfactory-supervisor/tests/traces_284.rs` stores every spike run through the normaliser and a real `TraceStore` under `fixtures/claude-code/traces-284/` (stream alone, stream plus hooks, and one with payloads kept), and checks on every push that the store still writes those exact bytes. `busfactory-trace/tests/view.rs` renders every one of them against its golden in `fixtures/claude-code/views-284/` (graph, timeline and an inspector per node in `<run>.txt`, the replay in `<run>.replay.txt`, the fleet in `fleet.txt`), and runs hand-made hostile traces and a seeded 32,000-trace fuzz run through every view. `BUSFACTORY_BLESS=1 cargo test -p busfactory-supervisor --test traces_284` rewrites the traces and `BUSFACTORY_BLESS=1 cargo test -p busfactory-trace --test view` the goldens; read the diff before committing either. `busfactory/tests/runs_cli.rs` checks the commands print the same strings, and `busfactory-tui/tests/runs_screen.rs` the screen, with its frames in `tests/snapshots/runs_*.txt`.
 
 ## The test kit
 
-`aibus-testkit` is where the shared fixtures live:
+`busfactory-testkit` is where the shared fixtures live:
 
 * `xdg_temp()` gives a throw-away `$HOME` with the four XDG directories under it and a `Paths`
   resolved from it (it never reads the process environment, so tests can run side by side).
@@ -71,7 +71,7 @@ The views of #284 (`aibus_trace::view`, `busfactory runs`, `/runs`) are tested o
 
 ## Engine integration
 
-`crates/aibus-core/tests/integration/` has one test for each bullet of 10 section 4, named after
+`crates/busfactory-core/tests/integration/` has one test for each bullet of 10 section 4, named after
 what it asserts. `rig.rs` is the orchestrated engine (a real lead, the orchestrator, the effects
 executor, a launcher that gives each child its own scripted fake), `solo.rs` is one lead run for the
 cases that need no orchestrator. Both sit on `xdg_temp()` and `capture_logs()`, so every test ends
@@ -92,17 +92,17 @@ A fixture is a directory under `tests/replay/`:
 * `snapshot.hash`, the FNV-1a hash of the snapshot after replaying the stream;
 * `views.json`, every `view:` node after the replay with the dashboard's views registered.
 
-`aibus-testkit/tests/replay.rs` replays each one, asserts the hash and the `view:` nodes, and
+`busfactory-testkit/tests/replay.rs` replays each one, asserts the hash and the `view:` nodes, and
 fails a fixture that takes a second or more. There are 22. `tools/record-replay.sh` is the list of
 scenarios, each a script plus one command line (the M1 to M5 exits: a plain run, tool turns, a
 retry, a failure, `max_turns`, a budget stop, a denied permission, a hook that blocks, delegation,
 the advisor, `same_error_x2`, the router sharp and split, compaction, a ledger and a handoff).
 
-To record or re-record, run it in the build container after building `aibus`:
+To record or re-record, run it in the build container after building `busfactory`:
 
 ```
-AIBUS=/tmp/target/debug/busfactory tools/record-replay.sh            # all of them
-AIBUS=/tmp/target/debug/busfactory tools/record-replay.sh router-split   # one
+BUSFACTORY=/tmp/target/debug/busfactory tools/record-replay.sh            # all of them
+BUSFACTORY=/tmp/target/debug/busfactory tools/record-replay.sh router-split   # one
 ```
 
 For a new scenario add a `rec <name> <expected exit code> <script> <agent file or -> <args>` line.
@@ -117,25 +117,25 @@ stepped by the session code and not recorded; the CLI test in `continuity_cli.rs
 
 ### Running the suites against another graph backend
 
-The second backend is `aibus-graph-causl` (outside the workspace, with its own lockfile). Three
+The second backend is `busfactory-graph-causl` (outside the workspace, with its own lockfile). Three
 things use the harness; the first two already run there, the third is C2.4's to switch on.
 
-1. Conformance: `crates/aibus-graph-causl/tests/causl.rs` includes the suite file with `#[path]`
+1. Conformance: `crates/busfactory-graph-causl/tests/causl.rs` includes the suite file with `#[path]`
    and calls `conformance::<case>(CauslGraph::new)` for each case. A new case in
-   `aibus-graph/tests/conformance/mod.rs` needs one more name in the `cases!` list there.
-2. Replay, hash and differential: `crates/aibus-graph-causl/tests/differential.rs` replays every
+   `busfactory-graph/tests/conformance/mod.rs` needs one more name in the `cases!` list there.
+2. Replay, hash and differential: `crates/busfactory-graph-causl/tests/differential.rs` replays every
    fixture on mini and on causl and asserts equal snapshot bytes, graph time and commit intents,
-   plus the recorded hash on causl. It only uses `aibus-core`, so it needs no new dependency.
+   plus the recorded hash on causl. It only uses `busfactory-core`, so it needs no new dependency.
    Both are behind `--features causl-rs`.
 3. Replay, `view:` nodes (item 3 of 10 section 5): add
-   `aibus-testkit = { path = "../aibus-testkit" }` under `[dev-dependencies]` in
-   `crates/aibus-graph-causl/Cargo.toml`, refresh that crate's `Cargo.lock` (it needs the token,
+   `busfactory-testkit = { path = "../busfactory-testkit" }` under `[dev-dependencies]` in
+   `crates/busfactory-graph-causl/Cargo.toml`, refresh that crate's `Cargo.lock` (it needs the token,
    so do it in the causl workflow or on a machine that has it), and add:
 
    ```rust
-   use aibus_graph::mini::MiniGraph;
-   use aibus_graph_causl::CauslGraph;
-   use aibus_testkit::replay::{assert_replays, assert_same_on_both, fixtures};
+   use busfactory_graph::mini::MiniGraph;
+   use busfactory_graph_causl::CauslGraph;
+   use busfactory_testkit::replay::{assert_replays, assert_same_on_both, fixtures};
 
    #[test]
    fn every_fixture_replays_on_causl() {
@@ -147,13 +147,13 @@ things use the harness; the first two already run there, the third is C2.4's to 
    ```
 
    Both functions take a constructor (`fn() -> G`), so the backend is the only thing that changes.
-   `aibus_testkit::big_session(CauslGraph::new)` builds the reference session on it the same way.
+   `busfactory_testkit::big_session(CauslGraph::new)` builds the reference session on it the same way.
 
 The integration suite is not backend-generic, see above.
 
 ## Provider cassettes
 
-Every provider adapter runs the same suite, `aibus_testkit::conformance::run(provider, server,
+Every provider adapter runs the same suite, `busfactory_testkit::conformance::run(provider, server,
 fixtures)`. It starts a scripted fake server on a loopback port (no network, no keychain, no real
 provider), builds the adapter with the server's `base_url`, and plays one fixture per case. The
 cases are fixed: text, tool use, parallel tool calls, the stop reasons, every error status
@@ -168,7 +168,7 @@ redactor leaves every fixture unchanged.
 A fixture comes in two forms and the kit reads both:
 
 * `tests/cassettes/<name>.http`, the recorded form: `HTTP <status>`, header lines, a blank line,
-  the body. The redaction test in `aibus-core` walks these too.
+  the body. The redaction test in `busfactory-core` walks these too.
 * `tests/fixtures/<name>.json`, the scripted form, for what a recording cannot say. It names the
   `status`, `headers`, an optional `delay_ms`, and either a `body` or a list of `steps`
   (`{"event": "..", "data": {..}, "delay_ms": 20}`, or `{"raw": ".."}` for a deliberately broken
@@ -176,7 +176,7 @@ A fixture comes in two forms and the kit reads both:
   chunk (a real broken stream) and `hang` holds it open until the client leaves, which is what the
   cancel case uses (`Fixture::hang_after(n)` turns a recording into one).
 
-`crates/aibus-testkit/tests/conformance_broken.rs` keeps the suite honest: a wrapper that drops
+`crates/busfactory-testkit/tests/conformance_broken.rs` keeps the suite honest: a wrapper that drops
 `ToolUseEnd`, swallows cancel, or logs the key must turn it red. Each adapter has one conformance
 test (`tests/conformance.rs` in its crate); what is specific to a provider (cache breakpoints,
 thinking signatures, effort headers, Kimi's reasoning round trip) stays in its `cassettes.rs`.
@@ -185,12 +185,12 @@ Anthropic cassettes, Bedrock the same events framed as an event stream. `malform
 Bedrock with a reason (there is no SSE to malform); `models` and `count_tokens` play against the static
 table and the `None` answer, and `verify` is the one real one-token probe.
 
-To record a case from a real account, run the live suite with `AIBUS_LIVE_ACCOUNT=<name>`, the
-account's key in `AIBUS_LIVE_KEY_<NAME>` and `AIBUS_RECORD=1`:
+To record a case from a real account, run the live suite with `BUSFACTORY_LIVE_ACCOUNT=<name>`, the
+account's key in `BUSFACTORY_LIVE_KEY_<NAME>` and `BUSFACTORY_RECORD=1`:
 
 ```
-AIBUS_RECORD=1 AIBUS_LIVE_ACCOUNT=work AIBUS_LIVE_KEY_WORK=... \
-  cargo test -p aibus-provider-anthropic --features live-tests --test live
+BUSFACTORY_RECORD=1 BUSFACTORY_LIVE_ACCOUNT=work BUSFACTORY_LIVE_KEY_WORK=... \
+  cargo test -p busfactory-provider-anthropic --features live-tests --test live
 ```
 
 The answers land in `tests/cassettes/live/<case>.http` with the key and the account's ids
@@ -199,24 +199,24 @@ them in the crate's `tests/conformance.rs`.
 
 ## The MCP conformance harness
 
-`crates/aibus/tests/common/mcp_client.rs` is a scripted MCP client: it starts `busfactory mcp <args>` in the `xdg_temp()` home, speaks newline JSON-RPC, and keeps every stdout line so a test can check that nothing but JSON-RPC came out. `McpClient::v2026_07_28` sends `_meta` (protocol version, client capabilities, client info) on every request and has no handshake, `McpClient::v2025_11_25` runs `initialize` and `notifications/initialized`. `discover`, `list_tools` (it follows cursors), `call`, `read_resource`, `list_prompts`, `get_prompt` and `raw` cover the rest. A server that exits before it answers is reported with its exit status and its stderr, so a binary without the subcommand fails every test with "unrecognized subcommand".
+`crates/busfactory/tests/common/mcp_client.rs` is a scripted MCP client: it starts `busfactory mcp <args>` in the `xdg_temp()` home, speaks newline JSON-RPC, and keeps every stdout line so a test can check that nothing but JSON-RPC came out. `McpClient::v2026_07_28` sends `_meta` (protocol version, client capabilities, client info) on every request and has no handshake, `McpClient::v2025_11_25` runs `initialize` and `notifications/initialized`. `discover`, `list_tools` (it follows cursors), `call`, `read_resource`, `list_prompts`, `get_prompt` and `raw` cover the rest. A server that exits before it answers is reported with its exit status and its stderr, so a binary without the subcommand fails every test with "unrecognized subcommand".
 
-`common/transcript.rs` records the exchanges and compares them with `fixtures/mcp-server/<scenario>.jsonl`. It drops ids, the request `_meta`, and the `resultType`, `ttlMs` and `cacheScope` framing, and turns ULIDs, timestamps and the temp home into `<ulid>`, `<time>` and `<home>`, so one golden file serves both protocols. `AIBUS_UPDATE_TRANSCRIPTS=1` rewrites the file; read the diff before you commit it.
+`common/transcript.rs` records the exchanges and compares them with `fixtures/mcp-server/<scenario>.jsonl`. It drops ids, the request `_meta`, and the `resultType`, `ttlMs` and `cacheScope` framing, and turns ULIDs, timestamps and the temp home into `<ulid>`, `<time>` and `<home>`, so one golden file serves both protocols. `BUSFACTORY_UPDATE_TRANSCRIPTS=1` rewrites the file; read the diff before you commit it.
 
 `common/schema.rs` gained the 2020-12 keywords the tool schemas use (see its header) and `lint_2020_12`, which checks a whole schema rather than the branches a value reaches.
 
-`tests/mcp_server.rs` is the suite the server has to pass, `tests/mcp_harness.rs` tests the harness itself against `fixtures/mcp/server.sh` and needs no server. Both run in the `cargo test --locked -p aibus --tests` row.
+`tests/mcp_server.rs` is the suite the server has to pass, `tests/mcp_harness.rs` tests the harness itself against `fixtures/mcp/server.sh` and needs no server. Both run in the `cargo test --locked -p busfactory --tests` row.
 
 ## Frame snapshots
 
 A frame snapshot is the text of a `TestBackend` buffer, one row per line with the trailing blanks
-trimmed, compared with a file in `crates/aibus-tui/tests/snapshots/`. A second file next to it,
+trimmed, compared with a file in `crates/busfactory-tui/tests/snapshots/`. A second file next to it,
 `<name>.styles.txt`, holds the `fg`, `bg` and modifier runs per row, so a colour regression fails
 too. The animation is driven by the tick counter the test injects, so a frame is the same on every
 run and every machine.
 
-The helpers are `assert_frame!` and `assert_styles!` in `aibus-testkit`
-(`crates/aibus-testkit/src/tui.rs`), and `Rig` in `crates/aibus-tui/tests/common/mod.rs` for
+The helpers are `assert_frame!` and `assert_styles!` in `busfactory-testkit`
+(`crates/busfactory-testkit/src/tui.rs`), and `Rig` in `crates/busfactory-tui/tests/common/mod.rs` for
 frames that come out of synthetic key and mouse events.
 
 The spec asks for `cargo insta`. I did not add it: the checker above was already in place from
@@ -225,18 +225,18 @@ without a new dependency or a second review tool. The workflow is the same shape
 
 ```
 # 1. run the tests; a changed frame fails and prints the old and the new one
-cargo test -p aibus-tui
+cargo test -p busfactory-tui
 
 # 2. when the change is on purpose, rewrite the files
-AIBUS_UPDATE_SNAPSHOTS=1 cargo test -p aibus-tui
+BUSFACTORY_UPDATE_SNAPSHOTS=1 cargo test -p busfactory-tui
 
 # 3. read the diff before committing it
-git diff crates/aibus-tui/tests/snapshots
+git diff crates/busfactory-tui/tests/snapshots
 ```
 
 Review the diff like code. A cursor that moved, a border that changed colour or a column that
 shifted is a real change. A snapshot that is missing fails with a message that names the file; the
-first run with `AIBUS_UPDATE_SNAPSHOTS=1` creates it.
+first run with `BUSFACTORY_UPDATE_SNAPSHOTS=1` creates it.
 
 ## What is covered
 
@@ -249,7 +249,7 @@ first run with `AIBUS_UPDATE_SNAPSHOTS=1` creates it.
 
 ## Contrast
 
-`crates/aibus-tui/tests/theme_contrast.rs` measures every text and background pair of the themes
+`crates/busfactory-tui/tests/theme_contrast.rs` measures every text and background pair of the themes
 and pins the number. A palette change shows up there as a failing ratio.
 
 ## The EPIC A acceptance index

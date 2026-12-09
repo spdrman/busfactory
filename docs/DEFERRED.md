@@ -4,8 +4,8 @@ Things I cut from an issue's scope on purpose, with where they stand. One sectio
 
 ## #373 send guidance to a Claude Code session (phase 2 of #348)
 
-* Fork into aibus (start a new session from a tapped one) is not built. It is a follow-up.
-* The live check of the `[aibus]` message line is not done. The line format for a sender that is not a Claude session is not documented, so the tests pin what aibus controls (consent, limits, audit, refusals), not what the session does with the line. Someone with a real session needs to send one line and see how the session's own screen shows it.
+* Fork into busfactory (start a new session from a tapped one) is not built. It is a follow-up.
+* The live check of the `[busfactory]` message line is not done. The line format for a sender that is not a Claude session is not documented, so the tests pin what busfactory controls (consent, limits, audit, refusals), not what the session does with the line. Someone with a real session needs to send one line and see how the session's own screen shows it.
 * Delivery is always reported as `delivery unknown`. Marking a send delivered needs a later event that proves it, and phase 1's hook events do not name the message.
 * The rate limit counts the audit rows inside the session's lock, but the count is global and the lock is per session, so two different sessions sent to at the same instant can each see 9 rows and both send. Each send still needs a person at a terminal, so I left it. A global flock around count and append would close it.
 * The socket is checked before the confirmation and connected to after it. Re-checking right before `connect`, a parent directory owner and mode check, and a peer credential check after connect would close the window. Not done.
@@ -18,7 +18,7 @@ Work that was in scope for an issue once and got cut to fit. Nothing here has an
 
 I did `runtime = "attached"` in #353, and `step_ack`, tool-call correlation and a cooperative interrupt in #346. These three are left...
 
-* **Channels as a push transport.** `--dangerously-load-development-channels` would let aibus push a step or an interrupt into a Claude Code session instead of waiting for it to pull. Not built, and not checked against a live client. Until it is, an interrupt reaches the agent only on its next `step_ack`, `step_tool_call` or `next_step`.
+* **Channels as a push transport.** `--dangerously-load-development-channels` would let busfactory push a step or an interrupt into a Claude Code session instead of waiting for it to pull. Not built, and not checked against a live client. Until it is, an interrupt reaches the agent only on its next `step_ack`, `step_tool_call` or `next_step`.
 * **Codex push.** Whether a second client can attach to the thread the terminal shows, to start, steer and interrupt through the app-server, is unanswered. It needs a live Codex install and a session of the owner's, so it is an owner step.
 * **A non-letter chord to accept an attach.** The typed `/attach accept <code>` stays. A chord only matters if the owner wants it instead of the code, and nobody asked for it yet.
 
@@ -74,7 +74,7 @@ dry run. These parts are not in it:
 - **No run path uses the scheduler yet.** `busfactory workflow run`, the `workflow` tool and the TUI still
   walk the chain runner (`workflow::execute`). Wiring one host onto `Scheduler::advance` / `report` is the
   next step, and the "the scheduler (#288) runs it" refusals stay until a host exists.
-- **The chain runner's OpenRouter-account steps.** An `aibus` step whose account (or per-account
+- **The chain runner's OpenRouter-account steps.** A `busfactory` step whose account (or per-account
   fallback) is OpenRouter's runs on the chain runner without asking Jev, because the chain runner
   delegates with `account: None` and the account is picked in the launcher, which does not know the
   run is a workflow step. Threading that through `Command::Delegate` touches about 24 call sites, so it
@@ -90,15 +90,15 @@ dry run. These parts are not in it:
 - **Cost and latency preference** (spec 5.2 rule 6): nothing has evidence-backed numbers, so there is
   no ranking rather than a made-up one.
 
-## #289 A2.4 Durable aibus state, checkpoints, attempts and crash reconciliation
+## #289 A2.4 Durable busfactory state, checkpoints, attempts and crash reconciliation
 
 I landed durable journaled transitions, `requires_reconciliation`, a new attempt id per retry with the old trace kept read-only, and the persisted handoff spent set (`workflow::durable`, D-289). These parts are not in it:
 
 - **No host uses `Run` yet.** Like the scheduler (#288), nothing in `busfactory workflow run`, the TUI or the MCP tool drives it, and nothing chooses where `<root>` lives. That comes with the host wiring.
 - **Queue position and checkpoint references.** There is no queue across runs to have a position in yet, and no step writes a checkpoint the journal could point to.
-- **Recorded-trace replay across attempts, `rerun --isolated`, and the manifest and environment-difference reports.** `trace` reads any attempt's records, but there is no command, no rendering and no environment manifest to diff. The command spelling question (`aibus rerun` or `busfactory runs rerun`) stays open with it.
+- **Recorded-trace replay across attempts, `rerun --isolated`, and the manifest and environment-difference reports.** `trace` reads any attempt's records, but there is no command, no rendering and no environment manifest to diff. The command spelling question (`busfactory rerun` or `busfactory runs rerun`) stays open with it.
 - **Vendor-session resume capability gates.** A vendor step is never resumed: it starts over in a new session after a yes. A documented resume API per vendor, and how `/resume` (#124) maps onto `vendor_resume`, are not done.
-- **Detecting live or orphaned CLI processes.** The run lock tells a live aibus from a dead one; a child process that outlived its aibus is not looked for.
+- **Detecting live or orphaned CLI processes.** The run lock tells a live busfactory from a dead one; a child process that outlived its busfactory is not looked for.
 - **Causl.** Spec 7.4 asks for its event persistence and snapshot durability to be validated before crash recovery depends on it; nobody has, so the journal is plain JSONL.
 - **Crash-safety edges the review found.** The new run directory's entry in `<root>` is not synced after it is created, so a power cut right after `create` could lose the whole run. `retry` returns an error if making the old journal read-only fails, although by then the run already is the new attempt. `open` does not check a retry's `previous` id or carried spent set against the earlier attempt's journal. And the failed-write cut-back (the `broken` latch) and the skip of an empty attempt in `open` have no tests, since both need fault injection.
 - **Upgrades.** A new Jev policy revision makes `Scheduler::new` refuse the pinned plan, so a run that was in flight across an upgrade cannot be reopened. It fails closed; carrying such a run over (or finishing it on the old revision) is not designed.
@@ -106,13 +106,13 @@ I landed durable journaled transitions, `requires_reconciliation`, a new attempt
 
 ## #290 A2.5 Git worktree attempts, artifacts, code review and fleet UX
 
-I cut this to the library layer in `aibus_core::worktree`: a worktree per write attempt with its base commit pinned under `refs/aibus/base/<id>`, one repository lock around every change to the repository, cleanup that keeps uncommitted work, and `review` / `approve` / `reject` with no automatic merge. These parts are not in it:
+I cut this to the library layer in `busfactory_core::worktree`: a worktree per write attempt with its base commit pinned under `refs/busfactory/base/<id>`, one repository lock around every change to the repository, cleanup that keeps uncommitted work, and `review` / `approve` / `reject` with no automatic merge. These parts are not in it:
 
-- **No host calls approve or reject yet.** There is no `aibus attempts` command, TUI screen or MCP tool, so an operator cannot reach `review`, `approve` or `reject` from the product. That needs a decision on where the prompt lives, and it comes with the scheduler host wiring in #288's deferred list.
+- **No host calls approve or reject yet.** There is no `busfactory attempts` command, TUI screen or MCP tool, so an operator cannot reach `review`, `approve` or `reject` from the product. That needs a decision on where the prompt lives, and it comes with the scheduler host wiring in #288's deferred list.
 - **The fleet view is `/runs` as it is (#284).** It does not list worktree attempts, and the issue's "pause" is not built: no documented CLI control capability pauses a run, so there is nothing honest to call. Stop and inspect are the ones `/runs` and `busfactory runs` already have; routing the fleet's stop through #274's `session_cancel` stays open.
 - **Test reports and artifact hashes beyond the patch.** `review` hashes the patch (SHA-256). Running the project's tests in the attempt, storing their report, hashing other artifacts, and writing the task-run association and git status before and after into the run manifest (spec 4.3) are not done.
 - **Resuming a path is not exclusive.** `create` on a worktree that is already there hands it back, so two runs given the same run id share one tree. Distinct run ids never do. A claim on the attempt (a lock file that dies with its process) would close this.
-- **A second `approve` after a conflict.** The conflict is aborted and the attempt kept on `aibus/<id>`, but calling `approve` again fails on the existing branch. Resolving the conflict, by rebasing the attempt or merging by hand, is the operator's job for now.
+- **A second `approve` after a conflict.** The conflict is aborted and the attempt kept on `busfactory/<id>`, but calling `approve` again fails on the existing branch. Resolving the conflict, by rebasing the attempt or merging by hand, is the operator's job for now.
 - **Ignored files** in a rejected or approved attempt are not captured in its patch, and `reject` removes them with the checkout.
 - **Windows** is untested: paths and the lock use `fs4`, but I only ran the tests on Linux.
 - **Two small things in `create`** (from review): the parent directory is made before the "inside the repository" check, so a refused path can leave an empty directory behind, and `git worktree prune` there clears every stale registration of the repository, not only this attempt's.
@@ -124,7 +124,7 @@ I fixed the protected-path rule and the path-tool specifiers so they compare res
 gaps came up in review that were already there before this change, and I left them alone:
 
 - **Case-insensitive filesystems.** The protected-home check (`starts_with`) and the glob match are
-  case-sensitive, so on APFS (or any case-insensitive volume) a write to `~/.CONFIG/AIBUS/x` that
+  case-sensitive, so on APFS (or any case-insensitive volume) a write to `~/.CONFIG/BUSFACTORY/x` that
   creates new directories, or to `/tmp/OUT/x` against a deny on `/tmp/out/**`, isn't caught by the
   rule. Fixing it means folding case per volume (or comparing against what the filesystem reports
   for the existing part of the path), which is its own change.
@@ -139,7 +139,7 @@ Scope I cut on purpose, with where it goes. I add a section per piece of work an
 
 I built the shell, the four workspaces from a list, the shared primitives and tokens, theme, shortcuts, state notices, safe external links and the saved dock layout, all in `desktop/src`. Left for later...
 
-- **The bridge wiring.** The Tauri commands and the `Channel` that carry a `Request` to `aibus_bridge::handle_json` are not added: `desktop/src-tauri` still only has the two spike commands. The Run and Trace workspaces keep reading the fixture replay. It needs a build of `src-tauri` with WebKitGTK, which the main gate does not have.
+- **The bridge wiring.** The Tauri commands and the `Channel` that carry a `Request` to `busfactory_bridge::handle_json` are not added: `desktop/src-tauri` still only has the two spike commands. The Run and Trace workspaces keep reading the fixture replay. It needs a build of `src-tauri` with WebKitGTK, which the main gate does not have.
 - **Live tailing and the open-run summary row** (both listed under B1.3) wait on that wiring.
 - **An opener command for external links.** `ExternalLink` only accepts plain https URLs and hands them to an injected opener. The default is `window.open` with `noopener,noreferrer`, which a Tauri webview may block. A host command (no shell or opener plugin in the capability) is the proper fix and needs the Rust build too.
 - **Native window size and position across restart.** The dock layout, workspace and theme persist in webview storage. The window frame itself needs `tauri-plugin-window-state` (or a small host command), again Rust. `tauri.conf.json` now sets a 640 by 480 minimum so small windows stay usable.
@@ -150,21 +150,21 @@ I built the shell, the four workspaces from a list, the shared primitives and to
 
 ## B1.3 typed bridge (#306)
 
-I landed the Rust half in `crates/aibus-bridge`: versioned DTOs over the `aibus-trace` projections, the run cursor, gap detection and resubscribe, a bounded channel feed, and the generated TypeScript bindings with a contract test. What I left for the desktop shell (#307):
+I landed the Rust half in `crates/busfactory-bridge`: versioned DTOs over the `busfactory-trace` projections, the run cursor, gap detection and resubscribe, a bounded channel feed, and the generated TypeScript bindings with a contract test. What I left for the desktop shell (#307):
 
-- The Tauri commands and the `Channel` that carry a `Request` to `aibus_bridge::handle_json` and a batch to the UI. `ts/bridge.ts` takes an injected `invoke`, so wiring it is one function there.
+- The Tauri commands and the `Channel` that carry a `Request` to `busfactory_bridge::handle_json` and a batch to the UI. `ts/bridge.ts` takes an injected `invoke`, so wiring it is one function there.
 - Live tailing. `stream` and `handle` re-read the trace file per call, which is right for a recorded run and for catch-up, but a run still being written wants a watcher that pushes new batches. The cursor protocol does not change.
 - A second `RunRow` style summary for a run that is still open (the fleet row is built from the whole file today).
 - Running the generated TS through `tsc` and a React consumer in CI: the contract test checks the bindings against the Rust and that `bridge.ts` imports only generated types, and I type-checked `bridge.ts` by hand, but there is no TS toolchain in the workspace yet.
-- The "TUI and desktop share state" check from the issue: the bridge reads the same `aibus_trace::project` and `view::fleet` the TUI uses, so there is no second projection, but nothing yet drives both from one running session (that needs the control socket of #274 and the shell).
+- The "TUI and desktop share state" check from the issue: the bridge reads the same `busfactory_trace::project` and `view::fleet` the TUI uses, so there is no second projection, but nothing yet drives both from one running session (that needs the control socket of #274 and the shell).
 
 ## #305 B1.2 Shared React components (PR #374)
 
 What #305 closes with: six primitives (`Button`, `TextBox`, `Checkbox`, `FormRow`, `Dialog`, `Tabs`) and
-the design tokens in `shared-ui/`, the npm licence gate, and the `consumers/aibus-smoke` consumer that
+the design tokens in `shared-ui/`, the npm licence gate, and the `consumers/busfactory-smoke` consumer that
 imports them by package name. What I left for later...
 
-- **Desktop app consumption moves to #307 (B1.4).** `desktop/` has no React frontend yet, so the aibus
+- **Desktop app consumption moves to #307 (B1.4).** `desktop/` has no React frontend yet, so the busfactory
   consumer today is the smoke app. B1.4 builds the shell from these primitives and tokens: it adds
   `@sharedui/design-tokens` and `@sharedui/react-primitives` to the desktop `package.json`, imports them
   by name (no copied source), and the smoke app stops being the only consumer.
@@ -189,9 +189,9 @@ imports them by package name. What I left for later...
 
 ## A3.3 evaluation datasets, experiments and suggestions (#293)
 
-I built the library part in `aibus-trace` (`eval`, `experiment`, `suggest`): the case and suite schema, `evaluate` into a versioned `EvaluationResult` with assessor provenance, `plan` and `compare` for A/B experiments over recorded traces, `Comparison::judge`, and four kinds of suggestion. This is what I cut...
+I built the library part in `busfactory-trace` (`eval`, `experiment`, `suggest`): the case and suite schema, `evaluate` into a versioned `EvaluationResult` with assessor provenance, `plan` and `compare` for A/B experiments over recorded traces, `Comparison::judge`, and four kinds of suggestion. This is what I cut...
 
-- **`aibus eval run <suite> --variants A,B` and `busfactory runs compare`.** There is no CLI yet. The functions take recorded runs and the outcomes of the deterministic commands, so nothing drives a provider or runs a test command from them. A runner that launches the variants, runs each case's commands in its fixture checkout and records the outcomes is the next piece.
+- **`busfactory eval run <suite> --variants A,B` and `busfactory runs compare`.** There is no CLI yet. The functions take recorded runs and the outcomes of the deterministic commands, so nothing drives a provider or runs a test command from them. A runner that launches the variants, runs each case's commands in its fixture checkout and records the outcomes is the next piece.
 - **Real timed A/B runs.** The ten cases in `fixtures/eval-293/suite.json` are a schema fixture and the traces in the tests are synthetic, so no number in this PR describes a real provider. Timed runs belong on Mercury through `bench-queue.sh`, once the runner exists.
 - **Reusing the A1.5 corpus (#285).** The ten cases are new; mapping the reference corpus onto the schema is not done.
 - **Suggestions that need events nothing emits yet.** Routing inefficiency, unnecessary model-based routing, overqualified model assignment, unsuitable capability selection and excess approval waiting. `RouteDecided` has no producer, the trace carries a model name only on the lead, and approval requests and resolutions have no shared key to pair on. Not guessed at.
@@ -212,7 +212,7 @@ I built the library part in `aibus-trace` (`eval`, `experiment`, `suggest`): the
 Cut from the reduced scope, still wanted:
 
 - A retention policy (per-project retention and deletion of local traces). Export redaction is in; retention is not.
-- Reading `Destination` and `Revisions` from the aibus config file and a CLI switch. Today they are plain structs a caller fills in.
+- Reading `Destination` and `Revisions` from the busfactory config file and a CLI switch. Today they are plain structs a caller fills in.
 - Langfuse interop. The OTLP body follows the generic OTLP/HTTP shape, but I have not run it against Langfuse, so that row is unverified. Langfuse-specific attribute mapping (`langfuse.*`) is not done.
 - Wiring the completeness diagnostics into the trace inspector.
 - Scheduler decisions and provider sessions as their own spans (route decisions are events on the attempt span for now).
@@ -221,7 +221,7 @@ Cut from the reduced scope, still wanted:
 
 ## H1.5 per-agent track record (#392)
 
-- **Evals result type.** PR #398 (branch `feat/293-evals`, #293 / A3.3) is open now and has `EvaluationResult` in `crates/aibus-trace/src/eval.rs`, but I wrote the `agent eval` scorecard before it and did not merge the two: the scorecard is its own minimal JSON (`scorecard_version` as a string, `agent`, `summary`, `cases[]` with `result`, `reason` and the two exit codes) and `EvaluationResult` is one row per case with `result_version` as a `u32`, a verdict (pass, fail, incomplete), checks and a run context. They should converge later: each case row becomes an `EvaluationResult` with `done_when` as a deterministic check, and the scorecard keeps only the summary, with the version types lined up. It is a different crate and a separate command, so it is a follow-up once #398 lands.
+- **Evals result type.** PR #398 (branch `feat/293-evals`, #293 / A3.3) is open now and has `EvaluationResult` in `crates/busfactory-trace/src/eval.rs`, but I wrote the `agent eval` scorecard before it and did not merge the two: the scorecard is its own minimal JSON (`scorecard_version` as a string, `agent`, `summary`, `cases[]` with `result`, `reason` and the two exit codes) and `EvaluationResult` is one row per case with `result_version` as a `u32`, a verdict (pass, fail, incomplete), checks and a run context. They should converge later: each case row becomes an `EvaluationResult` with `done_when` as a deterministic check, and the scorecard keeps only the summary, with the version types lined up. It is a different crate and a separate command, so it is a follow-up once #398 lands.
 - **Cases only judge by exit codes.** A case passes when the run exits 0 and its `done_when` exits 0. Output matching, scoring and cost or turn budgets per case are not there. Cases run in the project directory, not a scratch copy, so a case whose agent writes files leaves them there.
 - **Learning extraction uses the lead's model** for workers too, one call per finished worker run (at most four a session). A per-agent extraction model is not wired.
 - **Roster suffix is read once at session start.** An agent reload (`reload_on_change`, TUI) rebuilds the roster without it until the next session.
@@ -229,12 +229,12 @@ Cut from the reduced scope, still wanted:
 
 ## A3.4 Visual workflow comparison, causal inspector and reproducibility UX (#294)
 
-I built the library and CLI/TUI side that exists without the desktop UI: `aibus_trace::compare` (two runs side by side), `aibus_trace::causal` (the typed inspector and the reproducibility report), `busfactory runs compare`, `busfactory runs repro`, `runs inspect --node --json` and `/runs compare` and `/runs repro`. These parts of the issue are not in it:
+I built the library and CLI/TUI side that exists without the desktop UI: `busfactory_trace::compare` (two runs side by side), `busfactory_trace::causal` (the typed inspector and the reproducibility report), `busfactory runs compare`, `busfactory runs repro`, `runs inspect --node --json` and `/runs compare` and `/runs repro`. These parts of the issue are not in it:
 
 - **The graphical client.** Click-through causal evidence, trace-gap overlays, a planned-versus-actual graph overlay and the comparison view are desktop work (EPIC B Phase 2), which waits on the #303 conditions. The typed `InspectorView` and `Comparison` are the view models it would read; both serialise to JSON.
 - **Planned versus actual graph comparison.** The comparison does not diff a run's `plan.json` against its execution graph, and says nothing about the critical path or retry paths. `inspect` already prints the plan next to what ran; a structured diff is not built.
 - **Jev reason codes.** The comparison shows the fields of `route_decided` events as recorded (strings and numbers, cleaned). The trace has no documented reason-code field, so nothing is explained or ranked, and a run with no `route_decided` event shows a gap.
-- **Shareable redacted run bundles.** There is no bundle format (manifest, events, artifacts, diffs) and no exporter. What a bundle contains is an open question on the issue. Whether to reuse the `.aibus` container of #271 is undecided.
+- **Shareable redacted run bundles.** There is no bundle format (manifest, events, artifacts, diffs) and no exporter. What a bundle contains is an open question on the issue. Whether to reuse the `.busfactory` container of #271 is undecided.
 - **Git and worktree diff.** No trace records a revision or a diff, so the comparison shows the revision only when an evaluation result is handed in and always shows the diff as a gap. Recording a revision at attempt start and a diff artifact at the end needs the scheduler (#288, #289).
 - **Artifact and diff contents.** Linked artifacts are listed by position, name and payload reference. Their contents are not compared.
 - **`rerun`.** Still refused (#288, #289). `runs repro` says what a rerun would need and what the trace lacks. It does not check anything on this machine against it.
@@ -248,14 +248,14 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 
 * **The gate is not passed.** docs/V1-GATE.md says which Phase 3 exit items are met, partly met or not met. I did not tick anything in #280 and did not tag a release.
 * **Unmaintained dependencies.** `chrono` (ignored in `deny.toml` with a review-by date of 2027-02-25, because `cargo deny` would otherwise fail on it) and `zbus_names`, `zvariant`, `zvariant_derive` (cargo-audit notices only). Nobody enforces the date. Moving `rmcp` off `chrono`, or replacing `keyring`'s Secret Service path, is what removes them.
-* **The causl crate's lock** (`crates/aibus-graph-causl`, private source) was not scanned: the gate image cannot reach the git host. `cargo deny --config crates/aibus-graph-causl/deny.toml ...` needs a run where it can.
-* **`cargo-deny` and `cargo-audit` are not in the `aibus-gate:1.89` image.** I downloaded the release binaries inside the container for the run (docs/SECURITY-REVIEW-295.md). Baking them into the image would make the supply-chain check part of every gate.
+* **The causl crate's lock** (`crates/busfactory-graph-causl`, private source) was not scanned: the gate image cannot reach the git host. `cargo deny --config crates/busfactory-graph-causl/deny.toml ...` needs a run where it can.
+* **`cargo-deny` and `cargo-audit` are not in the `busfactory-gate:1.89` image.** I downloaded the release binaries inside the container for the run (docs/SECURITY-REVIEW-295.md). Baking them into the image would make the supply-chain check part of every gate.
 * **OTLP destination checks (F2).** A plain `http://` endpoint to a public host with credential headers is accepted. It needs the same warning a provider `base_url` already gets, in the place the destination is read from config, which does not exist yet (see the A3.2 list above).
 * **Flag lists for `copilot`, `cursor-agent` and `qwen` (F3).** Same as the A3.1 list above: a real CLI of each has to be read first.
 * **Benchmarks for Phase 2 and 3 code.** The committed baselines cover only the four Phase 0 benches (`commit_stream`, `hydrate_snapshot`, `render_dashboard`, causl `recompute`). The trace store write and replay, `to_otlp`, `compare` and the WASM host have no bench and no baseline. Writing them, and recording a Mercury baseline for each, is the follow-up; each one goes through `/Users/rom/workspace/bench-queue.sh` (docs/V1-GATE.md has what ran for this PR).
 * **A CHANGELOG entry** for everything after 0.2.1. The release workflow reads the entry for the version it cuts, so the version number has to be chosen first, and that is the owner's.
 * **A re-read of the vendor terms** before any release, as the terms gate asks (docs/spikes/A1.1-claude-code/terms-gate.md), and a dated terms record for Codex, Gemini and OpenRouter. I did not fetch any of them for this PR.
-* **The end-to-end demo** of Claude Code, one more official CLI and OpenRouter through aibus. It needs the scheduler host (#288 and #289 wiring) first.
+* **The end-to-end demo** of Claude Code, one more official CLI and OpenRouter through busfactory. It needs the scheduler host (#288 and #289 wiring) first.
 * **A reproducibility manifest file.** `busfactory runs repro` prints what a rerun would need; there is no manifest format to publish.
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
@@ -271,7 +271,7 @@ I wired `workflow run` onto the scheduler. These parts are not in it...
 * **MCP `workflow_run`** still refuses what the chain runner could not run.
 * **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
 * **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
-* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **An account fallback during a busfactory step** can move it to another provider after consent was decided.
 * **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
 
 ## #311 trace timeline and inspector
@@ -315,7 +315,7 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
 - Picking a project directory from inside the app: for now it is where the app was started.
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
-- A step's `model` reaches `aibus` steps on the scheduler host (#288). A vendor CLI step still takes its agent's model, and only Claude Code's aliases are passed on.
+- A step's `model` reaches `busfactory` steps on the scheduler host (#288). A vendor CLI step still takes its agent's model, and only Claude Code's aliases are passed on.
 
 ## B2.5 desktop usability and integration tests (#313)
 
@@ -342,7 +342,7 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 - **No limit on `provider_probe`** (D8) running at once.
 - **`open`/`xdg-open` from `PATH`** (D9) without the directory check, and a file can change between the
   check and the open.
-- **A linked `.aibus/workflows` or `exports` directory** (D10) is followed on save. Not tested.
+- **A linked `.busfactory/workflows` or `exports` directory** (D10) is followed on save. Not tested.
 
 ## #314 recorded replay and comparison
 
@@ -375,7 +375,7 @@ The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those
 
 The four `#373` items above (fork, the global lock, the socket re-check with the peer check, failing closed on managed settings) are done. Left over:
 
-* The fork has not been run against a real Claude Code, only a stand-in replaying a captured stream. The live check of the `[aibus]` message line is still open.
+* The fork has not been run against a real Claude Code, only a stand-in replaying a captured stream. The live check of the `[busfactory]` message line is still open.
 * The peer credential refusal has no test: it needs a listener of another user behind a socket of mine.
 * The fork is headless and one prompt long. The reply is not kept (metadata only); `claude --resume <new id>` opens it. There is no `/fork` on the TUI.
 * A socket sitting directly in a shared directory such as `/tmp` is now refused. I have not checked where a real Claude Code puts its inbox socket on every OS.
@@ -431,7 +431,7 @@ Exceptions to the acceptance criteria. No follow-up issues for them; the full li
 * **One engine.** Docker Engine 29.10.1 on x86_64. Not arm64 workers.
 * **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
 * **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
-* **crates/aibus-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
+* **crates/busfactory-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
 
 ## #318 release gate
 

@@ -1,7 +1,7 @@
 // Which part of the graph is on screen. A run can hold hundreds of agents; the canvas holds at most
 // `MAX_VISIBLE` of them, chosen by collapse, focus, search and filters.
-import type { GraphNodeDto } from "../../../../../crates/aibus-bridge/bindings/GraphNodeDto";
-import type { Visibility } from "../../../../../crates/aibus-bridge/bindings/Visibility";
+import type { GraphNodeDto } from "../../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
+import type { Visibility } from "../../../../../crates/busfactory-bridge/bindings/Visibility";
 import { keyOf } from "../../../data/graph";
 
 export const MAX_VISIBLE = 200;

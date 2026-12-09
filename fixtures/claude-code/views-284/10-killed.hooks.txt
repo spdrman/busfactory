@@ -1,7 +1,7 @@
 run 10-killed.hooks
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 41 events, observed 2026-11-14T21:19:15.491Z to 2026-11-14T21:19:18.506Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 41 events, observed 2026-11-14T21:19:15.491Z to 2026-11-14T21:19:18.506Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)
@@ -28,8 +28,8 @@ gaps (what the trace does not show)
   #13 reasoning_not_exposed (unavailable) attempt 00000000-0000-0000-0000-000002820002
   #16 reasoning_not_exposed (unavailable) attempt 00000000-0000-0000-0000-000002820002
   #39 stream_truncated (unavailable) attempt 00000000-0000-0000-0000-000002820002
-timeline (sequence, observed by aibus, reported by the vendor, kind, level, origin)
-#1 2026-11-14T21:19:15.491Z - attempt_started observed aibus_scheduler agent=-
+timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)
+#1 2026-11-14T21:19:15.491Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:19:15.690Z - agent_started observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984 role=lead
 #3 2026-11-14T21:19:16.465Z 2026-11-14T21:19:16.461Z task_delegated observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984 tool_use=toolu_01A3m8EQKHuoGPMYqcqMpgzp tool=Agent subagent_type=reader-a
 #4 2026-11-14T21:19:16.494Z - agent_started observed cli_stream agent=ac73a71c36fbd576c tool_use=toolu_01A3m8EQKHuoGPMYqcqMpgzp subagent_type=reader-a
@@ -68,17 +68,17 @@ timeline (sequence, observed by aibus, reported by the vendor, kind, level, orig
 #37 2026-11-14T21:19:18.506Z - agent_stopped correlated hook agent=ad00e31ccc8b7ed63 status=stopped corroborates
 #38 2026-11-14T21:19:18.506Z - agent_stopped correlated hook agent=ac73a71c36fbd576c status=stopped corroborates
 #39 2026-11-14T21:19:18.506Z - gap_detected unavailable cli_stream agent=- reason=stream_truncated
-#40 2026-11-14T21:19:18.506Z - agent_stopped observed aibus_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984 status=process_exited
-#41 2026-11-14T21:19:18.506Z - attempt_failed observed aibus_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984 status=interrupted reason=wall_time
+#40 2026-11-14T21:19:18.506Z - agent_stopped observed busfactory_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984 status=process_exited
+#41 2026-11-14T21:19:18.506Z - attempt_failed observed busfactory_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984 status=interrupted reason=wall_time
 
 inspect 213096be-224b-4ec4-a7b6-7ed0ce963984
 agent 213096be-224b-4ec4-a7b6-7ed0ce963984
   attempt 00000000-0000-0000-0000-000002820002
   role lead
   status process_exited
-  parent none: the lead is the process aibus started
+  parent none: the lead is the process busfactory started
   delegated to ac73a71c36fbd576c (observed), ad00e31ccc8b7ed63 (observed)
-  elapsed 2.816 s (derived from aibus's clock, first to last event)
+  elapsed 2.816 s (derived from busfactory's clock, first to last event)
   model claude-haiku-5-5 (reported)
   cli_version 2.1.311 (reported)
   permission_mode default (reported)
@@ -100,8 +100,8 @@ agent 213096be-224b-4ec4-a7b6-7ed0ce963984
   #26 agent_started correlated hook native hook/SessionStart parser claude-code-stream-json/1 raw sha256:21a334a6a43ca99a558a94b4d3921a8cce290bec6d0c54aea2c748fb1c5c1e0c payload - confirms #2
   #27 task_delegated correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:215b7194ad2bb10097c675bf0bafff2d6b24060016f7b574d78ca79ab03fc46e payload - confirms #3
   #30 task_delegated correlated hook native hook/PreToolUse parser claude-code-stream-json/1 raw sha256:6ed3e93f180ea251b99455cb3f547bd8e7741d8165c916f3f1314968a2f3b767 payload - confirms #6
-  #40 agent_stopped observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
-  #41 attempt_failed observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #40 agent_stopped observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #41 attempt_failed observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
 
 inspect ac73a71c36fbd576c
 agent ac73a71c36fbd576c
@@ -110,7 +110,7 @@ agent ac73a71c36fbd576c
   status async_launched
   parent 213096be-224b-4ec4-a7b6-7ed0ce963984
   edge observed cross-checked (cli_stream, hook) via toolu_01A3m8EQKHuoGPMYqcqMpgzp sources #3 observed/cli_stream #4 observed/cli_stream #27 correlated/hook #28 correlated/hook
-  elapsed 2.012 s (derived from aibus's clock, first to last event)
+  elapsed 2.012 s (derived from busfactory's clock, first to last event)
   prompt: not in the trace (a plan keeps prompt hashes; text only under payload retention)
   messages 1 observed
   messages: text not retained (a metadata-only trace; payloads are kept only when asked for)
@@ -143,7 +143,7 @@ agent ad00e31ccc8b7ed63
   status async_launched
   parent 213096be-224b-4ec4-a7b6-7ed0ce963984
   edge observed cross-checked (cli_stream, hook) via toolu_0113PoJDXYhwWQ7mHShFgWXB sources #6 observed/cli_stream #7 observed/cli_stream #30 correlated/hook #32 correlated/hook
-  elapsed 1.754 s (derived from aibus's clock, first to last event)
+  elapsed 1.754 s (derived from busfactory's clock, first to last event)
   prompt: not in the trace (a plan keeps prompt hashes; text only under payload retention)
   messages 1 observed
   messages: text not retained (a metadata-only trace; payloads are kept only when asked for)
@@ -171,7 +171,7 @@ inspect toolu_014HWHqq6rufdHNqiF2eeAcn
 tool toolu_014HWHqq6rufdHNqiF2eeAcn Read: completed  [observed 2, correlated 2]
   attempt 00000000-0000-0000-0000-000002820002
   agent ac73a71c36fbd576c
-  elapsed 1.256 s (derived from aibus's clock, first to last event)
+  elapsed 1.256 s (derived from busfactory's clock, first to last event)
   input and output: text not retained (a metadata-only trace; payloads are kept only when asked for)
   permission events: none recorded
   evidence (open one with --event <sequence>):
@@ -184,7 +184,7 @@ inspect toolu_0127XJ7mfXkUEmRevHJAizRU
 tool toolu_0127XJ7mfXkUEmRevHJAizRU Read: completed  [observed 2, correlated 2]
   attempt 00000000-0000-0000-0000-000002820002
   agent ad00e31ccc8b7ed63
-  elapsed 1.009 s (derived from aibus's clock, first to last event)
+  elapsed 1.009 s (derived from busfactory's clock, first to last event)
   input and output: text not retained (a metadata-only trace; payloads are kept only when asked for)
   permission events: none recorded
   evidence (open one with --event <sequence>):

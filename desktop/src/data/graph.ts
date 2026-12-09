@@ -1,7 +1,7 @@
 // The graph as the webview holds it: deltas applied by (attempt, agent). A node that did not change
 // keeps its object, so React redraws only what moved.
-import type { GraphDelta } from "../../../crates/aibus-bridge/bindings/GraphDelta";
-import type { GraphNodeDto } from "../../../crates/aibus-bridge/bindings/GraphNodeDto";
+import type { GraphDelta } from "../../../crates/busfactory-bridge/bindings/GraphDelta";
+import type { GraphNodeDto } from "../../../crates/busfactory-bridge/bindings/GraphNodeDto";
 
 export const keyOf = (attempt: string, agent: string) => `${attempt}/${agent}`;
 

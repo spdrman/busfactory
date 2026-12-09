@@ -5,9 +5,9 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use aibus_desktop_lib::artifacts::{plan, Action};
-use aibus_desktop_lib::host::{Host, Source};
-use aibus_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
+use busfactory_desktop_lib::artifacts::{plan, Action};
+use busfactory_desktop_lib::host::{Host, Source};
+use busfactory_trace::{AttemptRef, EventIds, EventKind, Origin, TraceEvent, Visibility};
 use serde_json::json;
 
 fn run_dir() -> (tempfile::TempDir, std::path::PathBuf) {

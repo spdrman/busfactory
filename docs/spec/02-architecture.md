@@ -5,17 +5,17 @@
 A Cargo workspace. The panel's Rust engineer argued for a single crate to start ("split when it hurts"); the architecture and security experts won on two points: the engine must compile without ratatui and the TUI must compile without reqwest, and the only way to make that a build-time fact is crate boundaries. Provider implementations are separate crates so `cargo-deny` can scope their dependency trees and so a new provider never touches core. Recorded in DECISIONS.md as D-01.
 
 ```
-aibus/
+busfactory/
 ├── Cargo.toml                 # [workspace], resolver = "2"
 ├── crates/
-│   ├── aibus/                 # the binary: clap, wiring, TUI or headless
-│   ├── aibus-core/            # engine: definitions, runs, tools, hooks, continuity, orchestrator
-│   ├── aibus-graph/           # Causl contract (trait) + mini engine + causl-engine-core host
-│   ├── aibus-provider/        # Provider trait, account registry, credentials, fake provider
-│   ├── aibus-provider-anthropic/
-│   ├── aibus-provider-openai/ # OpenAI, and any OpenAI-compatible dialect (Kimi/Moonshot, local)
-│   ├── aibus-tui/             # ratatui widgets, view model derivations, key handling
-│   └── aibus-testkit/         # fixtures, fake clock, TestBackend helpers, snapshot macros
+│   ├── busfactory/                 # the binary: clap, wiring, TUI or headless
+│   ├── busfactory-core/            # engine: definitions, runs, tools, hooks, continuity, orchestrator
+│   ├── busfactory-graph/           # Causl contract (trait) + mini engine + causl-engine-core host
+│   ├── busfactory-provider/        # Provider trait, account registry, credentials, fake provider
+│   ├── busfactory-provider-anthropic/
+│   ├── busfactory-provider-openai/ # OpenAI, and any OpenAI-compatible dialect (Kimi/Moonshot, local)
+│   ├── busfactory-tui/             # ratatui widgets, view model derivations, key handling
+│   └── busfactory-testkit/         # fixtures, fake clock, TestBackend helpers, snapshot macros
 ├── docs/
 ├── examples/agents/           # the built-in definitions as files, for reference
 └── deny.toml
@@ -24,13 +24,13 @@ aibus/
 Dependency direction (an arrow means "depends on"):
 
 ```
-aibus ──► aibus-tui ──► aibus-core ──► aibus-graph
+busfactory ──► busfactory-tui ──► busfactory-core ──► busfactory-graph
   │                        │
-  ├──► aibus-provider-anthropic ──► aibus-provider ◄── aibus-core
-  └──► aibus-provider-openai   ──► aibus-provider
+  ├──► busfactory-provider-anthropic ──► busfactory-provider ◄── busfactory-core
+  └──► busfactory-provider-openai   ──► busfactory-provider
 ```
 
-`aibus-core` depends on `aibus-provider` (the trait), never on a concrete provider. `aibus-tui` never depends on a provider crate. `aibus-graph` depends on nothing in the workspace.
+`busfactory-core` depends on `busfactory-provider` (the trait), never on a concrete provider. `busfactory-tui` never depends on a provider crate. `busfactory-graph` depends on nothing in the workspace.
 
 Edition 2021, MSRV pinned in `rust-toolchain.toml` (1.89 at the time of writing; raised only with a changelog note). `#![forbid(unsafe_code)]` on every crate except where a keychain FFI crate needs it, and there it is `deny` with an allow on the one function.
 
@@ -211,7 +211,7 @@ The task owns its `Conversation` (messages, usage, compaction boundary). The gra
 ## 4. Module tree
 
 ```
-crates/aibus-core/src/
+crates/busfactory-core/src/
 ├── lib.rs
 ├── ids.rs             # SessionId, RunId, AgentName, AccountName, ToolCallId (ulid-backed newtypes)
 ├── agent/
@@ -258,11 +258,11 @@ crates/aibus-core/src/
 │   └── index.rs       # SQLite (sessions, runs, memory FTS)
 ├── config.rs          # Config, load, merge, defaults
 ├── redact.rs          # secret patterns, tracing layer
-└── error.rs           # AibusError, exit code mapping
+└── error.rs           # BusfactoryError, exit code mapping
 ```
 
 ```
-crates/aibus-tui/src/
+crates/busfactory-tui/src/
 ├── lib.rs
 ├── app.rs             # terminal setup, loop glue, dirty tracking
 ├── keys.rs            # KeyEvent -> Msg/Command, keymap table
@@ -421,7 +421,7 @@ One error type per layer, all carrying an exit code mapping and a redaction-safe
 
 ```rust
 #[derive(Debug, thiserror::Error)]
-pub enum AibusError {
+pub enum BusfactoryError {
     #[error("usage: {0}")]           Usage(String),                 // exit 2
     #[error("config: {0}")]          Config(#[from] ConfigError),   // exit 3
     #[error("auth: {0}")]            Auth(#[from] CredentialError), // exit 4

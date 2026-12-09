@@ -1,7 +1,7 @@
 run 12-teams-probe
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 6 events, observed 2026-11-14T21:20:06.445Z to 2026-11-14T21:20:07.880Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 6 events, observed 2026-11-14T21:20:06.445Z to 2026-11-14T21:20:07.880Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)
@@ -20,21 +20,21 @@ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]
   agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 lead, process_exited  messages 1 observed  [observed 2]
 gaps (what the trace does not show)
   none recorded
-timeline (sequence, observed by aibus, reported by the vendor, kind, level, origin)
-#1 2026-11-14T21:20:06.445Z - attempt_started observed aibus_scheduler agent=-
+timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)
+#1 2026-11-14T21:20:06.445Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:20:06.644Z - agent_started observed cli_stream agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 role=lead
 #3 2026-11-14T21:20:07.165Z 2026-11-14T21:20:07.163Z message_chunk observed cli_stream agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 role=assistant
 #4 2026-11-14T21:20:07.191Z - usage_reported observed cli_stream agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 scope=attempt
-#5 2026-11-14T21:20:07.880Z - agent_stopped observed aibus_scheduler agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 status=process_exited
-#6 2026-11-14T21:20:07.880Z - attempt_completed observed aibus_scheduler agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 status=completed reason=completed
+#5 2026-11-14T21:20:07.880Z - agent_stopped observed busfactory_scheduler agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 status=process_exited
+#6 2026-11-14T21:20:07.880Z - attempt_completed observed busfactory_scheduler agent=1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7 status=completed reason=completed
 
 inspect 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7
 agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7
   attempt 00000000-0000-0000-0000-000002820002
   role lead
   status process_exited
-  parent none: the lead is the process aibus started
-  elapsed 1.236 s (derived from aibus's clock, first to last event)
+  parent none: the lead is the process busfactory started
+  elapsed 1.236 s (derived from busfactory's clock, first to last event)
   model claude-haiku-5-5 (reported)
   cli_version 2.1.311 (reported)
   permission_mode default (reported)
@@ -48,5 +48,5 @@ agent 1bb96ebe-2cd5-4991-9dd5-a4b723fd0dd7
   #2 agent_started observed cli_stream native system/init parser claude-code-stream-json/1 raw sha256:c1f5a78d37271a37f397987fccde3799bd24c26cac3bd22da6005eed59c38c81 payload -
   #3 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:cc0df75c0717142bdc46e0d50316750a1609a9b05efc0bc0a3793ba45445a4d6 payload -
   #4 usage_reported observed cli_stream native result parser claude-code-stream-json/1 raw sha256:4b8f3ed40558f87ed55648051cf8cb7eec594bbb27c4ce7d3d22618da8da6368 payload -
-  #5 agent_stopped observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
-  #6 attempt_completed observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #5 agent_stopped observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #6 attempt_completed observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -

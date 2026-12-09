@@ -3,13 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "license": "MIT",
-  "description": "Domain-neutral React primitives and design tokens shared by aibus and iAsBuilt.",
+  "description": "Domain-neutral React primitives and design tokens shared by busfactory and iAsBuilt.",
   "workspaces": ["packages/*", "consumers/*"],
   "engines": { "node": ">=20" },
   "scripts": {
     "build": "npm run build -w @sharedui/design-tokens && npm run build -w @sharedui/react-primitives",
     "test": "vitest run",
-    "build:consumer": "npm run build -w @sharedui/aibus-smoke",
+    "build:consumer": "npm run build -w @sharedui/busfactory-smoke",
     "licences": "node scripts/licences.mjs",
     "check": "npm run build && npm test && npm run build:consumer && npm run licences"
   },

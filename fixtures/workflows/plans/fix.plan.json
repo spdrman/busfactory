@@ -52,7 +52,7 @@
     "required_for": [],
     "steps": {}
   },
-  "compiler": "aibus-workflow-compiler/1",
+  "compiler": "busfactory-workflow-compiler/1",
   "edges": [
     {
       "from": "explore",
@@ -119,23 +119,23 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:read_only",
-            "status:aibus=available",
+            "status:busfactory=available",
             "mode:as_requested"
           ],
           "reason_code": "pinned_runtime",
-          "selected_runtime": "aibus"
+          "selected_runtime": "busfactory"
         },
         "request": {
           "budget_class": "unbounded",
           "candidates": [
-            "aibus"
+            "busfactory"
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -148,23 +148,23 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:read_only",
-            "status:aibus=available",
+            "status:busfactory=available",
             "mode:as_requested"
           ],
           "reason_code": "pinned_runtime",
-          "selected_runtime": "aibus"
+          "selected_runtime": "busfactory"
         },
         "request": {
           "budget_class": "unbounded",
           "candidates": [
-            "aibus"
+            "busfactory"
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -177,23 +177,23 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:side_effects",
-            "status:aibus=available",
+            "status:busfactory=available",
             "mode:as_requested"
           ],
           "reason_code": "pinned_runtime",
-          "selected_runtime": "aibus"
+          "selected_runtime": "busfactory"
         },
         "request": {
           "budget_class": "unbounded",
           "candidates": [
-            "aibus"
+            "busfactory"
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -206,23 +206,23 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:side_effects",
-            "status:aibus=available",
+            "status:busfactory=available",
             "mode:as_requested"
           ],
           "reason_code": "pinned_runtime",
-          "selected_runtime": "aibus"
+          "selected_runtime": "busfactory"
         },
         "request": {
           "budget_class": "unbounded",
           "candidates": [
-            "aibus"
+            "busfactory"
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -235,7 +235,7 @@
     ],
     "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
   },
-  "kind": "aibus.workflow.plan",
+  "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
   "plan_hash": "sha256:fb9a8f8683c387702544a007b28ae293f71d4f39d896cef62a6c26b2c7c566fe",
@@ -248,7 +248,7 @@
   },
   "runnable_now": true,
   "runtimes": {
-    "aibus": {
+    "busfactory": {
       "capabilities": [
         "cancel",
         "headless",
@@ -272,13 +272,13 @@
         "agent": "explore",
         "foreground": true,
         "isolation": "none",
-        "kind": "aibus_run",
+        "kind": "busfactory_run",
         "parent": null
       },
       "isolation": "none",
       "key": "explore",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 1,
       "output": "summary",
       "parent": null,
@@ -292,7 +292,7 @@
       },
       "requires": [],
       "retries": 0,
-      "runtime": "aibus"
+      "runtime": "busfactory"
     },
     {
       "agent": "plan",
@@ -302,13 +302,13 @@
         "agent": "plan",
         "foreground": true,
         "isolation": "none",
-        "kind": "aibus_run",
+        "kind": "busfactory_run",
         "parent": null
       },
       "isolation": "none",
       "key": "plan",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 2,
       "output": "summary",
       "parent": null,
@@ -322,7 +322,7 @@
       },
       "requires": [],
       "retries": 0,
-      "runtime": "aibus"
+      "runtime": "busfactory"
     },
     {
       "agent": "general",
@@ -332,13 +332,13 @@
         "agent": "general",
         "foreground": true,
         "isolation": "none",
-        "kind": "aibus_run",
+        "kind": "busfactory_run",
         "parent": null
       },
       "isolation": "none",
       "key": "general#3",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 3,
       "output": "summary",
       "parent": null,
@@ -353,7 +353,7 @@
       },
       "requires": [],
       "retries": 0,
-      "runtime": "aibus"
+      "runtime": "busfactory"
     },
     {
       "agent": "general",
@@ -363,13 +363,13 @@
         "agent": "general",
         "foreground": true,
         "isolation": "none",
-        "kind": "aibus_run",
+        "kind": "busfactory_run",
         "parent": null
       },
       "isolation": "none",
       "key": "general#4",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 4,
       "output": "summary",
       "parent": null,
@@ -383,7 +383,7 @@
       },
       "requires": [],
       "retries": 2,
-      "runtime": "aibus"
+      "runtime": "busfactory"
     }
   ],
   "workflow": {

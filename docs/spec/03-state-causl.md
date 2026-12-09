@@ -1,10 +1,10 @@
 # 03. State: the Causl graph
 
-aibus keeps all application state in one Causl graph. This section says what Causl is as far as aibus is concerned, what I verified about the Rust engine, what the panel decided to do about the gap between the two, and how the graph is laid out.
+busfactory keeps all application state in one Causl graph. This section says what Causl is as far as busfactory is concerned, what I verified about the Rust engine, what the panel decided to do about the gap between the two, and how the graph is laid out.
 
-## 1. The contract aibus relies on
+## 1. The contract busfactory relies on
 
-Causl is a reactive dependency-graph engine with denotational, glitch-free, transactional semantics. The contract below is lifted from its SPEC (§3, §5, §12) and is what aibus programs against. These are invariants, not preferences; a backend that breaks one is a bug.
+Causl is a reactive dependency-graph engine with denotational, glitch-free, transactional semantics. The contract below is lifted from its SPEC (§3, §5, §12) and is what busfactory programs against. These are invariants, not preferences; a backend that breaks one is a bug.
 
 1. **Every value is a function of its inputs at the current `GraphTime`.** All mutation happens inside an atomic `commit(intent, writes)`; outside a commit the graph is read-only.
 2. **Commits are atomic.** An error inside a commit leaves the graph byte-identical to before and subscribers do not fire. One commit creates exactly one new time or zero.
@@ -15,7 +15,7 @@ Causl is a reactive dependency-graph engine with denotational, glitch-free, tran
 7. **Batch related writes into one commit.** Many tiny commits is the anti-pattern.
 8. **Strict layering.** Information model, controller state and engine substrate live in separate node-id namespaces. UI selection never becomes a model input.
 
-The public surface aibus uses (Causl SPEC §12, the canonical seven plus the second tier):
+The public surface busfactory uses (Causl SPEC §12, the canonical seven plus the second tier):
 
 `create`, `input`, `derived`, `commit`, `read`, `subscribe`, `explain`, and `subscribe_commits`, `commit_log`, `snapshot` / `hydrate`, `read_at` / `snapshot_at`, `simulate`, `dependencies` / `dependents`, `commit_metadata_derived`, `now`.
 
@@ -23,7 +23,7 @@ The public surface aibus uses (Causl SPEC §12, the canonical seven plus the sec
 
 The coordinator pointed me at `github.com/causljs/causl-wasm`. That name returns 404 on GitHub (`gh repo view` could not resolve it). The engine exists, but its primary lives on a self-hosted Gitea: `https://git.opsite.ca/causl/causl-core-rs.git` (private, token required to clone; its README calls GitHub a downstream mirror). I read the `tools/` workspace from a local checkout of the `chore/512-merge-back` branch dated 2026-11-04. Facts:
 
-- Workspace members: `engine-rs-core` (crate name `causl-engine-core`, lib `causl_engine_core`) and `engine-rs-bridge` (`causl-engine-bridge`, the wasm cdylib aibus does not want). `version = "0.0.0"`, `publish = false`, MIT.
+- Workspace members: `engine-rs-core` (crate name `causl-engine-core`, lib `causl_engine_core`) and `engine-rs-bridge` (`causl-engine-bridge`, the wasm cdylib busfactory does not want). `version = "0.0.0"`, `publish = false`, MIT.
 - `causl-engine-core` is `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, 26k lines, dependencies `serde`, `smol_str`, `smallvec`, `indexmap`, `rustc-hash`, `hashbrown`, plus optional `serde_json` (feature `snapshot`, on by default) and `blake3` (feature `enumerator`, off). Nothing wasm-specific. It compiles into a plain Rust binary as an `rlib`.
 - Its public surface is the **state-machine layer**, not the §12 ergonomic layer:
   - `State` with `create_input()`, `create_derived()`, `seed_input_inplace(id, JsonValue)`, `get_value(id)`, `node_version(id)`, `dependencies(id)`, `dependents_transitive(id)`, `register_dep`, `read_at(id, t)`, `register_subscriber(..)`, `register_commit_observer(..)`, `commit_log_value()`, `dispose_node(id)`, `hash()`.
@@ -42,9 +42,9 @@ So: the engine is real and usable from a plain binary, but (a) it is distributed
 
 The panel's call (DECISIONS.md D-02): **Causl contract behind a trait, two backends, in-house mini engine first, `causl-engine-core` host second.**
 
-- `aibus-graph` defines `trait Graph` (section 4) with exactly the §12 semantics and a conformance test suite (property tests for theorems 1 to 4, diamond glitch test, subscriber-order test, atomic rollback test, hydrate-advances-time test).
-- `aibus-graph::mini` is a small in-house engine (target: under 1,500 lines) implementing the trait: topological recompute with Kahn's algorithm, tracked `get`, equality cutoff, commit history ring, snapshot as serde. It exists so aibus builds from crates.io alone and so the contract is pinned by code aibus owns.
-- `aibus-graph::causl` (feature `causl-rs`) implements the same trait as a **host layer** over `causl-engine-core`: a `HashMap<NodeKey, NodeId>` for string ids, a `ComputeCallback` impl that runs the registered Rust closures with a tracked-`get` recorder and returns the recorded deps, a `SubscriberCallback` that fans out to aibus subscriptions, and snapshot/hydrate via serde on `State` until `Persister` lands. The dependency is a git dependency on the Gitea remote pinned by commit, or a vendored path; both are documented in `docs/BUILD.md` (M2 deliverable).
+- `busfactory-graph` defines `trait Graph` (section 4) with exactly the §12 semantics and a conformance test suite (property tests for theorems 1 to 4, diamond glitch test, subscriber-order test, atomic rollback test, hydrate-advances-time test).
+- `busfactory-graph::mini` is a small in-house engine (target: under 1,500 lines) implementing the trait: topological recompute with Kahn's algorithm, tracked `get`, equality cutoff, commit history ring, snapshot as serde. It exists so busfactory builds from crates.io alone and so the contract is pinned by code busfactory owns.
+- `busfactory-graph::causl` (feature `causl-rs`) implements the same trait as a **host layer** over `causl-engine-core`: a `HashMap<NodeKey, NodeId>` for string ids, a `ComputeCallback` impl that runs the registered Rust closures with a tracked-`get` recorder and returns the recorded deps, a `SubscriberCallback` that fans out to busfactory subscriptions, and snapshot/hydrate via serde on `State` until `Persister` lands. The dependency is a git dependency on the Gitea remote pinned by commit, or a vendored path; both are documented in `docs/BUILD.md` (M2 deliverable).
 - Both backends must pass the same conformance suite, and `cargo test --features causl-rs` runs the differential test: the same recorded `Msg` stream replayed through both engines must produce byte-identical snapshots.
 - Default feature set builds `mini`. The switch to `causl-rs` as default is a milestone gate (section 11 of 11-delivery), taken when the crate is publishable or vendorable under a licence check and the differential test has been green for a release.
 
@@ -97,7 +97,7 @@ impl Tracker<'_> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Node(u32);                   // dense index inside aibus-graph; the causl backend maps it to NodeId
+pub struct Node(u32);                   // dense index inside busfactory-graph; the causl backend maps it to NodeId
 
 pub struct Commit {
     pub time: GraphTime,
@@ -118,10 +118,10 @@ Node keys are `<namespace>:<entity>:<id>:<field>`. The namespaces are the layeri
 
 | Namespace | Owner | Holds |
 |---|---|---|
-| `model:` | `aibus-core` | facts: definitions, accounts (redacted), runs, tool calls, permissions, router forks, advisor calls, ledger/handoff state, limits |
-| `ctrl:` | `aibus-tui` (and the headless driver) | focus, selection, scroll offsets, modal, palette text, filter text |
-| `view:` | `aibus-tui` | derived nodes each widget renders from |
-| `eng:` | `aibus-core` | substrate: clock, tick counter, persist-due flag, schema version |
+| `model:` | `busfactory-core` | facts: definitions, accounts (redacted), runs, tool calls, permissions, router forks, advisor calls, ledger/handoff state, limits |
+| `ctrl:` | `busfactory-tui` (and the headless driver) | focus, selection, scroll offsets, modal, palette text, filter text |
+| `view:` | `busfactory-tui` | derived nodes each widget renders from |
+| `eng:` | `busfactory-core` | substrate: clock, tick counter, persist-due flag, schema version |
 
 Model inputs (abbreviated; the full list is `state/mod.rs`):
 
@@ -183,12 +183,12 @@ view:dirty                            List<Str>   which widgets changed this com
                                                   commit_metadata_derived)
 ```
 
-Every widget is a pure function of exactly one `view:` node. `aibus-tui` has a test that asserts no widget reads a `model:` node directly.
+Every widget is a pure function of exactly one `view:` node. `busfactory-tui` has a test that asserts no widget reads a `model:` node directly.
 
 ## 6. The loop, restated in graph terms
 
 ```rust
-pub fn step(app: &mut App, msg: Msg) -> Result<(), AibusError> {
+pub fn step(app: &mut App, msg: Msg) -> Result<(), BusfactoryError> {
     let writes = reduce(&app.graph, &msg);                 // pure
     let commit = app.graph.commit(msg.name(), &writes)?;   // one commit per Msg
     app.dirty.extend(app.graph.read_key("view:dirty"));    // widgets to redraw
@@ -224,7 +224,7 @@ Each effect is keyed by an id and the executor tracks what it already started, s
 
 The performance expert's condition. Transcripts, wrapped lines and the session log would blow the graph up if they were node values (every commit clones changed values; a snapshot would carry megabytes). So:
 
-- **The store.** `aibus_core::state::store::Store` is a side arena, not a graph node: `HashMap<u64, Arc<Blocks>>` with a version counter per entry. The graph holds `Value::Handle { store: "transcript", id, version }`. A derived that needs the content reads the handle through the `Tracker` (so the dependency is tracked and the version bump is the change signal) and then looks the content up in the store, which is passed into compute by reference (`Tracker::store()`), read-only. The store is append-mostly: `Blocks` is `Vec<Arc<Block>>` where every block but the last is immutable.
+- **The store.** `busfactory_core::state::store::Store` is a side arena, not a graph node: `HashMap<u64, Arc<Blocks>>` with a version counter per entry. The graph holds `Value::Handle { store: "transcript", id, version }`. A derived that needs the content reads the handle through the `Tracker` (so the dependency is tracked and the version bump is the change signal) and then looks the content up in the store, which is passed into compute by reference (`Tracker::store()`), read-only. The store is append-mostly: `Blocks` is `Vec<Arc<Block>>` where every block but the last is immutable.
 - **Streaming tokens.** Provider chunks are coalesced per run into one `Msg::Stream` per frame (16 ms) by the run task. `reduce` writes `model:run:<id>:tail` (the in-progress assistant text, capped at 64 KiB; beyond that the oldest 32 KiB are sealed into a block) and bumps the handle version only when a block seals. The transcript derived `view:transcript:<run>:lines` keeps, in the store, a wrapped-line cache per sealed block keyed by `(block_id, width)`; on recompute it re-wraps only the tail string and the blocks whose cache entry is missing for the current width. For a 100k-line transcript, a token arrival re-wraps a few hundred bytes.
 - **Session log.** A ring of 2,000 rows in the store; `model:log` is a handle whose version bumps per append; `view:session_log:lines` reads the last `rows` entries after the filter.
 
@@ -239,7 +239,7 @@ The result: a stream commit touches `model:run:<id>:tail`, `model:run:<id>:usage
 
 ## 10. Security note
 
-Credentials are never graph inputs. `model:accounts` holds `{name, provider, label, key_ref}` where `key_ref` is `"keyring:aibus/<name>"` or `"env:AIBUS_ACCOUNT_<NAME>_KEY"`. The `CredentialStore` (04 section 5) resolves refs at request time on the worker thread; the secret lives in a `Secret<String>` that never implements `Serialize` and whose `Debug` prints `***`. Because the secret is not in the graph, `snapshot()`, `commit_log()`, `msgs.jsonl` and `explain()` cannot leak it. The redaction layer (09 section 4) is the second line, not the first.
+Credentials are never graph inputs. `model:accounts` holds `{name, provider, label, key_ref}` where `key_ref` is `"keyring:busfactory/<name>"` or `"env:BUSFACTORY_ACCOUNT_<NAME>_KEY"`. The `CredentialStore` (04 section 5) resolves refs at request time on the worker thread; the secret lives in a `Secret<String>` that never implements `Serialize` and whose `Debug` prints `***`. Because the secret is not in the graph, `snapshot()`, `commit_log()`, `msgs.jsonl` and `explain()` cannot leak it. The redaction layer (09 section 4) is the second line, not the first.
 
 ## 11. Per-commit budget
 

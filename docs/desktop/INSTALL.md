@@ -68,8 +68,8 @@ Don't turn Gatekeeper off for the whole machine. To remove the app, drag it to t
 Linux, in a container (the packages come out for the container's architecture):
 
 ```sh
-docker build -f desktop/Dockerfile.linux -t aibus-desktop-linux desktop
-docker run --rm -v "$PWD":/src -w /src -e APPIMAGE_EXTRACT_AND_RUN=1 aibus-desktop-linux \
+docker build -f desktop/Dockerfile.linux -t busfactory-desktop-linux desktop
+docker run --rm -v "$PWD":/src -w /src -e APPIMAGE_EXTRACT_AND_RUN=1 busfactory-desktop-linux \
   sh -c 'git config --global safe.directory /src && sh tools/desktop/package.sh deb,appimage out'
 docker run --rm -v "$PWD":/src -w /src ubuntu:24.04 sh tools/desktop/install-test.sh deb out
 ```

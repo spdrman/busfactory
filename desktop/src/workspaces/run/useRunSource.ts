@@ -1,8 +1,8 @@
 // What is being followed: the fixture replay (the start-up default) or a recorded run. The last
 // recorded run that was open is opened again at the next start, while it is still there.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
-import { listRuns } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
+import { listRuns } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { bridgeFor, inTauri, startFixture, type Replay, type Source } from "../../data/ipc";
 import { loadPref, savePref } from "../../shell/prefs";
 

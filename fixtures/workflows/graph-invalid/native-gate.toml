@@ -1,4 +1,4 @@
-# expect: step 2: a gate runs after a step aibus schedules; a native subagent is not one
+# expect: step 2: a gate runs after a step busfactory schedules; a native subagent is not one
 [[step]]
 id = "lead"
 agent = "general"

@@ -1,0 +1,24 @@
+              BUSFACTORY   ·   SONNET 5.5 LEADS   ·   HAIKU 5.5 SWARMS
+────────────────────────────────────────────────────────────────────────────────
+  ■ Sonnet 5.5 · lead   ■ Haiku 5.5 · swarm   ■ router · forks   ■ opus 5.5 · ad
+ ┌ OPUS 5.5 ──────────┐ Sonnet 5.5 · main session ───────────┐
+ │ advisor · reading  │ edits + runs tests                   │
+ │                    │ effort ▮▮▮▮ high      --model sonnet │
+ │ ◆ before a plan    │──────────────────────────────────────┘
+ │ │ reads the whole  │ ROUTER · fork layer ─────forks 1,314─┐
+ │ │ session, every   │ which file     █████████▌ 0.94 sharp │
+ │ │ tool call and    │ which tool     █████████▌ 0.94 sharp │
+ │ │ every result     │ retry or stop  ██████████ 0.58 split │
+ │ │ last advice:     │──────────────────────────────────────┘
+ │ │ » plan skips auth│ ───────┐ ┌ grep ───────────┐ ┌ audit ──────────┐
+ │ │ calls           1│5       │ │ Haiku 5.5       │ │ Haiku 5.5       │
+ │ │ tokens read  122k│   71%  │ │ ███▌       35%  │ │ ██████████ 100% │
+ │ │ silent on every  │ repo   │ │ finds call      │ │ runs in a       │
+ └────────────────────┘────────┘ └─────────────────┘ └─────────────────┘
+┌ session log ─────────────────────────────────────────────────────────────────┐
+│ 22:13:20  router     retry or stop →             p=0.58  split → sonnet 5.5  │
+│ 22:13:20  opus 5.5   before plan · advice sent                               │
+│ 22:13:20  opus 5.5   before plan · reading full session                      █
+└──────────────────────────────────────────────────────────────────────────────┘
+ ~/app $ busfactory --model sonnet --advisor opus
+ haiku [swarming]  subagents [2/3]  opus [reading]  router [ 1,314 forks]

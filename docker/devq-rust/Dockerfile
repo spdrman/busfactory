@@ -8,7 +8,7 @@ FROM ${BASE} AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p aibus-devq-runner
+RUN cargo build --release --locked -p busfactory-devq-runner
 
 FROM ${BASE}
 # `1.89` is a toolchain of its own to rustup, so a project that pins it would otherwise try to install

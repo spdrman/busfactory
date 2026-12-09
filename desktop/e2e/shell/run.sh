@@ -16,8 +16,8 @@ export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MOD
        LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1
 export HOME=/tmp/shell-home XDG_STATE_HOME=/tmp/shell-home/state XDG_CACHE_HOME=/tmp/shell-home/cache \
        XDG_CONFIG_HOME=/tmp/shell-home/config XDG_DATA_HOME=/tmp/shell-home/data
-mkdir -p "$XDG_STATE_HOME/aibus/traces/run-delegation"
-cp ../fixtures/claude-code/traces-284/11-foreground.hooks/events.jsonl "$XDG_STATE_HOME/aibus/traces/run-delegation/"
+mkdir -p "$XDG_STATE_HOME/busfactory/traces/run-delegation"
+cp ../fixtures/claude-code/traces-284/11-foreground.hooks/events.jsonl "$XDG_STATE_HOME/busfactory/traces/run-delegation/"
 export APP="${CARGO_TARGET_DIR:-$desktop/src-tauri/target}/debug/busfactory-desktop"
 
 # The exit gate needs the command the app starts and an extension with a CLI behind it. The command
@@ -25,9 +25,9 @@ export APP="${CARGO_TARGET_DIR:-$desktop/src-tauri/target}/debug/busfactory-desk
 # stand-in: it answers --version and --help as codex 0.167.0 did and plays a recorded stream.
 repo=$(cd "$desktop/.." && pwd)
 ws="${CARGO_TARGET_DIR:-$repo/target}/workspace"
-(cd "$repo" && CARGO_TARGET_DIR="$ws" cargo +1.89 build -p aibus --locked)
+(cd "$repo" && CARGO_TARGET_DIR="$ws" cargo +1.89 build -p busfactory --locked)
 bin="$HOME/bin"
-mkdir -p "$bin" "$HOME/project/.aibus"
+mkdir -p "$bin" "$HOME/project/.busfactory"
 chmod 755 "$bin"
 cp "$repo/fixtures/codex/cli-0.167.0/version.txt" "$repo/fixtures/codex/cli-0.167.0/help.txt" "$bin/"
 cp "$repo/examples/extensions/codex/fixtures/basic.jsonl" "$bin/stream.jsonl"
@@ -49,7 +49,7 @@ EOF
 chmod 755 "$bin/codex" "$bin/busfactory"
 export PATH="$bin:$PATH"
 "$ws/debug/busfactory" extensions --registry "$HOME/registry" publish "$repo/examples/extensions/codex"
-"$ws/debug/busfactory" extensions --registry "$HOME/registry" install org.devshell.aibus.codex-cli
+"$ws/debug/busfactory" extensions --registry "$HOME/registry" install org.devshell.busfactory.codex-cli
 
 export PROJECT="$HOME/project"
 xvfb-run -a dbus-run-session -- node --test --test-reporter=spec e2e/shell/shell-313.mjs

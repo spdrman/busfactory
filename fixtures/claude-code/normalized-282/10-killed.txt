@@ -1,4 +1,4 @@
-attempt 00000000-0000-0000-0000-000002820002 status=interrupted reconcile=false evidence=#1:observed/aibus_scheduler,#28:observed/aibus_scheduler
+attempt 00000000-0000-0000-0000-000002820002 status=interrupted reconcile=false evidence=#1:observed/busfactory_scheduler,#28:observed/busfactory_scheduler
   usage input_tokens=0 tokens (reported, result.usage)
   usage output_tokens=0 tokens (reported, result.usage)
   usage cache_creation_input_tokens=0 tokens (reported, result.usage)
@@ -7,7 +7,7 @@ attempt 00000000-0000-0000-0000-000002820002 status=interrupted reconcile=false 
   usage duration_ms=11 ms (reported, result.duration_ms)
   usage cost_usd=0.00083856 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd=unknown usd (unknown, not reported by the CLI)
-agent 213096be-224b-4ec4-a7b6-7ed0ce963984 role=lead status=process_exited evidence=#2:observed/cli_stream,#27:observed/aibus_scheduler
+agent 213096be-224b-4ec4-a7b6-7ed0ce963984 role=lead status=process_exited evidence=#2:observed/cli_stream,#27:observed/busfactory_scheduler
 agent ac73a71c36fbd576c role=reader-a status=async_launched evidence=#4:observed/cli_stream,#5:observed/cli_stream,#21:observed/cli_stream,#22:observed/cli_stream
 agent ad00e31ccc8b7ed63 role=reader-b status=async_launched evidence=#7:observed/cli_stream,#8:observed/cli_stream,#18:observed/cli_stream,#19:observed/cli_stream
 edge 213096be-224b-4ec4-a7b6-7ed0ce963984 -> ac73a71c36fbd576c via toolu_01A3m8EQKHuoGPMYqcqMpgzp level=observed cross_checked=false sources=#3:observed/cli_stream,#4:observed/cli_stream
@@ -18,7 +18,7 @@ gap #13 reasoning_not_exposed
 gap #16 reasoning_not_exposed
 gap #26 stream_truncated
 timeline
-#1 2026-11-14T21:19:15.491Z - attempt_started observed aibus_scheduler agent=-
+#1 2026-11-14T21:19:15.491Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:19:15.690Z - agent_started observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984
 #3 2026-11-14T21:19:16.465Z 2026-11-14T21:19:16.461Z task_delegated observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984
 #4 2026-11-14T21:19:16.494Z - agent_started observed cli_stream agent=ac73a71c36fbd576c
@@ -44,5 +44,5 @@ timeline
 #24 2026-11-14T21:19:18.054Z - usage_reported observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984
 #25 2026-11-14T21:19:18.054Z - usage_reported observed cli_stream agent=213096be-224b-4ec4-a7b6-7ed0ce963984
 #26 2026-11-14T21:19:18.506Z - gap_detected unavailable cli_stream agent=-
-#27 2026-11-14T21:19:18.506Z - agent_stopped observed aibus_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984
-#28 2026-11-14T21:19:18.506Z - attempt_failed observed aibus_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984
+#27 2026-11-14T21:19:18.506Z - agent_stopped observed busfactory_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984
+#28 2026-11-14T21:19:18.506Z - attempt_failed observed busfactory_scheduler agent=213096be-224b-4ec4-a7b6-7ed0ce963984

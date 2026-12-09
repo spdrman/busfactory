@@ -1,7 +1,7 @@
 run 09-denied
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 9 events, observed 2026-11-14T21:19:06.613Z to 2026-11-14T21:19:09.058Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 9 events, observed 2026-11-14T21:19:06.613Z to 2026-11-14T21:19:09.058Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)
@@ -21,24 +21,24 @@ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]
   | tool toolu_01J5mV9auXr7GVpP55nLgTC7 Write: failed (permission_denied)  [observed 3]
 gaps (what the trace does not show)
   none recorded
-timeline (sequence, observed by aibus, reported by the vendor, kind, level, origin)
-#1 2026-11-14T21:19:06.613Z - attempt_started observed aibus_scheduler agent=-
+timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)
+#1 2026-11-14T21:19:06.613Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:19:06.809Z - agent_started observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 role=lead
 #3 2026-11-14T21:19:07.822Z 2026-11-14T21:19:07.818Z tool_started observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 tool_use=toolu_01J5mV9auXr7GVpP55nLgTC7 tool=Write
 #4 2026-11-14T21:19:07.857Z - tool_failed observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 tool_use=toolu_01J5mV9auXr7GVpP55nLgTC7 tool=Write reason=permission_denied
 #5 2026-11-14T21:19:07.859Z 2026-11-14T21:19:07.858Z tool_failed observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 tool_use=toolu_01J5mV9auXr7GVpP55nLgTC7 corroborates
 #6 2026-11-14T21:19:08.385Z 2026-11-14T21:19:08.381Z message_chunk observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 role=assistant
 #7 2026-11-14T21:19:08.415Z - usage_reported observed cli_stream agent=726b6f0a-871f-44ff-8d00-4afe98248832 scope=attempt
-#8 2026-11-14T21:19:09.058Z - agent_stopped observed aibus_scheduler agent=726b6f0a-871f-44ff-8d00-4afe98248832 status=process_exited
-#9 2026-11-14T21:19:09.058Z - attempt_completed observed aibus_scheduler agent=726b6f0a-871f-44ff-8d00-4afe98248832 status=completed reason=completed
+#8 2026-11-14T21:19:09.058Z - agent_stopped observed busfactory_scheduler agent=726b6f0a-871f-44ff-8d00-4afe98248832 status=process_exited
+#9 2026-11-14T21:19:09.058Z - attempt_completed observed busfactory_scheduler agent=726b6f0a-871f-44ff-8d00-4afe98248832 status=completed reason=completed
 
 inspect 726b6f0a-871f-44ff-8d00-4afe98248832
 agent 726b6f0a-871f-44ff-8d00-4afe98248832
   attempt 00000000-0000-0000-0000-000002820002
   role lead
   status process_exited
-  parent none: the lead is the process aibus started
-  elapsed 2.249 s (derived from aibus's clock, first to last event)
+  parent none: the lead is the process busfactory started
+  elapsed 2.249 s (derived from busfactory's clock, first to last event)
   model claude-haiku-5-5 (reported)
   cli_version 2.1.311 (reported)
   permission_mode default (reported)
@@ -55,14 +55,14 @@ agent 726b6f0a-871f-44ff-8d00-4afe98248832
   #5 tool_failed observed cli_stream native user parser claude-code-stream-json/1 raw sha256:0bc70f8f769ecda07e740ac5e11a5bb3619f2d658faff0d1b6bb5dc0f1f44902 payload - confirms #4
   #6 message_chunk observed cli_stream native assistant parser claude-code-stream-json/1 raw sha256:f6b0f3a1c8404ac74dd534fda8f73e9554bc004e929ea28287d7e77f206ea298 payload -
   #7 usage_reported observed cli_stream native result parser claude-code-stream-json/1 raw sha256:20a82e64b929cb7e409d19bcdbb98766e1fb40b6373f0a3f7c79b156f8f79ee0 payload -
-  #8 agent_stopped observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
-  #9 attempt_completed observed aibus_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #8 agent_stopped observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
+  #9 attempt_completed observed busfactory_scheduler native - parser claude-code-stream-json/1 raw - payload -
 
 inspect toolu_01J5mV9auXr7GVpP55nLgTC7
 tool toolu_01J5mV9auXr7GVpP55nLgTC7 Write: failed (permission_denied)  [observed 3]
   attempt 00000000-0000-0000-0000-000002820002
   agent 726b6f0a-871f-44ff-8d00-4afe98248832
-  elapsed 0.037 s (derived from aibus's clock, first to last event)
+  elapsed 0.037 s (derived from busfactory's clock, first to last event)
   input and output: text not retained (a metadata-only trace; payloads are kept only when asked for)
   permission #4 tool_failed tool=Write reason=permission_denied
   evidence (open one with --event <sequence>):

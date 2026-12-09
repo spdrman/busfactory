@@ -91,7 +91,7 @@ const design = async (command) => JSON.parse((await invoke("designer", { request
 
 test("a workflow is written through the real shell and read back", async () => {
   const at = { scope: "user", name: "shell-313" };
-  const step = { origin: null, id: null, agent: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "aibus", mode: "aibus_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
+  const step = { origin: null, id: null, agent: "general", prompt: "{{input}}", model: null, gate: null, retries: 0, runtime: "busfactory", mode: "busfactory_managed", parent: null, requires: [], isolation: "none", output: "summary", position: null };
   const draft = { description: "from the shell test", revision: null, steps: [step], routes: [], limits: null, approvals: [] };
   const saved = await design({ op: "save", to: at, from: null, draft, expected: null });
   assert.equal(saved.status, "ok", JSON.stringify(saved));

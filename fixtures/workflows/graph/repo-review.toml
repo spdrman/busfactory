@@ -24,12 +24,12 @@ mode = "native_or_managed"
 requires = ["repo_read"]
 prompt = "Find the code the change touches, its callers and its tests. Quote paths and lines."
 
-# An independent review aibus starts itself, in its own worktree, after the lead completes.
+# An independent review busfactory starts itself, in its own worktree, after the lead completes.
 [[step]]
 id = "audit"
 agent = "plan"
 parent = "lead"
-mode = "aibus_managed"
+mode = "busfactory_managed"
 isolation = "git_worktree"
 requires = ["repo_read"]
 output = "json"

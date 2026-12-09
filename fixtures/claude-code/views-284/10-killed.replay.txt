@@ -1,5 +1,5 @@
 replay of 10-killed: 28 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
 #2 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 started as lead
 #3 observed cli_stream: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 delegates via toolu_01A3m8EQKHuoGPMYqcqMpgzp (reader-a)
 #4 observed cli_stream: agent ac73a71c36fbd576c started, child of 213096be-224b-4ec4-a7b6-7ed0ce963984 via toolu_01A3m8EQKHuoGPMYqcqMpgzp
@@ -25,13 +25,13 @@ replay of 10-killed: 28 recorded events, offline (no provider, no process; the r
 #24 observed cli_stream: usage reported (attempt)
 #25 observed cli_stream: usage reported (attempt)
 #26 unavailable cli_stream: gap: stream_truncated
-#27 observed aibus_scheduler: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 stopped: process_exited
-#28 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
+#27 observed busfactory_scheduler: agent 213096be-224b-4ec4-a7b6-7ed0ce963984 stopped: process_exited
+#28 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended interrupted
 final state
 run 10-killed
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 28 events, observed 2026-11-14T21:19:15.491Z to 2026-11-14T21:19:18.506Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 28 events, observed 2026-11-14T21:19:15.491Z to 2026-11-14T21:19:18.506Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)

@@ -1,0 +1,82 @@
+[package]
+name = "busfactory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The command (#425). The package and the binary are both called busfactory.
+[[bin]]
+name = "busfactory"
+path = "src/main.rs"
+
+[features]
+# Hosts WASM extension modules (#333). Off by default until the owner decides.
+wasm = ["busfactory-extension/wasm"]
+
+[dependencies]
+busfactory-core.workspace = true
+busfactory-devq.workspace = true
+busfactory-devq-core.workspace = true
+busfactory-extension = { path = "../busfactory-extension" }
+busfactory-graph.workspace = true
+busfactory-mcp.workspace = true
+busfactory-provider.workspace = true
+busfactory-provider-anthropic.workspace = true
+busfactory-provider-gemini.workspace = true
+busfactory-provider-http.workspace = true
+busfactory-provider-openai.workspace = true
+# `sessions fork` (#429) and the hidden subreaper helper mode of main.rs (D-352).
+busfactory-supervisor = { path = "../busfactory-supervisor" }
+busfactory-trace = { path = "../busfactory-trace" }
+busfactory-tap = { path = "../busfactory-tap" }
+busfactory-tui.workspace = true
+busfactory-control.workspace = true
+async-trait = "0.1"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
+indexmap = "2"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+notify = "8"
+rand = "0.9"
+# `busfactory mcp --http` (E11): the listener lives here and nowhere else; `busfactory-mcp` stays
+# transport-free. `server` + the Streamable HTTP service, no client and no reqwest.
+rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
+http = "1"
+http-body-util = "0.1"
+bytes = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+subtle = "2"
+rpassword = "7"
+serde_json = "1"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "io-util"] }
+tokio-util = "0.7"
+toml = "0.8"
+toml_edit = "0.22"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "termios"] }
+signal-hook = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+# The desktop's read side, for the TUI and desktop parity test (#313).
+busfactory-bridge = { path = "../busfactory-bridge" }
+busfactory-testkit.workspace = true
+serde = { version = "1", features = ["derive"] }
+zstd = "0.13"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net", "io-util", "test-util"] }
+regex = "1"
+ulid = "1"
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs", "pty"] }

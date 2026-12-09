@@ -47,7 +47,7 @@ name = "a url with a token in the query"
 body = 'Failed to fetch https://hooks.example/v1/ping?user=7&token=d34db33f0000&retry=1: 401'
 secrets = ["d34db33f0000"]
 
-# One row for each kind in aibus_testkit::CREDENTIAL_KINDS (a test checks none is missing). `registered`
+# One row for each kind in busfactory_testkit::CREDENTIAL_KINDS (a test checks none is missing). `registered`
 # lists the secrets no pattern can know the shape of: the test registers them the way the credential
 # store does when it resolves an account, then redacts. A row without it has to be caught by shape
 # alone, as a body echoed before anything was registered would be.
@@ -140,7 +140,7 @@ registered = ["dc-Zq81KpLw0Nn5Vd3Ey7Ux2Hc9Ta4Rb6Mf"]
 secrets = ["dc-Zq81KpLw0Nn5Vd3Ey7Ux2Hc9Ta4Rb6Mf"]
 
 # Bodies with nothing to hide. The redactor has to leave them alone (a billing message or a
-# policy code is not a credential), and the kind table in aibus-provider reads their codes.
+# policy code is not a credential), and the kind table in busfactory-provider reads their codes.
 
 [[intact]]
 name = "openai insufficient_quota 429"

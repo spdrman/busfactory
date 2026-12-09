@@ -6,7 +6,7 @@
 #   tools/fuzz.sh [seconds-per-target]     default 60
 #
 # The corpus lands in fuzz/corpus/<target>/ and a crash in fuzz/artifacts/<target>/. A crash is
-# copied to fixtures/fuzz/<target>/ by hand once it is understood; crates/aibus-core/tests/security/fuzz.rs
+# copied to fixtures/fuzz/<target>/ by hand once it is understood; crates/busfactory-core/tests/security/fuzz.rs
 # replays everything in both places on every push.
 set -eu
 secs=${1:-60}
