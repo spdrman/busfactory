@@ -230,7 +230,10 @@ pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
     /// session-cancel, session-transcript, permission, attach and present (#322), or
-    /// devq-control (needs --devq)
+    /// devq-control (needs --devq), or one command tool each (docs/MCP.md, Command tools):
+    /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
+    /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
+    /// ledger-update, memory-add, extensions-install, extensions-update, extensions-test
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -242,6 +245,9 @@ pub struct McpArgs {
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
             "attach", "present", "devq-control",
+            "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
+            "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
+            "ledger-update", "memory-add", "extensions-install", "extensions-update", "extensions-test",
         ],
         action = ArgAction::Append
     )]

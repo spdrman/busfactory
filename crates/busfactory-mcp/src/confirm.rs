@@ -124,7 +124,7 @@ impl Server {
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
-        if !self.confirm.config.elicit || !(GATED.contains(&tool) || SESSION_GATED.contains(&tool)) {
+        if !self.confirm.config.elicit || !(GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool)) {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
@@ -133,6 +133,7 @@ impl Server {
         let session = SESSION_GATED.contains(&tool);
         let (title, description) = match session {
             true => ("Session", "Type the session id shown above again to confirm."),
+            false if crate::cmd::changes(tool) => ("Name", "Type the name shown above again to confirm."),
             false if tool == "agent_run" => (
                 "Agent name",
                 "Type the name of the agent again to confirm.",
@@ -173,6 +174,7 @@ impl Server {
             "session_permission" => format!("Confirm: answer a permission prompt of the live busfactory session {name}."),
             "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
             "agent_run" => format!("Confirm: start a run of the agent {name}."),
+            t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
             "workflow_update" => format!("Confirm: overwrite the workflow {name}."),
             _ => format!("Confirm: create the workflow {name}."),
         };
@@ -193,7 +195,12 @@ impl Server {
             let chars: Vec<char> = id.chars().collect();
             return Some(chars[chars.len().saturating_sub(SESSION_SHORT)..].iter().collect());
         }
-        args.get("name")?.as_str().filter(|n| !n.is_empty()).map(str::to_owned)
+        // A command tool without a name of its own (init, config init) retypes the tool's name.
+        let own = args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+        if crate::cmd::changes(tool) {
+            return Some(own.unwrap_or(tool).to_owned());
+        }
+        own.map(str::to_owned)
     }
 
     /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
@@ -210,6 +217,7 @@ impl Server {
         if typed.is_none() || typed != want.as_deref() {
             return Err(match SESSION_GATED.contains(&tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
+                false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "agent_run" => "the name typed in the confirmation is not the agent's name, so nothing was started".into(),
                 false => "the name typed in the confirmation is not the workflow's name, so nothing was written or started".into(),
             });
@@ -288,7 +296,7 @@ impl Server {
         addr: Option<SocketAddr>,
     ) -> Option<CallToolResponse> {
         let tool = request.name.as_ref();
-        let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool);
+        let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
         if !self.confirm.config.elicit || !gated || !self.tools().iter().any(|t| t.name == tool) {
             return None;
         }

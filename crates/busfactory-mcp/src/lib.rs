@@ -5,6 +5,7 @@
 
 mod attach;
 mod audit;
+mod cmd;
 mod confirm;
 mod devq;
 mod limits;
@@ -34,6 +35,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
+pub use cmd::caps as command_caps;
 pub use confirm::ConfirmConfig;
 use confirm::Confirm;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
@@ -99,6 +101,8 @@ pub struct Caps {
     /// `--allow devq-control`: `devq_cancel` and `devq_retry`, on top of `--devq` (#420). They reach
     /// any job the token owns, and a retry can answer for an outcome nobody knows.
     pub devq_control: bool,
+    /// The command tools (#473): one capability each, as named in `docs/MCP.md`.
+    pub commands: std::collections::BTreeSet<String>,
 }
 
 impl Caps {
@@ -127,6 +131,10 @@ impl Caps {
             "attach" => &mut self.attach,
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
+            other if cmd::is_cap(other) => {
+                self.commands.insert(other.to_owned());
+                return Ok(());
+            }
             other => return Err(format!("--allow {other:?} is not something the server can allow")),
         };
         *flag = true;
@@ -149,7 +157,7 @@ impl Caps {
             "attach" => self.attach,
             "present" => self.present,
             "devq-control" => self.devq_control,
-            _ => false,
+            other => self.commands.contains(other),
         }
     }
 
@@ -179,6 +187,8 @@ pub struct Server {
     session_limiter: Mutex<RateLimiter>,
     /// The devq pool, for the devq tools (#420).
     devq: Option<devq::Devq>,
+    /// The binary the command tools start (#473).
+    commands: Option<PathBuf>,
     /// The token of the step this server handed its client and has no result for yet (#322).
     in_flight: Mutex<Option<(String, Instant)>>,
     redactor: Redactor,
@@ -219,6 +229,7 @@ impl Server {
                 "attach": caps.attach,
                 "present": caps.present,
                 "devq_control": caps.devq_control,
+                "commands": caps.commands,
             }),
             true,
             std::time::Duration::ZERO,
@@ -237,6 +248,7 @@ impl Server {
             runs: None,
             session: None,
             devq: None,
+            commands: None,
             session_limiter: Mutex::new(RateLimiter::new(SESSION_CHANGES_PER_MINUTE, Instant::now())),
             in_flight: Mutex::new(None),
             redactor,
@@ -255,6 +267,12 @@ impl Server {
     /// flags say.
     pub fn with_session(mut self, link: Arc<dyn SessionLink>) -> Self {
         self.session = Some(link);
+        self
+    }
+
+    /// The binary the command tools start (#473).
+    pub fn with_commands(mut self, program: PathBuf) -> Self {
+        self.commands = Some(program);
         self
     }
 
@@ -334,6 +352,7 @@ impl Server {
         if self.devq.is_some() {
             tools.extend(devq::tools(self.caps.devq_control));
         }
+        tools.extend(cmd::tools(|cap| self.caps.on(cap)));
         tools
     }
 
@@ -520,6 +539,7 @@ impl Server {
             "workflow_run" => self.workflow_run(args, now, run),
             "agent_run" => self.agent_run(args, now, run),
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
+            n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
             other => self.read_tool(other, args),

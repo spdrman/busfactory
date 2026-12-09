@@ -47,6 +47,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
+| `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `extensions-install`, `extensions-update`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -121,6 +122,40 @@ The caps are process flags, so a model can neither see nor change them:
 * 5 `workflow_run` and `agent_run` calls a minute, together.
 
 When stdin closes (or the HTTP server stops) every live run gets SIGINT, 10 seconds to write its snapshot, and then a kill. Handles live as long as the process; a handle from an earlier process is an unknown one.
+
+## Command tools (one `--allow` each)
+
+These run a busfactory command that changes something, for a client that was given the one capability and nothing else. `--allow write` and `--allow run` do not switch any of them on, and a tool that is off is not listed and answers `-32602`, like one that never existed.
+
+| Tool | `--allow` | Runs |
+|---|---|---|
+| `workflow_pack {names, output, description?, with_agents?, force?}` | `workflow-pack` | `workflow pack`, the bundle lands inside the project |
+| `workflow_install {file, user?, force?}` | `workflow-install` | `workflow install`, never with `--allow gates` |
+| `workflow_diff {a, b}` | `workflow-diff` | `workflow diff` (reads only, so it does not ask first) |
+| `workflow_manifest {target, input?, rerun_of?}` | `workflow-manifest` | `workflow manifest`, the input goes on stdin |
+| `workflow_export {target, dir?, apply?}` | `workflow-export` | `workflow export` |
+| `agent_new {name}` | `agent-new` | `agent new` |
+| `agent_import {dir}` | `agent-import` | `agent import` |
+| `config_init` | `config-init` | `config init` |
+| `project_init` | `project-init` | `init` |
+| `handoff_create {outcome?, goal?, now?}` | `handoff-create` | `handoff create` |
+| `ledger_new {topic}` | `ledger-new` | `ledger new` |
+| `ledger_update {section, text, append?}` | `ledger-update` | `ledger update` |
+| `memory_add {text, type?, scope?}` | `memory-add` | `memory add` |
+| `extensions_install {spec, accept?}` | `extensions-install` | `extensions install` |
+| `extensions_update {id, accept?}` | `extensions-update` | `extensions update` |
+| `extensions_test {target}` | `extensions-test` | `extensions test` |
+
+A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
+
+* Arguments the schema forbids are `-32602`. Options come first and the positionals after a `--`, so a value that starts with a dash is only text.
+* An argument the redactor would change is refused and nothing starts: a command line is readable by every local user with `ps`. A task input (`workflow_manifest`) goes on stdin instead.
+* A path (`output`, `file`, `dir`) is relative, inside the project, with no `..` and no leading dash.
+* The write rate limit (10 a minute, shared with `workflow_create` and `workflow_update`), then the retype confirmation when the client can be asked (the `name` argument, or the tool's own name for a command with none, see Confirmation). `--confirm never` turns it off.
+* The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
+* The audit line is tagged `via: "mcp"`.
+
+Left out on purpose: `workflow run` and `workflow resume` wait for the scheduler tools (#480), and a headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 

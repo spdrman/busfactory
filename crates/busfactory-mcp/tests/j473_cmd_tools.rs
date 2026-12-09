@@ -44,8 +44,11 @@ fn fake(caps: Caps) -> (Server, busfactory_testkit::Xdg, std::path::PathBuf) {
     let dir = home.path().join("fake");
     std::fs::create_dir_all(&dir).unwrap();
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{d}/argv.txt'\ncat > '{d}/stdin.txt'\nenv | grep -c '^BUSFACTORY_I_KNOW=' > '{d}/know.txt'\necho out-line\n[ -e '{d}/exit' ] && {{ echo \"bad key {KEY}\" >&2; exit \"$(cat '{d}/exit')\"; }}\nexit 0\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{d}/argv.txt'\ncat > '{d}/stdin.txt'\nenv | grep -c '^BUSFACTORY_I_KNOW=' > '{d}/know.txt'\necho out-line\n[ -e '{d}/exit' ] && {{ echo \"bad key {head}\"\"{tail}\" >&2; exit \"$(cat '{d}/exit')\"; }}\nexit 0\n",
         d = dir.display(),
+        // Split in the file, whole on stderr, so the key is never on disk but the child can print it.
+        head = &KEY[..16],
+        tail = &KEY[16..],
     );
     let program = dir.join("busfactory");
     std::fs::write(&program, script).unwrap();
