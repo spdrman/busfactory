@@ -17,7 +17,7 @@
 # recorded as flaky. Anything that needed a retry is flaky, never pass. Retries: E2E_RETRIES, default 2.
 # The lab shard starts privileged containers, so it only runs with DEVQ_LAB_PRIVILEGED_OK=1.
 #
-# E2E_RUNNER=<cmd> replaces the container (tests only): <cmd> <shard> <image> <tree dir> <script>.
+# E2E_RUNNER=<cmd> replaces the container (tests only): <cmd> <shard> <image ref> <tree dir> <script>.
 # Exit: 0 every unit passed or was flaky, 3 something failed or has not run, 2 refused.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -220,7 +220,7 @@ run_group() { # shard image
   for v in $(conf volumes "$image"); do v=${v//%p/$PREFIX}; volumes="$volumes ${v//%s/$shard}"; done
   echo "e2e: shard $shard, image $image, $(grep -c . "$work/$shard.$image.units") units, log $log" >&2
   {
-    if [ -n "${E2E_RUNNER:-}" ]; then "$E2E_RUNNER" "$shard" "$image" "$work/tree" "$script"
+    if [ -n "${E2E_RUNNER:-}" ]; then "$E2E_RUNNER" "$shard" "$ref" "$work/tree" "$script"
     elif [ "$image" = host ]; then
       # the lab scripts drive docker themselves, from the exported tree
       DEVQ_LAB_ID=${DEVQ_LAB_ID:-rel} DEVQ_LAB_SUBNET=${DEVQ_LAB_SUBNET:-10.231.55} DEVQ_LAB_TARGET_VOLUME=${DEVQ_LAB_TARGET_VOLUME:-$PREFIX-lab-target} \

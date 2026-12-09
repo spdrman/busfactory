@@ -16,5 +16,5 @@ serde_json = "1"
 
 [dev-dependencies]
 busfactory-trace = { path = "../busfactory-trace" }
-busfactory-core.workspace = true
+busfactory-core = { path = "../busfactory-core" }
 uuid = { version = "1", features = ["v7", "v8", "serde"] }

@@ -43,8 +43,8 @@ zstd = "0.13"
 rustix = { version = "1", default-features = false, features = ["std", "process", "fs"] }
 
 [dev-dependencies]
-busfactory-provider-anthropic.workspace = true
-busfactory-provider-openai.workspace = true
+busfactory-provider-anthropic = { path = "../busfactory-provider-anthropic" }
+busfactory-provider-openai = { path = "../busfactory-provider-openai" }
 busfactory-testkit.workspace = true
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "time", "rt", "macros", "test-util"] }

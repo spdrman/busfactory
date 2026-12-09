@@ -401,6 +401,7 @@ message too. A bump never rides in a patch release.
   registry already has is skipped, so a rerun after a partial publish is safe.
   [ ] On a clean machine: `cargo install busfactory --locked --registry busfactory`, then `busfactory version`. A registry
       build has no git checkout, so it prints `commit unknown`, which is expected.
+* Resume caveat: the e2e runs from an exported copy of the tree, and a unit is carried over from an earlier run when none of its inputs changed. A test that builds paths itself (for example with `.join("docs")`) reads files the input patterns in `e2e-units.conf` may not list, so a change there will not rerun it; widen the shard's `inputs` line when I add such a test.
 * `latest`: `finalize` moves the `latest` tag to the release commit (forced), just before it merges release into main.
 
 ### The release PR
