@@ -44,6 +44,10 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install 1.89 --profile minimal --component clippy,rustfmt --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Includes stay inside their crate, no path-only dependency
+        run: |
+          tools/release-gate/check-include-paths.sh
+          tools/release-gate/publish-crates.sh --plan
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked

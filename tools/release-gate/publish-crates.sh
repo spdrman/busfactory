@@ -9,8 +9,19 @@
 # that stopped halfway can be started again. Crates with `publish = false` (testkit, graph-causl) never go.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+graph=$(mktemp) pathonly=$(mktemp)
+trap 'rm -f "$graph" "$pathonly"' EXIT
 plan=0
 case ${1:-} in --plan) plan=1 ;; "") ;; *) echo "usage: publish-crates.sh [--plan]" >&2; exit 2 ;; esac
+
+# A normal or build dependency on a workspace crate that is path-only (no version) cannot go to a registry:
+# cargo package refuses it ("does not specify a version"). Fail the plan on it, before anything is published.
+cargo metadata --format-version 1 --no-deps --locked | jq -r '
+  .packages[] | select(.publish == null or (.publish | index("busfactory")))
+  | . as $p | .dependencies[] | select(.kind != "dev" and .path != null and .req == "*")
+  | "::error::\($p.name) depends on \(.name) by path only: add version = \"...\", registry = \"busfactory\""
+' >"$pathonly"
+if [ -s "$pathonly" ]; then cat "$pathonly" >&2; exit 1; fi
 
 # One line per publishable crate: name, then the names of the workspace crates it needs at build time
 # (normal and build dependencies; dev dependencies are stripped from the published manifest).
@@ -18,9 +29,7 @@ cargo metadata --format-version 1 --no-deps --locked | jq -r '
   [.packages[] | select(.publish == null or (.publish | index("busfactory")))] as $p
   | ($p | map(.name)) as $names
   | $p[] | [.name] + [.dependencies[] | select(.kind != "dev" and (.name as $n | $names | index($n))) | .name] | join(" ")
-' >"${TMPDIR:-/tmp}/publish-graph.$$"
-graph=${TMPDIR:-/tmp}/publish-graph.$$
-trap 'rm -f "$graph"' EXIT
+' >"$graph"
 
 # Kahn's algorithm: each pass takes every crate whose dependencies are all done.
 order=" "
@@ -45,7 +54,7 @@ for name in $order; do
   echo "=== publish $name"
   if out=$(cargo publish --locked --registry busfactory -p "$name" 2>&1); then
     echo "$out"
-  elif printf '%s' "$out" | grep -Eqi 'already (exists|uploaded)'; then
+  elif grep -Eqi 'already (exists|uploaded)' <<<"$out"; then
     echo "$name is already in the registry at this version, skipping"
   else
     echo "$out" >&2
