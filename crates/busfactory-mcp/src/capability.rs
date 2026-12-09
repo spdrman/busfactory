@@ -174,6 +174,12 @@ impl Shared {
     pub(crate) fn sync(&self, client: &str) -> bool {
         let Some(link) = self.link.get() else { return false };
         let token = attach::client_token(client);
+        // The control socket has room for one controller, so a server that has no use for the
+        // session (no session capability, and no accept token for this client) never connects: it
+        // would take the slot from the client that does.
+        if token.is_none() && !self.base.session() {
+            return false;
+        }
         let base: Vec<&str> = ALL.iter().copied().filter(|c| self.base.on(c)).collect();
         let mut moved = false;
         for _ in 0..2 {
