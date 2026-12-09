@@ -19,7 +19,8 @@ pub(super) fn tools() -> Vec<Tool> {
         json!({ "accounts": { "type": "array", "items": { "type": "object", "properties": {
             "name": { "type": "string" }, "provider": { "type": "string" }, "label": { "type": "string" },
             "auth": { "type": "string" }, "base_url": { "type": ["string", "null"] },
-            "default_model": { "type": ["string", "null"] }, "enabled": { "type": "boolean" },
+            "default_model": { "type": ["string", "null"] }, "enabled": { "type": "boolean" }, "rate": {}, "tags": { "type": "array", "items": { "type": "string" } },
+            "aliases": { "type": "array", "items": { "type": "string" } },
         } } } }),
         &["accounts"],
     )]

@@ -82,6 +82,7 @@ pub(super) fn tool(name: &'static str, about: &'static str, input: Value, requir
         "type": "object",
         "properties": output,
         "required": always,
+        "additionalProperties": false,
     })))
     .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false))
 }

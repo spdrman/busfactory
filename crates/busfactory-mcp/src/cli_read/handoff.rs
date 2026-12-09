@@ -26,7 +26,13 @@ pub(super) fn tools() -> Vec<Tool> {
             "One handoff, by default the newest. A `path` has to be a file under the handoff directory.",
             json!({ "path": { "type": "string" }, "topic": { "type": "string" } }),
             &[],
-            json!({ "path": { "type": "string" }, "goal": { "type": "string" }, "now": { "type": "string" } }),
+            json!({
+                "path": { "type": "string" }, "session": {}, "date": {}, "status": {}, "outcome": {},
+                "goal": {}, "now": {}, "test": {}, "done_this_session": {}, "blockers": {}, "questions": {}, "decisions": {},
+                "findings": {}, "worked": {}, "failed": {}, "next": {}, "files": {},
+                // Any other key a person put in the file.
+                "extra": { "type": "object" },
+            }),
             &["path"],
         ),
     ]
@@ -63,7 +69,7 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         let path: PathBuf = match map.get("path").and_then(Value::as_str) {
             // A client names a file, so it has to be one of the handoffs, not any file.
             Some(p) => match std::fs::canonicalize(p) {
-                Ok(c) if found_in(&layout.handoffs(), &c) => c,
+                Ok(c) if std::fs::canonicalize(layout.handoffs()).is_ok_and(|r| c.starts_with(r)) && c.extension().is_some_and(|e| e == "yaml") => c,
                 _ => return Ok(failed(server, "path: not a handoff under the handoff directory (handoff_list shows them)")),
             },
             None => match found.into_iter().next() {
@@ -78,15 +84,25 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         match Handoff::parse(&text) {
             Ok(h) => {
                 let mut v = h.to_json();
+                // The keys the schema names stay at the top; whatever else the file has goes under `extra`.
+                let known = [
+                    "session", "date", "status", "outcome", "goal", "now", "test", "done_this_session", "blockers", "questions",
+                    "decisions", "findings", "worked", "failed", "next", "files",
+                ];
+                let mut extra = serde_json::Map::new();
+                if let Some(m) = v.as_object_mut() {
+                    let odd: Vec<String> = m.keys().filter(|k| !known.contains(&k.as_str())).cloned().collect();
+                    for k in odd {
+                        extra.insert(k.clone(), m.remove(&k).unwrap_or_default());
+                    }
+                }
+                if !extra.is_empty() {
+                    v["extra"] = Value::Object(extra);
+                }
                 v["path"] = json!(shorten(&path));
                 Ok(server.data_result("a handoff", v))
             }
             Err(e) => Ok(failed(server, &format!("{}: {e}", shorten(&path)))),
         }
     })())
-}
-
-/// Whether `file` (already resolved) sits under the real handoff directory.
-fn found_in(root: &std::path::Path, file: &std::path::Path) -> bool {
-    std::fs::canonicalize(root).is_ok_and(|r| file.starts_with(r)) && file.extension().is_some_and(|e| e == "yaml")
 }

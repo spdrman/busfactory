@@ -26,7 +26,7 @@ pub(super) fn tools() -> Vec<Tool> {
             "One saved session: its record, and its runs with status, turns and usage.",
             json!({ "id": { "type": "string" } }),
             &["id"],
-            json!({ "session": { "type": "object" }, "runs": { "type": "array", "items": { "type": "object" } } }),
+            json!({ "session": { "type": "object" }, "summary": { "type": "object" }, "runs": { "type": "array", "items": { "type": "object" } } }),
             &["session", "runs"],
         ),
     ]
