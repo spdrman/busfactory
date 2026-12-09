@@ -430,9 +430,9 @@ fn the_login_pages_escape_the_provider_and_carry_their_titles() {
             "{page}"
         );
         let title = if connected {
-            "<title>aibus: connected</title>"
+            "<title>busfactory: connected</title>"
         } else {
-            "<title>aibus: login refused</title>"
+            "<title>busfactory: login refused</title>"
         };
         assert!(page.contains(title), "{page}");
         assert!(
@@ -487,7 +487,7 @@ async fn the_listener_answers_with_the_connected_page_and_the_headers_and_never_
             let reply = callback_answer(&cb, "code=the-code&leak=zz-marker").await;
             assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
             assert_page_headers(&reply);
-            assert!(reply.contains("<title>aibus: connected</title>"), "{reply}");
+            assert!(reply.contains("<title>busfactory: connected</title>"), "{reply}");
             assert!(reply.contains("Open&lt;Router&gt;&amp;Co"), "{reply}");
             assert!(
                 !reply.contains("the-code") && !reply.contains("zz-marker"),
@@ -509,7 +509,7 @@ async fn the_listener_answers_a_refusal_with_the_refused_page_and_never_echoes_t
             assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
             assert_page_headers(&reply);
             assert!(
-                reply.contains("<title>aibus: login refused</title>"),
+                reply.contains("<title>busfactory: login refused</title>"),
                 "{reply}"
             );
             assert!(
