@@ -10,7 +10,7 @@ use busfactory_core::agent::reload_summary;
 use busfactory_core::live_tools::LiveTools;
 use busfactory_core::state::value::{as_str, get};
 use busfactory_core::tools::{Bash, ToolRegistry};
-use busfactory_core::workflow::compile::{capability_problems, capability_problems_with};
+use busfactory_core::workflow::compile::capability_problems;
 use busfactory_core::workflow::{self, Workflow};
 use busfactory_core::*;
 use serde_json::json;
@@ -188,7 +188,7 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
     let text = "[[step]]\nagent = \"explore\"\nrequires = [\"shell\"]\nprompt = \"p {{input}}\"\n";
     let wf = Workflow::parse("t", text).unwrap();
-    assert_eq!(capability_problems(&wf, &agents).len(), 1);
+    assert_eq!(capability_problems(&wf, &agents, &LiveTools::default()).len(), 1);
 
     let live = LiveTools::default();
     assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1);

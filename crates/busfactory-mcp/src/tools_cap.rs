@@ -9,8 +9,9 @@ use std::time::Instant;
 
 use busfactory_core::attach::clean;
 use busfactory_extension::policy::Policy;
-use busfactory_extension::registry::Registry;
-use busfactory_extension::store::Store;
+use busfactory_extension::package::Package;
+use busfactory_extension::registry::{Registry, Revocation};
+use busfactory_extension::store::{Store, StoreError};
 use busfactory_extension::version::exact;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -69,6 +70,19 @@ pub(crate) fn tools() -> Vec<Tool> {
             )
         })
         .collect()
+}
+
+/// What an install must leave behind: disabled before anything else can use it, verified, and gone
+/// again if it does not verify.
+fn settle_install(
+    store: &Store,
+    id: &str,
+    revoked: &[Revocation],
+    policy: &Policy,
+) -> Result<Package, StoreError> {
+    let pkg = store.verify(id, revoked, policy)?;
+    store.set_disabled(id, true)?;
+    Ok(pkg)
 }
 
 impl Server {
@@ -162,8 +176,7 @@ impl Server {
                     let reg = registry()?;
                     let rec = store.install(&reg, &policy, id, version.as_ref(), &[]).map_err(store_err)?;
                     // Verified before it is enabled, and left off until the keyboard enables it.
-                    let pkg = store.verify(id, &reg.revoked, &policy).map_err(store_err)?;
-                    store.set_disabled(id, true).map_err(store_err)?;
+                    let pkg = settle_install(&store, id, &reg.revoked, &policy).map_err(store_err)?;
                     Ok(json!({
                         "id": id,
                         "version": rec.active,
@@ -193,5 +206,42 @@ impl Server {
             Ok(body) => self.done(body),
             Err(why) => self.fail(clean(&why, 600, false)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store with the template extension installed from a throwaway registry; the id comes back.
+    fn installed(home: &std::path::Path) -> (Store, String) {
+        let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/extensions/template");
+        let registry = home.join("registry");
+        let entry = Registry::publish(&registry, &template).unwrap();
+        let store = Store::open(&home.join("extensions"));
+        let reg = Registry::open(&registry).unwrap();
+        store.install(&reg, &Policy::default(), &entry.id, None, &[]).unwrap();
+        (store, entry.id)
+    }
+
+    #[test]
+    fn j490_an_install_that_does_not_verify_is_removed_not_left_enabled() {
+        let home = busfactory_testkit::xdg_temp();
+        let (store, id) = installed(home.path());
+        // Revoked after the install went in, so the verify that follows it fails.
+        let revoked = [Revocation { id: id.clone(), version: None, hash: None, reason: "withdrawn".into() }];
+        let err = settle_install(&store, &id, &revoked, &Policy::default()).unwrap_err();
+        assert!(err.to_string().contains("withdrawn"), "{err}");
+        let state = store.state().unwrap();
+        assert!(state.extensions.get(&id).is_none_or(|r| r.disabled), "left installed and enabled: {state:?}");
+        assert!(!state.extensions.contains_key(&id), "an install that fails to verify is removed");
+    }
+
+    #[test]
+    fn j490_an_install_that_verifies_is_left_disabled() {
+        let home = busfactory_testkit::xdg_temp();
+        let (store, id) = installed(home.path());
+        settle_install(&store, &id, &[], &Policy::default()).unwrap();
+        assert!(store.state().unwrap().extensions[&id].disabled);
     }
 }

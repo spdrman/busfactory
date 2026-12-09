@@ -228,5 +228,57 @@ fn j477_an_extension_install_takes_no_secret_and_keeps_the_cli_checks() {
     assert_eq!(r.is_error, Some(true));
 }
 
+/// Every key in `value` is one `schema` declares, all the way down.
+fn undeclared(schema: &Value, value: &Value, at: &str, out: &mut Vec<String>) {
+    match value {
+        Value::Object(m) => {
+            let props = schema.get("properties").and_then(Value::as_object);
+            for (k, v) in m {
+                match props.and_then(|p| p.get(k)) {
+                    Some(s) => undeclared(s, v, &format!("{at}.{k}"), out),
+                    None => out.push(format!("{at}.{k}")),
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| undeclared(&schema["items"], v, at, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn j490_every_output_schema_closes_and_declares_what_the_tool_returns() {
+    let (s, home, _live) = server(true);
+    let id = publish(&home, "0.1.0");
+    let listed: Vec<Value> = s
+        .tools()
+        .iter()
+        .filter(|t| TOOL_TOOLS.iter().chain(&EXT_TOOLS).any(|n| t.name == *n))
+        .map(|t| serde_json::to_value(t).unwrap())
+        .collect();
+    assert_eq!(listed.len(), 8);
+    for t in &listed {
+        assert_eq!(t["outputSchema"]["additionalProperties"], false, "{}", t["name"]);
+        assert!(t["outputSchema"]["properties"].is_object(), "{} declares nothing", t["name"]);
+    }
+    publish(&home, "0.2.0");
+    let calls = [
+        ("tool_add", json!({"pattern": "tea"})),
+        ("tool_list", json!({})),
+        ("tool_remove", json!({"pattern": "bash(tea *)"})),
+        ("extension_search", json!({"query": "mycli"})),
+        ("extension_install", json!({"spec": format!("{id}@0.1.0")})),
+        ("extension_verify", json!({"id": id})),
+        ("extension_update", json!({"id": id})),
+        ("extension_remove", json!({"id": id})),
+    ];
+    for (name, args) in calls {
+        let got = ok(&s, name, args);
+        let schema = &listed.iter().find(|t| t["name"] == name).unwrap()["outputSchema"];
+        let mut out = Vec::new();
+        undeclared(schema, &got, "", &mut out);
+        assert!(out.is_empty(), "{name} returns {got} but does not declare {out:?}");
+    }
+}
+
 #[allow(dead_code)]
 fn unused(_: JsonObject) {}
