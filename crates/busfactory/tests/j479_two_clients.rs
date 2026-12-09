@@ -33,6 +33,10 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+/// How long a fake client works on a step: longer than its poll interval, so two clients are
+/// always holding a step together when the pool has two to give.
+const WORK: Duration = Duration::from_millis(400);
+
 const FANOUT: &str = include_str!("../../../fixtures/workflows/attached/pool-fanout.toml");
 
 const ONE_LANE: &str = r#"name = "fan"
@@ -269,9 +273,9 @@ struct Clients {
 /// Starts claude-a, waits for the pool to have it, then claude-b, so the first session is always a.
 async fn two_clients(rig: &Rig, models: [Option<&'static str>; 2], drop_a: bool) -> Clients {
     let (stop, go) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    let mut threads = vec![agent(rig.dir.clone(), "claude-a", models[0], Duration::from_millis(40), drop_a, go.clone(), stop.clone())];
+    let mut threads = vec![agent(rig.dir.clone(), "claude-a", models[0], WORK, drop_a, go.clone(), stop.clone())];
     pooled(rig, 1).await;
-    threads.push(agent(rig.dir.clone(), "claude-b", models[1], Duration::from_millis(40), false, go.clone(), stop.clone()));
+    threads.push(agent(rig.dir.clone(), "claude-b", models[1], WORK, false, go.clone(), stop.clone()));
     pooled(rig, 2).await;
     Clients { stop, go, threads }
 }
