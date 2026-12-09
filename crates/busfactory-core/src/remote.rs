@@ -30,6 +30,9 @@ pub enum Ask {
         cwd: Option<String>,
         /// What the session's steps need, shown to the person at the accept prompt (#478).
         requires: Vec<String>,
+        /// The model the session says it runs on. It only routes steps (`attach_to = "model:..."`),
+        /// it never grants anything (#479).
+        model: Option<String>,
     },
     /// A client that was accepted before shows the token it was handed (#474).
     Resume { token: String },
@@ -83,6 +86,11 @@ pub enum Remote {
         client: String,
     },
     Disconnected {
+        client: String,
+    },
+    /// The client took the controller slot: its first call that needs it (#479). Connecting alone
+    /// does not.
+    Controls {
         client: String,
     },
     Call {

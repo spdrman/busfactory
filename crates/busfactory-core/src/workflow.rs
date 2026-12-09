@@ -82,6 +82,8 @@ pub struct Step {
     pub requires: Vec<Capability>,
     pub isolation: StepIsolation,
     pub output: Output,
+    /// Which attached sessions the step may use (#479): a glob over session names, or `model:<name>`.
+    pub attach_to: Option<String>,
 }
 
 /// Where a step runs. `busfactory` is this binary's own run loop. `cli.claude` is the official Claude
@@ -260,6 +262,7 @@ struct RawStep {
     isolation: StepIsolation,
     #[serde(default)]
     output: Output,
+    attach_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +381,12 @@ impl Workflow {
                 .as_deref()
                 .map(|id| AgentName::new(id).map_err(|_| bad(format!("id {id:?}: want [a-z0-9][a-z0-9_-]{{0,63}}"))))
                 .transpose()?;
+            if let Some(p) = &raw.attach_to {
+                if raw.runtime != Runtime::Attached {
+                    return Err(bad("attach_to: only a step with runtime = \"attached\" picks attached sessions".into()));
+                }
+                crate::attach_pool::check_attach_to(p).map_err(bad)?;
+            }
             // It ends up on a command line, so it is a name and never a flag.
             if raw.model.as_deref().is_some_and(|m| {
                 m == "inherit"
@@ -405,6 +414,7 @@ impl Workflow {
                 requires: raw.requires,
                 isolation: raw.isolation,
                 output: raw.output,
+                attach_to: raw.attach_to,
             });
         }
         let keys = step_keys(
@@ -1201,7 +1211,13 @@ pub trait StepHost: Send + Sync {
     ) -> Result<StepOutcome, HostError>;
     /// Hands a step with `runtime = "attached"` to the attached agent session and waits for how it
     /// ends (#353). A host with no such session refuses.
-    async fn run_attached(&self, _agent: &AgentName, _prompt: String) -> Result<StepOutcome, HostError> {
+    /// `attach_to` is the step's pattern over session names (or `model:<name>`).
+    async fn run_attached(
+        &self,
+        _agent: &AgentName,
+        _attach_to: Option<&str>,
+        _prompt: String,
+    ) -> Result<StepOutcome, HostError> {
         Err(HostError::Failed("no attached session".into()))
     }
     /// `run` in a git worktree of its own, for a step with `isolation = "git_worktree"` (#427).
@@ -1284,7 +1300,7 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
             failure: None,
         };
         let ran = match step.runtime {
-            Runtime::Attached => host.run_attached(&step.agent, prompt).await,
+            Runtime::Attached => host.run_attached(&step.agent, step.attach_to.as_deref(), prompt).await,
             _ => host.run(&step.agent, step.model.as_deref(), prompt).await,
         };
         let mut failure = match ran {

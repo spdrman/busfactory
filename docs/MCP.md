@@ -275,7 +275,7 @@ An agent session that is already open (Claude Code, say) can attach to a live bu
 experimental: the pull leg only. #353 adds `runtime = "attached"` to workflows (below) and a live check against Claude
 Code (`docs/spikes/353-attached-claude-code.md`).
 
-**Attaching.** The agent calls `busfactory_attach {label?, lineage?}`. The session needs `--control-attach`. The screen
+**Attaching.** The agent calls `busfactory_attach {label?, lineage?, model?}`. The session needs `--control-attach`. The screen
 logs `<client> wants to attach (pid, cwd), code 7Q2K`; the tool's answer does not carry it, so the user reads it off the screen. Only a typed
 `/attach accept 7Q2K` at the busfactory keyboard attaches it (60 s, then nothing changed); `/attach deny` refuses. A client has
 no way to send that line: `session_command` goes through the prompt's parser, which has no `/attach`. One agent holds a
@@ -313,6 +313,48 @@ attached session to give the step to. The answer comes back wrapped as data and 
 failed step with the reason. Cancelling the workflow cancels the step and queues the same interrupt. The step is
 one at a time like every step here, and it carries the same `mcp` tag and audit lines as a keyboard-queued one.
 
+**A pool of attached sessions (#479).** Every session the keyboard accepts is registered in a pool, by its client name, with the
+directory it attached from, the model it declared and a capacity of 1 (one step at a time per session). The attach request takes
+an optional `model` (`busfactory_attach {model}`): what the client says it runs on. The accept prompt shows it as declared by the
+client, and it only routes steps (`attach_to = "model:opus"`), it never grants anything. A revoke, a disconnect or
+`/attach control attach off` takes the session out of the pool.
+
+**Several clients at once.** The control socket keeps every client that passes the uid and token checks connected, each on its own
+connection (at most 32), so several attached sessions can be in the pool together. What stays one at a time is the controller
+slot (#274): the first `session_send`, `session_command`, cancel, permission, transcript, capability change, tool or panel call
+takes it, and it is freed when that client leaves or the keyboard revokes it. Attach, resume, the step calls (`next_step`,
+`step_result`, `step_ack`, `step_tool_call`), `session_status` and the capabilities read never take the slot. A second client
+that tries to control gets the same refusal as before. The status bar shows who holds the slot, and `/attach list` shows the
+controller and everyone connected. Each connection has its own lines a minute; the changes a minute stay one limit for the session.
+
+**Names.** Everything is keyed by the client name, and two sessions started from the same config declare the same one, so
+`busfactory mcp` takes `--client-name <name>` (or `BUSFACTORY_CLIENT_NAME`) to give each its own. A second connection under a name
+that is already connected is refused, and the refusal names the flag.
+
+A `workflow` call from the interactive session started with `--control-attach` runs a workflow with attached steps on the scheduler.
+The attached steps a batch starts (`[limits] max_parallel`) run side by side: each one queues in the pool, waits for a free
+session that matches, and goes to it. Four parallel steps on two sessions run two at a time and the other two take the sessions
+as they free up; with one session they run one after the other. The pool has a cap of its own, the same number as the run cap
+(`max_concurrent_runs`); attached steps and the runs the orchestrator starts are not counted together. A step says which sessions it may use with `attach_to`, a glob over session
+names (`attach_to = "workspace-*"`) or a model (`attach_to = "model:opus"`); the default is any attached session. A step no
+registered session matches fails at once rather than waiting for ever. `attach_to` is only valid on a step with
+`runtime = "attached"`, and it is in the plan and its hash. A session that drops mid-step interrupts that step: it goes back
+to the queue and another session takes it, once. A second drop fails the step, and a late answer from the session that dropped
+is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
+those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
+
+The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
+`attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
+refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with
+attached steps starts.
+`busfactory workflow plan --dry-run` prints `attached sessions: needs N ... at its widest point, M attached now` (and says how
+many are short) and puts `attached_sessions {needed, available}` in the JSON. `available` is how many sessions are attached to the live session: the plan asks it over its control socket
+(`--session <id>`, or the only live one; the status answer carries `attached_sessions`, and `/attach status` lists the pool's sessions), and `--attached-now N` overrides that. With no
+live session it is not known. The width (`widest`) counts the attached steps that sit at the same depth of the routes, and `needed` is the smaller of
+that and `max_parallel` (one when the workflow names none), because the run takes that many lanes at a time; the printed plan says both when they differ.
+`needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer
+matches (`workflow plan --locked` asks for a new plan).
+
 **The agent controls busfactory.** Besides the #274 tools, `session_present {title, message?, columns?, rows?}` (with
 `--allow present` and a session started with `--control-present`) shows plain, capped, redacted text on a panel over the
 log, badged `[mcp <client>]`. It is not a screen: no live keys, no focus change, Esc closes it. The first panel of a client
@@ -321,7 +363,7 @@ pop-up for a first request does not wait for an empty prompt). Nothing in #274's
 `workflow_validate` and `workflow_create` (`--allow write`), then `session_present` to show it; getting it into the live
 session still means the user opening it (`/workflow list` stays the keyboard's).
 
-**Control session at runtime (#474).** The flags can change in the running session: `/attach control <attach|present|permission> <on|off>` (logged as `control <flag> <on|off> at the keyboard`, and what it sets wins over `--control-*`). A connect request (an attach or a first panel) opens a pop-up over the screen by default: the client, what it wants, the code, a field for it. Enter accepts, Esc refuses, and the pop-up takes the keys without touching the prompt line, so half a prompt stays as it was and gets the keys back. `/attach popup off` goes back to the typed `/attach accept <code>` (and a first panel then waits for an empty prompt line again). An accepted client stays accepted until busfactory exits. On accept busfactory mints 32 random bytes and keeps only a hash of them in memory, bound to the client name and the boot nonce of this process; the stdio process stores the token in `~/.local/state/busfactory/accept/<client>.token` (0600 in a 0700 directory, `BUSFACTORY_CLIENT_TOKEN_FILE` overrides) and shows it first, as a `resume`, whenever it reconnects. The token is compared in constant time and never printed or given to the agent. Another process that only reuses the name has no token and is asked. A restart changes the boot nonce, so everyone is asked again. `/attach list` shows the controller and who is accepted; `/attach revoke <client>` drops the grant, the attachment and the panels, kills the token and closes the connection at once. The refusal for a second client names it: `refused: another client (probe) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke probe`. Session control calls (`session_send` and the like) are not behind the pop-up: they are gated by the socket token and the `--allow` flags as before.
+**Control session at runtime (#474).** The flags can change in the running session: `/attach control <attach|present|permission> <on|off>` (logged as `control <flag> <on|off> at the keyboard`, and what it sets wins over `--control-*`). A connect request (an attach or a first panel) opens a pop-up over the screen by default: the client, what it wants, the code, a field for it. Enter accepts, Esc refuses, and the pop-up takes the keys without touching the prompt line, so half a prompt stays as it was and gets the keys back. `/attach popup off` goes back to the typed `/attach accept <code>` (and a first panel then waits for an empty prompt line again). An accepted client stays accepted until busfactory exits. On accept busfactory mints 32 random bytes and keeps only a hash of them in memory, bound to the client name and the boot nonce of this process; the stdio process stores the token in `~/.local/state/busfactory/accept/<client>.token` (0600 in a 0700 directory, `BUSFACTORY_CLIENT_TOKEN_FILE` overrides) and shows it first, as a `resume`, whenever it reconnects. The token is compared in constant time and never printed or given to the agent. Another process that only reuses the name has no token and is asked. A restart changes the boot nonce, so everyone is asked again. `/attach list` shows the controller, who is connected and who is accepted; `/attach revoke <client>` drops the grant, the attachment and the panels, kills the token and closes the connection at once. The refusal for a second client names it: `refused: another client (probe) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke probe`. Session control calls (`session_send` and the like) are not behind the pop-up: they are gated by the socket token and the `--allow` flags as before.
 
 **A panel lives as long as the connection of the client that put it up.** When the client disconnects, its panel goes and an attachment ends; an accepted client that comes back with its token gets its attachment and its panel rights back without being asked.
 

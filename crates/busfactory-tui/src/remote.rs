@@ -368,7 +368,7 @@ fn text_of(app: &App<impl Graph>, v: Option<&Value>) -> String {
 }
 
 /// What the screen holds: the lead, the cards, the open permission prompts and the client.
-pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
+pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_core::attach::Attachments) -> Json {
     let cx = Context::read(&app.graph);
     let cards: Vec<Json> = cx
         .runs
@@ -391,6 +391,10 @@ pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
         "cards": cards,
         "permissions": permissions,
         "client": client,
+        // The attached steps of a workflow: queued, running or ended, and the session each is on.
+        "attached_queue": attach.queue(),
+        // How many sessions are attached and in the pool right now: `workflow plan` reads it.
+        "attached_sessions": attach.status()["pool"].as_array().map_or(0, Vec::len),
     })
 }
 
@@ -472,7 +476,8 @@ pub fn handle<G: Graph>(
     match event {
         Remote::Connected { client } => {
             let name = client_name(&client);
-            ui.remote = Some(name.clone());
+            // Being connected is not controlling: the slot shows once a call takes it.
+            ui.connected.push(name.clone());
             step(
                 app,
                 Msg::Client {
@@ -481,9 +486,16 @@ pub fn handle<G: Graph>(
                 },
             )
         }
+        Remote::Controls { client } => {
+            ui.remote = Some(client_name(&client));
+            Ok(())
+        }
         Remote::Disconnected { client } => {
-            ui.remote = None;
             let name = client_name(&client);
+            ui.connected.retain(|c| *c != name);
+            if ui.remote.as_deref() == Some(name.as_str()) {
+                ui.remote = None;
+            }
             for note in ui.attach.detach(&name) {
                 note_row(app, step, &name, note)?;
             }
@@ -628,7 +640,7 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
-                Ask::Status => Ok(status(app, ui.remote.as_deref())),
+                Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
@@ -746,12 +758,13 @@ fn attached<G: Graph>(
             pid,
             cwd,
             requires,
+            model,
         } => {
             match ui.attach.request_attach(
                 client,
                 label.as_deref(),
                 lineage,
-                (*pid, cwd.as_deref()),
+                (*pid, cwd.as_deref(), model.as_deref()),
                 requires,
                 now,
             ) {
@@ -944,7 +957,6 @@ pub fn keyboard<G: Graph>(
     let out = match word {
         "accept" => match ui.attach.accept(arg, now) {
             Ok(Accepted::Attached { id, client }) => {
-                ui.remote = Some(format!("{client} attached"));
                 let _ = note_row(
                     app,
                     step,
@@ -976,7 +988,7 @@ pub fn keyboard<G: Graph>(
         "step" if arg.is_empty() => Err("/attach step <what the session should do>".into()),
         "step" => ui
             .attach
-            .dispatch("step", arg, busfactory_core::attach::STEP_WITHIN, now)
+            .dispatch(None, "step", arg, busfactory_core::attach::STEP_WITHIN, now)
             .map(|token| {
                 let _ = row(
                     app,
@@ -1007,12 +1019,14 @@ pub fn keyboard<G: Graph>(
             Ok(format!("accept pop-up {arg}"))
         }
         "popup" => Err("/attach popup <on|off>".into()),
-        "list" => Ok(ui.attach.list(ui.remote.as_deref().and_then(|r| r.split(' ').next()))),
+        "list" => Ok(ui.attach.list(ui.remote.as_deref(), &ui.connected)),
         "revoke" => ui.attach.revoke(arg).map(|notes| {
             for note in notes {
                 let _ = note_row(app, step, arg, note);
             }
-            if ui.remote.as_deref().and_then(|r| r.split(' ').next()) == Some(arg) {
+            // The socket is told to close it, so it no longer counts as connected or as the controller.
+            ui.connected.retain(|c| c != arg);
+            if ui.remote.as_deref() == Some(arg) {
                 ui.remote = None;
             }
             if ui.presented.as_ref().is_some_and(|p| p.client == arg) {

@@ -108,6 +108,8 @@ pub struct Ctx {
     /// The other end of what the `workflow` tool sends the attached session (#353); only an
     /// interactive session started with `--control-attach` has one.
     pub attached_steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// The pool of attached sessions, shared by the registry and the workflow tool (#479).
+    pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
     /// The outcome for the handoff from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The ledger, handoffs, memory and learnings of the session (01 section 8).
@@ -149,6 +151,7 @@ impl Ctx {
             interrupted: false,
             control: None,
             attached_steps: None,
+            attach_pool: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -899,6 +902,10 @@ impl Step for EnterLoop {
             let (to, from) = mpsc::channel(8);
             ctx.attached_steps = Some(from);
             to_attached = Some(to);
+            // The pool's cap is the run cap: attached steps count like any other run.
+            ctx.attach_pool = Some(Arc::new(busfactory_core::attach_pool::Shared::new(
+                limits.max_concurrent_runs as usize,
+            )));
         }
         // Workflows run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
@@ -931,6 +938,7 @@ impl Step for EnterLoop {
             workflow_dirs.clone(),
             to_attached,
             Some(schedule),
+            ctx.attach_pool.clone(),
         )));
         registry.register(Arc::new(Delegate::new(orch.clone())));
         // Skills (EPIC H): the tool only exists when there is something to load.

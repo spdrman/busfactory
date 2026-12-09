@@ -76,6 +76,7 @@ fn attach_ask() -> Ask {
         pid: Some(4123),
         cwd: Some("~/work/app".into()),
         requires: vec![],
+        model: None,
     }
 }
 

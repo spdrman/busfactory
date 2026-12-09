@@ -1,6 +1,7 @@
 //! The client's end, for `busfactory mcp`: which sessions are live, which one to use, and one
-//! connection to it that every call shares (one controlling client at a time, so the server keeps
-//! one).
+//! connection to it that every call shares. The session takes one connection per client name, and
+//! several clients may be connected at once (only one controls it at a time, #274, #479), so each
+//! server keeps its one connection under its own name (`--client-name`).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};

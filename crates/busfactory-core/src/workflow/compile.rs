@@ -69,6 +69,10 @@ pub fn plan_hash(plan: &Value) -> String {
     let mut body = plan.clone();
     if let Some(m) = body.as_object_mut() {
         m.remove("plan_hash");
+        // How many sessions are attached right now is a fact about the machine, not the plan (#479).
+        if let Some(a) = m.get_mut("attached_sessions").and_then(Value::as_object_mut) {
+            a.remove("available");
+        }
     }
     content_hash(&canonical_json(&body))
 }
@@ -525,6 +529,9 @@ pub fn compile(
         if let Some(m) = &s.model {
             step["model"] = json!(m);
         }
+        if let Some(a) = &s.attach_to {
+            step["attach_to"] = json!(a);
+        }
         steps.push(step);
     }
 
@@ -661,6 +668,13 @@ pub fn compile(
     });
     if !handoffs.is_empty() {
         plan["handoffs"] = json!(handoffs);
+    }
+    if wf.uses_attached() {
+        // The run takes `max_parallel` lanes at a time (one when the workflow names none), so that many
+        // sessions are enough even where the routes are wider.
+        let widest = crate::attach_pool::widest(wf);
+        let lanes = limits.max_parallel.unwrap_or(1).max(1) as usize;
+        plan["attached_sessions"] = json!({ "needed": widest.min(lanes), "widest": widest });
     }
     let hash = plan_hash(&plan);
     plan["plan_hash"] = json!(hash);

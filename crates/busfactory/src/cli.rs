@@ -259,6 +259,13 @@ pub struct McpArgs {
     /// that is live, and a refusal that lists them when there are several
     #[arg(long, value_name = "ID")]
     pub session: Option<String>,
+    /// The name this process gives the live session, instead of the one its MCP client declares
+    /// (BUSFACTORY_CLIENT_NAME does the same)
+    ///
+    /// Two sessions started from the same config declare the same name, and the session takes one
+    /// connection per name, so each one needs its own.
+    #[arg(long, value_name = "NAME")]
+    pub client_name: Option<String>,
     /// Pre-approve a tool for runs started through MCP (repeatable)
     #[arg(long, value_name = "PATTERN", action = ArgAction::Append)]
     pub allow_tool: Vec<String>,
@@ -854,6 +861,12 @@ pub enum WorkflowCmd {
         /// A saved plan (`plan --dry-run --json`) this one must match; exit 13 when it does not
         #[arg(long, value_name = "FILE")]
         locked: Option<PathBuf>,
+        /// How many sessions are attached right now, to compare with what the plan needs (overrides what a live session says; without it the live session is asked)
+        #[arg(long, value_name = "N")]
+        attached_now: Option<usize>,
+        /// The live session to ask how many are attached (default: the only live one)
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
     },
     /// Compare two workflows or saved plans (names, .toml paths or .json plans)
     Diff { a: String, b: String },

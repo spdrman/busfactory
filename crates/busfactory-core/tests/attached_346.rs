@@ -136,7 +136,7 @@ fn accepted() -> Attachments {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let out = a
-        .request_attach("claude-code", None, &[], (None, None), &[], now)
+        .request_attach("claude-code", None, &[], (None, None, None), &[], now)
         .unwrap();
     a.accept(out["code"].as_str().unwrap(), now).unwrap();
     a
@@ -167,6 +167,7 @@ fn call(
         hooks,
         busfactory_core::workflow::dirs(dir.path(), None),
         bridge,
+        None,
         None,
     );
     let cx = ToolCx {
@@ -257,6 +258,7 @@ async fn an_unanswered_step_times_out_and_a_cancelled_workflow_cancels_its_step(
             name: "explore".into(),
             prompt: "p".into(),
             within: Duration::from_secs(5),
+            session: None,
             reply,
         },
         now,
@@ -275,6 +277,7 @@ async fn an_unanswered_step_times_out_and_a_cancelled_workflow_cancels_its_step(
             name: "explore".into(),
             prompt: "p".into(),
             within: Duration::from_secs(60),
+            session: None,
             reply,
         },
         now,
@@ -303,6 +306,7 @@ fn one_step_at_a_time_and_a_check_that_says_why() {
             name: "a".into(),
             prompt: "p".into(),
             within: Duration::from_secs(60),
+            session: None,
             reply: r1,
         },
         now,
@@ -313,6 +317,7 @@ fn one_step_at_a_time_and_a_check_that_says_why() {
             name: "b".into(),
             prompt: "p".into(),
             within: Duration::from_secs(60),
+            session: None,
             reply: r2,
         },
         now,
@@ -333,7 +338,7 @@ fn the_banner_shows_the_code_before_a_long_directory_can_push_it_off_the_row() {
             "claude-code",
             Some("claude-live"),
             &[],
-            (Some(4123), Some(&cwd)),
+            (Some(4123), Some(&cwd), None),
             &[],
             now,
         )
@@ -414,6 +419,7 @@ fn a_step_whose_workflow_was_cancelled_while_it_waited_is_not_queued() {
             name: "explore".into(),
             prompt: "p".into(),
             within: Duration::from_secs(60),
+            session: None,
             reply,
         },
         now,

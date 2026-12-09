@@ -13,7 +13,7 @@ fn needs() -> Vec<String> {
 fn j478_the_accept_prompt_shows_what_the_session_requires() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
-    a.request_attach("claude-code", None, &[], (None, None), &needs(), now)
+    a.request_attach("claude-code", None, &[], (None, None, None), &needs(), now)
         .unwrap();
     let banner = a.banner().unwrap();
     assert!(
@@ -27,7 +27,7 @@ fn j478_requires_is_cleaned_and_bounded() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let many: Vec<String> = (0..50).map(|i| format!("Tool{i}\u{1b}[31m")).collect();
-    a.request_attach("claude-code", None, &[], (None, None), &many, now)
+    a.request_attach("claude-code", None, &[], (None, None, None), &many, now)
         .unwrap();
     let banner = a.banner().unwrap();
     assert!(!banner.contains('\u{1b}'), "{banner}");
@@ -39,13 +39,13 @@ fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let r = a
-        .request_attach("claude-code", None, &[], (Some(4242), Some("/work")), &needs(), now)
+        .request_attach("claude-code", None, &[], (Some(4242), Some("/work"), None), &needs(), now)
         .unwrap();
     let code = r["code"].as_str().unwrap().to_owned();
     assert!(matches!(a.accept(&code, now).unwrap(), Accepted::Attached { .. }));
     assert_eq!(a.status()["requires"], serde_json::json!(["Read", "Bash(git diff:*)"]));
     let token = a
-        .dispatch("review", "review the diff", Duration::from_secs(60), now)
+        .dispatch(None, "review", "review the diff", Duration::from_secs(60), now)
         .unwrap();
     let pulled = a.next_step("claude-code", now).unwrap();
     assert_eq!(pulled["step"]["token"], token.as_str(), "{pulled}");
@@ -55,6 +55,6 @@ fn j478_an_accepted_open_session_gets_a_step_and_status_keeps_requires() {
 fn j478_without_requires_the_banner_says_nothing_about_needs() {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
-    a.request_attach("claude-code", None, &[], (None, None), &[], now).unwrap();
+    a.request_attach("claude-code", None, &[], (None, None, None), &[], now).unwrap();
     assert!(!a.banner().unwrap().contains("needs"));
 }

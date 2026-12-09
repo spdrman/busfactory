@@ -8,7 +8,9 @@
 //! from `Schedule::approve`, which only the person's command line fills, never a model's tool
 //! input. One approval answers one request, so a step that is run again asks again.
 //!
-//! Steps run one at a time even where the plan allows more.
+//! Steps run one at a time even where the plan allows more, except that the attached steps a batch
+//! starts together run side by side: the pool of attached sessions queues what the sessions
+//! cannot hold, and its cap is the run cap.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -96,8 +98,6 @@ pub struct Schedule {
 pub fn unhosted(wf: &Workflow) -> Option<String> {
     let why = if wf.steps.iter().any(|s| s.runtime == Runtime::OpenRouter) {
         "the openrouter runtime, which has no host yet"
-    } else if wf.uses_attached() && wf.plan_only().is_some() {
-        "an attached step next to routes, limits, approvals or other runtimes"
     } else if wf
         .steps
         .iter()
@@ -261,6 +261,23 @@ pub async fn run(
         }
     }
 
+    let prompt_for = |i: usize, summaries: &BTreeMap<String, String>, note: &Option<(String, usize)>| {
+        let prev = wf
+            .source(i, "prev.summary")
+            .and_then(|j| summaries.get(wf.key(j)));
+        let mut prompt = render(
+            &wf.steps[i].prompt,
+            &Scope {
+                input,
+                prev: prev.map(String::as_str),
+                steps: summaries,
+            },
+        );
+        if let Some((why, _)) = note {
+            prompt.push_str(&format!("\n\nThe previous attempt did not pass: {why}"));
+        }
+        prompt
+    };
     let mut approve = grants.approve.clone();
     let mut attempts: Vec<Attempt> = Vec::new();
     // Why the last attempt failed, and the step whose re-run ends the note.
@@ -313,6 +330,44 @@ pub async fn run(
             }
             break;
         }
+        // The attached steps this batch starts run side by side; the pool queues what its sessions
+        // cannot hold. Their prompts are rendered from what is known now, as they would be one by one.
+        let mut attached_ran: BTreeMap<String, Result<StepOutcome, HostError>> = BTreeMap::new();
+        {
+            /// A step handed to `StepHost::run_attached`, still running.
+            type Ran<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<StepOutcome, HostError>> + Send + 'a>>;
+            let batch: Vec<(String, usize)> = starting
+                .iter()
+                .filter_map(|k| Some((k.clone(), wf.index(k)?)))
+                .filter(|(_, i)| wf.steps[*i].runtime == Runtime::Attached)
+                .collect();
+            let mut futs: Vec<Ran<'_>> = batch
+                .iter()
+                .map(|(_, i)| {
+                    let step = &wf.steps[*i];
+                    let prompt = prompt_for(*i, &summaries, &note);
+                    let ran: Ran<'_> = Box::pin(async move {
+                        steps.run_attached(&step.agent, step.attach_to.as_deref(), prompt).await
+                    });
+                    ran
+                })
+                .collect();
+            let mut ended: Vec<Option<Result<StepOutcome, HostError>>> = futs.iter().map(|_| None).collect();
+            std::future::poll_fn(|cx| {
+                let mut waiting = false;
+                for (f, out) in futs.iter_mut().zip(ended.iter_mut()).filter(|(_, o)| o.is_none()) {
+                    match std::future::Future::poll(f.as_mut(), cx) {
+                        std::task::Poll::Ready(v) => *out = Some(v),
+                        std::task::Poll::Pending => waiting = true,
+                    }
+                }
+                if waiting { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+            })
+            .await;
+            for ((key, _), out) in batch.into_iter().zip(ended) {
+                attached_ran.extend(out.map(|o| (key, o)));
+            }
+        }
         for key in starting {
             let Some(i) = wf.index(&key) else { continue };
             let step = &wf.steps[i];
@@ -351,20 +406,7 @@ pub async fn run(
                 consented.remove(&(key.clone(), from.clone()));
             }
 
-            let prev = wf
-                .source(i, "prev.summary")
-                .and_then(|j| summaries.get(wf.key(j)));
-            let mut prompt = render(
-                &step.prompt,
-                &Scope {
-                    input,
-                    prev: prev.map(String::as_str),
-                    steps: &summaries,
-                },
-            );
-            if let Some((why, _)) = &note {
-                prompt.push_str(&format!("\n\nThe previous attempt did not pass: {why}"));
-            }
+            let prompt = prompt_for(i, &summaries, &note);
             let mut attempt = Attempt {
                 step: i + 1,
                 agent: step.agent.clone(),
@@ -373,6 +415,8 @@ pub async fn run(
                 failure: None,
             };
             let ran = match step.runtime {
+                // The keyboard's accept of the session is the person's yes to an attached step.
+                Runtime::Attached => attached_ran.remove(&key).unwrap_or_else(|| Err(HostError::Failed("the attached step was not started".into()))),
                 runtime if runtime != Runtime::Busfactory && grants.workflow.is_empty() => {
                     Err(HostError::Failed(format!(
                         "a {} step runs only from `busfactory workflow run`",

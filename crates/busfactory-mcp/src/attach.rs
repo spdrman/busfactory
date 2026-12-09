@@ -29,7 +29,7 @@ fn input_schema(tool: &str) -> Value {
     let string = json!({ "type": "string" });
     let list = json!({ "type": "array", "items": string });
     let (props, required): (Value, Vec<&str>) = match tool {
-        "busfactory_attach" => (json!({ "label": string, "lineage": list, "requires": list }), vec![]),
+        "busfactory_attach" => (json!({ "label": string, "lineage": list, "requires": list, "model": string }), vec![]),
         "next_step" => (
             json!({ "wait_ms": { "type": "integer", "minimum": 0 } }),
             vec![],
@@ -167,12 +167,14 @@ impl Server {
         };
         let request = match name {
             "busfactory_attach" => {
-                let m = arguments(name, args, &[], &["label", "lineage", "requires"])?;
+                let m = arguments(name, args, &[], &["label", "lineage", "requires", "model"])?;
                 json!({
                     "op": "attach",
                     "label": m.get("label").and_then(Value::as_str),
                     "lineage": list(self, m.get("lineage")),
                     "requires": list(self, m.get("requires")),
+                    // What the client says it runs on: a routing label for `attach_to`, never a permission.
+                    "model": m.get("model").and_then(Value::as_str).map(|s| self.redactor.redact(s).into_owned()),
                     // The process that spawned this one is the agent session.
                     "pid": std::os::unix::process::parent_id(),
                     "cwd": std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
