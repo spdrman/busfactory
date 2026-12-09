@@ -194,7 +194,9 @@ pub async fn run(
     // Which process is on the run, so whoever started it can tell it is this one (#312).
     write_private(dir.join("pid"), std::process::id().to_string()).map_err(io)?;
     if grants.resume.is_none() {
-        write_private(dir.join("input.txt"), input).map_err(io)?;
+        // Redacted like everything else that is kept; a resumed run reads this copy.
+        let kept = schedule.redactor.redact(input);
+        write_private(dir.join("input.txt"), kept.as_bytes()).map_err(io)?;
     }
     for (step, applied) in &grants.reconcile {
         run.apply(Input::Reconcile {
@@ -414,7 +416,9 @@ pub async fn run(
                     attempt.status = Some(out.status);
                     attempt.wrapped.clone_from(&out.wrapped);
                     remember(&mut summaries, i, &out.summary);
-                    write_private(dir.join(format!("out-{key}.txt")), &out.summary).map_err(io)?;
+                    let kept = schedule.redactor.redact(&out.summary);
+                    write_private(dir.join(format!("out-{key}.txt")), kept.as_bytes())
+                        .map_err(io)?;
                     valid = step.output != super::Output::Json
                         || serde_json::from_str::<Value>(out.summary.trim()).is_ok();
                     if out.status == RunStatus::Cancelled {
@@ -475,7 +479,7 @@ pub async fn run(
                     stopped = Some((i + 1, why.clone()));
                     Outcome::Failed {
                         retryable: true,
-                        reason: why.clone(),
+                        reason: schedule.redactor.redact(why).into_owned(),
                     }
                 }
             };
