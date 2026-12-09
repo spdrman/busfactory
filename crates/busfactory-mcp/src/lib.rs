@@ -264,7 +264,7 @@ impl Server {
     /// The way into a live session (#274). Without it no session tool is listed, whatever the
     /// flags say.
     pub fn with_session(mut self, link: Arc<dyn SessionLink>) -> Self {
-        self.shared.set_link(link.clone());
+        let _ = self.shared.link.set(link.clone());
         self.session = Some(link);
         self
     }

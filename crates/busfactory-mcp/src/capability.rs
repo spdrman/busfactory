@@ -86,7 +86,7 @@ pub(crate) struct Shared {
     /// What the process started with (`--allow`).
     base: Caps,
     mirror: RwLock<Mirror>,
-    link: OnceLock<Arc<dyn SessionLink>>,
+    pub(crate) link: OnceLock<Arc<dyn SessionLink>>,
     pub(crate) devq: AtomicBool,
     /// Bumped by every change this process learns of, so a caller can tell one happened.
     pub(crate) epoch: AtomicU64,
@@ -105,10 +105,6 @@ impl Shared {
             peers: Mutex::default(),
             ticking: AtomicBool::new(false),
         }
-    }
-
-    pub(crate) fn set_link(&self, link: Arc<dyn SessionLink>) {
-        let _ = self.link.set(link);
     }
 
     pub(crate) fn linked(&self) -> bool {
@@ -148,10 +144,6 @@ impl Shared {
     /// Whether a live session has accepted `client`, as of the last time it was asked.
     pub(crate) fn accepted(&self, client: &str) -> bool {
         self.linked() && self.mirror().accepted.get(client) == Some(&true)
-    }
-
-    pub(crate) fn locked(&self) -> bool {
-        self.mirror().locked
     }
 
     fn list(&self, caps: &Caps, changeable: bool) -> Vec<Tool> {
@@ -215,17 +207,6 @@ impl Shared {
             self.epoch.fetch_add(1, Ordering::SeqCst);
         }
         moved
-    }
-
-    /// The client's own set after the session changed it.
-    fn took(&self, client: &str, answer: &Value) {
-        let mut m = self.mirror.write().unwrap_or_else(|e| e.into_inner());
-        m.rev = answer["rev"].as_u64().unwrap_or(m.rev);
-        m.own.insert(client.to_owned(), strings(&answer["own"]));
-        drop(m);
-        if answer["changed"] == true {
-            self.epoch.fetch_add(1, Ordering::SeqCst);
-        }
     }
 
     /// Remembers a client's connection so it can be told the list changed, and starts the tick
@@ -294,7 +275,7 @@ impl Server {
                 .map(|cap| json!({ "name": cap, "on": mine.on(cap), "client_can_change": client_can(cap), "tools": shared.tools_of(cap) }))
                 .collect();
             let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
-            return Ok(self.done(json!({ "capabilities": rows, "locked": shared.locked(), "accepted": shared.accepted(client), "tools": tools })));
+            return Ok(self.done(json!({ "capabilities": rows, "locked": shared.mirror().locked, "accepted": shared.accepted(client), "tools": tools })));
         }
         let m = arguments(name, args, &["capability"], &[])?;
         let cap = text(name, m, "capability")?;
@@ -309,7 +290,15 @@ impl Server {
             Ok(a) => a,
             Err(why) => return Ok(self.fail(why)),
         };
-        shared.took(client, &answer);
+        // The client's own set as the session now has it.
+        {
+            let mut m = shared.mirror.write().unwrap_or_else(|e| e.into_inner());
+            m.rev = answer["rev"].as_u64().unwrap_or(m.rev);
+            m.own.insert(client.to_owned(), strings(&answer["own"]));
+        }
+        if answer["changed"] == true {
+            shared.epoch.fetch_add(1, Ordering::SeqCst);
+        }
         let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
         Ok(self.done(json!({ "capability": cap, "on": on, "changed": answer["changed"].as_bool().unwrap_or(false), "tools": tools })))
     }
