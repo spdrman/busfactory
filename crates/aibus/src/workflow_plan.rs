@@ -131,7 +131,7 @@ pub fn plan(
     locked: Option<&Path>,
     redactor: &Redactor,
 ) -> Result<u8, AibusError> {
-    fn print_plan(path: &Path, plan: &Value) {
+    fn print_plan(path: &Path, plan: &Value, unhosted: Option<&str>) {
         let w = &plan["workflow"];
         let revision = w["revision"]
             .as_str()
@@ -139,9 +139,10 @@ pub fn plan(
             .unwrap_or_default();
         println!("{}{revision}  ({})", short(&w["name"]), path.display());
         println!("plan_hash {}", short(&plan["plan_hash"]));
-        match plan["plan_only_because"].as_str() {
-            None => println!("runs now: yes, as a chain"),
+        match unhosted {
             Some(why) => println!("runs now: no: {}", strip_ansi(why)),
+            None if plan["plan_only_because"].is_null() => println!("runs now: yes, as a chain"),
+            None => println!("runs now: yes, on the scheduler (busfactory workflow run)"),
         }
         println!("\nsteps:");
         for s in plan["steps"].as_array().into_iter().flatten() {
@@ -235,6 +236,35 @@ pub fn plan(
         for note in plan["notes"].as_array().into_iter().flatten() {
             println!("note: {}", short(note));
         }
+        // What each `on_fail` runs again (D-427): the chain's step before it and itself. Only
+        // printed, so no plan hash moves.
+        for e in plan["edges"].as_array().into_iter().flatten() {
+            if e["kind"] != "retry" {
+                continue;
+            }
+            let mut again = vec![&e["to"], &e["from"]];
+            again.dedup();
+            let again: Vec<String> = again
+                .into_iter()
+                .map(|step| {
+                    let side_effects = plan["jev"]["decisions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|d| {
+                            d["step"] == *step && d["request"]["risk_class"] == "side_effects"
+                        });
+                    let mark = if side_effects { " (side effects)" } else { "" };
+                    format!("{}{mark}", short(step))
+                })
+                .collect();
+            println!(
+                "retry: if {} fails, {} run again, up to {} times",
+                short(&e["from"]),
+                again.join(", "),
+                e["max_iterations"]
+            );
+        }
         // What the scheduler would do (#288): who Jev picks and why, what a person is asked, what
         // each step hands on, and which steps can run together. Nothing runs.
         let d = match workflow::sched::dry_run(plan) {
@@ -323,7 +353,7 @@ pub fn plan(
         ));
     }
     let agents = agents(g)?;
-    let (path, _, plan) = match plan_of(g, target, &agents, redactor)? {
+    let (path, wf, plan) = match plan_of(g, target, &agents, redactor)? {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
@@ -347,7 +377,11 @@ pub fn plan(
             serde_json::to_string_pretty(&plan).unwrap_or_default()
         );
     } else {
-        print_plan(&path, &plan);
+        print_plan(
+            &path,
+            &plan,
+            aibus_core::workflow::host::unhosted(&wf).as_deref(),
+        );
     }
     Ok(0)
 }
@@ -447,11 +481,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// `workflow manifest <target> [--input <text>|-]`.
+/// `workflow manifest <target> [--input <text>|-] [--rerun-of <run>]`.
 pub fn manifest(
     g: &Global,
     target: &str,
     input: Option<&str>,
+    rerun_of: Option<String>,
     redactor: &Redactor,
 ) -> Result<u8, AibusError> {
     let input = match input {
@@ -473,6 +508,7 @@ pub fn manifest(
     let dir = g.project_dir()?;
     let limits = aibus_core::config::Limits::default();
     let facts = RunFacts {
+        rerun_of,
         input,
         aibus_version: env!("CARGO_PKG_VERSION").to_owned(),
         os: std::env::consts::OS.to_owned(),

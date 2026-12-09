@@ -7,13 +7,16 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use aibus_trace::replay::Replay;
 use aibus_trace::view::{self, clean, millis, Recorded, RunRow, LEVELS_LEGEND, PARENT_UNAVAILABLE};
 use aibus_trace::{EventKind, Projector, TraceEvent};
 use uuid::Uuid;
 
 use crate::*;
 
+mod diagnose;
 mod page;
+mod replay;
 
 /// The most graph nodes in one delta, which keeps the reply well under 1 MB.
 pub const MAX_GRAPH_NODES: u32 = 500;
@@ -73,6 +76,8 @@ struct Run {
     matched: Option<page::Matched>,
     /// The waterfall's row order, rebuilt when the run grows or something folds.
     waterfall: Option<page::Waterfall>,
+    /// Snapshots to seek a recorded replay from, built when one is first asked for.
+    replay: Replay,
 }
 
 impl Run {
@@ -94,6 +99,7 @@ impl Run {
             used: 0,
             matched: None,
             waterfall: None,
+            replay: Replay::default(),
         }
     }
 
@@ -157,9 +163,10 @@ impl Run {
         self.events.push(e);
     }
 
-    fn node(&self, i: usize) -> GraphNodeDto {
-        let a = &self.projector.so_far().agents[i];
-        let edge = self.projector.edge(i);
+    /// Agent `i` of `projector`, with its tool calls as (all, failed, never ended).
+    fn node(&self, projector: &Projector, i: usize, tools: (u32, u32, u32)) -> GraphNodeDto {
+        let a = &projector.so_far().agents[i];
+        let edge = projector.edge(i);
         let event = |position: u64| &self.events[position as usize - 1];
         let first = a.evidence.first().map(|ev| event(ev.position));
         let ended = a
@@ -167,7 +174,6 @@ impl Run {
             .iter()
             .map(|ev| event(ev.position))
             .find(|e| e.kind == EventKind::AgentStopped);
-        let tools = self.tools.get(&(a.attempt_id, a.agent_id.clone()));
         GraphNodeDto {
             attempt_id: a.attempt_id.to_string(),
             agent_id: a.agent_id.clone(),
@@ -183,9 +189,9 @@ impl Run {
             level: edge.as_ref().map(|e| e.level.into()),
             cross_checked: edge.as_ref().is_some_and(|e| e.cross_checked),
             sources: edge.as_ref().map_or(0, |e| e.sources.len() as u32),
-            tools: tools.map_or(0, |t| t.calls.len() as u32),
-            tools_failed: tools.map_or(0, |t| t.failed),
-            tools_open: tools.map_or(0, |t| t.open),
+            tools: tools.0,
+            tools_failed: tools.1,
+            tools_open: tools.2,
         }
     }
 
@@ -237,7 +243,15 @@ impl Run {
                     requires_reconciliation: a.requires_reconciliation,
                 })
                 .collect(),
-            nodes: changed[..end].iter().map(|(_, i)| self.node(*i)).collect(),
+            nodes: changed[..end]
+                .iter()
+                .map(|(_, i)| {
+                    let a = &p.agents[*i];
+                    let t = self.tools.get(&(a.attempt_id, a.agent_id.clone()));
+                    let counts = t.map_or((0, 0, 0), |t| (t.calls.len() as u32, t.failed, t.open));
+                    self.node(&self.projector, *i, counts)
+                })
+                .collect(),
             levels: LEVELS_LEGEND.into(),
             parent_unavailable: PARENT_UNAVAILABLE.into(),
         })
@@ -485,6 +499,11 @@ impl Bridge {
                 let r = self.follow(run)?;
                 r.transcript(run, event_id, *offset, *limit)
             }
+            Command::Replay { run, at, speed } => Ok(self.follow(run)?.replay(run, *at, *speed)),
+            Command::Compare { a, b } => Ok(Reply::Compare {
+                comparison: crate::compare::compare(&self.root, a, b)?,
+            }),
+            Command::Diagnose { run } => Ok(self.follow(run)?.diagnose(run)),
         }
     }
 

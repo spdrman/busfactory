@@ -12,9 +12,11 @@ mod completions;
 mod continuity;
 mod continuity_cmd;
 mod control;
+mod devq_screen;
 mod doctor;
 mod env;
 mod events;
+mod extensions_cmd;
 mod gcloud;
 mod headless;
 mod keychain;
@@ -27,17 +29,17 @@ mod net;
 mod oauth;
 mod plain;
 mod providers;
-mod extensions_cmd;
 mod runs_cmd;
 mod schedule_cmd;
-mod sessions_cmd;
 mod session_cmd;
-mod skill_cmd;
+mod sessions_cmd;
 mod signals;
+mod skill_cmd;
 mod startup;
 mod term;
 mod trace;
 mod tui;
+mod workflow_host;
 mod workflow_plan;
 
 use std::io::IsTerminal;
@@ -61,13 +63,28 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(aibus_supervisor::reaper::run(args.collect()));
         }
     }
+    // devq (#409) has a parser of its own: `--devq` first hands it the rest of the line, so its
+    // words never meet the prompt argument.
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_some_and(|a| a == "--devq") {
+            let devq = aibus_devq::cli::parse(args);
+            return std::process::ExitCode::from(match devq.action {
+                None => devq_screen::open(devq.config.as_deref()),
+                Some(_) => aibus_devq::cli::run(devq),
+            });
+        }
+    }
     let redactor = Redactor::new();
     // A panic is an unexpected error: exit 1 (06 section 3), not Rust's 101.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| real_main(&redactor)));
     match outcome {
         Ok(Ok(code)) => std::process::ExitCode::from(code),
         Ok(Err(e)) => {
-            eprintln!("busfactory: {}", aibus_core::text::strip_ansi(&redactor.redact(&e.to_string())));
+            eprintln!(
+                "busfactory: {}",
+                aibus_core::text::strip_ansi(&redactor.redact(&e.to_string()))
+            );
             std::process::ExitCode::from(e.exit_code())
         }
         Err(_) => std::process::ExitCode::from(1),
@@ -124,11 +141,30 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         Some(Command::Workflow(WorkflowCmd::Validate { target })) => {
             commands::workflow_validate(&cli.global, target.as_deref())
         }
-        Some(Command::Workflow(WorkflowCmd::Show { name })) => commands::workflow_show(&cli.global, &name),
-        Some(Command::Workflow(WorkflowCmd::Pack { names, output, description, with_agents, force })) => {
-            commands::workflow_pack(&cli.global, &names, &output, &description, with_agents, force, redactor)
+        Some(Command::Workflow(WorkflowCmd::Show { name })) => {
+            commands::workflow_show(&cli.global, &name)
         }
-        Some(Command::Workflow(WorkflowCmd::Install { file, user, force, allow })) => commands::workflow_install(
+        Some(Command::Workflow(WorkflowCmd::Pack {
+            names,
+            output,
+            description,
+            with_agents,
+            force,
+        })) => commands::workflow_pack(
+            &cli.global,
+            &names,
+            &output,
+            &description,
+            with_agents,
+            force,
+            redactor,
+        ),
+        Some(Command::Workflow(WorkflowCmd::Install {
+            file,
+            user,
+            force,
+            allow,
+        })) => commands::workflow_install(
             &cli.global,
             &file,
             user,
@@ -136,21 +172,65 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
             allow.iter().any(|a| a == "gates"),
             redactor,
         ),
-        Some(Command::Workflow(WorkflowCmd::Plan { target, dry_run, locked })) => {
-            workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), redactor)
+        Some(Command::Workflow(WorkflowCmd::Plan {
+            target,
+            dry_run,
+            locked,
+        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), redactor),
+        Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
+            workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }
-        Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => workflow_plan::diff_cmd(&cli.global, &a, &b, redactor),
-        Some(Command::Workflow(WorkflowCmd::Manifest { target, input })) => {
-            workflow_plan::manifest(&cli.global, &target, input.as_deref(), redactor)
-        }
+        Some(Command::Workflow(WorkflowCmd::Manifest {
+            target,
+            input,
+            rerun_of,
+        })) => workflow_plan::manifest(&cli.global, &target, input.as_deref(), rerun_of, redactor),
         Some(Command::Workflow(WorkflowCmd::Export { target, dir, apply })) => {
-            workflow_plan::export(&cli.global, &target, dir.as_deref(), apply.as_deref(), redactor)
+            workflow_plan::export(
+                &cli.global,
+                &target,
+                dir.as_deref(),
+                apply.as_deref(),
+                redactor,
+            )
         }
-        Some(Command::Workflow(WorkflowCmd::Run { name, input, script })) => {
+        Some(Command::Workflow(WorkflowCmd::Run {
+            name,
+            input,
+            approve,
+            script,
+        })) => {
             // The same session as `busfactory run --workflow <name> <input>`.
             let args = RunArgs {
                 prompt: Some(input),
                 workflow: Some(name),
+                approve,
+                script,
+                ..RunArgs::default()
+            };
+            headless::run(cli.global, args, redactor.clone())
+        }
+        Some(Command::Workflow(WorkflowCmd::Resume {
+            run_id,
+            approve,
+            applied,
+            not_applied,
+            script,
+        })) => {
+            let root = cli.global.paths()?.state.join("workflow-runs");
+            let (name, input) =
+                aibus_core::workflow::host::saved(&root, run_id).map_err(AibusError::Usage)?;
+            let reconcile = applied
+                .into_iter()
+                .map(|s| (s, true))
+                .chain(not_applied.into_iter().map(|s| (s, false)))
+                .collect();
+            let args = RunArgs {
+                prompt: Some(input),
+                workflow: Some(name),
+                approve,
+                reconcile,
+                carry_on: Some(run_id),
                 script,
                 ..RunArgs::default()
             };
@@ -158,7 +238,10 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         }
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
-        Some(Command::Doctor { session }) => {
+        Some(Command::Doctor { devq: true, .. }) => {
+            Ok(aibus_devq::cli::doctor(cli.global.config.as_deref(), cli.global.json))
+        }
+        Some(Command::Doctor { session, devq: false }) => {
             doctor::doctor(&cli.global, session.as_deref(), redactor, &keychain::OsKeychain)
         }
         Some(Command::Demo { text }) => aibus_tui::demo::print(text, std::io::stdout().lock())
@@ -187,5 +270,10 @@ fn bare(
         return headless::run(global, args, redactor.clone());
     }
     term::check_tui(std::env::var("TERM").ok().as_deref())?;
-    tui::run(global, prompt, redactor.clone())
+    tui::run(
+        global,
+        prompt,
+        redactor.clone(),
+        devq_screen::setup(None, false),
+    )
 }

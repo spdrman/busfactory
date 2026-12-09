@@ -14,6 +14,9 @@
 //! `tests/contract.rs` fails when it drifts from the Rust.
 #![forbid(unsafe_code)]
 
+mod compare;
+pub mod controls;
+pub mod designer;
 mod live;
 pub use live::{Bridge, MAX_CACHED_EVENTS, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
 
@@ -405,6 +408,96 @@ pub struct TranscriptDto {
     pub note: Option<String>,
 }
 
+/// One cell of a comparison. `missing` says nobody recorded it, so `text` is the reason and never
+/// stands for a zero.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CellDto {
+    pub text: String,
+    pub missing: bool,
+}
+
+/// One fact of one run, or of two side by side.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CompareRowDto {
+    pub name: String,
+    pub a: CellDto,
+    pub b: Option<CellDto>,
+    /// `b - a`, or why there is none.
+    pub change: Option<CellDto>,
+    /// `same`, `differs` or `unknown`, for the environment.
+    pub verdict: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct CompareSectionDto {
+    pub title: String,
+    pub rows: Vec<CompareRowDto>,
+}
+
+/// Two recorded runs side by side (#294's comparison), worded in Rust.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ComparisonDto {
+    pub a: String,
+    pub b: String,
+    /// Whether they can be read as like for like, and why not.
+    pub verdict: String,
+    /// What the evaluation results (or their absence) allow anyone to say, `a` being the baseline.
+    pub claim: String,
+    pub sections: Vec<CompareSectionDto>,
+    /// What makes counts partial.
+    pub caveats: Vec<String>,
+}
+
+/// One of #293's suggestions for a run, with the recorded events it rests on.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct SuggestionDto {
+    /// Stable for one run, so a rejected one stays rejected on a reload.
+    pub id: String,
+    pub title: String,
+    pub observation: String,
+    pub suggestion: String,
+    /// Which way a benefit would go. Never how much.
+    pub direction: String,
+    pub confidence: String,
+    pub limitation: String,
+    /// The first events behind it, of `evidence_total`.
+    pub evidence: Vec<RowDto>,
+    pub evidence_total: u32,
+}
+
+/// The diagnostics of one run (#315). Reading them changes nothing.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct DiagnosticsDto {
+    pub run: String,
+    /// What the run's evaluation result says, or that there is none.
+    pub evaluation: String,
+    pub note: String,
+    pub suggestions: Vec<SuggestionDto>,
+    /// All suggestions, of which `suggestions` holds the first.
+    pub total: u32,
+}
+
+/// A recorded run as it stood after its first `cursor` events. Nothing is executed to make it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ReplayDto {
+    pub cursor: u32,
+    /// Events recorded in the run.
+    pub total: u32,
+    /// The cursor playback shows next, after waiting `wait_ms`; `None` at the end.
+    pub next_cursor: Option<u32>,
+    pub wait_ms: u32,
+    /// Recorded time of the cursor and of the whole run, after the first event.
+    pub at_ms: Option<u32>,
+    pub run_ms: Option<u32>,
+    /// The last events up to the cursor, oldest first.
+    pub rows: Vec<RowDto>,
+    /// The whole graph at the cursor (the first `MAX_GRAPH_NODES` agents), as one delta from nothing.
+    pub graph: GraphDelta,
+    pub provenance: Vec<CompareRowDto>,
+    /// What replay is, in words.
+    pub note: String,
+}
+
 /// The closed set of things the UI can ask for. Every one is a read. There is no command that runs
 /// a process, writes the store or takes a path, and an unknown command does not deserialize.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -465,6 +558,21 @@ pub enum Command {
         offset: u32,
         limit: Option<u32>,
     },
+    /// The recorded run after its first `at` events (no `at`: all of them), and the next frame of
+    /// a playback at `speed` times the recorded pace.
+    Replay {
+        run: String,
+        at: Option<u32>,
+        speed: Option<u32>,
+    },
+    Compare {
+        a: String,
+        b: String,
+    },
+    /// Suggestions read from a recorded run. Nothing is applied.
+    Diagnose {
+        run: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -520,6 +628,15 @@ pub enum Reply {
     },
     Transcript {
         transcript: TranscriptDto,
+    },
+    Replay {
+        replay: Box<ReplayDto>,
+    },
+    Compare {
+        comparison: ComparisonDto,
+    },
+    Diagnostics {
+        diagnostics: DiagnosticsDto,
     },
 }
 

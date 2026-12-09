@@ -2,12 +2,15 @@
 // come from ../bindings, generated from the Rust. `invoke` is injected so this module does not
 // depend on Tauri; the desktop app passes its `bridge` command (#310).
 import type { BridgeError } from "../bindings/BridgeError";
+import type { ComparisonDto } from "../bindings/ComparisonDto";
+import type { DiagnosticsDto } from "../bindings/DiagnosticsDto";
 import type { EdgeDto } from "../bindings/EdgeDto";
 import type { EventBatch } from "../bindings/EventBatch";
 import type { GraphDelta } from "../bindings/GraphDelta";
 import type { ProjectionDto } from "../bindings/ProjectionDto";
 import type { MetricsDto } from "../bindings/MetricsDto";
 import type { Reply } from "../bindings/Reply";
+import type { ReplayDto } from "../bindings/ReplayDto";
 import type { Request } from "../bindings/Request";
 import type { Response } from "../bindings/Response";
 import type { RowDto } from "../bindings/RowDto";
@@ -86,6 +89,26 @@ export async function loadTranscript(invoke: Invoke, run: string, eventId: strin
   const reply = await call(invoke, { cmd: "transcript", run, event_id: eventId, offset, limit: null });
   if (reply.kind !== "transcript") throw new Error(`unexpected reply ${reply.kind}`);
   return reply.transcript;
+}
+
+/** The recorded run after its first `at` events (`null`: all of them). Nothing is executed. */
+export async function loadReplay(invoke: Invoke, run: string, at: number | null, speed: number): Promise<ReplayDto> {
+  const reply = await call(invoke, { cmd: "replay", run, at, speed });
+  if (reply.kind !== "replay") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.replay;
+}
+
+export async function loadComparison(invoke: Invoke, a: string, b: string): Promise<ComparisonDto> {
+  const reply = await call(invoke, { cmd: "compare", a, b });
+  if (reply.kind !== "compare") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.comparison;
+}
+
+/** Suggestions read from a recorded run. Nothing is applied. */
+export async function loadDiagnostics(invoke: Invoke, run: string): Promise<DiagnosticsDto> {
+  const reply = await call(invoke, { cmd: "diagnose", run });
+  if (reply.kind !== "diagnostics") throw new Error(`unexpected reply ${reply.kind}`);
+  return reply.diagnostics;
 }
 
 /** Mirrors `aibus_bridge::Subscriber`: a batch applies only when it continues from the cursor. */

@@ -33,6 +33,10 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-link", "surface-raised", 3, "selected node edge"],
   ["text-success", "surface-raised", 3, "completed node edge"],
   ["text-danger", "surface-raised", 3, "failed node edge"],
+  ["text-success", "bg-app", 4.5, "designer diff, added lines"],
+  ["text-danger", "bg-app", 4.5, "designer diff, removed lines and errors"],
+  ["text-primary", "surface-selected", 4.5, "designer planned banner"],
+  ["text-warning", "surface-raised", 3, "plan-only node edge (dotted)"],
   ["focus-ring", "bg-app", 3, "focus ring"],
   ["focus-ring", "bg-subtle", 3, "focus ring on the nav bar"],
   ["text-danger", "bg-app", 4.5, "failed timeline rows"],
@@ -42,6 +46,9 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-link", "surface-selected", 3, "tool bar on a selected row"],
   ["text-primary", "bg-app", 3, "handoff bar edge"],
   ["focus-ring", "surface-selected", 3, "selected row marker and bar outline"],
+
+  ["text-danger", "bg-app", 4.5, "providers: error line"],
+  ["text-warning", "surface-raised", 3, "providers: held step edge"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

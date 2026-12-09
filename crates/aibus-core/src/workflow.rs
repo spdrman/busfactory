@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::ids::AgentName;
 use crate::persist::fs::{create_private_dir, write_atomic};
@@ -33,8 +34,10 @@ const REASON_BYTES: usize = 2048;
 
 pub mod compile;
 pub mod durable;
+pub mod edit;
 pub mod graph;
 pub mod handoff;
+pub mod host;
 pub mod jev;
 pub mod manifest;
 pub mod native;
@@ -57,6 +60,8 @@ pub struct Workflow {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Step {
+    /// Overrides the agent's model for this step (#309).
+    pub model: Option<String>,
     /// The step's key (`Workflow::key`), worked out once when the file is read.
     pub key: String,
     pub agent: AgentName,
@@ -83,7 +88,9 @@ pub struct Step {
 /// Code CLI started as a process, which the #281 spike proved and #285 gates; it compiles and
 /// plans, and does not run yet. The id is provisional: extensions get their names in #286, and
 /// the spike found a vendor's product name can't be part of one.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, Serialize, Deserialize, TS,
+)]
 pub enum Runtime {
     #[default]
     #[serde(rename = "aibus")]
@@ -122,7 +129,7 @@ impl Runtime {
 /// Who owns a step's execution (spec section 2.3). `native` is a subagent inside its parent's
 /// vendor process; `aibus_managed` is a run aibus starts and tracks itself; `native_or_managed`
 /// lets the routing policy (`jev`) pick, deterministically.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
@@ -133,7 +140,7 @@ pub enum Mode {
 
 /// What a step needs to be allowed to do, and what `[approvals]` can hold back. Each one maps to
 /// the agent tools that grant it (`compile::capability_problems`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Capability {
     RepoRead,
@@ -161,7 +168,7 @@ impl Capability {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum StepIsolation {
     #[default]
@@ -171,7 +178,7 @@ pub enum StepIsolation {
 
 /// What a step hands on: its summary text, or a JSON artifact a route can check
 /// (`<step>.artifact_valid`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Output {
     #[default]
@@ -179,7 +186,7 @@ pub enum Output {
     Json,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowLimits {
     pub max_agent_runs: Option<u32>,
@@ -228,6 +235,9 @@ struct File {
     routes: Vec<RawRoute>,
     limits: Option<WorkflowLimits>,
     approvals: Option<RawApprovals>,
+    /// `[ui]`: where the designer put each step's node. Nothing here reads it.
+    #[serde(default, rename = "ui")]
+    _ui: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -235,6 +245,7 @@ struct File {
 struct RawStep {
     agent: String,
     prompt: String,
+    model: Option<String>,
     gate: Option<String>,
     on_fail: Option<String>,
     id: Option<String>,
@@ -284,6 +295,23 @@ fn var(key: &str) -> Option<Var> {
             AgentName::new(agent).ok().map(|a| Var::Step(a.to_string()))
         }
     }
+}
+
+/// The key of each step from its `(agent, id)`: the id, else the agent when no other step has that
+/// agent, else `<agent>#<n>`.
+fn step_keys<'a>(steps: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone) -> Vec<String> {
+    let mut by_agent: BTreeMap<&str, usize> = BTreeMap::new();
+    for (agent, _) in steps.clone() {
+        *by_agent.entry(agent).or_default() += 1;
+    }
+    steps
+        .enumerate()
+        .map(|(i, (agent, id))| match id {
+            Some(id) => id.to_owned(),
+            None if by_agent[agent] == 1 => agent.to_owned(),
+            None => format!("{agent}#{}", i + 1),
+        })
+        .collect()
 }
 
 /// Calls `f` with the text before each `{{key}}` and then the key; the last call has an empty key
@@ -350,7 +378,21 @@ impl Workflow {
                 .as_deref()
                 .map(|id| AgentName::new(id).map_err(|_| bad(format!("id {id:?}: want [a-z0-9][a-z0-9_-]{{0,63}}"))))
                 .transpose()?;
+            // It ends up on a command line, so it is a name and never a flag.
+            if raw.model.as_deref().is_some_and(|m| {
+                m == "inherit"
+                    || m.len() > 128
+                    || !m.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    || !m
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._-:/[]".contains(c))
+            }) {
+                return Err(bad(
+                    "model: want a model name or alias (leave it out to use the agent's)".into(),
+                ));
+            }
             steps.push(Step {
+                model: raw.model,
                 key: String::new(),
                 agent,
                 prompt: raw.prompt,
@@ -365,16 +407,13 @@ impl Workflow {
                 output: raw.output,
             });
         }
-        let mut by_agent: BTreeMap<AgentName, usize> = BTreeMap::new();
-        for s in &steps {
-            *by_agent.entry(s.agent.clone()).or_default() += 1;
-        }
-        for (i, s) in steps.iter_mut().enumerate() {
-            s.key = match &s.id {
-                Some(id) => id.to_string(),
-                None if by_agent[&s.agent] == 1 => s.agent.to_string(),
-                None => format!("{}#{}", s.agent, i + 1),
-            };
+        let keys = step_keys(
+            steps
+                .iter()
+                .map(|s| (s.agent.as_str(), s.id.as_ref().map(AgentName::as_str))),
+        );
+        for (s, key) in steps.iter_mut().zip(keys) {
+            s.key = key;
         }
         if let Some(v) = file.schema_version.as_deref().filter(|v| *v != "1") {
             return Err(WorkflowError::Invalid(format!(
@@ -459,6 +498,22 @@ impl Workflow {
         self.steps.iter().any(|s| s.runtime == Runtime::Attached)
     }
 
+    /// What about step `i` itself the chain runner can't run yet, if anything.
+    pub fn plan_only_step(&self, i: usize) -> Vec<&'static str> {
+        let s = &self.steps[i];
+        let mut uses = Vec::new();
+        if !matches!(s.runtime, Runtime::Aibus | Runtime::Attached) {
+            uses.push("a runtime other than aibus");
+        }
+        if s.mode != Mode::AibusManaged || s.parent.is_some() {
+            uses.push("mode or parent");
+        }
+        if s.isolation != StepIsolation::None {
+            uses.push("isolation");
+        }
+        uses
+    }
+
     /// Why this workflow can be planned but not run today, if it can't. The chain runner runs a
     /// chain of aibus runs; everything else (routes, envelopes, approvals, other runtimes, native
     /// or isolated steps) is the scheduler's (#288), and refusing here is what keeps a run from
@@ -474,14 +529,13 @@ impl Workflow {
         if !self.approvals.is_empty() {
             uses.push("[approvals]");
         }
-        if self.steps.iter().any(|s| !matches!(s.runtime, Runtime::Aibus | Runtime::Attached)) {
-            uses.push("a runtime other than aibus");
-        }
-        if self.steps.iter().any(|s| s.mode != Mode::AibusManaged || s.parent.is_some()) {
-            uses.push("mode or parent");
-        }
-        if self.steps.iter().any(|s| s.isolation != StepIsolation::None) {
-            uses.push("isolation");
+        let steps: Vec<_> = (0..self.steps.len())
+            .flat_map(|i| self.plan_only_step(i))
+            .collect();
+        for what in ["a runtime other than aibus", "mode or parent", "isolation"] {
+            if steps.contains(&what) {
+                uses.push(what);
+            }
         }
         (!uses.is_empty()).then(|| {
             format!(
@@ -561,6 +615,13 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
         }
         let info = jev::runtime_info(raw.runtime);
         if raw.runtime == Runtime::Attached {
+            if raw.model.is_some() {
+                out.errors.push(Problem {
+                    step: Some(n),
+                    field: Some("model".into()),
+                    message: "an attached step runs on whatever model the other session uses, so model does not apply".into(),
+                });
+            }
             if raw.isolation != StepIsolation::None {
                 out.errors.push(Problem {
                     step: Some(n),
@@ -707,6 +768,18 @@ impl Found {
     /// run: the gate is a shell command from someone else, and it runs only once the user has
     /// trusted it by installing the bundle with `--allow gates`.
     pub fn runnable(&self) -> Result<&Workflow, String> {
+        let w = self.trusted()?;
+        // A plan-only workflow (#283) is refused here too, so every run path that asks for a runnable
+        // workflow refuses it before a step starts.
+        match w.plan_only() {
+            Some(why) => Err(why),
+            None => Ok(w),
+        }
+    }
+
+    /// The workflow, if it parsed and its gates may run here. What the scheduled path (#427) asks
+    /// for: it runs what the chain runner calls plan-only.
+    pub fn trusted(&self) -> Result<&Workflow, String> {
         let w = self
             .parsed
             .as_ref()
@@ -722,12 +795,7 @@ impl Found {
                 ));
             }
         }
-        // A plan-only workflow (#283) is refused here too, so every run path that asks for a runnable
-        // workflow refuses it before a step starts.
-        match w.plan_only() {
-            Some(why) => Err(why),
-            None => Ok(w),
-        }
+        Ok(w)
     }
 }
 
@@ -940,6 +1008,8 @@ pub enum SaveError {
     Invalid(Vec<Problem>),
     #[error("{} exists, save it again with --force to replace it", .0.display())]
     Exists(PathBuf),
+    #[error("{0} changed on disk since it was opened: open it again, then save")]
+    Changed(String),
     #[error("{0}")]
     Io(String),
 }
@@ -1111,12 +1181,29 @@ pub struct GateCall<'a> {
 
 #[async_trait::async_trait]
 pub trait StepHost: Send + Sync {
-    /// Runs `agent` in the foreground under the lead and waits for its result.
-    async fn run(&self, agent: &AgentName, prompt: String) -> Result<StepOutcome, HostError>;
+    /// Runs `agent` in the foreground under the lead and waits for its result. `model` is the
+    /// step's override of the agent's own.
+    async fn run(
+        &self,
+        agent: &AgentName,
+        model: Option<&str>,
+        prompt: String,
+    ) -> Result<StepOutcome, HostError>;
     /// Hands a step with `runtime = "attached"` to the attached agent session and waits for how it
     /// ends (#353). A host with no such session refuses.
     async fn run_attached(&self, _agent: &AgentName, _prompt: String) -> Result<StepOutcome, HostError> {
         Err(HostError::Failed("no attached session".into()))
+    }
+    /// `run` in a git worktree of its own, for a step with `isolation = "git_worktree"` (#427).
+    async fn run_isolated(
+        &self,
+        _agent: &AgentName,
+        _model: Option<&str>,
+        _prompt: String,
+    ) -> Result<StepOutcome, HostError> {
+        Err(HostError::Failed(
+            "this host has no worktree isolation".into(),
+        ))
     }
     /// Runs the step's gate command with hook semantics.
     async fn gate(&self, command: &str, call: &GateCall<'_>) -> Result<GateVerdict, HostError>;
@@ -1188,7 +1275,7 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
         };
         let ran = match step.runtime {
             Runtime::Attached => host.run_attached(&step.agent, prompt).await,
-            _ => host.run(&step.agent, prompt).await,
+            _ => host.run(&step.agent, step.model.as_deref(), prompt).await,
         };
         let mut failure = match ran {
             Err(HostError::Cancelled) => {
@@ -1424,7 +1511,12 @@ on_fail = "retry:2"
 
     #[async_trait::async_trait]
     impl StepHost for Scripted {
-        async fn run(&self, agent: &AgentName, prompt: String) -> Result<StepOutcome, HostError> {
+        async fn run(
+            &self,
+            agent: &AgentName,
+            _: Option<&str>,
+            prompt: String,
+        ) -> Result<StepOutcome, HostError> {
             self.prompts.lock().unwrap().push((agent.to_string(), prompt));
             let (status, summary) = self.runs.lock().unwrap().pop().expect("a scripted run");
             Ok(StepOutcome { wrapped: format!("[{agent}] {summary}"), status, summary, error: None })

@@ -93,7 +93,7 @@ fn matches(
             .or_insert_with_key(|note| has(&redacted(note)))
 }
 
-fn row(e: &TraceEvent) -> RowDto {
+pub(super) fn row(e: &TraceEvent) -> RowDto {
     RowDto {
         event: e.into(),
         note: redacted(&view::note(e)),

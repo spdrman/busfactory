@@ -1,0 +1,51 @@
+[package]
+name = "aibus-devq"
+description = "devq behind `busfactory --devq`: coordinator, HTTP API, store, Swarm backend, CLI and client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Every dependency of the devq lanes is declared here once, so Cargo.lock only moves with #411.
+[dependencies]
+aibus-devq-core.workspace = true
+async-trait = "0.1"
+base64 = "0.22"
+bollard = "0.22"
+bytes = "1"
+clap = { version = "4.5", features = ["derive"] }
+futures-util = "0.3"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+ignore = "0.4"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "stream"] }
+rmcp = { version = "3.9", default-features = false, features = ["server", "macros", "transport-io"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tar = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs", "process", "signal"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+zstd = "0.13"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+
+[dev-dependencies]
+rcgen = "0.13"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs", "process", "signal", "test-util"] }

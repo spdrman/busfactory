@@ -39,15 +39,31 @@ fn replayed(root: &Path) -> (Host, String) {
 #[test]
 fn the_graph_the_trace_and_the_permissions_name_the_same_commands_310() {
     let permissions: Value = serde_json::from_str(&here("capabilities/default.json")).unwrap();
-    assert_eq!(
-        permissions["permissions"],
-        json!(["allow-artifact-open", "allow-bridge", "allow-fixture-start"])
-    );
-    assert!(here("build.rs").contains(r#"&["artifact_open", "bridge", "fixture_start"]"#));
-    let handler: String = here("src/commands/mod.rs").split_whitespace().collect();
-    assert!(handler.contains(
-        "generate_handler![artifact::artifact_open,bridge::bridge,fixture::fixture_start]"
-    ));
+    // Every permission is a command build.rs declares and the handler list registers, so a later
+    // command is added in all three places or none.
+    let granted: Vec<String> = permissions["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            p.as_str()
+                .unwrap()
+                .strip_prefix("allow-")
+                .unwrap()
+                .replace('-', "_")
+        })
+        .collect();
+    assert!(granted.contains(&"bridge".to_owned()));
+    let build = here("build.rs");
+    let handler = here("src/commands/mod.rs");
+    for command in &granted {
+        assert!(build.contains(&format!("\"{command}\"")), "{command}");
+        assert!(handler.contains(&format!("::{command}")), "{command}");
+    }
+    let listed = handler.split("generate_handler![").nth(1).unwrap();
+    let listed = listed.split(']').next().unwrap();
+    let listed = listed.split(',').filter(|c| !c.trim().is_empty()).count();
+    assert_eq!(listed, granted.len());
     assert!(!here("Cargo.toml").contains("tauri-plugin"));
 }
 
@@ -74,7 +90,13 @@ fn no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/aibus-bridge/bindings");
     let mut fields = BTreeSet::new();
     for entry in fs::read_dir(dir).unwrap() {
-        let text = fs::read_to_string(entry.unwrap().path()).unwrap();
+        let entry = entry.unwrap();
+        // The designer's drafts are the person's own workflow file, which the UI edits (#309): a
+        // step has a prompt and an output kind. Nothing recorded from a run uses these types.
+        if entry.file_name().to_string_lossy().starts_with("Draft") {
+            continue;
+        }
+        let text = fs::read_to_string(entry.path()).unwrap();
         let code: String = text
             .lines()
             .filter(|l| !l.trim_start().starts_with(['/', '*']))

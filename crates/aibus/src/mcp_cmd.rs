@@ -2,10 +2,17 @@
 //! the log goes to stderr, through the redactor, at the level `-v`, `AIBUS_LOG` or `RUST_LOG`
 //! give (warnings by default).
 
+use std::sync::Arc;
+
 use aibus_core::config;
 use aibus_core::persist::paths::project_dir;
 use aibus_core::{AccountName, AibusError, Redactor};
-use aibus_mcp::{Caps, ConfirmConfig, RunConfig, Server};
+use aibus_devq::client::HttpClient;
+use aibus_devq::commands::stage_workspace;
+use aibus_devq_core::client::DevqClient;
+use aibus_devq_core::config::{self as devq_config, DevqConfig};
+use aibus_devq_core::DevqError;
+use aibus_mcp::{Caps, ConfirmConfig, Devq, RunConfig, Server};
 use aibus_provider::Secret;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::Layer;
@@ -15,6 +22,11 @@ use crate::logging;
 use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusError> {
+    if args.devq && args.http.is_some() {
+        return Err(AibusError::Usage(
+            "--devq is served on stdio only: its paths are the caller's own machine".into(),
+        ));
+    }
     let has = |cap: &str| args.allow.iter().any(|a| a == cap);
     let mut caps = Caps::new(has("write"), has("gates"), has("run"), args.allow_tool.clone())
         .map_err(AibusError::Usage)?;
@@ -25,6 +37,11 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     if args.session.is_some() && !caps.session() {
         return Err(AibusError::Usage(
             "--session needs a session tool: --allow session-status, session-send, ... (docs/MCP.md)".into(),
+        ));
+    }
+    if caps.devq_control && !args.devq {
+        return Err(AibusError::Usage(
+            "--allow devq-control needs --devq: it adds to the devq tools".into(),
         ));
     }
     let capped = args.max_runs.is_some() || args.max_concurrent_runs.is_some() || args.max_cost_usd.is_some();
@@ -39,6 +56,17 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     if args.max_cost_usd.is_some_and(|c| !c.is_finite() || c <= 0.0) {
         return Err(AibusError::Usage("--max-cost-usd is a positive number".into()));
     }
+
+    // A devq config that does not parse, or names no token, stops the start like any other usage
+    // error. Nothing connects until the first call.
+    let devq = args
+        .devq
+        .then(|| {
+            DevqConfig::load(devq_config::discover(g.config.as_deref()).as_deref())
+                .and_then(devq_pool)
+        })
+        .transpose()
+        .map_err(|e| AibusError::Usage(e.message))?;
 
     // The address and the token are settled before anything is created: a refused address leaves
     // no audit file and no socket behind.
@@ -55,7 +83,14 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
 
     tracing::info!(write = caps.write, gates = caps.gates, run = caps.run, session = caps.session(), "busfactory mcp starting");
     let caps_session = caps.session();
-    let (project, paths) = (g.project_dir()?, g.paths()?);
+    // With `--devq`, `--config` names the devq config, so it does not stand in for aibus's own.
+    let project = g.project_dir()?;
+    let paths = if args.devq {
+        aibus_core::persist::paths::Paths::from_env()
+            .map_err(|e| std::io::Error::other(e.to_string()))?
+    } else {
+        g.paths()?
+    };
     // `--max-cost-usd` defaults to the configured per-run limit. Reading the config reads no
     // credential; the first run's own process does that, when it starts.
     let runs = if caps.run {
@@ -95,7 +130,10 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     #[cfg(unix)]
     if caps_session {
         let dir = aibus_control::default_runtime_dir();
-        server = server.with_session(std::sync::Arc::new(aibus_control::Link::new(dir, args.session.clone())));
+        server = server.with_session(Arc::new(aibus_control::Link::new(dir, args.session.clone())));
+    }
+    if let Some(devq) = devq {
+        server = server.with_devq(devq);
     }
     match http {
         Some((bind, token)) => mcp_http::serve(server, bind, args.origin.clone(), token),
@@ -103,6 +141,21 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, AibusE
     }
     .map_err(|e| AibusError::Io(std::io::Error::other(e)))?;
     Ok(0)
+}
+
+/// The pool behind `--devq`: the coordinator over HTTP, and the same snapshot packer
+/// `busfactory --devq submit` uses. The MCP tools check the workspace roots before they call it.
+fn devq_pool(config: DevqConfig) -> Result<Devq, DevqError> {
+    let client: Arc<dyn DevqClient> = Arc::new(HttpClient::connect(&config)?);
+    let (pool, settings) = (client.clone(), config.clone());
+    Ok(Devq {
+        client,
+        config,
+        stage: Box::new(move |root| {
+            let (pool, settings) = (pool.clone(), settings.clone());
+            Box::pin(async move { stage_workspace(pool.as_ref(), &settings, root).await })
+        }),
+    })
 }
 
 /// `--http <addr>`: the loopback address (anything else is a usage error, and there is no flag

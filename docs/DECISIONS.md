@@ -204,7 +204,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** The vendor is data and the wire is code, so adding Groq is a review of a JSON entry.
 
-
 ## G5 (2026-11-11): the per-agent commands
 
 **Context.** #124 adds `/status`, `/cost`, `/log`, `/cancel`, `/retry`, `/message`, `/resume` and `/background` to the registry, two menu items and two keys. A few things the issue left open had to be picked.
@@ -536,7 +535,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** One decision function with one error and one clock keeps the loop change small, and a message plus a meta field is how the rest of the graph hears about a run's account.
 
-
 ## D-F10: The capability matrix is a test that writes a page, and the loose ends of the docs pass (#118)
 
 **Context.** Issue #118 asks for a generated `docs/CAPABILITIES.md`, a rewrite of `docs/PROVIDERS.md`, a migration page, security rows, a doctor row per provider and a warning for a plain-http base URL. It leaves some details open and I took the recommended default for each.
@@ -564,7 +562,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** Each test now fails for the reason it names, and not for a number somebody had to remember to bump.
 
-
 ## D-0.2.0-C: The dashboard stabilisation, what I changed in the code and what in the tests (#172)
 
 **Context.** The first full gate on `cut/0.2.0` was red for 17 tests, 2 clippy lints, 1 test-module lint and 1 rustc warning in `aibus-tui`. For each one I read the issue that introduced the behaviour and decided which side was wrong.
@@ -580,7 +577,6 @@ Snapshots: regenerated with `AIBUS_UPDATE_SNAPSHOTS=1` on arm64 (MERCURY) after 
 **Alternatives.** Drawing the commands on the help screen (left alone, as D-G9 item 3 says: it does not fit 80x24 and I did not want to change every help frame twice). Masking only the argument that looks like a key (rejected: anything after the provider is refused anyway, so there is nothing legitimate to show). Boxing `AibusError` (core's call, not the dashboard's).
 
 **Why.** A red gate is only useful if each failure is traced to the side that moved, and a snapshot is only evidence once the logic it photographs is right.
-
 
 ## D-F11: The MCP rate limits count calls that can change something, and a run's exit code waits for the process (0.2.0 stabilisation, #172)
 
@@ -610,7 +606,6 @@ Snapshots: regenerated with `AIBUS_UPDATE_SNAPSHOTS=1` on arm64 (MERCURY) after 
 **Alternatives.** Give `Login` test-only timeout knobs, or drop `start_paused` and wait the real 5 s device interval (rejected: product code bent for a harness, or a 20 s test).
 
 **Why.** The bug was in the harness, so the harness changed.
-
 
 ## D-R1: Provider fixes from the first full gate on cut/0.2.0 (#172)
 
@@ -942,7 +937,6 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** Saving the whole scheduler after every change (#288's `save`) is simpler, but it overwrites: there is no immutable trace per attempt and no way to tell a replayed decision from an edited one. Causl for the events: spec 7.4 wants its persistence and snapshot durability validated first, and nobody has, so it is plain synced JSONL for now.
 
-
 ## D-391: No `aibus serve` daemon for now; scheduled runs are a recipe plus `agent_run` (#391, H1.4)
 
 **Context.** Every run started from a person or an outer process. #391 adds `agent_run` beside `workflow_run` and a `[[schedule]]` table that `busfactory schedule print` renders for cron, launchd and systemd. The open question was a long-lived headless lead (`aibus serve`) that owns the control socket and takes webhooks on the loopback listener. D-11's "no daemon" is about continuity, so serve needs a record of its own and not a reading of D-11. A 10-expert panel argued it (8 against for now, 2 for later, none for this issue).
@@ -955,11 +949,146 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** (1) A foreground `aibus serve` the user starts under their own unit, reusing `Endpoint` and the HTTP checks: one warm lead and event triggers, but persistent tokens, budget windows, restart semantics, stale-socket sweeps and unix-only, so a daemon in all but name. (2) A one-shot `aibus hook-run` a receiver the user owns execs with a payload on stdin, starting one bounded `agent_run`: event triggers with no listener of ours and per-process budgets, but a cold start per event, no shared state and a second entry point to secure.
 
+## #427 Host for the scheduler
+
+* **Approvals come from the command line only.** The `workflow` tool is called by a model, so nothing in its input can say yes. A held step stops the run and `workflow resume --approve <step>` answers it, once per request. A prompt inside the session is later work (#312).
+* **Amends D-288: a chain's own `on_fail = "retry:N"` reruns the pair even over a step with side effects.** D-288 refuses a failure-driven re-run when a step it would run again has `side_effects`. That still holds for everything the scheduler decides on its own (routes and loops). A declared retry is the author asking for that re-run by name, and it is what `workflow run` did before the scheduler hosted it. Three guards: it has to be declared in the file (and so pinned by the plan hash), it is bounded by N, and every `[approvals]` hold and handoff consent in the steps it reruns is asked again. `workflow plan --dry-run` names those steps and marks the ones with side effects. Putting "never" back would stop the shipped `fix` and `build` examples at their first failed verify step, since any agent with `bash` counts as side effects.
+* **Attached chains stay on the chain runner.** `/attach accept` is already the person's yes to what the attached session is handed.
+* **A vendor CLI is one account per vendor.** aibus never reads its sign-in, so data from an aibus step to a vendor step always asks for consent.
+
+## D-429: A fork is a supervised run of a copy, and sends fail closed (#429, of #348)
+
+**Rule.** `busfactory sessions fork <session> <text>` runs the official CLI from PATH under the supervisor with `--resume <id> --fork-session`, never `--resume` alone, so the open session is not written to. A CLI whose `--help` lacks either flag is refused. It needs a terminal and a yes each time (no `--yes`), runs with only the user's settings and `--permission-prompts none`, takes the prompt on stdin after redaction, and records a metadata-only run under `<state>/traces/`, with a `fork` audit row that holds a hash of the prompt.
+
+For `sessions send`: the 10 a minute count and the new audit row happen under one lock for all sessions, the socket is checked again after the yes, its directory has to be the user's and writable by nobody else, the listening process has to be the user's, and managed settings that exist but cannot be read count as `refuse`.
+
+**Alternatives.** An interactive hand-off (exec `claude --resume <id> --fork-session` in my terminal) is simpler but busfactory would own nothing and record nothing. Holding the rate lock across the confirmation would close the same race but let one open prompt block every other send.
+
+## D-428: One adapter per client, and Codex is watch-only until a live check (#428, phase 3a of #348)
+
+**Context.** Tap in only knew Claude Code. Codex has a documented app-server (`thread/loaded/list`, `thread/status/changed`, `turn/steer`, `turn/interrupt`) and `command` hooks, but nothing I read says a second client can act on the thread a terminal is showing.
+
+**Decision.** (1) A `Client` trait with `discover`, `observe` and `send`, each optional; Claude Code moved behind it with no behaviour change. (2) Codex discovery talks only to a daemon that is already running, over `CODEX_HOME/app-server-control/app-server-control.sock` (WebSocket over a unix socket). busfactory never starts it, never subscribes, never resumes, and never answers a request the daemon sends. The socket, the link to it and both directories have to be this user's and closed to others' writes. (3) The WebSocket client is about a hundred lines in the crate instead of a new dependency: one local peer, text frames, small messages. (4) Watching is Codex `command` hooks in `CODEX_HOME/hooks.json` posting to the same receiver and script as Claude Code's; the tap run lives under `taps/codex/`. The rollout files are not read, and a thread's `preview` (the first prompt) is not used as a name. (5) `turn_steer` and `turn_interrupt` are written and tested against a fake daemon, but the adapter refuses to send and nothing else calls them.
+
+**Alternatives.** `tokio-tungstenite`: less code of mine, but a new dependency and an async client for three requests. Reading `~/.codex/sessions`: works with no daemon, but the layout is not documented and it holds the whole conversation. Turning steer on behind a flag: it would ship control nobody has seen work.
+
+## D-348: The other clients are watch only at most (#348, phase 3b)
+
+**Context.** After Claude Code and Codex, #348 still names Gemini CLI, Antigravity, Kimi Code, Copilot, Cursor and Qwen. None of them documents a way for an outside process into a session a terminal has open, and several document very little about finding one.
+
+**Decision.** (1) None implements `send`; every row and tap view says `watch only: <client> has no documented way in`. (2) Gemini is listed with `gemini --list-sessions` and Qwen with `qwen sessions list --json` (seen in its source), so this crate now starts those two besides `claude agents --json`, with ten seconds and 1 MiB at most. Both list saved sessions, so the state is `unknown`. (3) Kimi is read from `session_index.jsonl`; a name under `locks/sessions/` that starts with the session id shows as `locked`. (4) Antigravity, Copilot and Cursor show `nothing` and why. (5) A title or first prompt is message text and is never used as a name; Qwen's user-set title is. (6) Hooks exist for Gemini (`settings.json`, timeout in milliseconds) and Kimi (one marked block of `[[hooks]]` at the end of `config.toml`, so uninstall gives the file back byte for byte). Gemini sends no tool call id, so busfactory pairs a start with an end by tool and input, and says that is inferred. (7) A client shows up only when its program is on `PATH` (or, for Kimi, its data directory exists).
+
+**Alternatives.** Reading the clients' session files directly: works without running anything, but the formats are not documented and hold the whole conversation. `toml_edit` for Kimi: a proper parse, but a marked block needs no new dependency and cannot reformat the user's file. ACP (`gemini --acp`, `agy acp`) and `kimi web`: they drive a new process, not the terminal's session.
+
+## D-411: devq's contracts live in a crate with no network stack (#411, I1.2)
+
+**Context.** The coordinator, the Swarm backend, the CLI, the MCP tools and the screen of devq (#409) are built separately and have to agree on one lifecycle.
+
+**Decision.** (1) `aibus-devq-core` owns the types, the transition table, the config and the two traits, `Backend` and `DevqClient`, each with an in-memory fake. (2) `busfactory --devq` hands the rest of the line to devq's own parser before clap sees it, so nothing collides with the prompt argument; `--devq` anywhere else but first is a usage error. `doctor --devq` and `mcp --devq` are flags, and with them `--config` names the devq config. (3) A job's state is the state of its latest attempt; a retry is a new attempt of the same job, starting at `queued`. `succeeded` and `failed` are reachable only through `collecting`. `outcome_unknown` ends a wait but reconciliation may still resolve it to `running`, `collecting` or `cancelled`. `unschedulable` applies only before a command runs. (4) One CPU and memory pair is both reservation and limit. CPU is NanoCPUs, memory bytes, parsed with decimal arithmetic; only binary units. (5) Pool names stop at 20 characters, because `devq-<pool>-<job>-a<n>` has to fit Swarm's 63. (6) Wrapper exit codes are 201 to 208 (`aibus_devq_core::outcome::exit`); a command's own code passes through. (7) Config precedence: flags, then `DEVQ_CONFIG`, then `<config home>/devq/config.toml`, then defaults; unknown keys are errors.
+
+**Alternatives.** Putting the types next to the coordinator would give the TUI and the MCP crate hyper and rustls, which the workspace tests ban. A `devq` subcommand instead of `--devq` would be simpler for clap, but the issue asks for the flag.
+
+## D-412: The devq coordinator journals first and concludes only from what the backend shows (#412, I1.3)
+
+**Context.** The coordinator has to keep accepted jobs across a kill, never run one twice by accident, and never fall back to running anything itself.
+
+**Decision.** (1) One SQLite file in the state directory (WAL, full sync) holds jobs, attempts, events, retained output and staged snapshot digests; a state directory belongs to one pool name, and one coordinator holds a lock on it (plus a per-user lock on the pool name). (2) `submitted` is journalled before `create`. If the response is lost, the next pass looks the deterministic service name up and adopts it. If no service ever showed, it is created under the same name, because only devq removes its services. A service that was seen and then vanishes is `outcome_unknown`, and only an acknowledged retry runs it again; that retry also removes whatever is left of the old attempt. (3) While the manager is away nothing is placed and nothing is concluded; only jobs still `queued` can time out. A cancel stays `cancel_requested` until the remove succeeds. (4) `unschedulable` needs at least one eligible worker in sight and none big enough; with no eligible worker at all the job waits. (5) Output is copied into the journal before the service is removed. (6) Bearer tokens come from `server.tokens_file` (JSON, refused if others can read it), or one operator token made in the state directory on first start; a plain token sees its own jobs, an operator all of them. Off loopback the listener is TLS only, and the client refuses to send a token in the clear to another machine. (7) A snapshot upload is eight bytes of manifest length, the manifest, then the archive; checking the archive's contents is #415. (8) The HTTP client lives next to the server, so the CLI, MCP tools and screen share it.
+
+**Not done.** `serve` has no real backend until #413, so it reports itself unhealthy and jobs stay queued. Until the runner (#416, #417) the engine's exit code is the result. Pool ownership across two hosts or two users is not enforced. Retention and GC are #417.
+
+**Alternatives.** Marking an unconfirmed submit `outcome_unknown` instead of creating it again would be stricter, but then every crash between the journal write and the create would need a person. A mutex held across backend calls would be simpler than re-checking each transition, but a slow manager would stall every API call.
+
+## #413 devq Swarm backend
+
+- A removed service counts as stopped only when no task record is left. While one is, `inspect` reports it as not finished, so a kill caused by the removal is never read as the command's result.
+- A guard service is any service labelled `devq.guard=true`; its reservations come off the node's capacity.
+- Workers need Engine 29 or later, because older ones cannot set swap to 0.
+- I added `futures-util` (already in the lockfile) to `aibus-devq` to read the log stream.
+
+## D-414: The first devq actions read through one client, and doctor looks from both sides (#414, I1.5)
+
+**Context.** Scripts and agents drive these actions, and the person debugging a pool needs to know which half is broken.
+
+**Decision.** (1) `submit`, `list`, `status`, `wait`, `cancel` and `workers` go through the HTTP client only. `--json` prints the API's own bodies on stdout; errors go to stderr, as JSON too. (2) `wait` asks in bounded slices, exits with the command's code, and has its own code (209) for running out of time, so that never reads as the job timing out. Ctrl-C exits 130 and leaves the job alone. A coordinator that goes away mid-wait is retried for a minute. (3) `submit` sends no source yet and says so on stderr; `--workspace` is refused rather than ignored. (4) `doctor --devq` asks the coordinator what a client sees, and asks Docker on this machine for node reasons and for the images in their registry. Only the manager's host can answer the second half, so elsewhere those are warnings. Node eligibility has one implementation, in the Swarm backend, which also gives the reasons. (5) Job text is stripped of control characters before it reaches a terminal.
+
+**Not done.** `run`, `logs`, `artifacts` and `retry` are #418. Source snapshots are #415 and the runner is #416.
+
+**Alternatives.** A hidden fake-backend switch in the binary would have made CLI tests simpler to write, but the tests can start a real coordinator over the fake backend in process, so nothing test-only ships.
+
+## D-415: git lists the tree, and the manifest is the only authority on extraction (#415, I2.1)
+
+**Context.** A worker has to get the agent's worktree as it is on disk, and the coordinator and the runner take archives from somebody else.
+
+**Decision.** (1) In a repository, `git ls-files` decides what the tree is (index entries as they are on disk, plus untracked files that are not ignored); the `ignore` walk is only for directories outside git. The `GIT_*` variables that redirect git are removed and `core.fsmonitor` is off. (2) Checked out submodules are included; any other nested repository is left out and reported, so one agent's worktree never rides along with another's. (3) Secret patterns apply to tracked files too; `client.exclude` is read after them, so a `!pattern` brings a file back. (4) A tree that changes while it is read is packed again, three tries, then `snapshot_changed`. (5) Extraction writes what the manifest names; the archive has to hold exactly those entries in that order, files and links only, and links are made last from the manifest. (6) The coordinator reads every byte of an upload and checks it against the manifest before journalling the digest, so a failed upload leaves nothing a job can name. (7) `submit` sends the git worktree around the current directory, or `--workspace`; either has to be inside `client.workspace_roots`, or with none configured inside the current worktree, the same rule as the MCP tools. Outside a worktree nothing is sent and it says so. This replaces point (3) of D-414.
+
+**Alternatives.** Walking with the `ignore` crate everywhere needs no git on the client, but misses tracked files that match an ignore rule and has to reimplement git's rules. Letting the `tar` crate unpack is less code, but its name records are unbounded in memory and its checks do not know the manifest.
+
+## #417 devq logs, results and artifacts
+
+- The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
+- Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
+- The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
+- When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
+- Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
+- `base64` (already in the lockfile) is a new dependency of `aibus-devq`, for the secret API.
+
+## D-418: `run` behaves like running the command here, and stopping to watch never stops the job (#418, I2.4)
+
+**Context.** A person or an agent wants one command that behaves like running the build locally, and must never lose or double a job by accident.
+
+**Decision.** (1) `run` and `submit` send what D-415 says, and a command started from a subdirectory of the worktree starts in that subdirectory on the worker. (2) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (3) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (4) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
+
+**Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
+
+## #420: devq over MCP
+
+- `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
+- I didn't limit them to jobs this server submitted instead: that list would be gone on restart and would be a second ownership rule next to the coordinator's. It can still be added later.
+- The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
+- An artifact is saved to a path the caller names, never to the name the job gave it.
+- Stdio only: `--devq` with `--http` is refused.
+
+## #423 routing agent commands to devq
+
+- Routing lives in the `bash` tool, opt-in through `[[tools.devq_route]]`. Only a command on its own or behind `cd DIR &&` is rewritten; a routed command anywhere else is refused, because splicing a shell line apart would guess at what the agent meant.
+- No local fallback and no per-call skip flag. The escape hatch is `devq_local`, which is read from the user's config only. A project's `devq_route` is added after the user's and removes none, so a cloned repository can send more to the pool and never pull work back to the machine. A repository with Docker tests therefore needs a line in the user's config.
+- The client is the running busfactory binary (`--devq run`), so the bash tool gains no network code and no second client.
+
+## #424 devq final acceptance
+
+- One artifact upload per attempt at a time (a second is a 429, and the runner asks again), each bounded by `limits.artifact_upload_timeout_seconds` (900). A job holds its own token, so it gets one of the eight shared slots and not all of them.
+- The lab's five clients showed that a submission failed outright when four uploads were already going. The server still refuses; the client now waits up to a minute for a slot, since the refusal is retryable and nothing has been submitted yet.
+- A retry whose snapshot retention removed is refused with `snapshot_expired`. Retention itself is unchanged.
+- The attempt's two Swarm secrets belong to uid 10001, mode 0400, so a runner image has to run as that user. I didn't keep them world readable for images with another user: the one reference image is 10001, and an operator who needs something else can ask.
+- The §6.1 numbers are the coordinator's alone (fake backend, loopback, on MERCURY). Nothing measured on the Docker-in-Docker lab is quoted as a target met.
+
 ## D-311: kept text crosses the bridge one redacted page at a time (#311, B2.3)
 
 The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
 
 **Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.
+
+## D-309: The designer edits the file through Rust, and what you review is what gets written (#309, B2.1)
+
+I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and a new `gate` command needs its own yes. A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
+
+**Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.
+
+## #312 the desktop app starts runs through the busfactory command
+
+The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
+
+Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.
+
+## D-314: replay reads, a rerun executes, and the comparison is worded in Rust (#314, B3.1)
+
+Replay is the projection of a run's first N events. `aibus-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `run-manifest.json` (`busfactory workflow manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
+
+**Alternatives.** Snapshots written beside the trace would make the first seek cheap, but they are a second file format to version and to keep from going stale. Shipping `Comparison` to React and formatting it there would put the unknown-versus-zero rule in two languages.
+
+## Desktop diagnostics (#315)
+
+I show #293's suggestions as they are, from the same Rust, and added one there: tool calls with no result in an attempt that ended. A run's evaluation result is read from `evaluation.json` in its directory, only when its run ids match. Without one, a suggestion isn't marked safe to copy and a comparison says nothing about correctness. Rejecting is kept in the view only.
 
 ## D-316: bounds over bigger caps (#316, B3.3)
 

@@ -1,0 +1,22 @@
+{
+  "job_id": "019a0000-0000-7000-8000-000000000001",
+  "attempt_id": "019a0000-0000-7000-8000-000000000002",
+  "argv": [
+    "cargo",
+    "test"
+  ],
+  "cwd": ".",
+  "env": {
+    "CARGO_TERM_COLOR": "never"
+  },
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "execution_timeout_seconds": 1800,
+  "artifacts": [
+    {
+      "glob": "target/release/app",
+      "required": true
+    }
+  ],
+  "max_log_bytes": 33554432,
+  "max_artifact_bytes": 1073741824
+}

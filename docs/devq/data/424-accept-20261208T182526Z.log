@@ -1,0 +1,92 @@
+18:25:26 build busfactory with bf-gate:1.89
+    Finished `dev` profile [unoptimized] target(s) in 2m 32s
+18:28:22 lab i14 is up: job image 10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME       STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+gncmom16xlalkyq66npuiq13h *   bf-lab-i14-a   Ready     Active         Leader           29.10.1
+s6nv9ib48bnjrvypyttcqpuon     bf-lab-i14-b   Ready     Active                          29.10.1
+18:28:23 building the worker image
+
+18:32:49 worker image 10.231.54.10:5000/devq-lab/rust@sha256:7c01c46f94952fe4e57fbdf8037fc7ef3aef1325b596f0d4d054f0215b4e7f64
+18:33:22 the image is on both nodes
+18:33:23 engines: 29.10.1 and 29.10.1
+
+== 18:33:26 serve, doctor, two workers
+ok    client          URL and token file read
+ok    coordinator     answers at https://10.231.54.11:8443
+ok    manager         Docker Engine 29.10.1, Swarm manager
+ok    nodes           2 of 2 take jobs
+ok    image rust      10.231.54.10:5000/devq-lab/rust@sha256:7c01c46f94952fe4e57fbdf8037fc7ef3aef1325b596f0d4d054f0215b4e7f64 is in its registry
+      node bf-lab-i14-a  takes jobs
+      node bf-lab-i14-b  takes jobs
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i14-a          ready     yes       2 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+
+== 18:33:28 five clients submit ten 2 CPU jobs into 6 CPUs (AT-01, AT-02, AT-05, AT-11, AT-15)
+JOB                                   STATE                  BY            COMMAND
+01a256ee-9f23-7371-b9ca-73f38f122385  pending_capacity       agent1        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9f1e-703b-9ef8-616ccd9e461b  pending_capacity       agent2        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9f12-761b-8eda-0da644089584  pending_capacity       agent4        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9e9b-7504-b438-a2de5c3437e8  pending_capacity       agent2        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9df7-7549-b72a-28e40043cc97  pending_capacity       agent5        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9ded-753f-9eb4-795d50114157  pending_capacity       agent1        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9dea-718a-b6b1-0928943345ae  pending_capacity       agent3        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9de4-7296-8156-c112ab5a7c8f  running                agent4        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9de1-7332-974e-58dd75be8812  running                agent3        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+01a256ee-9d7a-70b3-bf7f-6cf2c9120221  running                agent5        sh -c cat who extra; sleep 60; mkdir -p out; cat who extra > out/result
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i14-a          ready     yes       2 cpu, 31.2 GiB         2 cpu, 0.2 GiB
+bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         4 cpu, 0.5 GiB
+OK AT-01 3 running, 7 pending_capacity, reservations fit per worker
+OK AT-02 AT-05 AT-11 AT-15 ten jobs from five clients ran on both workers with their own uncommitted source, digests match, none resubmitted
+
+== 18:37:49 enough free in all, not enough on one node (AT-03)
+devq: source: 2 files, snapshot 3a94c737159fde678f69234a62f06b7356a775627a88d0f5d11b96b34757ea42 (already there)
+devq: source: 2 files, snapshot 3a94c737159fde678f69234a62f06b7356a775627a88d0f5d11b96b34757ea42 (already there)
+devq: source: 2 files, snapshot 3a94c737159fde678f69234a62f06b7356a775627a88d0f5d11b96b34757ea42 (already there)
+OK AT-03 1.5 CPUs free in two pieces did not take a 1.25 CPU job; it ran once one node had room
+
+== 18:38:07 the same pool over CLI and MCP, and one agent cannot touch another's job (AT-13, AT-14)
+OK AT-13 AT-14 ownership and codes agree; MCP fetched the verified artifact
+
+== 18:38:08 exit codes, missing artifacts, an impossible job, idempotency (AT-04, AT-07, AT-12, AT-20)
+devq: source: 2 files, snapshot 938c46f6bfdf080e85cda3fb07fe21c48c99ae98bfd0cf8c38ad32c71f1fc4d2 (already there)
+devq: source: 2 files, snapshot 938c46f6bfdf080e85cda3fb07fe21c48c99ae98bfd0cf8c38ad32c71f1fc4d2 (already there)
+devq: source: 2 files, snapshot 938c46f6bfdf080e85cda3fb07fe21c48c99ae98bfd0cf8c38ad32c71f1fc4d2 (already there)
+OK AT-04 AT-07 AT-12 AT-20 exit 7 kept, missing artifact is not success, 12 CPUs unschedulable, five submits one job
+
+== 18:38:13 what a job can see (AT-13)
+devq: source: 2 files, snapshot 938c46f6bfdf080e85cda3fb07fe21c48c99ae98bfd0cf8c38ad32c71f1fc4d2 (already there)
+10001
+10001:10001 400
+10001:10001 400
+no-socket
+NoNewPrivs:	1
+OK AT-13 secrets are 10001 0400 and the runner read them; no Docker socket
+
+== 18:38:15 a wait that gives up, then cancel from the CLI and from MCP (AT-08, AT-19)
+devq: source: 2 files, snapshot 1f6729bad179c43488af964f39e1fde6422b399a2c1b4d82ce3cd3da6fb9a736 (already there)
+devq: source: 2 files, snapshot 415ec205e5b28da6062bb363690128b435641b136497822085b8f09d6ad0b365 (already there)
+devq: source: 2 files, snapshot 1f6729bad179c43488af964f39e1fde6422b399a2c1b4d82ce3cd3da6fb9a736 (already there)
+devq: source: 2 files, snapshot 1f6729bad179c43488af964f39e1fde6422b399a2c1b4d82ce3cd3da6fb9a736 (already there)
+OK AT-08 AT-19 waits detach; pending and running jobs cancelled over CLI and MCP, confirmed
+
+== 18:38:33 the screen sees the same job and cancels it (AT-14, AT-18)
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+OK AT-14 AT-18 the screen listed it, asked, cancelled it, and restored the terminal
+
+== 18:39:20 SIGKILL the coordinator with work running and queued (AT-09)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+devq: source: 2 files, snapshot 6eb11d0e2be181bf94bdee5ef3efc3725ed6bade6dd363273cb784ff13649f05 (already there)
+OK AT-09 six jobs over a coordinator kill: one attempt each, output once
+OK AT-16 every service and secret of ours is gone
+INSIDE PASSED
+OUTER PASSED no devq service or secret left, the foreign service is there
+18:41:23 removed bf-lab-i14-b
+18:41:31 removed bf-lab-i14-a
+18:41:32 removed bf-lab-i14-reg
+18:41:34 removed bf-lab-i14-net

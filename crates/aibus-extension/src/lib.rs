@@ -29,3 +29,14 @@ pub mod wasm;
 
 pub use manifest::{Capability, Manifest, ManifestError, Support};
 pub use package::{Package, PackageError};
+
+/// The extension that runs `runtime`'s CLI, for the runtimes that are a vendor CLI.
+pub fn extension_id(runtime: aibus_core::workflow::Runtime) -> Option<&'static str> {
+    use aibus_core::workflow::Runtime;
+    match runtime {
+        Runtime::ClaudeCli => Some(aibus_supervisor::claude::EXTENSION_ID),
+        Runtime::CodexCli => Some("org.devshell.aibus.codex-cli"),
+        Runtime::GeminiCli => Some("org.devshell.aibus.gemini-cli"),
+        Runtime::Aibus | Runtime::Attached | Runtime::OpenRouter => None,
+    }
+}

@@ -55,7 +55,7 @@ pub struct Recorded {
 /// Opens `path` for reading only when it is a regular file inside its directory: a symbolic link
 /// is refused (`O_NOFOLLOW`), the open of a FIFO or a device returns at once (`O_NONBLOCK`) and is
 /// then refused, so a hostile run directory cannot hang or redirect a view.
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
     let mut o = fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]

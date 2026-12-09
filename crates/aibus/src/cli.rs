@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use uuid::Uuid;
 
 /// The dashboard key map (05 section 4), short enough for `--help`.
 pub const KEY_MAP: &str = "\
@@ -205,6 +206,9 @@ pub enum Command {
         /// Also print the live memory numbers of this session
         #[arg(long, value_name = "ID")]
         session: Option<String>,
+        /// Check the devq pool instead; --config then names the devq config
+        #[arg(long, conflicts_with = "session")]
+        devq: bool,
     },
     /// Print a shell completion script
     Completions { shell: Shell },
@@ -225,7 +229,8 @@ pub enum Command {
 pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
-    /// session-cancel, session-transcript, permission, or attach and present (#322)
+    /// session-cancel, session-transcript, permission, attach and present (#322), or
+    /// devq-control (needs --devq)
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -236,7 +241,7 @@ pub struct McpArgs {
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present",
+            "attach", "present", "devq-control",
         ],
         action = ArgAction::Append
     )]
@@ -277,6 +282,9 @@ pub struct McpArgs {
     /// Do not put the "written through aibus mcp" line at the top of written workflows
     #[arg(long)]
     pub no_provenance: bool,
+    /// Serve the devq tools (the local build and test queue); --config then names the devq config
+    #[arg(long)]
+    pub devq: bool,
 }
 
 /// `busfactory mcp --confirm`.
@@ -309,6 +317,15 @@ pub struct RunArgs {
     /// `session resume --run`)
     #[arg(skip)]
     pub resume: Option<aibus_core::RunId>,
+    /// `workflow run|resume --approve`: the person's yes, never a model's (#427)
+    #[arg(skip)]
+    pub approve: Vec<String>,
+    /// `workflow resume --applied|--not-applied`: (step, applied)
+    #[arg(skip)]
+    pub reconcile: Vec<(String, bool)>,
+    /// `workflow resume`: the scheduled run to carry on
+    #[arg(skip)]
+    pub carry_on: Option<Uuid>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -318,10 +335,18 @@ pub enum AgentCmd {
         #[arg(long, hide = true)]
         names: bool,
     },
-    Show { name: String },
-    New { name: String },
-    Validate { path: Option<PathBuf> },
-    Import { dir: PathBuf },
+    Show {
+        name: String,
+    },
+    New {
+        name: String,
+    },
+    Validate {
+        path: Option<PathBuf>,
+    },
+    Import {
+        dir: PathBuf,
+    },
     Where,
     /// Completed, partial and failed runs, turns and cost of one agent, from the index
     Stats {
@@ -367,13 +392,25 @@ pub enum AccountCmd {
         #[arg(long, hide = true)]
         names: bool,
     },
-    Show { name: String },
-    Test { name: String },
-    Remove { name: String },
-    Enable { name: String },
-    Disable { name: String },
+    Show {
+        name: String,
+    },
+    Test {
+        name: String,
+    },
+    Remove {
+        name: String,
+    },
+    Enable {
+        name: String,
+    },
+    Disable {
+        name: String,
+    },
     /// Forget an OpenRouter key and disable the account (revoke it at OpenRouter too)
-    Revoke { name: String },
+    Revoke {
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -405,7 +442,6 @@ pub struct AccountAdd {
     pub project: Option<String>,
 }
 
-
 /// `busfactory extensions` (#286): extensions are directories read as data and never run inside aibus.
 /// They come from a local registry directory (no network) and are kept in `<data>/extensions`.
 #[derive(Args, Debug)]
@@ -420,7 +456,9 @@ pub struct ExtensionsArgs {
 #[derive(Subcommand, Debug)]
 pub enum ExtensionsCmd {
     /// Extensions in the registry whose id contains the text, newest first
-    Search { query: String },
+    Search {
+        query: String,
+    },
     /// Install <id> or <id>@<version> from the registry; a refused package is quarantined
     Install {
         spec: String,
@@ -429,7 +467,9 @@ pub enum ExtensionsCmd {
         accept: Vec<String>,
     },
     /// Re-hash an installed extension and check it against revocations and the policy
-    Verify { id: String },
+    Verify {
+        id: String,
+    },
     /// Installed extensions, one line each
     List {
         /// Ids only, one per line
@@ -443,16 +483,28 @@ pub enum ExtensionsCmd {
         accept: Vec<String>,
     },
     /// Keep an installed extension from being used
-    Disable { id: String },
+    Disable {
+        id: String,
+    },
     /// Undo `disable`
-    Enable { id: String },
+    Enable {
+        id: String,
+    },
     /// Refuse updates of an extension until it is unpinned
-    Pin { id: String },
-    Unpin { id: String },
+    Pin {
+        id: String,
+    },
+    Unpin {
+        id: String,
+    },
     /// Make the previous installed version active again
-    Rollback { id: String },
+    Rollback {
+        id: String,
+    },
     /// Delete an installed extension and its files
-    Remove { id: String },
+    Remove {
+        id: String,
+    },
     /// Run the recorded streams of a package directory or an installed id through its engine, offline
     Test {
         target: String,
@@ -461,7 +513,9 @@ pub enum ExtensionsCmd {
         fixtures: bool,
     },
     /// Add a package directory to the registry, with its content hash
-    Publish { dir: PathBuf },
+    Publish {
+        dir: PathBuf,
+    },
 }
 
 /// `busfactory sessions` (#355, phase 1 of #348): the list comes from `claude agents --json`; a tap
@@ -498,22 +552,32 @@ pub enum SessionsCmd {
         #[arg(long, value_name = "DIR")]
         config_dir: Option<PathBuf>,
     },
-    /// Put aibus's hooks in your Claude Code settings, or take them out again
+    /// Put aibus's hooks in your Claude Code or Codex config, or take them out again
     #[command(subcommand)]
     Hooks(SessionsHooksCmd),
     /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
     AllowTranscripts {
-        /// The client; only `claude` exists in phase 1
+        /// The client; transcripts are read for `claude` only
         client: String,
         /// Switch it off again
         #[arg(long)]
         revoke: bool,
     },
+    /// Start a run busfactory owns from a copy of a session, after you confirm the prompt
+    Fork {
+        /// A session id or a unique prefix of one, a background job id or a unique name
+        session: String,
+        /// The prompt for the copy (redacted before it leaves; 8 KiB at most)
+        text: String,
+        /// The Claude Code config directory (default: CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsHooksCmd {
-    /// Show the exact change to `<config>/settings.json` and ask before writing it
+    /// Show the exact change to the client's hooks file and ask before writing it
     Install {
         #[arg(long, value_name = "CLIENT")]
         client: String,
@@ -686,15 +750,15 @@ pub enum HandoffCmd {
     /// The handoffs of --topic, or of every topic, newest first
     List,
     /// A handoff, by default the newest
-    Show {
-        path: Option<PathBuf>,
-    },
+    Show { path: Option<PathBuf> },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum LedgerCmd {
     Show,
-    New { topic: String },
+    New {
+        topic: String,
+    },
     Update {
         section: String,
         text: String,
@@ -785,6 +849,9 @@ pub enum WorkflowCmd {
         /// The task input, or - to read it from stdin; only its hash and length are kept
         #[arg(long, value_name = "TEXT")]
         input: Option<String>,
+        /// The recorded run this one executes again; the manifest marks it a rerun, a new run
+        #[arg(long, value_name = "RUN")]
+        rerun_of: Option<String>,
     },
     /// Show, then write with --apply, the workflow's native subagents as Claude Code agent files
     Export {
@@ -796,9 +863,29 @@ pub enum WorkflowCmd {
         #[arg(long, value_name = "HASH")]
         apply: Option<String>,
     },
+    /// Run a workflow on the scheduler, journaled, so a stopped run can be resumed
     Run {
         name: String,
         input: String,
+        /// Say yes to what this step is held for, once; repeat for more (workflow plan lists them)
+        #[arg(long, value_name = "STEP")]
+        approve: Vec<String>,
+        /// Play this RON script on the fake provider (for tests)
+        #[arg(long, value_name = "FILE", hide = true)]
+        script: Option<PathBuf>,
+    },
+    /// Carry on a stopped or interrupted run, by the id its report gave
+    Resume {
+        run_id: Uuid,
+        /// Say yes to what this step is held for, once; repeat for more
+        #[arg(long, value_name = "STEP")]
+        approve: Vec<String>,
+        /// This step that was cut off did happen
+        #[arg(long, value_name = "STEP")]
+        applied: Vec<String>,
+        /// This step that was cut off did not happen, so it may run again
+        #[arg(long, value_name = "STEP")]
+        not_applied: Vec<String>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
@@ -875,6 +962,7 @@ mod tests {
         "workflow validate",
         "workflow show",
         "workflow run",
+        "workflow resume",
         "workflow pack",
         "workflow install",
         "workflow plan",
@@ -893,6 +981,7 @@ mod tests {
         "sessions hooks install",
         "sessions hooks uninstall",
         "sessions allow-transcripts",
+        "sessions fork",
         "extensions search",
         "extensions install",
         "extensions verify",
@@ -945,7 +1034,10 @@ mod tests {
     ];
 
     fn leaves(cmd: &clap::Command, prefix: &str, out: &mut Vec<String>) {
-        let subs: Vec<_> = cmd.get_subcommands().filter(|s| s.get_name() != "help" && !s.is_hide_set()).collect();
+        let subs: Vec<_> = cmd
+            .get_subcommands()
+            .filter(|s| s.get_name() != "help" && !s.is_hide_set())
+            .collect();
         if subs.is_empty() {
             out.push(prefix.trim().to_owned());
         }
@@ -982,7 +1074,10 @@ mod tests {
             assert!(a.is_global_set(), "--{f} is not global");
         }
         for s in ['v', 'q'] {
-            assert!(root.get_arguments().any(|a| a.get_short() == Some(s)), "-{s}");
+            assert!(
+                root.get_arguments().any(|a| a.get_short() == Some(s)),
+                "-{s}"
+            );
         }
     }
 
@@ -1008,7 +1103,9 @@ mod tests {
             let cli = Cli::try_parse_from(argv).unwrap();
             assert_eq!(cli.global.model.as_deref(), Some("haiku"));
             assert!(cli.global.json);
-            let Some(Command::Run(r)) = cli.command else { panic!("not run") };
+            let Some(Command::Run(r)) = cli.command else {
+                panic!("not run")
+            };
             assert_eq!(r.prompt.as_deref(), Some("hi"));
         }
     }
@@ -1024,16 +1121,40 @@ mod tests {
     #[test]
     fn repeatable_flags_and_account_sources() {
         let cli = Cli::try_parse_from([
-            "busfactory", "--allow", "bash(cargo *)", "--allow", "edit", "--deny", "web", "account",
-            "add", "work", "--provider", "anthropic", "--env", "MY_KEY", "--label", "Work",
+            "busfactory",
+            "--allow",
+            "bash(cargo *)",
+            "--allow",
+            "edit",
+            "--deny",
+            "web",
+            "account",
+            "add",
+            "work",
+            "--provider",
+            "anthropic",
+            "--env",
+            "MY_KEY",
+            "--label",
+            "Work",
         ])
         .unwrap();
         assert_eq!(cli.global.allow, ["bash(cargo *)", "edit"]);
         assert_eq!(cli.global.deny, ["web"]);
-        let Some(Command::Account(AccountCmd::Add(a))) = cli.command else { panic!() };
+        let Some(Command::Account(AccountCmd::Add(a))) = cli.command else {
+            panic!()
+        };
         assert_eq!(a.env.as_deref(), Some("MY_KEY"));
         assert!(Cli::try_parse_from([
-            "busfactory", "account", "add", "w", "--provider", "p", "--env", "X", "--key-stdin"
+            "busfactory",
+            "account",
+            "add",
+            "w",
+            "--provider",
+            "p",
+            "--env",
+            "X",
+            "--key-stdin"
         ])
         .is_err());
     }
@@ -1041,10 +1162,13 @@ mod tests {
     #[test]
     fn doctor_takes_a_session_and_the_name_helpers_parse() {
         let cli = Cli::try_parse_from(["busfactory", "doctor", "--session", "01JC0000000000000000000000"]).unwrap();
-        let Some(Command::Doctor { session }) = cli.command else { panic!() };
+        let Some(Command::Doctor { session, devq: false }) = cli.command else { panic!() };
         assert_eq!(session.as_deref(), Some("01JC0000000000000000000000"));
         for sub in ["agent", "account", "session", "workflow"] {
-            assert!(Cli::try_parse_from(["busfactory", sub, "list", "--names"]).is_ok(), "{sub}");
+            assert!(
+                Cli::try_parse_from(["busfactory", sub, "list", "--names"]).is_ok(),
+                "{sub}"
+            );
         }
     }
 
@@ -1052,12 +1176,15 @@ mod tests {
     fn the_root_help_ends_with_the_key_map() {
         let help = Cli::command().render_long_help().to_string();
         assert!(help.contains("Keys in the dashboard"), "{help}");
-        assert!(help.trim_end().ends_with("Esc               close a modal; clear the prompt"));
+        assert!(help
+            .trim_end()
+            .ends_with("Esc               close a modal; clear the prompt"));
     }
 
     #[test]
     fn a_bad_permission_mode_is_a_usage_error() {
-        let err = Cli::try_parse_from(["busfactory", "--permission-mode", "yolo", "doctor"]).unwrap_err();
+        let err =
+            Cli::try_parse_from(["busfactory", "--permission-mode", "yolo", "doctor"]).unwrap_err();
         assert_eq!(err.exit_code(), 2);
     }
 }

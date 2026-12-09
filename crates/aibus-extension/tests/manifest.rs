@@ -1111,3 +1111,25 @@ fn issue_339_a_grouped_short_switch_is_refused() {
         );
     }
 }
+
+#[test]
+fn ui_metadata_is_schema_2_words_and_https_links_only_312() {
+    let ui = "\n[ui]\nsummary = \"Runs it.\"\n[[ui.link]]\nlabel = \"Docs\"\nurl = \"https://example.org\"\n";
+    assert_eq!(refused(&format!("{}{ui}", template_manifest())).0, "ui");
+    let codex = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/extensions/codex/aibus-extension.toml"),
+    )
+    .unwrap();
+    let with = format!("{codex}{ui}");
+    assert_eq!(Manifest::parse(&with).unwrap().ui.unwrap().link.len(), 1);
+    let bad = with.replace("https://example.org", "javascript:alert(1)");
+    assert_eq!(refused(&bad).0, "ui.link.url");
+    for extra in ["script = \"x\"", "html = \"<b>\""] {
+        let text = with.replace("[ui]\n", &format!("[ui]\n{extra}\n"));
+        assert!(matches!(
+            Manifest::parse(&text),
+            Err(ManifestError::Syntax(_))
+        ));
+    }
+}
