@@ -28,7 +28,14 @@ pub enum Ask {
         lineage: Vec<String>,
         pid: Option<u32>,
         cwd: Option<String>,
+        /// What the session's steps need, shown to the person at the accept prompt (#478).
+        requires: Vec<String>,
+        /// The model the session says it runs on. It only routes steps (`attach_to = "model:..."`),
+        /// it never grants anything (#479).
+        model: Option<String>,
     },
+    /// A client that was accepted before shows the token it was handed (#474).
+    Resume { token: String },
     /// The attached session pulls the next step busfactory queued for it.
     NextStep,
     /// The attached session's answer to a step: `done`, `declined` or `failed`.
@@ -41,6 +48,25 @@ pub enum Ask {
     StepAck { token: String },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StepToolCall { token: String, name: String },
+    /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
+    /// keyboard handed it when it accepted it: without it the session does not know the client.
+    Capability {
+        token: String,
+        capability: String,
+        on: bool,
+    },
+    /// The session's capability state as `busfactory mcp` caches it: the revision, the lock, what the
+    /// keyboard allowed and denied, and what this client holds of its own. The server says what
+    /// it started with and lists, so `/mcp status` can show what `tools/list` returns (#476).
+    Capabilities {
+        token: Option<String>,
+        base: Vec<String>,
+        tools: Vec<String>,
+        devq: bool,
+    },
+    /// A tool added, listed or removed in the live session (#477): `{action, pattern, ...}`, which the
+    /// registry of the process answers. Allowing one is the keyboard's (`/tool allow`).
+    Tool { request: serde_json::Value },
     /// A read-only panel on the screen: a message and a table, never a screen with live keys.
     Present {
         title: String,
@@ -60,6 +86,11 @@ pub enum Remote {
         client: String,
     },
     Disconnected {
+        client: String,
+    },
+    /// The client took the controller slot: its first call that needs it (#479). Connecting alone
+    /// does not.
+    Controls {
         client: String,
     },
     Call {

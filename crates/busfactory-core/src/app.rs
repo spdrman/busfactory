@@ -211,6 +211,11 @@ impl<G: Graph> App<G> {
             let k = router_last(kind);
             self.graph.input(&k, Value::Null);
             vec![k]
+        } else if key.starts_with("ctrl:scroll:") {
+            // `ctrl:scroll:<pane>` and `ctrl:scroll:<pane>:x`: a pane's offset, made on its first write.
+            let k = NodeKey::from(key);
+            self.graph.input(&k, state::value::n(0));
+            vec![k]
         } else if key == RECORDED_SHOWN {
             // Made by the first `/runs`, so a session without one replays as it always did.
             let k = NodeKey::from(RECORDED_SHOWN);

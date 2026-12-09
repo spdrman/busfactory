@@ -493,6 +493,22 @@ pub fn latest(root: &Path, topic: Option<&str>) -> Option<PathBuf> {
     list(root, topic).into_iter().next()
 }
 
+/// One handoff as `handoff list --json` shows it.
+pub fn summary(path: &Path) -> Value {
+    let topic = path.parent().and_then(Path::file_name).map(|t| t.to_string_lossy().into_owned());
+    let mut v = serde_json::json!({ "path": path, "topic": topic });
+    if let Some(h) = std::fs::read_to_string(path).ok().and_then(|t| Handoff::parse(&t).ok()) {
+        for k in ["session", "date", "status", "outcome"] {
+            v[k] = h.text(k).map_or(Value::Null, Value::String);
+        }
+        v["goal"] = h.goal().into();
+        v["now"] = h.now().into();
+    } else {
+        v["error"] = "does not parse as a handoff".into();
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -90,6 +90,10 @@ impl AuditLog {
             line["via"] = "mcp".into();
             line["session"] = id.into();
         }
+        // A command tool (#473) changes the project from a client's call: tagged the same way.
+        if tool.is_some_and(crate::cmd::is_tool) {
+            line["via"] = "mcp".into();
+        }
         let line = self.redactor.redact(&line.to_string()).into_owned();
         let written = {
             let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());

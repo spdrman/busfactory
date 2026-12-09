@@ -18,7 +18,11 @@ model: string | null, gate: string | null,
 /**
  * `on_fail = "retry:N"`; 0 is none.
  */
-retries: number, runtime: Runtime, mode: Mode, parent: string | null, requires: Array<Capability>, isolation: StepIsolation, output: Output, 
+retries: number, runtime: Runtime, mode: Mode, parent: string | null, requires: Array<Capability>, isolation: StepIsolation, 
+/**
+ * Which attached sessions the step may use (a glob over names, or `model:<name>`).
+ */
+attach_to: string | null, output: Output, 
 /**
  * Where the node was put by hand; `None` leaves it to the layout.
  */

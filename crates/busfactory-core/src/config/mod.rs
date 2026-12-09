@@ -5,7 +5,7 @@ mod load;
 mod schedule;
 
 pub use load::{find_line, load, parse_file, ConfigFileError, Loaded};
-pub use schedule::{Cron, Schedule};
+pub use schedule::{argv, crontab, env, launchd, systemd, Cron, Schedule};
 
 use std::collections::BTreeMap;
 
@@ -527,6 +527,23 @@ impl Default for Account {
 impl Account {
     pub fn account_name(&self) -> AccountName {
         AccountName(self.name.as_str().into())
+    }
+
+    /// How the key is held, as a word: `oauth`, `keyring`, `env`, `file`, `aws_env`, `aws_profile`,
+    /// `gcloud` or `none`. Never the key, and not where it lives.
+    pub fn auth_kind(&self) -> &'static str {
+        if self.auth.oauth {
+            return "oauth";
+        }
+        match self.key_ref() {
+            Some(KeyRef::Keyring { .. }) => "keyring",
+            Some(KeyRef::Env { .. }) => "env",
+            Some(KeyRef::File { .. }) => "file",
+            Some(KeyRef::AwsEnv) => "aws_env",
+            Some(KeyRef::AwsProfile { .. }) => "aws_profile",
+            None if self.auth.gcloud => "gcloud",
+            None => "none",
+        }
     }
 
     /// Where the key lives, or `None` for a server that needs none. With no `auth` at all the

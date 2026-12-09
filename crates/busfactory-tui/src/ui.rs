@@ -212,6 +212,10 @@ pub struct Scene<'a> {
     pub remote: Option<&'a str>,
     /// A panel an attached agent put up, drawn over the log (#322).
     pub presented: Option<&'a busfactory_core::attach::Presented>,
+    /// The connect request's pop-up: what it is for, what was typed, and what the last try said.
+    pub popup: Option<(&'a busfactory_core::attach::Waiting, &'a str, &'a str)>,
+    /// A line of news over the top right corner for a few seconds (#476).
+    pub toast: Option<&'a str>,
 }
 
 /// Dotted cells in `dim`, with a brighter `●` at step `at` of the path when there is one. Only
@@ -849,6 +853,16 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             hits.add(r, id, kind, z::MODAL + 1);
         }
     }
+    if let Some((w, typed, note)) = sc.popup {
+        widgets::connect_request(buf, full, w, typed, note, th);
+    }
+    if let Some(text) = sc.toast {
+        // One line of news in the top right corner: it takes no key and covers one row.
+        let width = u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX).min(full.width);
+        let area = Rect { x: full.x + full.width - width, y: full.y, width, height: 1 };
+        Clear.render(area, buf);
+        put(buf, area, 0, 0, &widgets::clip(&format!(" {text} "), usize::from(width)), Style::new().fg(th.warn).add_modifier(Modifier::BOLD));
+    }
     if th.ascii {
         glyphs::sweep(buf);
     }
@@ -888,12 +902,21 @@ pub struct Ui {
     pub selection: Option<Cells>,
     pub copied: bool,
     pub note: String,
-    /// The client of `busfactory mcp` connected to this session, for the status bar (#274).
+    /// The client of `busfactory mcp` that holds the controller slot, for the status bar (#274, #479).
     pub remote: Option<String>,
+    /// Every client on the control socket now, in the order they came (#479).
+    pub connected: Vec<String>,
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
     /// The panel an attached agent put up, until Esc.
     pub presented: Option<busfactory_core::attach::Presented>,
+    /// What is typed in the connect request's pop-up, and what its last try said (#474).
+    pub popup_typed: String,
+    pub popup_note: String,
+    /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
+    pub mcp: busfactory_core::mcp_caps::Policy,
+    /// A client's change, shown for a few seconds. Set when it is made.
+    pub toast: Option<(String, std::time::Instant)>,
     /// Ticks reach the screen (a run is running, advice is typing). Off, the tick counter only
     /// matters through the prompt's cursor, so a frame is drawn when that blinks and no oftener.
     pub animating: bool,
@@ -921,6 +944,8 @@ struct State {
     note: String,
     remote: Option<String>,
     presented: Option<busfactory_core::attach::Presented>,
+    popup: Option<(busfactory_core::attach::Waiting, String, String)>,
+    toast: Option<String>,
     devq: u64,
 }
 
@@ -938,8 +963,13 @@ impl Ui {
             copied: false,
             note: String::new(),
             remote: None,
+            connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
             presented: None,
+            popup_typed: String::new(),
+            popup_note: String::new(),
+            mcp: busfactory_core::mcp_caps::Policy::default(),
+            toast: None,
             animating: true,
             seen: 0,
             pending: false,
@@ -970,6 +1000,15 @@ impl Ui {
         let size = term.size()?;
         let now = (size.width, size.height);
         let chrome = Chrome::read(g);
+        // A toast stays on the screen for a few seconds.
+        if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(6)) {
+            self.toast = None;
+        }
+        let waiting = self.attach.waiting();
+        if waiting.is_none() {
+            self.popup_typed.clear();
+            self.popup_note.clear();
+        }
         let mut state = State {
             chrome: chrome.clone(),
             pointer: self.pointer,
@@ -982,6 +1021,8 @@ impl Ui {
             note: self.note.clone(),
             remote: self.remote.clone(),
             presented: self.presented.clone(),
+            popup: waiting.clone().map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
+            toast: self.toast.as_ref().map(|(t, _)| t.clone()),
             devq: chrome
                 .modal
                 .as_deref()
@@ -1009,6 +1050,8 @@ impl Ui {
             note: &self.note,
             remote: self.remote.as_deref(),
             presented: self.presented.as_ref(),
+            popup: waiting.as_ref().map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
+            toast: self.toast.as_ref().map(|(t, _)| t.as_str()),
         };
         let mut drawn = None;
         term.draw(|f| {

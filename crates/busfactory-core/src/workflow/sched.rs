@@ -175,6 +175,9 @@ pub struct Scheduler {
     /// Data edges between scheduled steps, as (from, to).
     data: Vec<(usize, usize)>,
     max_parallel: u32,
+    /// Set by `cap_parallel`: what a process was asked to hold the run to.
+    #[serde(default)]
+    parallel_cap: Option<u32>,
     max_runs: Option<u32>,
     max_wall: Option<u32>,
     started: u32,
@@ -245,7 +248,9 @@ impl Scheduler {
                             .collect()
                     })
                     .unwrap_or_default(),
-                isolated: s["isolation"] == "git_worktree",
+                // An attached step runs in a session of its own, one step to a session, so two of
+                // them do not write over each other.
+                isolated: s["isolation"] == "git_worktree" || s["runtime"] == "attached",
                 key,
                 runtime,
                 request,
@@ -354,6 +359,7 @@ impl Scheduler {
             data,
             // No `max_parallel`: one step at a time, as the chain always ran.
             max_parallel: limit("max_parallel").unwrap_or(1).max(1),
+        parallel_cap: None,
             max_runs: limit("max_agent_runs"),
             max_wall: limit("max_wall_seconds"),
             started: 0,
@@ -379,6 +385,18 @@ impl Scheduler {
 
     pub fn policy_revision(&self) -> &str {
         &self.policy_revision
+    }
+
+    /// Holds the run to at most `n` steps at once (at least 1) from here on, below the plan's own
+    /// limit, which it never raises. The plan and its hash are not touched: the cap is a journaled input
+    /// (`Input::CapParallel`), so a replay decides what the live run decided.
+    pub fn cap_parallel(&mut self, n: u32) {
+        self.parallel_cap = Some(n.max(1));
+    }
+
+    /// The steps that may run at once: the plan's limit, or the cap when that is lower.
+    fn parallel_limit(&self) -> u32 {
+        self.max_parallel.min(self.parallel_cap.unwrap_or(u32::MAX))
     }
 
     pub fn scheduler_revision(&self) -> &str {
@@ -629,7 +647,7 @@ impl Scheduler {
                 .iter()
                 .filter(|n| n.status == Status::Running)
                 .count();
-            let defer = if running as u32 >= self.max_parallel {
+            let defer = if running as u32 >= self.parallel_limit() {
                 Some("max_parallel")
             } else if self.nodes[i].request.risk_class != "read_only"
                 && !self.nodes[i].isolated
@@ -647,7 +665,7 @@ impl Scheduler {
                 if self.nodes[i].waiting_on.as_deref() != Some(why) {
                     self.nodes[i].waiting_on = Some(why.to_owned());
                     let detail = if why == "max_parallel" {
-                        json!({ "max_parallel": self.max_parallel, "running": running })
+                        json!({ "max_parallel": self.parallel_limit(), "running": running })
                     } else {
                         json!({})
                     };

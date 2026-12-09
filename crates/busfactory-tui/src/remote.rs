@@ -5,8 +5,8 @@
 //!
 //! What stays the keyboard's is decided by what a line would do (`effect`), never by the
 //! command's name, so an alias or a later command is covered: ending the session, any
-//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening any screen with
-//! live letter keys (`/accounts`, `/model`, `/agents`, `/workflow list`), and opening or closing an
+//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening a screen with
+//! live letter keys that `remote_answer` has no answer for (those it has are answered as data, #471), and opening or closing an
 //! inert one (help, cost, status) while the user has a screen open or is typing (`busy`). A permission
 //! prompt is answered by a client only when the session was started with `--control-permission`,
 //! and `/login` opens a masked key entry, which is the keyboard's too.
@@ -25,7 +25,7 @@ use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
 
 use crate::app::StepFn;
-use crate::commands;
+use crate::commands::{self, McpCmd};
 use crate::input::Context;
 use crate::prompt::Sent;
 use crate::ui::Ui;
@@ -140,6 +140,11 @@ fn effect(m: &Msg) -> Effect {
 /// What the user is in the middle of, if anything: a screen or a menu open, a field being edited,
 /// the log filter or the prompt line being typed. A client may not open a screen under that.
 pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
+    busy_screen(cx, ui).or_else(|| (!ui.prompt.is_empty()).then_some("the user is typing on the prompt line"))
+}
+
+/// `busy` without the prompt line: what a first request may not open its pop-up over.
+fn busy_screen(cx: &Context, ui: &Ui) -> Option<&'static str> {
     if cx.chrome.modal.is_some() {
         Some("the user has a screen open")
     } else if cx.chrome.menu_open {
@@ -148,8 +153,6 @@ pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
         Some("the user is editing a field")
     } else if ui.filter_edit {
         Some("the user is typing the log filter")
-    } else if !ui.prompt.is_empty() {
-        Some("the user is typing on the prompt line")
     } else {
         None
     }
@@ -158,25 +161,57 @@ pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
 /// The messages of a line a client sent, unless one of them would do what only the keyboard may.
 fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, String> {
     let word = line.split_whitespace().next().unwrap_or(line);
+    // What clients may do is the keyboard's alone: a client that could send `/mcp unlock` would
+    // unlock itself (#476).
+    if word == "/mcp" {
+        return Err("/mcp is the keyboard's: a client that could send it could unlock itself, so only the keyboard can change what clients may do (capability_list shows it, and capability_allow switches a capability on for an accepted client)".into());
+    }
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
+    // The MCP tool that does the job, or the plain fact that none does yet.
+    let covered_by = || {
+        let has = |f: fn(&Command) -> bool| msgs.iter().any(|m| matches!(m.inner(), Msg::Command(c) if f(c)));
+        if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
+            "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
+        } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
+            "workflow_create and workflow_update (--allow write) cover it"
+        } else if has(|c| matches!(c, Command::CreateHandoff { .. })) {
+            "handoff_create writes a handoff (--allow handoff-create)"
+        } else if has(|c| matches!(c, Command::LedgerUpdate { .. })) {
+            "ledger_new and ledger_update cover it (--allow ledger-new, --allow ledger-update)"
+        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
+            "devq_list, devq_status and devq_workers (--devq) cover it"
+        } else if has(|c| matches!(c, Command::Permission { .. }))
+            || msgs.iter().any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
+        {
+            "session_status lists the prompts and session_permission answers one (--allow permission)"
+        } else if has(|c| matches!(c, Command::Runs(_))) {
+            "runs_list and runs_inspect cover it"
+        } else {
+            "no MCP tool covers it yet"
+        }
+    };
     if effects.contains(&Effect::Quits) {
         return Err(format!(
-            "{word} would end the session, and only the keyboard can do that"
+            "{word} would end the session, and only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Confirms) {
         return Err(format!(
-            "{word} asks for a confirmation, and only the keyboard can give one"
+            "{word} asks for a confirmation, and only the keyboard can give one ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Writes) {
         return Err(format!(
-            "{word} writes files, which only the keyboard can do from a session"
+            "{word} writes files, which only the keyboard can do from a session ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Keys) {
         return Err(format!(
-            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that"
+            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if let (true, Some(busy)) = (effects.contains(&Effect::Screen), busy) {
@@ -237,10 +272,14 @@ pub fn msgs(
         Ask::Status
         | Ask::Transcript { .. }
         | Ask::Attach { .. }
+        | Ask::Resume { .. }
         | Ask::NextStep
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
         | Ask::StepToolCall { .. }
+        | Ask::Capability { .. }
+        | Ask::Capabilities { .. }
+        | Ask::Tool { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -256,6 +295,11 @@ pub fn msgs(
             let line = line.trim();
             if !line.starts_with('/') {
                 return Err("a command is a slash line such as /model haiku; a prompt goes through session_send".into());
+            }
+            // The command acts as soon as it is parsed, so it is stopped here: a tool a client adds
+            // goes through tool_add, which starts it at ask, and allowing one is the keyboard's.
+            if line.split_whitespace().next() == Some("/tool") {
+                return Err("/tool is the keyboard's: a client uses tool_add, tool_list and tool_remove (--allow tools)".into());
             }
             checked(line, sent(commands::send(line, &env))?, busy)
         }
@@ -324,7 +368,7 @@ fn text_of(app: &App<impl Graph>, v: Option<&Value>) -> String {
 }
 
 /// What the screen holds: the lead, the cards, the open permission prompts and the client.
-pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
+pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_core::attach::Attachments) -> Json {
     let cx = Context::read(&app.graph);
     let cards: Vec<Json> = cx
         .runs
@@ -347,6 +391,10 @@ pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
         "cards": cards,
         "permissions": permissions,
         "client": client,
+        // The attached steps of a workflow: queued, running or ended, and the session each is on.
+        "attached_queue": attach.queue(),
+        // How many sessions are attached and in the pool right now: `workflow plan` reads it.
+        "attached_sessions": attach.status()["pool"].as_array().map_or(0, Vec::len),
     })
 }
 
@@ -423,10 +471,13 @@ pub fn handle<G: Graph>(
     permission: bool,
     step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
+    // What the keyboard set at runtime wins over what the session started with (#474).
+    let permission = ui.attach.permission().unwrap_or(permission);
     match event {
         Remote::Connected { client } => {
             let name = client_name(&client);
-            ui.remote = Some(name.clone());
+            // Being connected is not controlling: the slot shows once a call takes it.
+            ui.connected.push(name.clone());
             step(
                 app,
                 Msg::Client {
@@ -435,9 +486,16 @@ pub fn handle<G: Graph>(
                 },
             )
         }
+        Remote::Controls { client } => {
+            ui.remote = Some(client_name(&client));
+            Ok(())
+        }
         Remote::Disconnected { client } => {
-            ui.remote = None;
             let name = client_name(&client);
+            ui.connected.retain(|c| *c != name);
+            if ui.remote.as_deref() == Some(name.as_str()) {
+                ui.remote = None;
+            }
             for note in ui.attach.detach(&name) {
                 note_row(app, step, &name, note)?;
             }
@@ -478,6 +536,11 @@ pub fn handle<G: Graph>(
             let looping = matches!(ask, Ask::Send { .. } | Ask::Command { .. })
                 .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
                 .flatten();
+            // A screen command is answered from the session's state, and nothing opens (#471).
+            let shown = match &ask {
+                Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
+                _ => None,
+            };
             let answer = match &ask {
                 _ if looping.is_some() => {
                     let why = format!(
@@ -494,6 +557,7 @@ pub fn handle<G: Graph>(
                     Err(why)
                 }
                 Ask::Attach { .. }
+                | Ask::Resume { .. }
                 | Ask::NextStep
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }
@@ -511,7 +575,72 @@ pub fn handle<G: Graph>(
                     }
                     answer
                 }
-                Ask::Status => Ok(status(app, ui.remote.as_deref())),
+                _ if shown.is_some() => match shown {
+                    Some(Ok(mut out)) => {
+                        mask_json(&mut out);
+                        let Ask::Command { line } = &ask else { unreachable!("only a command is answered") };
+                        let said = format!("answered {}", short(line, 80));
+                        note_row(app, step, &name, said)?;
+                        Ok(out)
+                    }
+                    Some(Err(why)) => {
+                        step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?;
+                        Err(why)
+                    }
+                    None => Err(String::new()),
+                },
+                Ask::Capabilities { token, base, tools, devq } => {
+                    ui.mcp.report(base, tools, *devq);
+                    let accepted = token.as_deref().is_some_and(|t| ui.attach.accepted(&name, t));
+                    Ok(ui.mcp.view(&name, accepted))
+                }
+                Ask::Capability { token, capability, on } => {
+                    let answer = if ui.attach.accepted(&name, token) {
+                        ui.mcp.change(&name, capability, *on)
+                    } else {
+                        Err("this client is not accepted: ask the user to accept it at the busfactory keyboard (/attach accept <code>), then ask again".to_owned())
+                    };
+                    match &answer {
+                        Ok(out) if out["changed"] == true => {
+                            let what = format!("{} {capability} for itself", if *on { "allowed" } else { "denied" });
+                            note_row(app, step, &name, what.clone())?;
+                            ui.toast = Some((format!("{name} {what}"), Instant::now()));
+                        }
+                        Ok(_) => {}
+                        Err(why) => step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?,
+                    }
+                    answer
+                }
+                Ask::Tool { request } => {
+                    let action = request.get("action").and_then(Json::as_str).unwrap_or("").to_owned();
+                    match busfactory_core::live_tools::LiveTools::session().apply(request, Some(&name)) {
+                        Ok(done) => {
+                            if action != "list" {
+                                let tool = request.get("pattern").and_then(Json::as_str).unwrap_or("");
+                                let tool = short(tool, 80);
+                                note_row(app, step, &name, format!("tool {action} {tool}, added over mcp and held at ask until /tool allow"))?;
+                            }
+                            Ok(done)
+                        }
+                        Err(why) => {
+                            step(app, Msg::Client { name: name.clone(), event: ClientEvent::Refused(why.clone()) })?;
+                            Err(why)
+                        }
+                    }
+                }
+                Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
@@ -628,12 +757,15 @@ fn attached<G: Graph>(
             lineage,
             pid,
             cwd,
+            requires,
+            model,
         } => {
             match ui.attach.request_attach(
                 client,
                 label.as_deref(),
                 lineage,
-                (*pid, cwd.as_deref()),
+                (*pid, cwd.as_deref(), model.as_deref()),
+                requires,
                 now,
             ) {
                 Ok(mut out) => {
@@ -728,6 +860,14 @@ fn attached<G: Graph>(
             columns,
             rows,
         } => {
+            // A first request opens the pop-up, which does not wait for an empty prompt line
+            // and leaves what is on it as it was.
+            let cx = Context::read(&app.graph);
+            let busy = if ui.attach.presenting(client) || !ui.attach.waiting_allowed() {
+                busy
+            } else {
+                busy_screen(&cx, ui)
+            };
             if let Some(busy) = busy {
                 return Ok(Err(format!(
                     "busy, try later: {busy}, and a panel never opens over that"
@@ -745,7 +885,11 @@ fn attached<G: Graph>(
                         format!("showed a panel: {}", short(&panel.title, 60)),
                     )?;
                     ui.presented = Some(panel);
-                    Ok(json!({"status": "shown"}))
+                    let mut out = json!({"status": "shown"});
+                    if let Some(token) = ui.attach.take_token(client) {
+                        out["client_token"] = json!(token);
+                    }
+                    Ok(out)
                 }
                 Ok(Shown::Pending { code }) => {
                     if let Some(banner) = ui.attach.banner() {
@@ -756,6 +900,13 @@ fn attached<G: Graph>(
                 }
                 Err(why) => Err(why),
             }
+        }
+        Ask::Resume { token } => {
+            let out = ui.attach.resume(client, token, now);
+            if out.is_ok() {
+                note_row(app, step, client, format!("{client} is known again, not asked"))?;
+            }
+            out
         }
         _ => Err("not an attachment call".into()),
     })
@@ -772,6 +923,25 @@ pub fn keyboard<G: Graph>(
     now: Instant,
     step: &mut StepFn<G>,
 ) -> Option<Result<String, String>> {
+    // `/mcp ...` (#476): what clients may do. The session holds the policy, so a change is a line in
+    // the log and `busfactory mcp` learns of it on its next ask.
+    if let Some(args) = line.trim().strip_prefix("/mcp").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        let said = match commands::parse_mcp(args) {
+            Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
+            Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
+                let lock = cmd == McpCmd::Lock;
+                ui.mcp.lock(lock);
+                Ok(format!("the session is {}", if lock { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" }))
+            }
+            Ok(McpCmd::Allow { cap, client }) => ui.mcp.keyboard(true, &cap, client.as_deref()),
+            Ok(McpCmd::Deny { cap, client }) => ui.mcp.keyboard(false, &cap, client.as_deref()),
+            Err(why) => Err(why),
+        };
+        if let Ok(said) = &said {
+            let _ = note_row(app, step, "keyboard", said.clone());
+        }
+        return Some(said);
+    }
     let rest = line.trim().strip_prefix("/attach")?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
@@ -787,7 +957,6 @@ pub fn keyboard<G: Graph>(
     let out = match word {
         "accept" => match ui.attach.accept(arg, now) {
             Ok(Accepted::Attached { id, client }) => {
-                ui.remote = Some(format!("{client} attached"));
                 let _ = note_row(
                     app,
                     step,
@@ -819,7 +988,7 @@ pub fn keyboard<G: Graph>(
         "step" if arg.is_empty() => Err("/attach step <what the session should do>".into()),
         "step" => ui
             .attach
-            .dispatch("step", arg, busfactory_core::attach::STEP_WITHIN, now)
+            .dispatch(None, "step", arg, busfactory_core::attach::STEP_WITHIN, now)
             .map(|token| {
                 let _ = row(
                     app,
@@ -836,7 +1005,36 @@ pub fn keyboard<G: Graph>(
             let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
-        _ => Err("/attach: accept <code>, deny, step <text>, cancel or status".into()),
+        "control" => {
+            let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
+            match state {
+                "on" | "off" => ui.attach.set_flag(flag, state == "on").inspect(|said| {
+                    let _ = note_row(app, step, "keyboard", said.clone());
+                }),
+                _ => Err("/attach control <attach|present|permission> <on|off>".into()),
+            }
+        }
+        "popup" if matches!(arg, "on" | "off") => {
+            ui.attach.set_popup(arg == "on");
+            Ok(format!("accept pop-up {arg}"))
+        }
+        "popup" => Err("/attach popup <on|off>".into()),
+        "list" => Ok(ui.attach.list(ui.remote.as_deref(), &ui.connected)),
+        "revoke" => ui.attach.revoke(arg).map(|notes| {
+            for note in notes {
+                let _ = note_row(app, step, arg, note);
+            }
+            // The socket is told to close it, so it no longer counts as connected or as the controller.
+            ui.connected.retain(|c| c != arg);
+            if ui.remote.as_deref() == Some(arg) {
+                ui.remote = None;
+            }
+            if ui.presented.as_ref().is_some_and(|p| p.client == arg) {
+                ui.presented = None;
+            }
+            format!("{arg} revoked")
+        }),
+        _ => Err("/attach: accept <code>, deny, step <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
     };
     for note in ui.attach.settle(now) {
         let _ = row(app, step, who.as_deref(), note);

@@ -32,6 +32,7 @@ export const newStep = (agent: string): DraftStep => ({
   parent: null,
   requires: [],
   isolation: "none",
+  attach_to: null,
   output: "summary",
   position: null,
 });

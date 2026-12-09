@@ -93,7 +93,13 @@ pub fn sessions(
                 };
                 let rows: Vec<_> = claude
                     .iter()
-                    .map(|s| row("claude", s))
+                    .map(|s| {
+                        let mut s = s.clone();
+                        busfactory_tap::connect::learn_socket(&e, &mut s);
+                        let mut r = row("claude", &s);
+                        r["missing"] = json!(busfactory_tap::connect::missing(&e, &s, false));
+                        r
+                    })
                     .chain(threads.iter().map(|s| row("codex", s)))
                     .chain(others)
                     .collect();
@@ -156,7 +162,9 @@ pub fn sessions(
                 }
             }
             let list = list?;
-            let s = agents::resolve(&list, session).map_err(usage)?;
+            let mut learned = agents::resolve(&list, session).map_err(usage)?.clone();
+            busfactory_tap::connect::learn_socket(&e, &mut learned);
+            let s = &learned;
             // No terminal, no send: the confirmation is the consent, and there is no `--yes`.
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return Err(usage(

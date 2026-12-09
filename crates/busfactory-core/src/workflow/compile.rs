@@ -69,6 +69,10 @@ pub fn plan_hash(plan: &Value) -> String {
     let mut body = plan.clone();
     if let Some(m) = body.as_object_mut() {
         m.remove("plan_hash");
+        // How many sessions are attached right now is a fact about the machine, not the plan (#479).
+        if let Some(a) = m.get_mut("attached_sessions").and_then(Value::as_object_mut) {
+            a.remove("available");
+        }
     }
     content_hash(&canonical_json(&body))
 }
@@ -113,17 +117,24 @@ fn grants(tools: &[String]) -> Vec<Capability> {
         .collect()
 }
 
-/// The capabilities a step `requires` that its agent's tools don't grant.
-pub fn capability_problems(wf: &Workflow, agents: &IndexMap<AgentName, AgentDef>) -> Vec<Problem> {
+/// The capabilities a step `requires` that its agent's tools don't grant, with the tools added to
+/// the running session counted as granting too.
+pub fn capability_problems(
+    wf: &Workflow,
+    agents: &IndexMap<AgentName, AgentDef>,
+    live: &crate::live_tools::LiveTools,
+) -> Vec<Problem> {
     let mut out = Vec::new();
     for (i, s) in wf.steps.iter().enumerate() {
         let Some(def) = agents.get(&s.agent) else {
             continue;
         };
-        let tools = tool_names(def);
+        let mut tools = tool_names(def);
+        tools.extend(live.allow_for(s.agent.as_str()).iter().map(|p| p.tool.to_string()));
+        let named = live.grants_for(s.agent.as_str());
         for c in &s.requires {
             let by = granted_by(*c);
-            if !by.iter().any(|t| tools.iter().any(|x| x == t)) {
+            if !named.contains(c) && !by.iter().any(|t| tools.iter().any(|x| x == t)) {
                 out.push(Problem {
                     step: Some(i + 1),
                     field: Some("requires".into()),
@@ -258,7 +269,7 @@ pub fn compile(
             });
         }
     }
-    problems.extend(capability_problems(wf, agents));
+    problems.extend(capability_problems(wf, agents, &crate::live_tools::LiveTools::default()));
     if !problems.is_empty() {
         return Err(problems);
     }
@@ -518,6 +529,9 @@ pub fn compile(
         if let Some(m) = &s.model {
             step["model"] = json!(m);
         }
+        if let Some(a) = &s.attach_to {
+            step["attach_to"] = json!(a);
+        }
         steps.push(step);
     }
 
@@ -654,6 +668,13 @@ pub fn compile(
     });
     if !handoffs.is_empty() {
         plan["handoffs"] = json!(handoffs);
+    }
+    if wf.uses_attached() {
+        // The run takes `max_parallel` lanes at a time (one when the workflow names none), so that many
+        // sessions are enough even where the routes are wider.
+        let widest = crate::attach_pool::widest(wf);
+        let lanes = limits.max_parallel.unwrap_or(1).max(1) as usize;
+        plan["attached_sessions"] = json!({ "needed": widest.min(lanes), "widest": widest });
     }
     let hash = plan_hash(&plan);
     plan["plan_hash"] = json!(hash);

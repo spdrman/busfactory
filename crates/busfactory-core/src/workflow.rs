@@ -21,18 +21,9 @@ pub mod bundle;
 /// The four chains shipped as examples (`examples/workflows/`), installed by `busfactory init`.
 pub const EXAMPLES: [(&str, &str); 4] = [
     ("fix", include_str!("../../../examples/workflows/fix.toml")),
-    (
-        "build",
-        include_str!("../../../examples/workflows/build.toml"),
-    ),
-    (
-        "review",
-        include_str!("../../../examples/workflows/review.toml"),
-    ),
-    (
-        "explore",
-        include_str!("../../../examples/workflows/explore.toml"),
-    ),
+    ("build", include_str!("../../../examples/workflows/build.toml")),
+    ("review", include_str!("../../../examples/workflows/review.toml")),
+    ("explore", include_str!("../../../examples/workflows/explore.toml")),
 ];
 
 /// The most a step may be retried; a larger `retry:N` is a mistake in the file.
@@ -91,6 +82,8 @@ pub struct Step {
     pub requires: Vec<Capability>,
     pub isolation: StepIsolation,
     pub output: Output,
+    /// Which attached sessions the step may use (#479): a glob over session names, or `model:<name>`.
+    pub attach_to: Option<String>,
 }
 
 /// Where a step runs. `busfactory` is this binary's own run loop. `cli.claude` is the official Claude
@@ -269,6 +262,7 @@ struct RawStep {
     isolation: StepIsolation,
     #[serde(default)]
     output: Output,
+    attach_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -358,8 +352,7 @@ impl Workflow {
                 return Err(bad("the prompt is empty".into()));
             }
             let mut seen = Vec::new();
-            scan(&raw.prompt, |_, key| seen.extend(key))
-                .map_err(|()| bad("a `{{` is never closed".into()))?;
+            scan(&raw.prompt, |_, key| seen.extend(key)).map_err(|()| bad("a `{{` is never closed".into()))?;
             for key in seen {
                 match var(key) {
                     None => return Err(bad(format!("unknown template `{{{{{key}}}}}`"))),
@@ -367,9 +360,7 @@ impl Workflow {
                         return Err(bad("the first step has no `{{prev.summary}}`".into()))
                     }
                     Some(Var::Step(a)) if !routed && !steps.iter().any(|s| s.answers_to(&a)) => {
-                        return Err(bad(format!(
-                            "`{key}` names a step that does not come before this one"
-                        )))
+                        return Err(bad(format!("`{key}` names a step that does not come before this one")))
                     }
                     Some(_) => {}
                 }
@@ -380,11 +371,7 @@ impl Workflow {
                     .strip_prefix("retry:")
                     .and_then(|n| n.trim().parse::<u32>().ok())
                     .filter(|n| (1..=MAX_RETRIES).contains(n))
-                    .ok_or_else(|| {
-                        bad(format!(
-                            "on_fail {v:?}: want retry:N with N from 1 to {MAX_RETRIES}"
-                        ))
-                    })?,
+                    .ok_or_else(|| bad(format!("on_fail {v:?}: want retry:N with N from 1 to {MAX_RETRIES}")))?,
             };
             if raw.gate.as_deref().is_some_and(|g| g.trim().is_empty()) {
                 return Err(bad("the gate is empty".into()));
@@ -392,11 +379,14 @@ impl Workflow {
             let id = raw
                 .id
                 .as_deref()
-                .map(|id| {
-                    AgentName::new(id)
-                        .map_err(|_| bad(format!("id {id:?}: want [a-z0-9][a-z0-9_-]{{0,63}}")))
-                })
+                .map(|id| AgentName::new(id).map_err(|_| bad(format!("id {id:?}: want [a-z0-9][a-z0-9_-]{{0,63}}"))))
                 .transpose()?;
+            if let Some(p) = &raw.attach_to {
+                if raw.runtime != Runtime::Attached {
+                    return Err(bad("attach_to: only a step with runtime = \"attached\" picks attached sessions".into()));
+                }
+                crate::attach_pool::check_attach_to(p).map_err(bad)?;
+            }
             // It ends up on a command line, so it is a name and never a flag.
             if raw.model.as_deref().is_some_and(|m| {
                 m == "inherit"
@@ -424,6 +414,7 @@ impl Workflow {
                 requires: raw.requires,
                 isolation: raw.isolation,
                 output: raw.output,
+                attach_to: raw.attach_to,
             });
         }
         let keys = step_keys(
@@ -443,21 +434,11 @@ impl Workflow {
         for (i, r) in file.routes.into_iter().enumerate() {
             let when = r.when.as_deref().unwrap_or("");
             let when = if when.trim().is_empty() {
-                graph::Cond::Is {
-                    step: r.from.clone(),
-                    what: graph::Pred::Completed,
-                }
+                graph::Cond::Is { step: r.from.clone(), what: graph::Pred::Completed }
             } else {
-                graph::Cond::parse(when).map_err(|why| {
-                    WorkflowError::Invalid(format!("route {}: when: {why}", i + 1))
-                })?
+                graph::Cond::parse(when).map_err(|why| WorkflowError::Invalid(format!("route {}: when: {why}", i + 1)))?
             };
-            routes.push(Route {
-                from: r.from,
-                to: r.to,
-                when,
-                max_iterations: r.max_iterations,
-            });
+            routes.push(Route { from: r.from, to: r.to, when, max_iterations: r.max_iterations });
         }
         let wf = Self {
             name: file.name.unwrap_or_else(|| stem.to_owned()),
@@ -487,11 +468,7 @@ impl Workflow {
     /// so; `native_or_managed` is decided by the routing policy (`jev::resolve_mode`).
     pub fn native(&self, i: usize) -> bool {
         let s = &self.steps[i];
-        let parent = s
-            .parent
-            .as_deref()
-            .and_then(|p| self.index(p))
-            .map(|p| self.steps[p].runtime);
+        let parent = s.parent.as_deref().and_then(|p| self.index(p)).map(|p| self.steps[p].runtime);
         jev::resolve_mode(s.mode, s.runtime, parent) == Mode::Native
     }
 
@@ -515,10 +492,7 @@ impl Workflow {
         match wanted {
             None => {
                 let me = self.key(i);
-                let mut from = self
-                    .routes
-                    .iter()
-                    .filter(|r| r.to == me && r.max_iterations.is_none());
+                let mut from = self.routes.iter().filter(|r| r.to == me && r.max_iterations.is_none());
                 match (from.next(), from.next()) {
                     (Some(r), None) => self.index(&r.from),
                     _ => None,
@@ -568,11 +542,7 @@ impl Workflow {
         let steps: Vec<_> = (0..self.steps.len())
             .flat_map(|i| self.plan_only_step(i))
             .collect();
-        for what in [
-            "a runtime other than busfactory",
-            "mode or parent",
-            "isolation",
-        ] {
+        for what in ["a runtime other than busfactory", "mode or parent", "isolation"] {
             if steps.contains(&what) {
                 uses.push(what);
             }
@@ -624,11 +594,7 @@ const MARKERS: [&str; 6] = ["[hint]", "[run ", "[mcp ", "[hook ", "[web ", "[adv
 pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
     let mut out = Validation::default();
     let mut error = |step: Option<usize>, field: Option<&str>, message: String| {
-        out.errors.push(Problem {
-            step,
-            field: field.map(str::to_owned),
-            message,
-        });
+        out.errors.push(Problem { step, field: field.map(str::to_owned), message });
     };
     match Workflow::parse(stem, text) {
         Ok(_) => {}
@@ -645,11 +611,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
     for (i, raw) in file.steps.iter().enumerate() {
         let n = i + 1;
         let mut note = |field: Option<&str>, message: String| {
-            warn.push(Problem {
-                step: Some(n),
-                field: field.map(str::to_owned),
-                message,
-            });
+            warn.push(Problem { step: Some(n), field: field.map(str::to_owned), message });
         };
         if AgentName::new(&raw.agent).is_ok_and(|a| !roster.contains(&a)) {
             out.errors.push(Problem {
@@ -659,10 +621,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
             });
         }
         if let Some(gate) = raw.gate.as_ref().filter(|g| !g.trim().is_empty()) {
-            note(
-                Some("gate"),
-                format!("runs a shell command after this step: {gate}"),
-            );
+            note(Some("gate"), format!("runs a shell command after this step: {gate}"));
         }
         let info = jev::runtime_info(raw.runtime);
         if raw.runtime == Runtime::Attached {
@@ -703,8 +662,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
             let named = format!("steps.{}.summary", raw.agent);
             // A step of the same name in between hides this one from `steps.<agent>.summary`.
             let hidden = file.steps[i + 1..j].iter().any(|s| s.agent == raw.agent);
-            keys.iter()
-                .any(|k| (j == i + 1 && *k == "prev.summary") || (*k == named && !hidden))
+            keys.iter().any(|k| (j == i + 1 && *k == "prev.summary") || (*k == named && !hidden))
         };
         if n < file.steps.len() && !(i + 1..file.steps.len()).any(read) {
             note(
@@ -718,18 +676,12 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
         for m in MARKERS.iter().filter(|m| raw.prompt.contains(**m)) {
             note(
                 Some("prompt"),
-                format!(
-                    "the prompt contains `{}`, which has the shape of a busfactory marker",
-                    m.trim_end()
-                ),
+                format!("the prompt contains `{}`, which has the shape of a busfactory marker", m.trim_end()),
             );
         }
         if raw.on_fail.is_some() {
             if n < file.steps.len() {
-                note(
-                    Some("on_fail"),
-                    "on_fail is set on a step that is not the last one".into(),
-                );
+                note(Some("on_fail"), "on_fail is set on a step that is not the last one".into());
             }
             if i > 0 && file.steps[i - 1].gate.is_some() {
                 note(
@@ -752,23 +704,9 @@ pub fn summarise(text: &str, stem: &str, roster: &[AgentName]) -> (bool, String)
     let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     if found.ok {
         let steps = Workflow::parse(stem, text).map_or(0, |w| w.steps.len());
-        (
-            true,
-            format!(
-                "valid, {}, {}",
-                plural(steps, "step"),
-                plural(found.warnings.len(), "warning")
-            ),
-        )
+        (true, format!("valid, {}, {}", plural(steps, "step"), plural(found.warnings.len(), "warning")))
     } else {
-        (
-            false,
-            format!(
-                "{}, {}",
-                plural(found.errors.len(), "error"),
-                plural(found.warnings.len(), "warning")
-            ),
-        )
+        (false, format!("{}, {}", plural(found.errors.len(), "error"), plural(found.warnings.len(), "warning")))
     }
 }
 
@@ -784,26 +722,15 @@ pub fn write_summary(tool: &str, input: &serde_json::Value) -> Option<String> {
                 |_| "an unreadable draft".to_owned(),
                 |w| {
                     let gates = w.steps.iter().filter(|s| s.gate.is_some()).count();
-                    let gate = if gates == 0 {
-                        "no gate".to_owned()
-                    } else {
-                        format!("{gates} gate(s)")
-                    };
-                    format!(
-                        "{} step{}, {gate}",
-                        w.steps.len(),
-                        if w.steps.len() == 1 { "" } else { "s" }
-                    )
+                    let gate = if gates == 0 { "no gate".to_owned() } else { format!("{gates} gate(s)") };
+                    format!("{} step{}, {gate}", w.steps.len(), if w.steps.len() == 1 { "" } else { "s" })
                 },
             );
             Some(format!("create {name} ({scope}), {steps}"))
         }
         "mcp:busfactory-write:workflow_update" => {
             let (name, revision) = (text("name")?, text("expected_revision")?);
-            Some(format!(
-                "update {name}, revision {}...",
-                revision.chars().take(8).collect::<String>()
-            ))
+            Some(format!("update {name}, revision {}...", revision.chars().take(8).collect::<String>()))
         }
         _ => None,
     }
@@ -858,6 +785,16 @@ impl Found {
             Some(why) => Err(why),
             None => Ok(w),
         }
+    }
+
+    /// Which runner starts this workflow, `chain` or `scheduler`, or why neither can (#480). The one
+    /// answer the CLI and MCP lists and the MCP run tools give instead of "not runnable".
+    pub fn runner(&self) -> Result<&'static str, String> {
+        let w = self.trusted()?;
+        if let Some(why) = host::unhosted(w) {
+            return Err(why);
+        }
+        Ok(if w.plan_only().is_some() { "scheduler" } else { "chain" })
     }
 
     /// The workflow, if it parsed and its gates may run here. What the scheduled path (#427) asks
@@ -1023,9 +960,7 @@ pub fn load(dirs: &[PathBuf], name: &str) -> Result<Workflow, String> {
 /// line). `save` and the MCP write tools both check it.
 pub fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && name.len() <= 64
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
@@ -1052,6 +987,8 @@ pub struct WorkflowRow {
     pub bundle: Option<String>,
 }
 
+
+
 /// The rows of `dirs` (as `list` finds them); the first directory is the project's. Text from a
 /// file goes through `strip_ansi`, since the dashboard draws it.
 pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
@@ -1062,10 +999,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
                 Ok(w) => (
                     crate::text::strip_ansi(&w.description).into_owned(),
                     w.steps.iter().map(|s| s.agent.to_string()).collect(),
-                    found
-                        .runnable()
-                        .err()
-                        .map(|e| crate::text::strip_ansi(&e).into_owned()),
+                    found.runnable().err().map(|e| crate::text::strip_ansi(&e).into_owned()),
                 ),
                 Err(e) => (
                     String::new(),
@@ -1121,18 +1055,13 @@ pub fn save(
     if !found.ok {
         return Err(SaveError::Invalid(found.errors));
     }
-    let dir = dirs
-        .get(usize::from(user))
-        .ok_or_else(|| SaveError::Io("there is no user directory for workflows".into()))?;
+    let dir = dirs.get(usize::from(user)).ok_or_else(|| SaveError::Io("there is no user directory for workflows".into()))?;
     let path = dir.join(format!("{name}.toml"));
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(SaveError::Io(format!("{}: {e}", path.display()))),
         Ok(md) if md.file_type().is_symlink() || !md.is_file() => {
-            return Err(SaveError::Io(format!(
-                "{} is not a plain file, refusing to write through it",
-                path.display()
-            )))
+            return Err(SaveError::Io(format!("{} is not a plain file, refusing to write through it", path.display())))
         }
         Ok(_) if !force => return Err(SaveError::Exists(path)),
         Ok(_) => {}
@@ -1140,15 +1069,9 @@ pub fn save(
     create_private_dir(dir).map_err(|e| SaveError::Io(format!("{}: {e}", dir.display())))?;
     let body: Vec<&str> = text
         .lines()
-        .skip_while(|l| {
-            l.starts_with("# schema: ") || l.starts_with("# written through busfactory")
-        })
+        .skip_while(|l| l.starts_with("# schema: ") || l.starts_with("# written through busfactory"))
         .collect();
-    let bytes = format!(
-        "{SCHEMA_LINE}\n{PROVENANCE}{}\n{}\n",
-        rfc3339(at),
-        body.join("\n")
-    );
+    let bytes = format!("{SCHEMA_LINE}\n{PROVENANCE}{}\n{}\n", rfc3339(at), body.join("\n"));
     write_atomic(&path, bytes).map_err(|e| SaveError::Io(format!("{}: {e}", path.display())))?;
     Ok(path)
 }
@@ -1163,10 +1086,7 @@ pub fn parse_slash<'a>(text: &'a str, known: &[String]) -> Option<(&'a str, &'a 
         let (name, input) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         return (!name.is_empty()).then_some((name, input.trim()));
     }
-    known
-        .iter()
-        .any(|k| k == word)
-        .then_some((word, rest.trim()))
+    known.iter().any(|k| k == word).then_some((word, rest.trim()))
 }
 
 /// What the templates of one step can see.
@@ -1216,14 +1136,7 @@ pub fn preview(wf: &Workflow, input: &str) -> Vec<String> {
         let mut prev: Option<String> = None;
         let mut out = Vec::new();
         for (i, step) in wf.steps.iter().enumerate() {
-            out.push(render(
-                &step.prompt,
-                &Scope {
-                    input,
-                    prev: prev.as_deref(),
-                    steps: &steps,
-                },
-            ));
+            out.push(render(&step.prompt, &Scope { input, prev: prev.as_deref(), steps: &steps }));
             steps.insert(step.agent.to_string(), placeholder(i));
             if let Some(id) = &step.id {
                 steps.insert(id.to_string(), placeholder(i));
@@ -1244,14 +1157,7 @@ pub fn preview(wf: &Workflow, input: &str) -> Vec<String> {
                     _ => None,
                 })
                 .collect();
-            render(
-                prompt,
-                &Scope {
-                    input,
-                    prev: prev.as_deref(),
-                    steps: &steps,
-                },
-            )
+            render(prompt, &Scope { input, prev: prev.as_deref(), steps: &steps })
         })
         .collect()
 }
@@ -1305,9 +1211,11 @@ pub trait StepHost: Send + Sync {
     ) -> Result<StepOutcome, HostError>;
     /// Hands a step with `runtime = "attached"` to the attached agent session and waits for how it
     /// ends (#353). A host with no such session refuses.
+    /// `attach_to` is the step's pattern over session names (or `model:<name>`).
     async fn run_attached(
         &self,
         _agent: &AgentName,
+        _attach_to: Option<&str>,
         _prompt: String,
     ) -> Result<StepOutcome, HostError> {
         Err(HostError::Failed("no attached session".into()))
@@ -1372,9 +1280,7 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
     let mut i = 0;
     while i < wf.steps.len() {
         let step = &wf.steps[i];
-        let prev = i
-            .checked_sub(1)
-            .and_then(|p| summaries.get(wf.steps[p].agent.as_str()));
+        let prev = i.checked_sub(1).and_then(|p| summaries.get(wf.steps[p].agent.as_str()));
         let mut prompt = render(
             &step.prompt,
             &Scope {
@@ -1394,28 +1300,19 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
             failure: None,
         };
         let ran = match step.runtime {
-            Runtime::Attached => host.run_attached(&step.agent, prompt).await,
+            Runtime::Attached => host.run_attached(&step.agent, step.attach_to.as_deref(), prompt).await,
             _ => host.run(&step.agent, step.model.as_deref(), prompt).await,
         };
         let mut failure = match ran {
             Err(HostError::Cancelled) => {
                 attempt.failure = Some("cancelled".into());
                 attempts.push(attempt);
-                return Report {
-                    attempts,
-                    ending: Ending::Cancelled,
-                };
+                return Report { attempts, ending: Ending::Cancelled };
             }
             Err(HostError::Stop(reason)) => {
                 attempt.failure = Some(reason.clone());
                 attempts.push(attempt);
-                return Report {
-                    attempts,
-                    ending: Ending::Stopped {
-                        step: i + 1,
-                        reason,
-                    },
-                };
+                return Report { attempts, ending: Ending::Stopped { step: i + 1, reason } };
             }
             Err(HostError::Failed(reason)) => Some(reason),
             Ok(out) => {
@@ -1428,39 +1325,20 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
                 if out.status == RunStatus::Cancelled {
                     attempt.failure = Some("cancelled".into());
                     attempts.push(attempt);
-                    return Report {
-                        attempts,
-                        ending: Ending::Cancelled,
-                    };
+                    return Report { attempts, ending: Ending::Cancelled };
                 }
                 if out.status != RunStatus::Completed {
-                    let detail = out
-                        .error
-                        .as_deref()
-                        .unwrap_or(tail(&out.summary, REASON_BYTES));
-                    Some(format!(
-                        "{} ended {}: {detail}",
-                        step.agent,
-                        out.status.as_value()
-                    ))
+                    let detail = out.error.as_deref().unwrap_or(tail(&out.summary, REASON_BYTES));
+                    Some(format!("{} ended {}: {detail}", step.agent, out.status.as_value()))
                 } else if let Some(command) = &step.gate {
-                    let call = GateCall {
-                        workflow: &wf.name,
-                        step: i + 1,
-                        agent: &step.agent,
-                        input,
-                        outcome: &out,
-                    };
+                    let call = GateCall { workflow: &wf.name, step: i + 1, agent: &step.agent, input, outcome: &out };
                     match host.gate(command, &call).await {
                         Ok(GateVerdict::Pass) => None,
                         Ok(GateVerdict::Block(reason)) => Some(format!("gate blocked: {reason}")),
                         Err(HostError::Cancelled) => {
                             attempt.failure = Some("cancelled".into());
                             attempts.push(attempt);
-                            return Report {
-                                attempts,
-                                ending: Ending::Cancelled,
-                            };
+                            return Report { attempts, ending: Ending::Cancelled };
                         }
                         Err(HostError::Stop(reason) | HostError::Failed(reason)) => {
                             Some(format!("gate could not run: {reason}"))
@@ -1487,20 +1365,11 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
                 i = i.saturating_sub(1);
             }
             Some(reason) => {
-                return Report {
-                    attempts,
-                    ending: Ending::Stopped {
-                        step: i + 1,
-                        reason,
-                    },
-                };
+                return Report { attempts, ending: Ending::Stopped { step: i + 1, reason } };
             }
         }
     }
-    Report {
-        attempts,
-        ending: Ending::Completed,
-    }
+    Report { attempts, ending: Ending::Completed }
 }
 
 impl Report {
@@ -1518,10 +1387,7 @@ impl Report {
                 } else {
                     format!(" Not run: {}.", left.join(", "))
                 };
-                format!(
-                    "workflow {}: stopped at step {step} of {steps} ({agent}): {reason}.{rest}",
-                    wf.name
-                )
+                format!("workflow {}: stopped at step {step} of {steps} ({agent}): {reason}.{rest}", wf.name)
             }
         };
         for a in &self.attempts {
@@ -1581,28 +1447,13 @@ on_fail = "retry:2"
     #[test]
     fn mistakes_are_named_with_the_step() {
         let bad = |t: &str| Workflow::parse("x", t).unwrap_err().to_string();
-        assert_eq!(
-            bad("name = \"x\""),
-            "a workflow needs at least one [[step]]"
-        );
-        assert!(bad("[[step]]\nagent = \"A B\"\nprompt = \"p\"")
-            .starts_with("step 1: invalid agent name"));
-        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"{{nope}}\"")
-            .contains("unknown template `{{nope}}`"));
-        assert!(
-            bad("[[step]]\nagent = \"a\"\nprompt = \"{{prev.summary}}\"").contains("first step")
-        );
-        assert!(
-            bad("[[step]]\nagent = \"a\"\nprompt = \"{{steps.b.summary}}\"")
-                .contains("does not come before")
-        );
-        assert!(
-            bad("[[step]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"retry:9\"")
-                .contains("retry:N")
-        );
-        assert!(
-            bad("[[step]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"again\"").contains("retry:N")
-        );
+        assert_eq!(bad("name = \"x\""), "a workflow needs at least one [[step]]");
+        assert!(bad("[[step]]\nagent = \"A B\"\nprompt = \"p\"").starts_with("step 1: invalid agent name"));
+        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"{{nope}}\"").contains("unknown template `{{nope}}`"));
+        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"{{prev.summary}}\"").contains("first step"));
+        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"{{steps.b.summary}}\"").contains("does not come before"));
+        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"retry:9\"").contains("retry:N"));
+        assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"p\"\non_fail = \"again\"").contains("retry:N"));
         assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"{{input\"").contains("never closed"));
         assert!(bad("[[step]]\nagent = \"a\"\nprompt = \"p\"\nextra = 1").contains("unknown field"));
     }
@@ -1610,31 +1461,15 @@ on_fail = "retry:2"
     #[test]
     fn templates_fill_in_input_prev_and_named_steps() {
         let steps = BTreeMap::from([("a".to_owned(), "AAA".to_owned())]);
-        let scope = Scope {
-            input: "I",
-            prev: Some("P"),
-            steps: &steps,
-        };
-        assert_eq!(
-            render(
-                "{{input}}|{{ prev.summary }}|{{steps.a.summary}}|{{steps.z.summary}}.",
-                &scope
-            ),
-            "I|P|AAA|."
-        );
+        let scope = Scope { input: "I", prev: Some("P"), steps: &steps };
+        assert_eq!(render("{{input}}|{{ prev.summary }}|{{steps.a.summary}}|{{steps.z.summary}}.", &scope), "I|P|AAA|.");
     }
 
     #[test]
     fn slash_commands_need_a_known_name_or_the_workflow_word() {
         let known = vec!["fix".to_owned()];
-        assert_eq!(
-            parse_slash("/fix the login", &known),
-            Some(("fix", "the login"))
-        );
-        assert_eq!(
-            parse_slash("/workflow build add a flag", &known),
-            Some(("build", "add a flag"))
-        );
+        assert_eq!(parse_slash("/fix the login", &known), Some(("fix", "the login")));
+        assert_eq!(parse_slash("/workflow build add a flag", &known), Some(("build", "add a flag")));
         assert_eq!(parse_slash("/fixme please", &known), None);
         assert_eq!(parse_slash("/etc/passwd explain", &known), None);
         assert_eq!(parse_slash("fix it", &known), None);
@@ -1646,30 +1481,16 @@ on_fail = "retry:2"
         let dir = tempfile::tempdir().unwrap();
         let dirs = vec![dir.path().join("project"), dir.path().join("user")];
         let text = EXAMPLES[2].1;
-        let roster: Vec<AgentName> = Workflow::parse("review", text)
-            .unwrap()
-            .steps
-            .iter()
-            .map(|s| s.agent.clone())
-            .collect();
+        let roster: Vec<AgentName> = Workflow::parse("review", text).unwrap().steps.iter().map(|s| s.agent.clone()).collect();
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let path = save(&dirs, false, "review", text, false, &roster, at).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         let mut lines = saved.lines();
         assert_eq!(lines.next(), Some(SCHEMA_LINE));
-        assert_eq!(
-            lines.next(),
-            Some("# written through busfactory, 2023-11-14T22:13:20.000Z")
-        );
-        assert_eq!(
-            Workflow::parse("review", &saved),
-            Workflow::parse("review", text)
-        );
+        assert_eq!(lines.next(), Some("# written through busfactory, 2023-11-14T22:13:20.000Z"));
+        assert_eq!(Workflow::parse("review", &saved), Workflow::parse("review", text));
         // Saving what was saved does not stack a second header.
-        assert_eq!(
-            save(&dirs, false, "review", &saved, false, &roster, at),
-            Err(SaveError::Exists(path.clone()))
-        );
+        assert_eq!(save(&dirs, false, "review", &saved, false, &roster, at), Err(SaveError::Exists(path.clone())));
         save(&dirs, false, "review", &saved, true, &roster, at).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
         let scopes: Vec<_> = rows(&dirs).into_iter().map(|r| (r.name, r.scope)).collect();
@@ -1683,15 +1504,9 @@ on_fail = "retry:2"
         let at = SystemTime::UNIX_EPOCH;
         let long = "a".repeat(65);
         for name in ["", "../x", "A", "-x", "a.b", long.as_str()] {
-            assert_eq!(
-                save(&dirs, false, name, EXAMPLES[2].1, true, &[], at),
-                Err(SaveError::Name(name.to_owned()))
-            );
+            assert_eq!(save(&dirs, false, name, EXAMPLES[2].1, true, &[], at), Err(SaveError::Name(name.to_owned())));
         }
-        assert!(matches!(
-            save(&dirs, false, "ok", "nonsense", true, &[], at),
-            Err(SaveError::Invalid(_))
-        ));
+        assert!(matches!(save(&dirs, false, "ok", "nonsense", true, &[], at), Err(SaveError::Invalid(_))));
         assert!(!dirs[0].exists());
     }
 
@@ -1713,12 +1528,7 @@ on_fail = "retry:2"
     impl Scripted {
         fn new(runs: Vec<(RunStatus, &str)>, gates: Vec<GateVerdict>) -> Self {
             Self {
-                runs: Mutex::new(
-                    runs.into_iter()
-                        .rev()
-                        .map(|(s, t)| (s, t.to_owned()))
-                        .collect(),
-                ),
+                runs: Mutex::new(runs.into_iter().rev().map(|(s, t)| (s, t.to_owned())).collect()),
                 gates: Mutex::new(gates.into_iter().rev().collect()),
                 prompts: Mutex::default(),
             }
@@ -1733,17 +1543,9 @@ on_fail = "retry:2"
             _: Option<&str>,
             prompt: String,
         ) -> Result<StepOutcome, HostError> {
-            self.prompts
-                .lock()
-                .unwrap()
-                .push((agent.to_string(), prompt));
+            self.prompts.lock().unwrap().push((agent.to_string(), prompt));
             let (status, summary) = self.runs.lock().unwrap().pop().expect("a scripted run");
-            Ok(StepOutcome {
-                wrapped: format!("[{agent}] {summary}"),
-                status,
-                summary,
-                error: None,
-            })
+            Ok(StepOutcome { wrapped: format!("[{agent}] {summary}"), status, summary, error: None })
         }
 
         async fn gate(&self, _: &str, _: &GateCall<'_>) -> Result<GateVerdict, HostError> {
@@ -1758,10 +1560,7 @@ on_fail = "retry:2"
     #[tokio::test]
     async fn a_chain_runs_in_order_with_each_step_seeing_the_ones_before() {
         let wf = Workflow::parse("fix", FIX).unwrap();
-        let host = Scripted::new(
-            vec![ok("cause"), ok("low"), ok("patched"), ok("green")],
-            vec![GateVerdict::Pass],
-        );
+        let host = Scripted::new(vec![ok("cause"), ok("low"), ok("patched"), ok("green")], vec![GateVerdict::Pass]);
         let report = execute(&wf, "login fails", &host).await;
         assert_eq!(report.ending, Ending::Completed);
         let prompts = host.prompts.lock().unwrap().clone();
@@ -1769,15 +1568,9 @@ on_fail = "retry:2"
             prompts,
             [
                 ("sleuth".to_owned(), "Diagnose: login fails".to_owned()),
-                (
-                    "premortem".to_owned(),
-                    "Risks of this fix: cause".to_owned()
-                ),
+                ("premortem".to_owned(), "Risks of this fix: cause".to_owned()),
                 ("kraken".to_owned(), "Implement: cause".to_owned()),
-                (
-                    "arbiter".to_owned(),
-                    "Verify the fix with tests.".to_owned()
-                ),
+                ("arbiter".to_owned(), "Verify the fix with tests.".to_owned()),
             ]
         );
     }
@@ -1785,21 +1578,13 @@ on_fail = "retry:2"
     #[tokio::test]
     async fn a_gate_that_blocks_stops_the_chain_and_names_what_was_not_run() {
         let wf = Workflow::parse("fix", FIX).unwrap();
-        let host = Scripted::new(
-            vec![ok("cause"), ok("high risk")],
-            vec![GateVerdict::Block("high risk".into())],
-        );
+        let host = Scripted::new(vec![ok("cause"), ok("high risk")], vec![GateVerdict::Block("high risk".into())]);
         let report = execute(&wf, "x", &host).await;
         assert_eq!(report.attempts.len(), 2);
-        let Ending::Stopped { step, reason } = &report.ending else {
-            panic!("{:?}", report.ending)
-        };
+        let Ending::Stopped { step, reason } = &report.ending else { panic!("{:?}", report.ending) };
         assert_eq!((*step, reason.as_str()), (2, "gate blocked: high risk"));
         let text = report.text(&wf);
-        assert!(
-            text.contains("stopped at step 2 of 4 (premortem)"),
-            "{text}"
-        );
+        assert!(text.contains("stopped at step 2 of 4 (premortem)"), "{text}");
         assert!(text.contains("Not run: kraken, arbiter."), "{text}");
     }
 
@@ -1808,48 +1593,18 @@ on_fail = "retry:2"
         let wf = Workflow::parse("fix", FIX).unwrap();
         let failed = (RunStatus::Failed, "tests red");
         let host = Scripted::new(
-            vec![
-                ok("cause"),
-                ok("low"),
-                ok("p1"),
-                failed,
-                ok("p2"),
-                failed,
-                ok("p3"),
-                failed,
-            ],
+            vec![ok("cause"), ok("low"), ok("p1"), failed, ok("p2"), failed, ok("p3"), failed],
             vec![GateVerdict::Pass],
         );
         let report = execute(&wf, "x", &host).await;
         // kraken and arbiter ran three times each: once, and twice again.
-        let agents: Vec<_> = report
-            .attempts
-            .iter()
-            .map(|a| a.agent.to_string())
-            .collect();
-        assert_eq!(
-            agents.iter().filter(|a| *a == "kraken").count(),
-            3,
-            "{agents:?}"
-        );
-        assert_eq!(
-            agents.iter().filter(|a| *a == "arbiter").count(),
-            3,
-            "{agents:?}"
-        );
-        assert!(
-            matches!(report.ending, Ending::Stopped { step: 4, .. }),
-            "{:?}",
-            report.ending
-        );
+        let agents: Vec<_> = report.attempts.iter().map(|a| a.agent.to_string()).collect();
+        assert_eq!(agents.iter().filter(|a| *a == "kraken").count(), 3, "{agents:?}");
+        assert_eq!(agents.iter().filter(|a| *a == "arbiter").count(), 3, "{agents:?}");
+        assert!(matches!(report.ending, Ending::Stopped { step: 4, .. }), "{:?}", report.ending);
         // The re-run was told why.
         let prompts = host.prompts.lock().unwrap().clone();
-        assert!(
-            prompts[4]
-                .1
-                .contains("did not pass: arbiter ended failed: tests red"),
-            "{prompts:?}"
-        );
+        assert!(prompts[4].1.contains("did not pass: arbiter ended failed: tests red"), "{prompts:?}");
         assert!(prompts[5].1.contains("did not pass"), "{prompts:?}");
         // The first pass saw no such note.
         assert!(!prompts[2].1.contains("did not pass"));
@@ -1859,14 +1614,7 @@ on_fail = "retry:2"
     async fn a_retry_that_works_carries_on_to_the_end() {
         let wf = Workflow::parse("fix", FIX).unwrap();
         let host = Scripted::new(
-            vec![
-                ok("cause"),
-                ok("low"),
-                ok("p1"),
-                (RunStatus::Failed, "red"),
-                ok("p2"),
-                ok("green"),
-            ],
+            vec![ok("cause"), ok("low"), ok("p1"), (RunStatus::Failed, "red"), ok("p2"), ok("green")],
             vec![GateVerdict::Pass],
         );
         let report = execute(&wf, "x", &host).await;

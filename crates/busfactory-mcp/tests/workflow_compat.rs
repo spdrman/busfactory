@@ -98,6 +98,28 @@ fn the_tools_older_clients_call_answer_exactly_as_before() {
             ),
         );
     }
+    // What later issues added to these tools, as optional fields only. They are taken out before the
+    // comparison so the pinned file stays as it was, and each one has to be optional in the schema.
+    let added = [("workflow_list", "runner", "#480")];
+    fn strip(v: &mut Value, key: &str) -> usize {
+        let mut found = 0;
+        if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
+            if props.remove(key).is_some() {
+                found += 1;
+                let required = v.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
+                assert!(!required.iter().any(|r| r == key), "{key} is required, so an older client's results break");
+            }
+        }
+        match v {
+            Value::Object(m) => m.values_mut().map(|x| strip(x, key)).sum::<usize>() + found,
+            Value::Array(a) => a.iter_mut().map(|x| strip(x, key)).sum::<usize>() + found,
+            _ => found,
+        }
+    }
+    for (tool, key, issue) in added {
+        let schema = &mut got.get_mut("tools").unwrap()[tool]["outputSchema"];
+        assert_eq!(strip(schema, key), 1, "{tool} should carry the optional {key} of {issue}");
+    }
     let expected_path = root().join("fixtures/mcp-server/compat-before-283.json");
     if std::env::var_os("BUSFACTORY_BLESS").is_some() {
         let text = serde_json::to_string_pretty(&got).unwrap() + "\n";

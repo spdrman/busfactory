@@ -46,6 +46,8 @@ pub struct DraftStep {
     pub parent: Option<String>,
     pub requires: Vec<Capability>,
     pub isolation: StepIsolation,
+    /// Which attached sessions the step may use (a glob over names, or `model:<name>`).
+    pub attach_to: Option<String>,
     pub output: Output,
     /// Where the node was put by hand; `None` leaves it to the layout.
     pub position: Option<Position>,
@@ -108,6 +110,7 @@ pub fn open(text: &str) -> Result<Draft, WorkflowError> {
                 parent: s.parent,
                 requires: s.requires,
                 isolation: s.isolation,
+                attach_to: s.attach_to,
                 output: s.output,
                 position: coordinate("x")
                     .zip(coordinate("y"))
@@ -284,6 +287,7 @@ pub fn apply(base: &str, name: &str, draft: &Draft) -> Result<String, WorkflowEr
                 Some(word(s.isolation)),
                 Some(word(StepIsolation::default())),
             );
+            set(t, "attach_to", text(s.attach_to.as_deref()), None);
             set(
                 t,
                 "output",

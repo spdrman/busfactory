@@ -533,7 +533,7 @@ impl Designer {
         };
         let plan = compile(&wf, text, &agents, &self.redactor);
         let problems = match &plan {
-            Ok(_) => capability_problems(&wf, &agents),
+            Ok(_) => capability_problems(&wf, &agents, &busfactory_core::live_tools::LiveTools::default()),
             Err(problems) => problems.clone(),
         };
         for p in problems.into_iter().map(finding) {

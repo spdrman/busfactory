@@ -752,6 +752,11 @@ pub enum Msg {
         defs: Vec<AgentDef>,
         warnings: Vec<String>,
     },
+    /// One info line for the session log, for what changed outside the run loop (a reload, a tool
+    /// added at the keyboard). It carries no secret: its writers build the text themselves.
+    Said {
+        text: String,
+    },
     AccountsReloaded {
         accounts: Vec<AccountView>,
     },
@@ -862,6 +867,7 @@ impl Msg {
             Msg::Compacted { .. } => "Compacted",
             Msg::HandoffWritten { .. } => "HandoffWritten",
             Msg::AgentsReloaded { .. } => "AgentsReloaded",
+            Msg::Said { .. } => "Said",
             Msg::AccountsReloaded { .. } => "AccountsReloaded",
             Msg::AccountOpDone { .. } => "AccountOpDone",
             Msg::AccountPrompt { .. } => "AccountPrompt",
@@ -1009,6 +1015,7 @@ impl Msg {
                 ("defs", n(defs.len())),
                 ("warnings", n(warnings.len())),
             ]),
+            Msg::Said { text } => map([("msg", name), ("text_len", len(text))]),
             Msg::AccountsReloaded { accounts } => {
                 map([("msg", name), ("accounts", n(accounts.len()))])
             }

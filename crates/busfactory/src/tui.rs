@@ -119,6 +119,8 @@ pub fn options(
         remote_permission: false,
         remote_attach: (false, false),
         steps: None,
+        remote_kick: None,
+        attach_pool: None,
     };
     (opts, warnings)
 }
@@ -367,6 +369,7 @@ fn control(
         let _in = rt.enter();
         ep.serve(tx, ctx.redactor.clone())?;
         opts.remote = Some(rx);
+        opts.remote_kick = Some(ep.kick_handle());
         Ok(ep)
     });
     opts.remote_permission = ctx.global.control_permission;
@@ -438,6 +441,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     };
     let mut opts = opts;
     opts.steps = ctx.attached_steps.take();
+    opts.attach_pool = ctx.attach_pool.take();
     // What the runs the orchestrator starts say arrives here, and the first prompt starts the
     // lead through the launcher like any other run.
     opts.msgs = ctx.rx.take();

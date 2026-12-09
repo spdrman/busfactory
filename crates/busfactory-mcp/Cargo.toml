@@ -11,6 +11,10 @@ publish.workspace = true
 busfactory-core.workspace = true
 # The devq tools (#420) go through this crate's client trait, so no transport comes with them.
 busfactory-devq-core.workspace = true
+# The recorded runs (`runs_list`, `runs_inspect`, J3 #472) are read through the trace crate's own views.
+busfactory-trace = { path = "../busfactory-trace" }
+# The extension tools (#477) go through the same store and registry the CLI uses.
+busfactory-extension = { path = "../busfactory-extension" }
 # D-13: the three features, plus `elicitation` and `request-state` for E12 (the form types, and the
 # HMAC seal for `requestState`; neither pulls a transport) and nothing else. `client`, `auth*`, `reqwest` and the HTTP transports
 # would bring a second `reqwest`, which `deny.toml` bans.
@@ -22,6 +26,9 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "time", "io-std", "sync"] }
 tracing = "0.1"
 ulid = "1"
+uuid = "1"
 
 [dev-dependencies]
 busfactory-testkit.workspace = true
+busfactory-devq-core.workspace = true
+tokio = { version = "1", features = ["rt", "time", "io-util", "macros"] }

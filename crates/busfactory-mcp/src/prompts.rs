@@ -182,7 +182,7 @@ impl Server {
             }
             _ => {
                 let run = need("run")?;
-                if !self.caps.run {
+                if !self.caps().run {
                     "Runs are not enabled on this server. It was started without `--allow run`, so there is no run to explain.".to_owned()
                 } else if run.len() > 40
                     || !run.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')

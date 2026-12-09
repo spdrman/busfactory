@@ -64,6 +64,8 @@ fn attached(r: &mut Rig) {
             lineage: vec![],
             pid: Some(4123),
             cwd: None,
+            requires: vec![],
+            model: None,
         },
     )
     .unwrap();
@@ -95,6 +97,7 @@ fn step_ask(
             name: name.into(),
             prompt: prompt.into(),
             within: Duration::from_secs(60),
+            session: None,
             reply,
         },
         rx,

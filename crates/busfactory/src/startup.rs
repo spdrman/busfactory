@@ -13,25 +13,25 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::agent::discover::{discover, scope_dirs, Discovered};
-use busfactory_core::assist::Seat;
 use busfactory_core::config::{self, Loaded};
-use busfactory_core::continuity::{handoff, Layout};
-use busfactory_core::permission::bypass_allowed;
 use busfactory_core::persist::fs::create_private_dir;
 use busfactory_core::persist::index::Index;
 use busfactory_core::persist::paths::{project_dir, Paths};
 use busfactory_core::persist::retention::prune_if_due;
 use busfactory_core::persist::session::{read_runs, SessionMeta, SessionWriter};
+use busfactory_core::permission::bypass_allowed;
 use busfactory_core::workflow::host::{Grants, Schedule};
 use busfactory_core::{
-    expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, App, AutoHandoff,
-    Bash, Budgets, BusfactoryError, Compactor, CreateHandoff, CredentialStore, Delegate, Effects,
-    Fork, Gate, HookEvent, HookInput, HookRunner, LedgerUpdate, Limits, MemoryAppend, MemoryRead,
-    MemoryWrite, ModelCompactor, ModelDefaults, ModelId, Msg, Orchestrator, PermissionMode, Recall,
-    Redactor, ResumeRun, Roster, RunConfig, RunDeps, RunHandle, RunResult, RunWorkflow, Sandbox,
-    SelectHints, SendMessage, SessionId, Start, ToolExecutor, ToolLimits, ToolPattern,
-    ToolRegistry, Triggers, WebFetch, MSG_CAPACITY,
+    expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, BusfactoryError, App,
+    AutoHandoff, Bash, Budgets, Compactor, CreateHandoff, CredentialStore, Delegate, Effects, Fork,
+    Gate, HookEvent, HookInput, HookRunner, LedgerUpdate, Limits, MemoryAppend, MemoryRead,
+    MemoryWrite, Msg, ModelCompactor, ModelDefaults, ModelId, Orchestrator, PermissionMode, Recall,
+    Redactor, ResumeRun, Roster, RunConfig, RunDeps, RunHandle, RunResult, RunWorkflow, SelectHints,
+    Sandbox, SendMessage, SessionId, Start, ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers,
+    WebFetch, MSG_CAPACITY,
 };
+use busfactory_core::assist::Seat;
+use busfactory_core::continuity::{handoff, Layout};
 use busfactory_graph::mini::MiniGraph;
 use busfactory_provider::fake::{FakeProvider, Script};
 use busfactory_provider::{
@@ -44,8 +44,8 @@ use tokio::sync::mpsc;
 
 use crate::agent_watch::{self, AgentWatch};
 use crate::cli::{Global, RunArgs};
-use crate::continuity::{self, Continuity};
 use crate::control::{self, Line};
+use crate::continuity::{self, Continuity};
 use crate::events;
 use crate::keychain::OsKeychain;
 use crate::launch::ChildLauncher;
@@ -108,6 +108,8 @@ pub struct Ctx {
     /// The other end of what the `workflow` tool sends the attached session (#353); only an
     /// interactive session started with `--control-attach` has one.
     pub attached_steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// The pool of attached sessions, shared by the registry and the workflow tool (#479).
+    pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
     /// The outcome for the handoff from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The ledger, handoffs, memory and learnings of the session (01 section 8).
@@ -149,6 +151,7 @@ impl Ctx {
             interrupted: false,
             control: None,
             attached_steps: None,
+            attach_pool: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -257,9 +260,7 @@ impl Step for ParseCli {
         if ctx.global.permission_mode.as_deref() == Some("bypass")
             && std::env::var("BUSFACTORY_I_KNOW").as_deref() != Ok("1")
         {
-            return Err(usage(
-                "bypass also needs BUSFACTORY_I_KNOW=1 in the environment",
-            ));
+            return Err(usage("bypass also needs BUSFACTORY_I_KNOW=1 in the environment"));
         }
         ctx.outcome = crate::env::outcome(ctx.run.outcome.as_deref(), |v| std::env::var(v).ok())?;
         ctx.cwd = ctx.global.project_dir()?;
@@ -339,11 +340,7 @@ impl Step for OpenSession {
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
-        let cfg = &ctx
-            .loaded
-            .as_ref()
-            .ok_or_else(|| not_ready("config"))?
-            .config;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
         // Sessions past their retention go first, at most once a day (07 section 4).
         let days = u64::from(cfg.persist.session_retention_days);
         if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
@@ -418,11 +415,7 @@ impl Step for BuildGraph {
     /// turns into an approved `Effect::Tool`; a sink that executed it would run every tool twice.
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         let session = ctx.session.as_ref().ok_or_else(|| not_ready("session"))?;
-        let cfg = &ctx
-            .loaded
-            .as_ref()
-            .ok_or_else(|| not_ready("config"))?
-            .config;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
         let mut app = App::new(MiniGraph::new(), now_ms);
         app.record_commits();
         ctx.writer = Some(SessionWriter::open(
@@ -447,11 +440,7 @@ impl Step for DiscoverAgents {
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
         let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
-        let cfg = &ctx
-            .loaded
-            .as_ref()
-            .ok_or_else(|| not_ready("config"))?
-            .config;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
         let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| ctx.cwd.join(d)).collect() };
         let found = discover(
             ctx.global.agents.as_deref(),
@@ -539,11 +528,7 @@ impl Step for LoadAccounts {
     }
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
-        let cfg = &ctx
-            .loaded
-            .as_ref()
-            .ok_or_else(|| not_ready("config"))?
-            .config;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
 
         let script_text = match &ctx.run.script {
             Some(p) => std::fs::read_to_string(p)?,
@@ -557,22 +542,13 @@ impl Step for LoadAccounts {
             Arc::new(OsKeychain),
             ctx.redactor.clone(),
         ));
-        factories.extend(
-            builtin_factories(store.clone())
-                .into_iter()
-                .filter(|f| f.id().0 != "fake"),
-        );
+        factories.extend(builtin_factories(store.clone()).into_iter().filter(|f| f.id().0 != "fake"));
         let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
         let configs = provider_configs(&cfg.accounts, &cfg.providers, paths)?;
         let providers = Arc::new(ProviderRegistry::new(&factories, &configs)?);
         let builtin = cfg.accounts.is_empty();
         if !builtin {
-            refresh_stale_models(
-                &cfg.accounts,
-                providers.clone(),
-                store.clone(),
-                paths.cache.join("models"),
-            );
+            refresh_stale_models(&cfg.accounts, providers.clone(), store.clone(), paths.cache.join("models"));
         }
 
         let mut effective = cfg.clone();
@@ -649,11 +625,7 @@ impl Step for EnterLoop {
     }
 
     fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
-        let cfg = &ctx
-            .loaded
-            .as_ref()
-            .ok_or_else(|| not_ready("config"))?
-            .config;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
         let acc = ctx.accounts.as_ref().ok_or_else(|| not_ready("accounts"))?;
         let agents = ctx.agents.as_ref().ok_or_else(|| not_ready("agents"))?;
         let session = ctx.session.as_ref().ok_or_else(|| not_ready("session"))?;
@@ -662,13 +634,8 @@ impl Step for EnterLoop {
         // `session resume --run`: the run's own definition, model and account, from its transcript.
         let resume = match ctx.run.resume {
             Some(run) => {
-                let file = session
-                    .dir
-                    .join("runs")
-                    .join(run.to_string())
-                    .join("conversation.jsonl");
-                let loaded = busfactory_core::run::transcript::load(&file)
-                    .map_err(BusfactoryError::Usage)?;
+                let file = session.dir.join("runs").join(run.to_string()).join("conversation.jsonl");
+                let loaded = busfactory_core::run::transcript::load(&file).map_err(BusfactoryError::Usage)?;
                 Some((run, loaded.meta))
             }
             None => None,
@@ -681,9 +648,7 @@ impl Step for EnterLoop {
                 .as_deref()
                 .unwrap_or("lead")
                 .parse()
-                .map_err(|e: busfactory_core::InvalidAgentName| {
-                    BusfactoryError::Usage(e.to_string())
-                })?,
+                .map_err(|e: busfactory_core::InvalidAgentName| BusfactoryError::Usage(e.to_string()))?,
         };
         let mut def = agents
             .agents
@@ -694,17 +659,10 @@ impl Step for EnterLoop {
         // `--agent` submits the definition's `initial_prompt` first (01 section 4.2); a prompt
         // on the command line follows it.
         // The TUI starts no lead here: its prompt waits in the input line.
-        let mut prompt = if ctx.interactive {
-            String::new()
-        } else {
-            ctx.prompt.clone()
-        };
-        if let (false, Some(_), Some(initial), None) = (
-            ctx.interactive,
-            &ctx.global.agent,
-            &def.initial_prompt,
-            &resume,
-        ) {
+        let mut prompt = if ctx.interactive { String::new() } else { ctx.prompt.clone() };
+        if let (false, Some(_), Some(initial), None) =
+            (ctx.interactive, &ctx.global.agent, &def.initial_prompt, &resume)
+        {
             prompt = if prompt.trim().is_empty() {
                 initial.clone()
             } else {
@@ -775,9 +733,8 @@ impl Step for EnterLoop {
         let i_know = std::env::var("BUSFACTORY_I_KNOW").ok();
         let bypass = bypass_allowed(def.permission_mode, i_know.as_deref())?;
         let pattern = |flag: &str, text: &str| {
-            text.parse::<ToolPattern>().map_err(|()| {
-                BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)"))
-            })
+            text.parse::<ToolPattern>()
+                .map_err(|()| BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)")))
         };
         for text in &ctx.global.deny {
             def.tools.deny.push(pattern("--deny", text)?);
@@ -797,12 +754,12 @@ impl Step for EnterLoop {
                 .or(cfg.defaults.model.as_deref())
                 .unwrap_or("fake-small"),
         );
-        let pick =
-            |cli: &Option<String>, conf: &Option<String>| match cli.as_ref().or(conf.as_ref()) {
-                Some(s) if s == "off" => None,
-                Some(s) => Some(acc.registry.model_ref(s)),
-                None => Some(session_default.clone()),
-            };
+        let pick = |cli: &Option<String>, conf: &Option<String>| match cli.as_ref().or(conf.as_ref())
+        {
+            Some(s) if s == "off" => None,
+            Some(s) => Some(acc.registry.model_ref(s)),
+            None => Some(session_default.clone()),
+        };
         let defaults = ModelDefaults {
             default_model: Some(session_default.clone()),
             advisor_model: pick(&ctx.global.advisor, &cfg.defaults.advisor_model),
@@ -821,10 +778,7 @@ impl Step for EnterLoop {
                     roster.text =
                         busfactory_core::agent::roster::text_with(agents.agents.values(), |n| {
                             let s = idx
-                                .agent_stats(
-                                    n.as_str(),
-                                    busfactory_core::agent::roster::RECENT_RUNS,
-                                )
+                                .agent_stats(n.as_str(), busfactory_core::agent::roster::RECENT_RUNS)
                                 .ok()?;
                             Some((s.runs, s.completed))
                         })
@@ -866,7 +820,11 @@ impl Step for EnterLoop {
             tty: ctx.control.is_some() || ctx.interactive,
             redactor: Some(ctx.redactor.clone()),
             home: std::env::var_os("HOME").map(PathBuf::from),
+            live: busfactory_core::live_tools::LiveTools::session().clone(),
         };
+        if let Err(e) = busfactory_core::live_tools::LiveTools::session().bind(&paths.config.join("live-tools.toml")) {
+            eprintln!("busfactory: warning: saved tools not loaded: {e}");
+        }
         // `--no-hooks` leaves the runner's default in place, which runs nothing; the trigger
         // hints run nothing either, so they stay.
         let (triggers, trigger_warnings) =
@@ -915,20 +873,13 @@ impl Step for EnterLoop {
         // The workflow author talks to `busfactory mcp` over stdio, read-only (no `--allow`): started
         // here, at the first point the registry is built, because it is built once. A user's own
         // `[mcp.busfactory]` is theirs and is left alone.
-        let wants_author =
-            ctx.interactive || ctx.global.agent.as_deref() == Some("workflow-author");
+        let wants_author = ctx.interactive || ctx.global.agent.as_deref() == Some("workflow-author");
         let author = if wants_author && !cfg.mcp.contains_key("busfactory") {
             let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
             let server = crate::author::server(false);
             let env: Vec<(String, String)> = std::env::vars().collect();
             let connected = match server {
-                Ok(server) => rt.block_on(busfactory_core::mcp::Client::connect(
-                    "busfactory",
-                    &server,
-                    &env,
-                    &ctx.cwd,
-                    &session.id.to_string(),
-                )),
+                Ok(server) => rt.block_on(busfactory_core::mcp::Client::connect("busfactory", &server, &env, &ctx.cwd, &session.id.to_string())),
                 Err(e) => Err(e),
             };
             match connected {
@@ -951,6 +902,10 @@ impl Step for EnterLoop {
             let (to, from) = mpsc::channel(8);
             ctx.attached_steps = Some(from);
             to_attached = Some(to);
+            // The pool's cap is the run cap: attached steps count like any other run.
+            ctx.attach_pool = Some(Arc::new(busfactory_core::attach_pool::Shared::new(
+                limits.max_concurrent_runs as usize,
+            )));
         }
         // Workflows run on the scheduler (#427). Approvals come only from the command line.
         let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
@@ -961,6 +916,7 @@ impl Step for EnterLoop {
                 approve: ctx.run.approve.clone(),
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
+                max_parallel: ctx.run.max_parallel,
             })),
             by: std::env::var("USER")
                 .ok()
@@ -982,6 +938,7 @@ impl Step for EnterLoop {
             workflow_dirs.clone(),
             to_attached,
             Some(schedule),
+            ctx.attach_pool.clone(),
         )));
         registry.register(Arc::new(Delegate::new(orch.clone())));
         // Skills (EPIC H): the tool only exists when there is something to load.
@@ -1005,19 +962,13 @@ impl Step for EnterLoop {
         // gets which: the continuity tools are the lead's, `memory_*` need `memory:`.
         let layout = Layout::new(&ctx.cwd, cfg, &paths.data, ctx.global.topic.as_deref())
             .map_err(BusfactoryError::Usage)?;
-        registry.register(Arc::new(LedgerUpdate::new(
-            layout.clone(),
-            ctx.redactor.clone(),
-        )));
+        registry.register(Arc::new(LedgerUpdate::new(layout.clone(), ctx.redactor.clone())));
         registry.register(Arc::new(CreateHandoff::new(
             layout.clone(),
             ctx.redactor.clone(),
             ctx.outcome.clone(),
         )));
-        registry.register(Arc::new(Recall::new(
-            layout.clone(),
-            cfg.memory.recall_k as usize,
-        )));
+        registry.register(Arc::new(Recall::new(layout.clone(), cfg.memory.recall_k as usize)));
         registry.register(Arc::new(MemoryRead));
         registry.register(Arc::new(MemoryWrite::new(ctx.redactor.clone())));
         registry.register(Arc::new(MemoryAppend::new(ctx.redactor.clone())));
@@ -1042,12 +993,7 @@ impl Step for EnterLoop {
             redactor: ctx.redactor.clone(),
             tools: tools.clone(),
             hooks: hooks.clone(),
-            deny: ctx
-                .global
-                .deny
-                .iter()
-                .filter_map(|t| t.parse().ok())
-                .collect(),
+            deny: ctx.global.deny.iter().filter_map(|t| t.parse().ok()).collect(),
             cwd: ctx.cwd.clone(),
             runs_dir: session.dir.join("runs"),
             limits: tool_limits,
@@ -1065,18 +1011,11 @@ impl Step for EnterLoop {
         let _ = scheduled_launcher.set(launcher.clone());
         // A `prompt` hook asks the session's own model; the account is only touched when some hook
         // wants it, so a session with none never reads a key for this.
-        let prompt_hooks = cfg
-            .hooks
-            .events
-            .values()
-            .flatten()
-            .any(|h| h.kind == busfactory_core::HookKind::Prompt)
-            || agents.agents.values().any(|d| {
-                d.hooks
-                    .values()
-                    .flatten()
-                    .any(|h| h.kind == busfactory_core::HookKind::Prompt)
-            });
+        let prompt_hooks = cfg.hooks.events.values().flatten().any(|h| h.kind == busfactory_core::HookKind::Prompt)
+            || agents
+                .agents
+                .values()
+                .any(|d| d.hooks.values().flatten().any(|h| h.kind == busfactory_core::HookKind::Prompt));
         if prompt_hooks {
             match launcher.pick(&session_default, &SelectHints::default()) {
                 Ok(p) => {
@@ -1105,124 +1044,95 @@ impl Step for EnterLoop {
             .model
             .as_ref()
             .map(|m| format!("--model {m}"))
-            .or_else(|| {
-                cfg.defaults
-                    .model
-                    .as_ref()
-                    .map(|m| format!("defaults.model {m}"))
-            });
-        let advisor_seat = assist
-            .as_ref()
-            .and_then(|a| a.advisor.as_ref())
-            .map(|a| a.seat.model.0.to_string());
-        let router_seat = assist
-            .as_ref()
-            .and_then(|a| a.router.as_ref())
-            .map(|r| r.label.clone());
+            .or_else(|| cfg.defaults.model.as_ref().map(|m| format!("defaults.model {m}")));
+        let advisor_seat = assist.as_ref().and_then(|a| a.advisor.as_ref()).map(|a| a.seat.model.0.to_string());
+        let router_seat = assist.as_ref().and_then(|a| a.router.as_ref()).map(|r| r.label.clone());
 
         // The lead: `--account`, then the definition's `account`, then the chain (04 section 4.1).
         // `inherit` has no parent here, so it means the session's model. The TUI has none yet.
-        let planned = if ctx.interactive {
-            None
-        } else {
-            let (target, hints) = match &resume {
-                Some((_, meta)) => (
-                    ModelRef::Full(meta.model.clone()),
-                    SelectHints {
-                        explicit: Some(meta.account.clone()),
-                        ..SelectHints::default()
-                    },
-                ),
-                None => (
-                    match expand(&def.model, &defaults) {
-                        ModelRef::Inherit => session_default.clone(),
-                        r => r,
-                    },
-                    SelectHints {
-                        explicit: ctx.global.account.as_deref().map(|a| AccountName(a.into())),
-                        agent: def.account.clone(),
-                        ..SelectHints::default()
-                    },
-                ),
-            };
-            // A missing key fails here, with exit 4, rather than on the first request.
-            let picked = launcher.pick(&target, &hints)?;
-            let fallback = launcher.fallback_for(&picked.account, &target, def.fallback.as_deref());
-            let run = resume
-                .as_ref()
-                .map_or_else(busfactory_core::RunId::new, |(run, _)| *run);
-            launcher.remember(run, &picked.account, &picked.model, &def);
-            // A resumed run that worked in a worktree goes back to the one it kept (09 section 7).
-            let (cwd, worktree) = match (&resume, def.isolation) {
-                (Some(_), busfactory_core::Isolation::Worktree) => {
-                    let info = busfactory_core::worktree::create(
-                        &ctx.cwd,
-                        &launcher.worktrees.join(run.to_string()),
-                    )
-                    .map_err(BusfactoryError::Usage)?;
-                    (info.cwd.clone(), Some(info))
-                }
-                _ => (ctx.cwd.clone(), None),
-            };
-            // `/fix <text>` or `/workflow <name> <text>` as the prompt is the same as `--workflow`.
-            if forced.is_empty() {
-                forced.extend(
-                    launcher
-                        .slash_workflow(&prompt)
-                        .filter(|_| resume.is_none()),
-                );
-            }
-            let run_cfg = RunConfig {
-                run,
-                def,
-                prompt,
-                parent: None,
-                depth: resume.as_ref().map_or(0, |(_, meta)| meta.depth),
-                model: picked.model,
-                account: picked.account,
-                cwd,
-                runs_dir: session.dir.join("runs"),
-                limits: tool_limits,
-                date: events::date(SystemTime::now()),
-                data_home: Some(paths.data.clone()),
-                budgets: Budgets::from(&cfg.limits),
-                context: Vec::new(),
-                background: false,
-                max_spawn_depth: limits.max_spawn_depth,
-                forced: forced
-                    .into_iter()
-                    .map(|(tool, input)| (tool.into(), input))
-                    .collect(),
-                start: if resume.is_some() {
-                    Start::Resume
-                } else {
-                    Start::New
+        let planned = if ctx.interactive { None } else {
+        let (target, hints) = match &resume {
+            Some((_, meta)) => (
+                ModelRef::Full(meta.model.clone()),
+                SelectHints {
+                    explicit: Some(meta.account.clone()),
+                    ..SelectHints::default()
                 },
-                worktree,
-            };
-            // The lead writes an auto-handoff before every compaction (`auto_handoff_on_compact`);
-            // the same model is asked for learnings when the session ends.
-            let compactor = Arc::new(ModelCompactor {
-                provider: picked.provider.clone(),
-                creds: picked.creds.clone(),
-                model: run_cfg.model.clone(),
-                handoff: cfg.continuity.auto_handoff_on_compact.then(|| AutoHandoff {
-                    layout: layout.clone(),
-                    redactor: ctx.redactor.clone(),
-                }),
-            });
-            let extractor = compactor.clone();
-            let deps = RunDeps {
-                provider: picked.provider,
-                creds: picked.creds,
-                tools,
-                tx: tx.clone(),
-                hooks: hooks.clone(),
-                compactor: Some(compactor as Arc<dyn Compactor>),
-                assist,
-                fallback,
-            };
-            Some((run_cfg, deps, extractor))
+            ),
+            None => (
+                match expand(&def.model, &defaults) {
+                    ModelRef::Inherit => session_default.clone(),
+                    r => r,
+                },
+                SelectHints {
+                    explicit: ctx.global.account.as_deref().map(|a| AccountName(a.into())),
+                    agent: def.account.clone(),
+                    ..SelectHints::default()
+                },
+            ),
+        };
+        // A missing key fails here, with exit 4, rather than on the first request.
+        let picked = launcher.pick(&target, &hints)?;
+        let fallback = launcher.fallback_for(&picked.account, &target, def.fallback.as_deref());
+        let run = resume.as_ref().map_or_else(busfactory_core::RunId::new, |(run, _)| *run);
+        launcher.remember(run, &picked.account, &picked.model, &def);
+        // A resumed run that worked in a worktree goes back to the one it kept (09 section 7).
+        let (cwd, worktree) = match (&resume, def.isolation) {
+            (Some(_), busfactory_core::Isolation::Worktree) => {
+                let info = busfactory_core::worktree::create(&ctx.cwd, &launcher.worktrees.join(run.to_string()))
+                    .map_err(BusfactoryError::Usage)?;
+                (info.cwd.clone(), Some(info))
+            }
+            _ => (ctx.cwd.clone(), None),
+        };
+        // `/fix <text>` or `/workflow <name> <text>` as the prompt is the same as `--workflow`.
+        if forced.is_empty() {
+            forced.extend(launcher.slash_workflow(&prompt).filter(|_| resume.is_none()));
+        }
+        let run_cfg = RunConfig {
+            run,
+            def,
+            prompt,
+            parent: None,
+            depth: resume.as_ref().map_or(0, |(_, meta)| meta.depth),
+            model: picked.model,
+            account: picked.account,
+            cwd,
+            runs_dir: session.dir.join("runs"),
+            limits: tool_limits,
+            date: events::date(SystemTime::now()),
+            data_home: Some(paths.data.clone()),
+            budgets: Budgets::from(&cfg.limits),
+            context: Vec::new(),
+            background: false,
+            max_spawn_depth: limits.max_spawn_depth,
+            forced: forced.into_iter().map(|(tool, input)| (tool.into(), input)).collect(),
+            start: if resume.is_some() { Start::Resume } else { Start::New },
+            worktree,
+        };
+        // The lead writes an auto-handoff before every compaction (`auto_handoff_on_compact`);
+        // the same model is asked for learnings when the session ends.
+        let compactor = Arc::new(ModelCompactor {
+            provider: picked.provider.clone(),
+            creds: picked.creds.clone(),
+            model: run_cfg.model.clone(),
+            handoff: cfg.continuity.auto_handoff_on_compact.then(|| AutoHandoff {
+                layout: layout.clone(),
+                redactor: ctx.redactor.clone(),
+            }),
+        });
+        let extractor = compactor.clone();
+        let deps = RunDeps {
+            provider: picked.provider,
+            creds: picked.creds,
+            tools,
+            tx: tx.clone(),
+            hooks: hooks.clone(),
+            compactor: Some(compactor as Arc<dyn Compactor>),
+            assist,
+            fallback,
+        };
+        Some((run_cfg, deps, extractor))
         };
         let (plan, extractor) = match planned {
             Some((cfg, deps, e)) => (Some((cfg, deps)), Some(e)),
@@ -1260,13 +1170,22 @@ impl Step for EnterLoop {
                 .into_iter()
                 .map(|(_, d)| d)
                 .collect();
+            let said = tx.downgrade();
+            let known = std::sync::Mutex::new(ctx.agents.as_ref().map_or_else(Vec::new, |a| a.agents.values().cloned().collect::<Vec<busfactory_core::AgentDef>>()));
             let reload = move || {
-                let found =
-                    discover(cli_json.as_deref(), &cwd, Some(&user_dir), &extra, &trusted).ok()?;
-                Some(Msg::AgentsReloaded {
-                    defs: found.agents.values().cloned().collect(),
-                    warnings: found.warnings,
-                })
+                let found = discover(cli_json.as_deref(), &cwd, Some(&user_dir), &extra, &trusted).ok()?;
+                let defs: Vec<busfactory_core::AgentDef> = found.agents.values().cloned().collect();
+                // The session says what it reloaded, not only that it did (#477).
+                let changed = {
+                    let mut known = known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let changed = busfactory_core::agent::reload_summary(&known, &defs);
+                    known.clone_from(&defs);
+                    changed
+                };
+                if let (false, Some(tx)) = (changed.is_empty(), said.upgrade()) {
+                    let _ = tx.blocking_send(Msg::Said { text: format!("reloaded agents: {}", changed.join(", ")) });
+                }
+                Some(Msg::AgentsReloaded { defs, warnings: found.warnings })
             };
             match agent_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
                 Ok(w) => ctx.agent_watch = Some(w),
@@ -1328,12 +1247,7 @@ struct StartHooks {
 impl StartHooks {
     /// Fires `event` for the session, tells the user about hooks that failed to run, and
     /// returns what they said.
-    fn fire(
-        ctx: &mut Ctx,
-        lead: &(String, busfactory_core::Role),
-        event: HookEvent,
-        trigger: &str,
-    ) -> busfactory_core::Fired {
+    fn fire(ctx: &mut Ctx, lead: &(String, busfactory_core::Role), event: HookEvent, trigger: &str) -> busfactory_core::Fired {
         let (Some(rt), Some(hooks)) = (ctx.rt.as_ref(), ctx.hooks.clone()) else {
             return busfactory_core::Fired::default();
         };
@@ -1359,12 +1273,7 @@ impl StartHooks {
         let cancel = tokio_util::sync::CancellationToken::new();
         let fired = rt.block_on(hooks.fire(&input, &def_hooks, &cancel));
         for ran in &fired.ran {
-            if let Some(m) = ran
-                .outcome
-                .message
-                .as_deref()
-                .filter(|m| m.starts_with("hook error: "))
-            {
+            if let Some(m) = ran.outcome.message.as_deref().filter(|m| m.starts_with("hook error: ")) {
                 eprintln!("busfactory: warning: {m}");
             }
             if let Some(app) = ctx.app.as_mut() {
@@ -1405,12 +1314,7 @@ impl Step for StartHooks {
                 .finished
                 .as_ref()
                 .is_none_or(|r| r.status == busfactory_core::RunStatus::Failed);
-            Self::fire(
-                ctx,
-                &lead,
-                HookEvent::SessionEnd,
-                if failed { "error" } else { "exit" },
-            );
+            Self::fire(ctx, &lead, HookEvent::SessionEnd, if failed { "error" } else { "exit" });
         }
         // The handoff, the learnings and the index come after the hooks, so a `session_end`
         // hook can still change the ledger. `--no-hooks` does not skip them.
@@ -1496,6 +1400,7 @@ mod tests {
                 approve: Vec::new(),
                 reconcile: Vec::new(),
                 carry_on: None,
+                max_parallel: None,
             },
             Redactor::new(),
         )
@@ -1545,16 +1450,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "parse-cli",
-                "config",
-                "session",
-                "graph",
-                "agents",
-                "accounts",
-                "runtime",
-                "loop",
-                "hooks",
-                "prompt"
+                "parse-cli", "config", "session", "graph", "agents", "accounts", "runtime",
+                "loop", "hooks", "prompt"
             ]
         );
     }

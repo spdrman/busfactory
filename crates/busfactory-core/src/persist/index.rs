@@ -79,6 +79,14 @@ impl Index {
         Ok(Self { conn })
     }
 
+    /// An index that lives in memory only: nothing on disk is created or changed, so a read-only
+    /// caller can `rebuild` or `sync` it and ask, and the file on disk stays as it is.
+    pub fn in_memory() -> io::Result<Self> {
+        let conn = Connection::open_in_memory().map_err(io_err)?;
+        conn.execute_batch(SCHEMA).map_err(io_err)?;
+        Ok(Self { conn })
+    }
+
     /// Replaces the rows of one session.
     pub fn upsert(&mut self, s: &SessionMeta, runs: &[RunMeta]) -> io::Result<()> {
         let cost: f64 = runs.iter().map(|r| r.cost_usd).sum();

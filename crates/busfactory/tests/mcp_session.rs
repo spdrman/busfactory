@@ -39,6 +39,7 @@ fn session(rt: &Rt, run: &Path, id: &str, seen: Seen) -> Endpoint {
             let line = match event {
                 Remote::Connected { client } => format!("connected {client}"),
                 Remote::Disconnected { client } => format!("disconnected {client}"),
+                Remote::Controls { client } => format!("controls {client}"),
                 Remote::Call { client, ask, reply } => {
                     let said = format!("{ask:?}");
                     let _ = reply.send(Ok(json!({"lead": {"agent": "lead"}, "ask": said})));

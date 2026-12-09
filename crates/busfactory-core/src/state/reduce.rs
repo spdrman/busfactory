@@ -1771,6 +1771,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
             );
             r.log("info", &format!("{} agents loaded", defs.len()));
         }
+        Msg::Said { text } => r.log("info", text),
         Msg::RunsLoaded { title, text } => {
             r.put(
                 RECORDED_SHOWN,

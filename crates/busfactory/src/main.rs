@@ -178,7 +178,9 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             target,
             dry_run,
             locked,
-        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), redactor),
+            attached_now,
+            session,
+        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), attached_now, session.as_deref(), redactor),
         Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
             workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }
@@ -200,6 +202,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             name,
             input,
             approve,
+            max_parallel,
             script,
         })) => {
             // The same session as `busfactory run --workflow <name> <input>`.
@@ -207,6 +210,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 prompt: Some(input),
                 workflow: Some(name),
                 approve,
+                max_parallel,
                 script,
                 ..RunArgs::default()
             };
@@ -217,6 +221,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             approve,
             applied,
             not_applied,
+            max_parallel,
             script,
         })) => {
             let root = cli.global.paths()?.state.join("workflow-runs");
@@ -233,6 +238,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 approve,
                 reconcile,
                 carry_on: Some(run_id),
+                max_parallel,
                 script,
                 ..RunArgs::default()
             };

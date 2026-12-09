@@ -232,18 +232,27 @@ pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
     /// session-cancel, session-transcript, permission, attach and present (#322), or
-    /// devq-control (needs --devq)
+    /// devq-control (needs --devq), or one command tool each (docs/MCP.md, Command tools):
+    /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
+    /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
+    /// ledger-update, memory-add, memory-index, skill-import, session-prune, extensions-test
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
-    /// terminal session that is already open (docs/MCP.md, Live sessions).
+    /// terminal session that is already open (docs/MCP.md, Live sessions). `tools` lists
+    /// tool_add, tool_list, tool_remove and the extension_* tools: add and remove a tool or an
+    /// extension on the running session; what a client adds asks until `/tool allow` at the
+    /// keyboard, and `/mcp lock` freezes the switch (docs/MCP.md, Tools and extensions).
     #[arg(
         long,
         value_name = "CAP",
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "devq-control",
+            "attach", "present", "devq-control", "tools",
+            "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
+            "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
+            "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
         ],
         action = ArgAction::Append
     )]
@@ -252,6 +261,13 @@ pub struct McpArgs {
     /// that is live, and a refusal that lists them when there are several
     #[arg(long, value_name = "ID")]
     pub session: Option<String>,
+    /// The name this process gives the live session, instead of the one its MCP client declares
+    /// (BUSFACTORY_CLIENT_NAME does the same)
+    ///
+    /// Two sessions started from the same config declare the same name, and the session takes one
+    /// connection per name, so each one needs its own.
+    #[arg(long, value_name = "NAME")]
+    pub client_name: Option<String>,
     /// Pre-approve a tool for runs started through MCP (repeatable)
     #[arg(long, value_name = "PATTERN", action = ArgAction::Append)]
     pub allow_tool: Vec<String>,
@@ -319,9 +335,14 @@ pub struct RunArgs {
     /// `session resume --run`)
     #[arg(skip)]
     pub resume: Option<busfactory_core::RunId>,
-    /// `workflow run|resume --approve`: the person's yes, never a model's (#427)
-    #[arg(skip)]
+    /// Say yes to what this scheduled step is held for, once; repeat for more. The person's yes,
+    /// never a model's (#427); `workflow run|resume --approve` fills it too
+    #[arg(long, value_name = "STEP")]
     pub approve: Vec<String>,
+    /// Run at most this many steps of a scheduled workflow at once, whatever the workflow allows;
+    /// `workflow run|resume --max-parallel` fills it too. It only lowers the workflow's own limit
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_parallel: Option<u32>,
     /// `workflow resume --applied|--not-applied`: (step, applied)
     #[arg(skip)]
     pub reconcile: Vec<(String, bool)>,
@@ -842,6 +863,12 @@ pub enum WorkflowCmd {
         /// A saved plan (`plan --dry-run --json`) this one must match; exit 13 when it does not
         #[arg(long, value_name = "FILE")]
         locked: Option<PathBuf>,
+        /// How many sessions are attached right now, to compare with what the plan needs (overrides what a live session says; without it the live session is asked)
+        #[arg(long, value_name = "N")]
+        attached_now: Option<usize>,
+        /// The live session to ask how many are attached (default: the only live one)
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
     },
     /// Compare two workflows or saved plans (names, .toml paths or .json plans)
     Diff { a: String, b: String },
@@ -872,6 +899,9 @@ pub enum WorkflowCmd {
         /// Say yes to what this step is held for, once; repeat for more (workflow plan lists them)
         #[arg(long, value_name = "STEP")]
         approve: Vec<String>,
+        /// Run at most this many steps at once, below the workflow's own limit
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
@@ -888,6 +918,9 @@ pub enum WorkflowCmd {
         /// This step that was cut off did not happen, so it may run again
         #[arg(long, value_name = "STEP")]
         not_applied: Vec<String>,
+        /// Run at most this many steps at once, below the workflow's own limit
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
