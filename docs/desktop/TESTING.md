@@ -54,7 +54,7 @@ The recorder makes these runs: the fixture replay, a run with delegations, a den
 ## What a person still checks on macOS, per release candidate
 
 There is no WebDriver for WKWebView, so the shell layer is Linux only. The Mac steps are in
-[VERIFY-MACOS.md](VERIFY-MACOS.md).
+[VERIFY-MACOS.md](VERIFY-MACOS.md). For 0.3.0 they were waived (2026-12-08) and not run.
 
 ## Not covered yet
 

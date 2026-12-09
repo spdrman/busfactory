@@ -2,7 +2,11 @@
 
 As of 0.3.0 (#318). The desktop app is an unsigned preview. "Works" below means a test or a container
 run showed it on Linux with recordings and stand-ins. It does not mean it was tried on your machine or
-against a signed-in provider. macOS counts only for what [VERIFY-MACOS.md](VERIFY-MACOS.md) records.
+against a signed-in provider.
+
+Nothing is verified on macOS. The check in [VERIFY-MACOS.md](VERIFY-MACOS.md) was waived on 2026-12-08
+and not run: the app has never been built or opened on a Mac, and WKWebView behaviour and timings are
+unknown.
 
 ## Works (Linux, fixtures)
 

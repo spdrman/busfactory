@@ -1,5 +1,9 @@
 # Verifying the desktop app on macOS
 
+**Not run.** On 2026-12-08 I waived this check as a condition for merging the desktop work
+([record](https://github.com/spdrman/busfactory/issues/303#issuecomment-7535963150)). Nothing below has been done, so don't read any of
+it as a result. The steps stay for whoever does run them...
+
 I built and ran the desktop app on Linux only (docker, under Xvfb). Nobody has built or opened it on a
 Mac yet, so everything macOS-specific is unverified until these steps are done on the MacBook by the
 owner. One run covers the whole desktop line (#309 to #317) and the release gate (#318), because
@@ -116,13 +120,13 @@ If you ever ran the early spike build, its webview data is still under
 
 ## The licence yes (#317)
 
-[SECURITY-317.md](SECURITY-317.md) has three lines under "For the owner", each with what I recommend.
-Tick and date them, or say no, in the same sitting.
+The three lines under "For the owner" in [SECURITY-317.md](SECURITY-317.md) are accepted as
+recommended (2026-12-08), so there's nothing to answer here.
 
 ## Recording the result
 
 Add a "macOS (MacBook, YYYY-MM-DD)" section to [B1.1-go-no-go.md](B1.1-go-no-go.md) with the commit you
 checked (`git rev-parse HEAD`), the macOS version, chip, WebKit version, the numbers from step 13, what
 you saw in step 12, and any rendering or input difference from Linux (fonts, scrolling, dockview drag,
-dark mode). If a step fails, say so there; the fix goes into the open PR it belongs to, red test
+dark mode). If a step fails, say so there; the fix goes into its own pull request, red test
 first. B1.5 (#308) reads that section before it confirms the go/no-go.

@@ -1124,8 +1124,14 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Version.** 0.3.0 for the command, the desktop host and its package, one number for the attestation,
 `provenance.json` and the notes. The command rename (#425) breaks scripts, so under 0.x it is a minor
-bump. Not 1.0, because `docs/V1-GATE.md` says the gate is not passed. No separate release candidate:
-the owner's macOS run on the full desktop tree does that job.
+bump. Not 1.0, because `docs/V1-GATE.md` says the gate is not passed. No separate release candidate.
+I had meant a macOS run on the full desktop tree to do that job, and I waived it (next paragraph), so
+nothing does.
+
+**macOS check: waived, not run.** On 2026-12-08 I waived `docs/desktop/VERIFY-MACOS.md` (condition 1
+of the B1.5 gate) so the desktop line can merge ([record](https://github.com/spdrman/busfactory/issues/303#issuecomment-7535963150)).
+It was not run: the app has never been built or opened on a Mac, and WKWebView behaviour and timings
+are not verified.
 
 **Approval.** The owner's standing answer of 2026-12-08: "yes, cut a release once everything merged and
 gates pass". It covers nothing until both of those are true.
@@ -1146,12 +1152,12 @@ One checklist for both EPICs, as #318 asks.
 
 ### Section 2: EPIC B (the desktop)
 
-- [ ] **Owner:** `docs/desktop/VERIFY-MACOS.md` run on the full desktop tree and recorded. This is condition 1 on #303.
-- [ ] **Owner:** the three licence lines in `docs/desktop/SECURITY-317.md`.
+- Waived 2026-12-08, **not run**: `docs/desktop/VERIFY-MACOS.md`, condition 1 on #303. It is not evidence for anything in this release.
+- [x] **Owner:** the three licence lines in `docs/desktop/SECURITY-317.md`, accepted as recommended 2026-12-08.
 - [ ] #309 to #317 merged, then #318; #303 closed.
 - [ ] On the main tip, once: desktop host tests, vitest, the Playwright specs, the shell tests, `cargo deny` in `desktop/src-tauri`, the npm licence check.
 - [ ] `.deb` built from the attested commit and install tested on Ubuntu 22.04, 24.04 and Debian 12; `source_tree` in `provenance.json` equals the tree hash in `release-attest/attestation.json`.
-- [ ] A macOS file ships only if the owner's run built one and opened it. Otherwise the notes keep "build from source".
+- No macOS desktop file ships, because nobody has built or opened one. The notes keep "build from source" and say it is untried.
 
 ### The cut
 
@@ -1183,7 +1189,7 @@ These need the owner's signed-in tools or machines. None has been done for this 
 6. Gemini, Kimi, Qwen and the other watch-only clients: list output and hooks.
 7. A real MCP client against `busfactory mcp --devq`, and a routed command against a real pool.
 8. devq on two physical hosts, and the systemd unit.
-9. WKWebView: live append and timings, the `.app`/`.dmg` build, Gatekeeper steps, beyond what VERIFY-MACOS covers.
+9. The desktop app on macOS, all of it: every step of `docs/desktop/VERIFY-MACOS.md` (waived, not run), WKWebView live append and timings, the `.app`/`.dmg` build and the Gatekeeper steps.
 10. Smoke runs of the Windows, Linux aarch64 and macOS x86_64 builds.
 11. Subscription sign-in and commercial use under the vendors' terms (owner questions, not tests).
 

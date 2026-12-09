@@ -45,6 +45,7 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 
 * **Live vendor CLIs.** Everything with Claude Code, Codex, Gemini and the others ran on recordings and stand-ins in this round: no signed-in workflow step, no three provider demo, no Codex steer, no real agent client against `busfactory mcp --devq`.
 * **devq on real machines.** Lab only: two nodes in containers on one host. Docker Engine 29.10.1 on x86_64 is the one version tried; an engine below 29 cannot be a worker.
+* **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been built or opened on a Mac, and WKWebView behaviour and timings are not verified. No macOS desktop file ships.
 * **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. macOS: build from source. No AppImage. No Windows.
 * **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them.
 
