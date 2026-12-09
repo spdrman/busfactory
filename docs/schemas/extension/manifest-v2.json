@@ -28,6 +28,7 @@
     "notes"
   ],
   "properties": {
+    "ui": {"type":"object","additionalProperties":false,"required":["summary"],"description":"What a user interface may show about the extension. Words and https links only; it grants nothing.","properties":{"summary":{"type":"string","minLength":1,"maxLength":280},"link":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["label","url"],"properties":{"label":{"type":"string","minLength":1,"maxLength":40},"url":{"type":"string","pattern":"^https://"}}}}}},
     "schema_version": {
       "const": "2"
     },

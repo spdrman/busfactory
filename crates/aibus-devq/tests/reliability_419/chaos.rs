@@ -1,0 +1,198 @@
+//! A [`Backend`] that breaks on request, around the fake pool or a real one: the manager goes
+//! away, an answer to `create` gets lost, status stops moving, one removal keeps failing, or a call
+//! never returns, which is how a test kills the coordinator at that exact point. It also keeps a journal of every
+//! call that could change the pool, which is what the duplicate and foreign-deletion checks read.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use aibus_devq_core::backend::{
+    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec,
+};
+use aibus_devq_core::report::LogChunk;
+use aibus_devq_core::WorkerInfo;
+use async_trait::async_trait;
+use tokio::sync::Notify;
+
+/// Where a call can be made to hang for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Point {
+    BeforeCreate,
+    AfterCreate,
+    /// Reading output, which is the first thing collection asks the pool for.
+    Logs,
+    BeforeRemove,
+    AfterRemove,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Call {
+    /// A `create` that reached the pool and made a service, whether or not the caller heard so.
+    Created(String),
+    /// A `remove` that was passed on.
+    Removed(String),
+}
+
+#[derive(Default)]
+struct State {
+    down: bool,
+    lose_next_create: bool,
+    stale: bool,
+    seen: BTreeMap<String, ServiceObservation>,
+    journal: Vec<Call>,
+    hang: Option<Point>,
+    stuck: Option<String>,
+}
+
+pub struct Chaos {
+    inner: Arc<dyn Backend>,
+    state: Mutex<State>,
+    hung: Notify,
+}
+
+impl Chaos {
+    pub fn new(inner: Arc<dyn Backend>) -> Self {
+        Self {
+            inner,
+            state: Mutex::default(),
+            hung: Notify::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn reach(&self) -> Result<(), BackendError> {
+        if self.lock().down {
+            return Err(BackendError::new(
+                BackendErrorKind::Unavailable,
+                "chaos: the manager is down",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A manager outage: every call fails and nothing is passed on.
+    pub fn set_down(&self, down: bool) {
+        self.lock().down = down;
+    }
+
+    /// The next `create` happens, and the caller is told it may not have.
+    pub fn lose_next_create(&self) {
+        self.lock().lose_next_create = true;
+    }
+
+    /// While stale, a service already looked at keeps reading as it did.
+    pub fn set_stale(&self, stale: bool) {
+        self.lock().stale = stale;
+    }
+
+    /// The next call that gets to `point` never returns. `None` clears it.
+    pub fn hang_at(&self, point: Option<Point>) {
+        self.lock().hang = point;
+    }
+
+    /// Returns once a call is hanging.
+    pub async fn hung(&self) {
+        self.hung.notified().await;
+    }
+
+    /// Removing this service fails, and keeps failing, until told otherwise.
+    pub fn refuse_removal_of(&self, name: Option<String>) {
+        self.lock().stuck = name;
+    }
+
+    async fn reached(&self, point: Point) {
+        let here = self.lock().hang == Some(point);
+        if here {
+            self.hung.notify_one();
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// How often a service of this name was made.
+    pub fn creates_of(&self, name: &str) -> usize {
+        let made = Call::Created(name.into());
+        self.lock().journal.iter().filter(|c| **c == made).count()
+    }
+
+    pub fn journal(&self) -> Vec<Call> {
+        self.lock().journal.clone()
+    }
+
+    /// The observation to hand out: the old one while stale, else this one, remembered.
+    fn look(&self, now: ServiceObservation) -> ServiceObservation {
+        let mut state = self.lock();
+        if state.stale {
+            if let Some(old) = state.seen.get(&now.name) {
+                return old.clone();
+            }
+        }
+        state.seen.insert(now.name.clone(), now.clone());
+        now
+    }
+}
+
+#[async_trait]
+impl Backend for Chaos {
+    async fn health(&self) -> Result<String, BackendError> {
+        self.reach()?;
+        self.inner.health().await
+    }
+
+    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        self.reach()?;
+        self.inner.workers().await
+    }
+
+    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
+        self.reach()?;
+        self.reached(Point::BeforeCreate).await;
+        self.inner.create(spec).await?;
+        self.lock().journal.push(Call::Created(spec.name()));
+        self.reached(Point::AfterCreate).await;
+        let mut state = self.lock();
+        if std::mem::take(&mut state.lose_next_create) {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                "chaos: the answer to create was lost",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
+        self.reach()?;
+        Ok(self.inner.inspect(name).await?.map(|o| self.look(o)))
+    }
+
+    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
+        self.reach()?;
+        let now = self.inner.list_owned().await?;
+        Ok(now.into_iter().map(|o| self.look(o)).collect())
+    }
+
+    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
+        self.reach()?;
+        self.reached(Point::Logs).await;
+        self.inner.logs(name, max_bytes).await
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+        self.reach()?;
+        self.reached(Point::BeforeRemove).await;
+        if self.lock().stuck.as_deref() == Some(name) {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                "chaos: the removal did not go through",
+            ));
+        }
+        self.lock().journal.push(Call::Removed(name.into()));
+        self.inner.remove(name).await?;
+        self.reached(Point::AfterRemove).await;
+        Ok(())
+    }
+}

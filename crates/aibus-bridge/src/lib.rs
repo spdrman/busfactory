@@ -15,6 +15,8 @@
 #![forbid(unsafe_code)]
 
 mod compare;
+pub mod controls;
+pub mod designer;
 mod live;
 pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
 

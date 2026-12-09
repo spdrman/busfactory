@@ -59,6 +59,11 @@
             "type": "string",
             "pattern": "^retry:[1-5]$"
           },
+          "model": {
+            "description": "The model this step runs on, in place of the agent's own. An attached step takes none.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/\\[\\]-]{0,127}$"
+          },
           "id": {
             "description": "A name for the step when its agent is not enough; the step's key. Unique, and not another step's agent.",
             "type": "string",
@@ -173,6 +178,21 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 604800
+        }
+      }
+    },
+    "ui": {
+      "description": "Where the desktop designer put each step's node, keyed by step. Nothing that plans or runs a workflow reads it, and it is not part of plan_hash.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          }
         }
       }
     },

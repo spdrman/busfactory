@@ -1,0 +1,24 @@
+
+  ┌ devq ──────────────────────────────────────┐
+  │ connected, updated 0s ago                  │
+  │ eligible 16 cpu 32GiB on 2 of 3 workers    │
+  │ reserved on them: 6 cpu 8GiB (+ 1 unknown) │
+  │ jobs: 1 waiting, 1 running, 3 settled      │
+  │   workers                                  │
+  │   mars     ready    6/8cpu    8GiB/16GiB … │
+  │   nas      ready    ?/8cpu    ?/16GiB rsvd │
+  │   mercury  down     0.001/8c… 6MiB/16GiB … │
+  │ > jobs  sort: newest  show: all            │
+  │   job      state           worker  command │
+  │ > 00000005 pending_capaci… -       cargo … │
+  │   00000004 running         mars    cargo … │
+  │   00000003 outcome_unknown nas     make e… │
+  │   00000002 failed          mars    cargo … │
+  │   00000001 succeeded       nas     cargo … │
+  │                                            │
+  │ 00000005 created 1h ago, started -, finis… │
+  │ reason: no worker has 2 cpu free           │
+  │ bars are declared reservations, not measu… │
+  │ Enter  Tab  s  f  /  r  ? keys  Esc        │
+  └────────────────────────────────────────────┘
+

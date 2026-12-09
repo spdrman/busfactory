@@ -1,0 +1,163 @@
+06:33:04 build swarm_lab_413 with bf-gate:1.89
+   Compiling aibus-devq-core v0.2.1 (/tmp/src/crates/aibus-devq-core)
+   Compiling aibus-devq v0.2.1 (/tmp/src/crates/aibus-devq)
+    Finished `test` profile [unoptimized] target(s) in 2m 12s
+  Executable tests/swarm_lab_413.rs (/tmp/target/debug/deps/swarm_lab_413-e9d31d54cd2c2046)
+06:36:19 lab i9 is up: job image 10.231.49.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME      STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+9mnrh9c57jsye4nryr4p8lbvc *   bf-lab-i9-a   Ready     Active         Leader           29.10.1
+t41gxk04o0ny2ig711hr92trr     bf-lab-i9-b   Ready     Active                          29.10.1
+
+running 8 tests
+test a_full_pool_waits_and_freed_capacity_is_used ... running: ServiceObservation { name: "devq-lab-01a2545e500171e7b7e8deba70315a2b-a1", labels: {"devq.attempt": "01a2545e-5001-71e7-b7e8-debb60060237", "devq.job": "01a2545e-5001-71e7-b7e8-deba70315a2b", "devq.managed": "true", "devq.pool": "lab"}, task: Running, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: None, message: None, oom_killed: None }
+pending: ServiceObservation { name: "devq-lab-01a2545e500171e7b7e8debcee6c4942-a1", labels: {"devq.attempt": "01a2545e-5001-71e7-b7e8-debd1a06b7d3", "devq.job": "01a2545e-5001-71e7-b7e8-debcee6c4942", "devq.managed": "true", "devq.pool": "lab"}, task: Pending(InsufficientResources), worker_id: None, exit_code: None, message: Some("no suitable node (insufficient resources on 2 nodes)"), oom_killed: None }
+pending: ServiceObservation { name: "devq-lab-01a2545e500171e7b7e8debe995f2c38-a1", labels: {"devq.attempt": "01a2545e-5001-71e7-b7e8-debfd9ace86d", "devq.job": "01a2545e-5001-71e7-b7e8-debe995f2c38", "devq.managed": "true", "devq.pool": "lab"}, task: Pending(InsufficientResources), worker_id: None, exit_code: None, message: Some("no suitable node (insufficient resources on 2 nodes)"), oom_killed: None }
+finished: ServiceObservation { name: "devq-lab-01a2545e500171e7b7e8debcee6c4942-a1", labels: {"devq.attempt": "01a2545e-5001-71e7-b7e8-debd1a06b7d3", "devq.job": "01a2545e-5001-71e7-b7e8-debcee6c4942", "devq.managed": "true", "devq.pool": "lab"}, task: Complete, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: Some(0), message: None, oom_killed: None }
+ok
+test a_lost_worker_makes_the_stop_unconfirmed ... running: ServiceObservation { name: "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1", labels: {"devq.attempt": "01a2545e-9da5-755b-a552-f6941a0cd157", "devq.job": "01a2545e-9da5-755b-a552-f6932e8dff56", "devq.managed": "true", "devq.pool": "lab"}, task: Running, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: None, message: None, oom_killed: None }
+DEVQ-PAUSE-B
+06:36:58 pausing bf-lab-i9-b
+orphaned: ServiceObservation { name: "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1", labels: {"devq.attempt": "01a2545e-9da5-755b-a552-f6941a0cd157", "devq.job": "01a2545e-9da5-755b-a552-f6932e8dff56", "devq.managed": "true", "devq.pool": "lab"}, task: Orphaned, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: None, message: Some("the worker holding the task is not ready"), oom_killed: None }
+remove with the worker away: devq-lab-01a2545e9da5755ba552f6932e8dff56-a1 is removed but its task is not confirmed stopped
+record: Some(ServiceObservation { name: "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1", labels: {"devq.attempt": "01a2545e-9da5-755b-a552-f6941a0cd157", "devq.job": "01a2545e-9da5-755b-a552-f6932e8dff56", "devq.managed": "true", "devq.pool": "lab", "devq.service": "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1"}, task: Orphaned, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+remove with the worker away: devq-lab-01a2545e9da5755ba552f6932e8dff56-a1 is removed but its task is not confirmed stopped
+record: Some(ServiceObservation { name: "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1", labels: {"devq.attempt": "01a2545e-9da5-755b-a552-f6941a0cd157", "devq.job": "01a2545e-9da5-755b-a552-f6932e8dff56", "devq.managed": "true", "devq.pool": "lab", "devq.service": "devq-lab-01a2545e9da5755ba552f6932e8dff56-a1"}, task: Orphaned, worker_id: Some("t41gxk04o0ny2ig711hr92trr"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+DEVQ-UNPAUSE-B
+06:37:16 unpausing bf-lab-i9-b
+ok
+test a_stop_is_unconfirmed_while_the_container_still_runs ... running: ServiceObservation { name: "devq-lab-01a2545ef436744589860a53050eaa90-a1", labels: {"devq.attempt": "01a2545e-f436-7445-8986-0a54b6dc19da", "devq.job": "01a2545e-f436-7445-8986-0a53050eaa90", "devq.managed": "true", "devq.pool": "lab"}, task: Running, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: None, message: None, oom_killed: None }
+while stopping: Some(ServiceObservation { name: "devq-lab-01a2545ef436744589860a53050eaa90-a1", labels: {"devq.attempt": "01a2545e-f436-7445-8986-0a54b6dc19da", "devq.job": "01a2545e-f436-7445-8986-0a53050eaa90", "devq.managed": "true", "devq.pool": "lab", "devq.service": "devq-lab-01a2545ef436744589860a53050eaa90-a1"}, task: Running, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: None, message: Some("removed; waiting for the container to be gone"), oom_killed: None })
+remove: devq-lab-01a2545ef436744589860a53050eaa90-a1 is removed but its task is not confirmed stopped
+remove: devq-lab-01a2545ef436744589860a53050eaa90-a1 is removed but its task is not confirmed stopped
+ok
+test another_pools_service_is_left_alone ... ok
+test failures_carry_the_exit_code_and_a_missing_image_is_rejected ... finished: ServiceObservation { name: "devq-lab-01a2545f269073bf9201534dada5e57b-a1", labels: {"devq.attempt": "01a2545f-2690-73bf-9201-534e4e5301df", "devq.job": "01a2545f-2690-73bf-9201-534dada5e57b", "devq.managed": "true", "devq.pool": "lab"}, task: Failed, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: Some(4), message: Some("task: non-zero exit (4)"), oom_killed: None }
+finished: ServiceObservation { name: "devq-lab-01a2545f2b847496817f3c7a80a53599-a1", labels: {"devq.attempt": "01a2545f-2b84-7496-817f-3c7bece3268e", "devq.job": "01a2545f-2b84-7496-817f-3c7a80a53599", "devq.managed": "true", "devq.pool": "lab"}, task: Failed, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: Some(137), message: Some("task: non-zero exit (137)"), oom_killed: None }
+finished: ServiceObservation { name: "devq-lab-01a2545f3076769499dd907a9a347146-a1", labels: {"devq.attempt": "01a2545f-3076-7694-99dd-907bd5f21afd", "devq.job": "01a2545f-3076-7694-99dd-907a9a347146", "devq.managed": "true", "devq.pool": "lab"}, task: Rejected, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: None, message: Some("failed to resolve reference \"10.231.49.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000\": 10.231.49.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found"), oom_killed: None }
+ok
+test limits_reach_the_cgroup_and_one_name_runs_once ... finished: ServiceObservation { name: "devq-lab-01a2545f356872c3b6099b740d4fe225-a1", labels: {"devq.attempt": "01a2545f-3568-72c3-b609-9b7503197c3f", "devq.job": "01a2545f-3568-72c3-b609-9b740d4fe225", "devq.managed": "true", "devq.pool": "lab"}, task: Complete, worker_id: Some("9mnrh9c57jsye4nryr4p8lbvc"), exit_code: Some(0), message: None, oom_killed: None }
+err
+swap=0 mem=134217728 pids=64 cpu=50000 100000
+NoNewPrivs:	1
+
+ok
+test the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history ... JobStatus {
+    id: JobId(
+        01a2545f-3a6c-75b1-985b-4c0fdb2cffba,
+    ),
+    state: Succeeded,
+    reason: None,
+    attempt: AttemptStatus {
+        id: AttemptId(
+            01a2545f-3a6c-75b1-985b-4c100593af58,
+        ),
+        number: 1,
+        state: Succeeded,
+        worker_id: Some(
+            "9mnrh9c57jsye4nryr4p8lbvc",
+        ),
+        created_at_ms: 1796711856748,
+        started_at_ms: Some(
+            1796711857786,
+        ),
+        finished_at_ms: Some(
+            1796711862850,
+        ),
+        outcome: Some(
+            JobOutcome {
+                outcome: Succeeded,
+                command_exit_code: Some(
+                    0,
+                ),
+                error_code: None,
+                message: None,
+                oom: None,
+            },
+        ),
+    },
+    request: JobRequest {
+        argv: [
+            "sh",
+            "-c",
+            "echo ran; sleep 5",
+        ],
+        cwd: ".",
+        image: "job",
+        resources: ResourceRequest {
+            nano_cpus: 500000000,
+            memory_bytes: 134217728,
+        },
+        platform: Platform {
+            arch: Amd64,
+        },
+        queue_timeout_seconds: None,
+        execution_timeout_seconds: 600,
+        pids_limit: 1024,
+        env: {},
+        artifacts: [],
+        idempotency_key: "lab",
+        snapshot: None,
+        profile: None,
+        project: None,
+        agent: None,
+    },
+    principal: "alice",
+    created_at_ms: 1796711856748,
+    updated_at_ms: 1796711862850,
+}
+ok
+test the_manager_and_both_workers_are_seen ... Docker Engine 29.10.1, Swarm manager
+[
+    WorkerInfo {
+        id: "9mnrh9c57jsye4nryr4p8lbvc",
+        hostname: "bf-lab-i9-a",
+        platform: Platform {
+            arch: Amd64,
+        },
+        eligible: true,
+        availability: Ready,
+        total: ResourceRequest {
+            nano_cpus: 2000000000,
+            memory_bytes: 33483489280,
+        },
+        reserved: Some(
+            ResourceRequest {
+                nano_cpus: 0,
+                memory_bytes: 0,
+            },
+        ),
+        observed_at_ms: 1796711864604,
+    },
+    WorkerInfo {
+        id: "t41gxk04o0ny2ig711hr92trr",
+        hostname: "bf-lab-i9-b",
+        platform: Platform {
+            arch: Amd64,
+        },
+        eligible: true,
+        availability: Ready,
+        total: ResourceRequest {
+            nano_cpus: 4000000000,
+            memory_bytes: 33483489280,
+        },
+        reserved: Some(
+            ResourceRequest {
+                nano_cpus: 0,
+                memory_bytes: 0,
+            },
+        ),
+        observed_at_ms: 1796711864604,
+    },
+]
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 67.87s
+
+06:37:45 removed bf-lab-i9-b
+06:37:46 removed bf-lab-i9-a
+06:37:48 removed bf-lab-i9-reg
+06:37:49 removed bf-lab-i9-a-hold
+06:37:52 removed volume bf-lab-i9-a-data
+06:37:53 removed bf-lab-i9-b-hold
+06:37:54 removed volume bf-lab-i9-b-data
+06:37:55 removed bf-lab-i9-net

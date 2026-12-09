@@ -258,6 +258,23 @@ pub struct Notes {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct UiLink {
+    pub label: String,
+    pub url: String,
+}
+
+/// What an extension offers a user interface to show about itself (schema 2, #312): words and
+/// links, never markup or script. It grants nothing, so a change to it is not an escalation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    pub summary: String,
+    #[serde(default)]
+    pub link: Vec<UiLink>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub schema_version: String,
     pub id: String,
@@ -284,6 +301,8 @@ pub struct Manifest {
     pub policy: PolicyInfo,
     pub fixtures: Fixtures,
     pub notes: Notes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Ui>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -660,6 +679,19 @@ impl Manifest {
                 "compat.protocol",
                 "a schema 2 manifest has to ask for protocol 1.1.0 or later, so a host that speaks 1.0.0 refuses it",
             ));
+        }
+        if let Some(ui) = &self.ui {
+            if !schema_2 {
+                return Err(bad("ui", "needs schema 2 (schema_version = \"2\")"));
+            }
+            text("ui.summary", &ui.summary, 280)?;
+            if ui.link.len() > 4 {
+                return Err(bad("ui.link", "more than 4 links"));
+            }
+            for l in &ui.link {
+                text("ui.link.label", &l.label, 40)?;
+                https("ui.link.url", &l.url)?;
+            }
         }
         if self.compat.os.is_empty()
             || self.compat.os.len() > 3

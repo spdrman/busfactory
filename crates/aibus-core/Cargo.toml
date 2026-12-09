@@ -31,6 +31,8 @@ uuid = { version = "1", features = ["v7", "serde"] }
 tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
 tokio-util = "0.7"
 toml = "0.8"
+toml_edit = "0.22"
+ts-rs = { version = "10", default-features = false, features = ["serde-compat"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 ulid = { version = "1", features = ["serde"] }
