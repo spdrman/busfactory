@@ -315,7 +315,7 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
 - Picking a project directory from inside the app: for now it is where the app was started.
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
-- The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
+- A step's `model` reaches `aibus` steps on the scheduler host (#288). A vendor CLI step still takes its agent's model, and only Claude Code's aliases are passed on.
 
 ## B2.5 desktop usability and integration tests (#313)
 
