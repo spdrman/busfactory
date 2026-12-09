@@ -113,13 +113,9 @@ fn grants(tools: &[String]) -> Vec<Capability> {
         .collect()
 }
 
-/// The capabilities a step `requires` that its agent's tools don't grant.
-pub fn capability_problems(wf: &Workflow, agents: &IndexMap<AgentName, AgentDef>) -> Vec<Problem> {
-    capability_problems_with(wf, agents, &crate::live_tools::LiveTools::default())
-}
-
-/// `capability_problems` with the tools added to the running session counted as granting too.
-pub fn capability_problems_with(
+/// The capabilities a step `requires` that its agent's tools don't grant, with the tools added to
+/// the running session counted as granting too.
+pub fn capability_problems(
     wf: &Workflow,
     agents: &IndexMap<AgentName, AgentDef>,
     live: &crate::live_tools::LiveTools,
@@ -269,7 +265,7 @@ pub fn compile(
             });
         }
     }
-    problems.extend(capability_problems(wf, agents));
+    problems.extend(capability_problems(wf, agents, &crate::live_tools::LiveTools::default()));
     if !problems.is_empty() {
         return Err(problems);
     }

@@ -39,6 +39,13 @@ pub(crate) fn is_ours(name: &str) -> bool {
 pub(crate) fn tools() -> Vec<Tool> {
     let string = json!({ "type": "string" });
     let list = json!({ "type": "array", "items": { "type": "string" } });
+    let boolean = json!({ "type": "boolean" });
+    let maybe = json!({ "type": ["string", "null"] });
+    let row = json!({
+        "type": "object",
+        "properties": { "pattern": string, "description": string, "agents": list, "grants": list, "saved": boolean, "via": maybe, "approved": boolean },
+        "additionalProperties": false,
+    });
     TOOLS
         .iter()
         .map(|(name, change, about)| {
@@ -53,6 +60,20 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "extension_verify" | "extension_update" | "extension_remove" => (json!({ "id": string }), vec!["id"]),
                 _ => (json!({}), vec![]),
             };
+            let out: Value = match *name {
+                "tool_add" => json!({ "tool": row }),
+                "tool_list" => json!({ "tools": { "type": "array", "items": row } }),
+                "tool_remove" => json!({ "removed": string }),
+                "extension_search" => json!({ "extensions": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": { "id": string, "version": string, "hash": string },
+                    "additionalProperties": false,
+                } } }),
+                "extension_install" => json!({ "id": string, "version": maybe, "hash": string, "verified": boolean, "enabled": boolean, "enable_with": string }),
+                "extension_update" => json!({ "id": string, "version": maybe, "hash": string, "verified": boolean, "enabled": boolean }),
+                "extension_verify" => json!({ "id": string, "ok": boolean, "version": string, "hash": string }),
+                _ => json!({ "id": string, "removed": boolean }),
+            };
             Tool::new(
                 *name,
                 *about,
@@ -64,7 +85,12 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "additionalProperties": false,
                 })),
             )
-            .with_raw_output_schema(schema(json!({ "$schema": DRAFT_2020_12, "type": "object" })))
+            .with_raw_output_schema(schema(json!({
+                "$schema": DRAFT_2020_12,
+                "type": "object",
+                "properties": out,
+                "additionalProperties": false,
+            })))
             .with_annotations(
                 ToolAnnotations::new().read_only(!change).destructive(*name == "tool_remove" || *name == "extension_remove").idempotent(!change).open_world(false),
             )
@@ -80,9 +106,12 @@ fn settle_install(
     revoked: &[Revocation],
     policy: &Policy,
 ) -> Result<Package, StoreError> {
-    let pkg = store.verify(id, revoked, policy)?;
-    store.set_disabled(id, true)?;
-    Ok(pkg)
+    let settled = store.set_disabled(id, true).and_then(|_| store.verify(id, revoked, policy));
+    if settled.is_err() {
+        // Best effort: nothing else is left to try, and the caller gets the first error.
+        let _ = store.remove(id);
+    }
+    settled
 }
 
 impl Server {

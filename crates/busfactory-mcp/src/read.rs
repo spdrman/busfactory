@@ -11,7 +11,7 @@ use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::live_tools::LiveTools;
-use busfactory_core::workflow::compile::{capability_problems_with, compile};
+use busfactory_core::workflow::compile::{capability_problems, compile};
 use busfactory_core::workflow::{self, Workflow};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -629,7 +629,7 @@ impl Server {
         if let Ok(wf) = Workflow::parse(&stem, &text) {
             // The tools saved to the config count too; a file that cannot be read counts for nothing.
             let live = LiveTools::open(&self.config.join("live-tools.toml")).unwrap_or_default();
-            checked.errors.extend(capability_problems_with(&wf, &found.agents, &live));
+            checked.errors.extend(capability_problems(&wf, &found.agents, &live));
             checked.ok = checked.errors.is_empty();
         }
         let row = |p: &workflow::Problem| json!({ "path": path, "step": p.step, "field": p.field, "message": p.message });

@@ -191,17 +191,17 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     assert_eq!(capability_problems(&wf, &agents, &LiveTools::default()).len(), 1);
 
     let live = LiveTools::default();
-    assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1);
+    assert_eq!(capability_problems(&wf, &agents, &live).len(), 1);
     live.run_line("add tea --agents plan", None).unwrap();
-    assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1, "a tool for another agent grants nothing here");
+    assert_eq!(capability_problems(&wf, &agents, &live).len(), 1, "a tool for another agent grants nothing here");
     live.run_line("add glab --agents explore", None).unwrap();
-    assert!(capability_problems_with(&wf, &agents, &live).is_empty());
+    assert!(capability_problems(&wf, &agents, &live).is_empty());
 
     let net = "[[step]]\nagent = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";
     let wf = Workflow::parse("t", net).unwrap();
-    assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1);
+    assert_eq!(capability_problems(&wf, &agents, &live).len(), 1);
     live.run_line("add curl --agents explore --grants network", None).unwrap();
-    assert!(capability_problems_with(&wf, &agents, &live).is_empty());
+    assert!(capability_problems(&wf, &agents, &live).is_empty());
 }
 
 #[test]

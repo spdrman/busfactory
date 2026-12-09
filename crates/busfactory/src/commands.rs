@@ -292,7 +292,7 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
         let mut v = workflow::validate(text, stem, &roster);
         // A step that requires what its agent can't do (#283) is an error too.
         if let Ok(wf) = workflow::Workflow::parse(stem, text) {
-            v.errors.extend(workflow::compile::capability_problems_with(&wf, &agents, &live));
+            v.errors.extend(workflow::compile::capability_problems(&wf, &agents, &live));
         }
         let tag = |list: Vec<Problem>| list.into_iter().map(|p| (path.clone(), p)).collect::<Vec<_>>();
         errors.extend(tag(v.errors));
