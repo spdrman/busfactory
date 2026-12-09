@@ -4,10 +4,11 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
 use busfactory_core::live_tools::LiveTools;
+use busfactory_core::mcp_caps::Policy;
 use busfactory_core::Redactor;
 use busfactory_extension::registry::Registry;
 use busfactory_mcp::{Caps, SessionLink};
@@ -23,8 +24,15 @@ const EXT_TOOLS: [&str; 5] = [
     "extension_remove",
 ];
 
-/// A session whose `tool` requests go to a real registry, as the terminal's control socket does.
-struct Session(Arc<LiveTools>);
+/// The terminal session as this process sees it: `tool` requests go to a real registry, and the
+/// capabilities (what the keyboard allowed, the lock, what a client switched on) are the session's own
+/// policy, as the control socket serves them. A client that shows the token is accepted.
+struct Session {
+    live: LiveTools,
+    policy: Mutex<Policy>,
+}
+
+const TOKEN: &str = "tok-j477";
 
 impl SessionLink for Session {
     fn list(&self) -> Result<Value, String> {
@@ -34,19 +42,41 @@ impl SessionLink for Session {
         Ok("01JCABCDEF0123456789XYZABC".into())
     }
     fn call(&self, client: &str, request: Value) -> Result<Value, String> {
-        assert_eq!(request["op"], "tool");
-        self.0.apply(&request, Some(client))
+        let accepted = request["client_token"].as_str() == Some(TOKEN);
+        let strings = |v: &Value| v.as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect::<Vec<_>>());
+        match request["op"].as_str() {
+            Some("tool") => self.live.apply(&request, Some(client)),
+            Some("capabilities") => {
+                let mut policy = self.policy.lock().unwrap();
+                policy.report(&strings(&request["base"]), &strings(&request["tools"]), request["devq"] == true);
+                Ok(policy.view(client, accepted))
+            }
+            Some("capability") if accepted => self.policy.lock().unwrap().change(client, request["capability"].as_str().unwrap_or(""), request["on"] == true),
+            Some("capability") => Err("this client is not accepted: ask the user to accept it at the busfactory keyboard".into()),
+            _ => Ok(json!({"accepted": true})),
+        }
     }
 }
 
-fn server(on: bool) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<LiveTools>) {
-    let live = Arc::new(LiveTools::default());
+/// Every test's clients show the same token, from the file the client side reads.
+fn token_file() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let file = std::env::temp_dir().join(format!("j477-client-token-{}", std::process::id()));
+        std::fs::write(&file, TOKEN).unwrap();
+        std::env::set_var("BUSFACTORY_CLIENT_TOKEN_FILE", file);
+    });
+}
+
+fn server(on: bool) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Session>) {
+    token_file();
+    let sess = Arc::new(Session { live: LiveTools::default(), policy: Mutex::default() });
     let mut caps = Caps::default();
     if on {
         caps.allow("tools").unwrap();
     }
     let (s, home) = common::server(caps, Redactor::new());
-    (s.with_session(Arc::new(Session(live.clone()))), home, live)
+    (s.with_session(sess.clone()), home, sess)
 }
 
 fn call(s: &busfactory_mcp::Server, name: &str, args: Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
@@ -79,9 +109,9 @@ fn j477_the_tool_and_extension_tools_are_listed_only_with_allow_tools() {
 
 #[test]
 fn j477_a_client_can_add_list_and_remove_a_tool() {
-    let (s, _home, live) = server(true);
+    let (s, _home, sess) = server(true);
     ok(&s, "tool_add", json!({"pattern": "tea", "description": "gitea cli", "agents": ["explore"]}));
-    let t = &live.list()[0];
+    let t = &sess.live.list()[0];
     assert_eq!(t.pattern.to_string(), "bash(tea *)");
     assert_eq!((t.description.as_str(), t.agents.clone()), ("gitea cli", vec!["explore".to_owned()]));
     // Tagged with the client that did it.
@@ -90,14 +120,14 @@ fn j477_a_client_can_add_list_and_remove_a_tool() {
     assert_eq!(listed["tools"][0]["pattern"], "bash(tea *)");
     assert_eq!(listed["tools"][0]["approved"], false);
     ok(&s, "tool_remove", json!({"pattern": "bash(tea *)"}));
-    assert!(live.list().is_empty());
+    assert!(sess.live.list().is_empty());
 }
 
 #[test]
 fn j477_a_tool_added_over_mcp_cannot_run_unattended() {
-    let (s, _home, live) = server(true);
+    let (s, _home, sess) = server(true);
     ok(&s, "tool_add", json!({"pattern": "tea"}));
-    assert!(!live.list()[0].approved, "it starts at ask until the keyboard allows it");
+    assert!(!sess.live.list()[0].approved, "it starts at ask until the keyboard allows it");
     let r = call(&s, "tool_add", json!({"pattern": "bash(sudo *)"})).unwrap();
     assert_eq!(r.is_error, Some(true));
     let r = call(&s, "tool_add", json!({"pattern": "tea", "approved": true}));
@@ -106,47 +136,47 @@ fn j477_a_tool_added_over_mcp_cannot_run_unattended() {
 
 #[test]
 fn j477_with_tools_off_every_call_is_refused_and_names_the_command_that_enables_it() {
-    let (s, _home, live) = server(false);
+    let (s, _home, sess) = server(false);
     for name in TOOL_TOOLS.iter().chain(&EXT_TOOLS) {
         let e = call(&s, name, json!({})).expect_err(name);
         assert_eq!(e.code.0, -32602, "{name}");
         assert!(e.message.contains("/mcp allow tools"), "{name}: {}", e.message);
     }
-    assert!(live.list().is_empty());
+    assert!(sess.live.list().is_empty());
 }
 
 #[test]
 fn j477_a_client_cannot_switch_tools_on_for_itself_and_the_keyboard_can() {
-    let (s, _home, live) = server(false);
+    let (s, _home, sess) = server(false);
     let r = call(&s, "capability_allow", json!({"capability": "tools"})).unwrap();
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("/mcp allow tools"), "{}", text(&r));
     assert!(call(&s, "tool_add", json!({"pattern": "tea"})).is_err());
     // The keyboard switches it on, the tools show up for the client, and they work.
-    let said = s.control().command("/mcp allow tools");
-    assert!(!said.contains("not a capability"), "{said}");
+    let said = sess.policy.lock().unwrap().keyboard(true, "tools", None).unwrap();
+    assert!(said.contains("tools"), "{said}");
     assert!(s.tools_for("claude-code").iter().any(|t| t.name == "tool_add"));
     ok(&s, "tool_add", json!({"pattern": "tea"}));
-    assert_eq!(live.list().len(), 1);
+    assert_eq!(sess.live.list().len(), 1);
 }
 
 #[test]
 fn j477_with_the_session_locked_the_tools_stay_as_the_keyboard_left_them() {
-    let (s, _home, _live) = server(false);
-    s.control().command("/mcp lock");
+    let (s, _home, sess) = server(false);
+    sess.policy.lock().unwrap().lock(true);
     let r = call(&s, "capability_allow", json!({"capability": "tools"})).unwrap();
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("locked") && text(&r).contains("/mcp unlock"), "{}", text(&r));
     let e = call(&s, "tool_add", json!({"pattern": "tea"})).expect_err("refused");
     assert!(e.message.contains("/mcp allow tools"), "{}", e.message);
-    s.control().command("/mcp unlock");
-    s.control().command("/mcp allow tools");
+    sess.policy.lock().unwrap().lock(false);
+    sess.policy.lock().unwrap().keyboard(true, "tools", None).unwrap();
     ok(&s, "tool_add", json!({"pattern": "tea"}));
 }
 
 #[test]
 fn j477_a_call_is_audited_with_the_client_that_made_it() {
-    let (s, home, _live) = server(true);
+    let (s, home, _sess) = server(true);
     ok(&s, "tool_add", json!({"pattern": "tea"}));
     let lines = common::audit_lines(&home);
     let line = lines.iter().find(|l| l["tool"] == "tool_add").expect("an audit line");
@@ -184,7 +214,7 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
 
 #[test]
 fn j477_a_client_can_search_install_verify_update_and_remove_an_extension() {
-    let (s, home, _live) = server(true);
+    let (s, home, _sess) = server(true);
     let id = publish(&home, "0.1.0");
     let found = ok(&s, "extension_search", json!({"query": "mycli"}));
     assert_eq!(found["extensions"][0]["id"], id);
@@ -212,7 +242,7 @@ fn j477_a_client_can_search_install_verify_update_and_remove_an_extension() {
 
 #[test]
 fn j477_an_extension_install_takes_no_secret_and_keeps_the_cli_checks() {
-    let (s, home, _live) = server(true);
+    let (s, home, _sess) = server(true);
     let id = publish(&home, "0.1.0");
     for extra in ["token", "key", "password", "secret", "accept"] {
         let mut args = json!({"spec": id});
@@ -247,7 +277,7 @@ fn undeclared(schema: &Value, value: &Value, at: &str, out: &mut Vec<String>) {
 
 #[test]
 fn j490_every_output_schema_closes_and_declares_what_the_tool_returns() {
-    let (s, home, _live) = server(true);
+    let (s, home, _sess) = server(true);
     let id = publish(&home, "0.1.0");
     let listed: Vec<Value> = s
         .tools()

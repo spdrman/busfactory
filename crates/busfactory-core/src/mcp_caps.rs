@@ -52,7 +52,13 @@ mod tests {
             assert!(ALL.contains(&cap), "{cap} is a command capability and must be known");
             assert!(!client_can(cap), "{cap} stays the keyboard's");
         }
-        assert!(!ALL.contains(&"tools"), "tools is #490's");
+        // #477: the tool and extension tools are one capability, and a client cannot switch it on.
+        assert!(ALL.contains(&"tools"), "tools is a capability the keyboard can switch on");
+        assert!(!client_can("tools"), "tools stays the keyboard's");
+        let mut p = Policy::default();
+        let refused = p.change("claude-code", "tools", true).unwrap_err();
+        assert!(refused.contains("/mcp allow tools"), "{refused}");
+        assert!(p.keyboard(true, "tools", None).is_ok());
         let mut all = ALL.to_vec();
         all.sort_unstable();
         all.dedup();
