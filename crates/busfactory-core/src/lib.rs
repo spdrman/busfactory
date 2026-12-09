@@ -16,6 +16,7 @@ pub mod error;
 pub mod hooks;
 pub mod ids;
 pub mod mcp;
+pub mod mcp_caps;
 pub mod mem;
 pub mod msg;
 pub mod orchestrator;

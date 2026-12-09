@@ -202,7 +202,12 @@ pub struct Scene<'a> {
     pub presented: Option<&'a busfactory_core::attach::Presented>,
     /// The connect request's pop-up: what it is for, what was typed, and what the last try said.
     pub popup: Option<(&'a busfactory_core::attach::Waiting, &'a str, &'a str)>,
+    /// A line of news over the top right corner for a few seconds (#476).
+    pub toast: Option<&'a str>,
 }
+
+/// How long a toast stays on the screen.
+const TOAST_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// Dotted cells in `dim`, with a brighter `●` at step `at` of the path when there is one. Only
 /// blank cells are drawn on, so a connector never cuts through a box.
@@ -645,6 +650,9 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     if let Some((w, typed, note)) = sc.popup {
         widgets::connect_request(buf, full, w, typed, note, th);
     }
+    if let Some(text) = sc.toast {
+        widgets::toast(buf, full, text, th);
+    }
     if th.ascii {
         glyphs::sweep(buf);
     }
@@ -690,6 +698,10 @@ pub struct Ui {
     /// What is typed in the connect request's pop-up, and what its last try said (#474).
     pub popup_typed: String,
     pub popup_note: String,
+    /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
+    pub mcp: busfactory_core::mcp_caps::Policy,
+    /// A client's change, shown for a few seconds. Set when it is made.
+    pub toast: Option<(String, std::time::Instant)>,
     /// Ticks reach the screen (a run is running, advice is typing). Off, the tick counter only
     /// matters through the prompt's cursor, so a frame is drawn when that blinks and no oftener.
     pub animating: bool,
@@ -718,6 +730,7 @@ struct State {
     remote: Option<String>,
     presented: Option<busfactory_core::attach::Presented>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
+    toast: Option<String>,
     devq: u64,
 }
 
@@ -739,6 +752,8 @@ impl Ui {
             presented: None,
             popup_typed: String::new(),
             popup_note: String::new(),
+            mcp: busfactory_core::mcp_caps::Policy::default(),
+            toast: None,
             animating: true,
             seen: 0,
             pending: false,
@@ -765,6 +780,9 @@ impl Ui {
         let size = term.size()?;
         let now = (size.width, size.height);
         let chrome = Chrome::read(g);
+        if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > TOAST_FOR) {
+            self.toast = None;
+        }
         let waiting = self.attach.waiting();
         if waiting.is_none() {
             self.popup_typed.clear();
@@ -783,6 +801,7 @@ impl Ui {
             remote: self.remote.clone(),
             presented: self.presented.clone(),
             popup: waiting.clone().map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
+            toast: self.toast.as_ref().map(|(t, _)| t.clone()),
             devq: chrome
                 .modal
                 .as_deref()
@@ -811,6 +830,7 @@ impl Ui {
             remote: self.remote.as_deref(),
             presented: self.presented.as_ref(),
             popup: waiting.as_ref().map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
+            toast: self.toast.as_ref().map(|(t, _)| t.as_str()),
         };
         let mut drawn = None;
         term.draw(|f| {

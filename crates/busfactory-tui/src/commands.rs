@@ -377,6 +377,20 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
+        name: "mcp",
+        args: "allow <cap> [client] | deny <cap> [client] | status | lock | unlock",
+        help: "what MCP clients may do, at the keyboard only (a client cannot send it)",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(35, 0, 0),
+        // The keyboard's line is taken before it gets here (`remote::keyboard`); a line that
+        // arrives through `send` is only checked, and a client's is refused by `remote::checked`.
+        run: |c, _| parse_mcp(c.args).map(|_| ()),
+    },
+    Spec {
         name: "agents",
         args: "",
         help: "the agents screen",
@@ -991,6 +1005,32 @@ pub fn pick(name: &str, via: Via, run: Option<RunId>, env: &Env, out: &mut Out) 
 pub fn carries_key(line: &str) -> bool {
     let mut words = line.split_whitespace();
     words.next() == Some("/login") && words.nth(1).is_some()
+}
+
+/// What `/mcp` asks for (#476).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpCmd {
+    /// The whole session's set, or with a client its own set.
+    Allow { cap: String, client: Option<String> },
+    Deny { cap: String, client: Option<String> },
+    Status,
+    Lock,
+    Unlock,
+}
+
+/// The arguments of a `/mcp` line. `Err` is the usage sentence.
+pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
+    let mut w = args.split_whitespace();
+    match (w.next(), w.next(), w.next(), w.next()) {
+        (Some(verb @ ("allow" | "deny")), Some(cap), client, None) => {
+            let (cap, client) = (cap.to_owned(), client.map(busfactory_core::remote::client_name));
+            Ok(if verb == "allow" { McpCmd::Allow { cap, client } } else { McpCmd::Deny { cap, client } })
+        }
+        (Some("status"), None, None, None) => Ok(McpCmd::Status),
+        (Some("lock"), None, None, None) => Ok(McpCmd::Lock),
+        (Some("unlock"), None, None, None) => Ok(McpCmd::Unlock),
+        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
+    }
 }
 
 /// What a line of text means: a slash command becomes the messages it stands for, anything else

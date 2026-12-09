@@ -370,6 +370,23 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
             },
             false,
         ),
+        "capability" => (
+            Ask::Capability {
+                token: field("client_token")?,
+                capability: field("capability")?,
+                on: v.get("on").and_then(Value::as_bool).ok_or("missing boolean field \"on\"")?,
+            },
+            true,
+        ),
+        "capabilities" => (
+            Ask::Capabilities {
+                token: v.get("client_token").and_then(Value::as_str).map(str::to_owned),
+                base: strings(v.get("base")),
+                tools: strings(v.get("tools")),
+                devq: v.get("devq").and_then(Value::as_bool).unwrap_or(false),
+            },
+            false,
+        ),
         "present" => (
             Ask::Present {
                 title: field("title")?,
@@ -384,7 +401,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call, capability, capabilities or present".into(),
             )
         }
     })

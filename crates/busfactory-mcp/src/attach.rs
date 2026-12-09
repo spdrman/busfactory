@@ -108,6 +108,12 @@ fn token_file(client: &str) -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&home).join(".local/state/busfactory/accept").join(format!("{}.token", safe.trim_start_matches('.'))))
 }
 
+/// The token the session handed `client` when the keyboard accepted it, if this process has it.
+pub(crate) fn client_token(client: &str) -> Option<String> {
+    let token = std::fs::read_to_string(token_file(client)?).ok()?;
+    Some(token.trim().to_owned()).filter(|t| !t.is_empty())
+}
+
 /// The file 0600 in a directory 0700.
 fn store_token(file: &std::path::Path, token: &str) -> std::io::Result<()> {
     use std::io::Write;

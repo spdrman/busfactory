@@ -35,7 +35,6 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
-pub use capability::Control;
 pub use confirm::ConfirmConfig;
 use confirm::Confirm;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
@@ -115,6 +114,15 @@ impl Caps {
 
     /// Turns on what one `--allow` value names. `Err` is a value the server does not know.
     pub fn allow(&mut self, cap: &str) -> Result<(), String> {
+        if self.set(cap, true) {
+            Ok(())
+        } else {
+            Err(format!("--allow {cap:?} is not something the server can allow"))
+        }
+    }
+
+    /// Switches `cap` on or off. False for a name that is not a capability, and nothing changes.
+    pub(crate) fn set(&mut self, cap: &str, on: bool) -> bool {
         let flag = match cap {
             "write" => &mut self.write,
             "gates" => &mut self.gates,
@@ -129,10 +137,10 @@ impl Caps {
             "attach" => &mut self.attach,
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
-            other => return Err(format!("--allow {other:?} is not something the server can allow")),
+            _ => return false,
         };
-        *flag = true;
-        Ok(())
+        *flag = on;
+        true
     }
 
     /// Whether the `--allow` value `cap` is on.
@@ -226,7 +234,7 @@ impl Server {
             std::time::Duration::ZERO,
         );
         Ok(Self {
-            shared: Arc::new(capability::Shared::new(caps, audit.clone())),
+            shared: Arc::new(capability::Shared::new(caps)),
             config: paths.config.clone(),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
@@ -256,8 +264,8 @@ impl Server {
     /// The way into a live session (#274). Without it no session tool is listed, whatever the
     /// flags say.
     pub fn with_session(mut self, link: Arc<dyn SessionLink>) -> Self {
+        self.shared.set_link(link.clone());
         self.session = Some(link);
-        self.shared.session.store(true, std::sync::atomic::Ordering::Relaxed);
         self
     }
 
@@ -289,7 +297,7 @@ impl Server {
 
     /// The tools the process's flags enable, in the epic's table order. A tool that is off is not listed.
     pub fn tools(&self) -> Vec<Tool> {
-        listing(&self.caps(), self.session.is_some(), self.devq.is_some())
+        self.tools_for("client")
     }
 
     /// One `tools/call`, the only way in. It holds what a caller must not be able to skip: the
@@ -323,7 +331,9 @@ impl Server {
         let args = args.map_or(Value::Null, Value::Object);
         let (mut run, mut session) = (None, None);
         let who = client.map_or("client", |c| c.name.as_str());
-        let result = match self.admit(name, &args, now, &self.shared.merged(who)) {
+        // The session holds the truth: what the keyboard changed since the last call is learned here.
+        self.shared.sync(who);
+        let result = match self.admit(name, &args, now, who) {
             Ok(None) => self.dispatch(name, &args, who, now, &mut run, &mut session),
             Ok(Some(refused)) => Ok(refused),
             Err(e) => Err(e),
@@ -363,7 +373,8 @@ impl Server {
             let started = Instant::now();
             let args = args.map_or(Value::Null, Value::Object);
             let who = client.map_or("client", |c| c.name.as_str());
-            let result = match self.admit(name, &args, now, &self.shared.merged(who)) {
+            self.shared.sync(who);
+            let result = match self.admit(name, &args, now, who) {
                 Ok(None) => self.devq_tool(who, name, &args).await,
                 Ok(Some(refused)) => Ok(refused),
                 Err(e) => Err(e),
@@ -413,7 +424,7 @@ impl Server {
         name: &str,
         args: &Value,
         now: Instant,
-        caps: &Caps,
+        who: &str,
     ) -> Result<Option<CallToolResult>, ErrorData> {
         if args.to_string().len() > MAX_ARGS_BYTES {
             return Err(ErrorData::invalid_params(
@@ -421,12 +432,16 @@ impl Server {
                 None,
             ));
         }
-        if !listing(caps, self.session.is_some(), self.devq.is_some()).iter().any(|t| t.name == name) {
+        if !self.shared.tools_for(who).iter().any(|t| t.name == name) {
             // The name is the client's text, so it goes through the redactor like everything else.
             // A tool that exists but is off says which command turns it on.
-            let hint = self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
-                format!(": it is off. Enable it with /mcp allow {cap} at the keyboard{}", if capability::client_can(cap) { " or capability_allow" } else { "" })
-            });
+            let hint = if matches!(name, "capability_allow" | "capability_deny") {
+                ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
+            } else {
+                self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
+                    format!(": it is off. Enable it with /mcp allow {cap} at the keyboard{}", if busfactory_core::mcp_caps::client_can(cap) { " or capability_allow" } else { "" })
+                })
+            };
             return Err(ErrorData::invalid_params(
                 format!("unknown tool {}{hint}", self.redactor.redact(name)),
                 None,
@@ -559,8 +574,10 @@ impl ServerHandler for Server {
         request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.shared.remember(&context.peer);
-        let tools = self.tools_for(context.client_info().as_ref().map_or("client", |c| c.name.as_str()));
+        let who = context.client_info();
+        let who = who.as_ref().map_or("client", |c| c.name.as_str());
+        self.shared.remember(&context.peer, who);
+        let tools = self.tools_for(who);
         let start = match request.and_then(|r| r.cursor) {
             None => 0,
             Some(c) => c
@@ -586,7 +603,7 @@ impl ServerHandler for Server {
             return Ok(stop);
         }
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
-        self.shared.remember(&context.peer);
+        self.shared.remember(&context.peer, client.as_ref().map_or("client", |c| c.name.as_str()));
         let answered = self
             .call_async(client.as_ref(), addr, &request.name, request.arguments, Instant::now())
             .await
@@ -695,7 +712,7 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
+pub(crate) fn listing(caps: &Caps, session: bool, devq: bool, changeable: bool) -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -732,7 +749,7 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
         ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false),
     )];
     tools.extend(read::tools());
-    tools.extend(capability::tools());
+    tools.extend(capability::tools(changeable));
     if caps.write {
         tools.extend(write::tools());
     }
