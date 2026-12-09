@@ -32,7 +32,7 @@ fn first_paint(flags: &[&str]) -> (String, bool) {
         .spawn()
         .unwrap();
     let (tx, rx) = mpsc::channel();
-    let mut reader = File::from(std::os::fd::OwnedFd::from(master));
+    let mut reader = File::from(master);
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok(n) = reader.read(&mut buf) {
