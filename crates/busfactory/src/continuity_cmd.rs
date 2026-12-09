@@ -91,22 +91,6 @@ pub fn ledger(cmd: &LedgerCmd, g: &Global) -> Result<u8, BusfactoryError> {
     Ok(0)
 }
 
-/// One handoff as `handoff list --json` shows it.
-fn summary(path: &Path) -> Value {
-    let topic = path.parent().and_then(Path::file_name).map(|t| t.to_string_lossy().into_owned());
-    let mut v = json!({ "path": path, "topic": topic });
-    if let Some(h) = std::fs::read_to_string(path).ok().and_then(|t| Handoff::parse(&t).ok()) {
-        for k in ["session", "date", "status", "outcome"] {
-            v[k] = h.text(k).map_or(Value::Null, Value::String);
-        }
-        v["goal"] = h.goal().into();
-        v["now"] = h.now().into();
-    } else {
-        v["error"] = "does not parse as a handoff".into();
-    }
-    v
-}
-
 pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, BusfactoryError> {
     let (layout, _) = open(g)?;
     // `list` and `show` look in one topic only when `--topic` names it.
@@ -150,10 +134,10 @@ pub fn handoff(cmd: &HandoffCmd, g: &Global) -> Result<u8, BusfactoryError> {
         HandoffCmd::List => {
             let found = handoff::list(&layout.handoffs(), topic);
             if g.json {
-                print_json(&json!({ "handoffs": found.iter().map(|p| summary(p)).collect::<Vec<_>>() }))?;
+                print_json(&json!({ "handoffs": found.iter().map(|p| handoff::summary(p)).collect::<Vec<_>>() }))?;
             } else {
                 for p in &found {
-                    let s = summary(p);
+                    let s = handoff::summary(p);
                     let field = |k: &str| s[k].as_str().unwrap_or("-").to_owned();
                     println!("{}\t{}\t{}\t{}", p.display(), field("status"), field("outcome"), field("goal"));
                 }

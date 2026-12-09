@@ -53,7 +53,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 
 ## Read tools
 
-All seven are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
+The seven tools below, and the ones in the next section, are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
 
 | Tool | What it does |
 |---|---|
@@ -68,6 +68,29 @@ All seven are read-only (`readOnlyHint`), never destructive and never open-world
 `workflow_plan` came with the compiler (#283) and is listed after the six older tools, which keep their names, arguments and output schemas. For a workflow that uses routes they answer inside the same schemas: `workflow_get` shows the steps' four old fields, and `workflow_explain` and `workflow_dry_run` follow the routes (a step's `{{prev.summary}}` is the step its one route comes from). `workflow_validate` also reports a step that `requires` a capability its agent has no tool for. `workflow_run` refuses a workflow that only the scheduler (#288) can run, before it starts anything.
 
 `scope` is `project` or `user`; left out, the project's file wins. The read tools see the workflows inside `*.busfactory` bundles in both directories, read in memory through every bundle check (`docs/spec/06-cli.md` section 9); inside one directory a loose file wins over a bundled one of the same name, and `path` is the bundle's. Budgets in `workflow_dry_run` are the built-in defaults, because the server does not read `config.toml`. Likewise, `agents.extra_dirs` is not on the roster.
+
+## More read tools (the rest of the CLI)
+
+These sit on the default surface too, each with the same `readOnlyHint`, an `outputSchema` and an input that refuses a field it does not name. They read files and nothing else: no credential is looked up, no provider is called and no process is started, so they work with no account set up. What leaves goes through the redactor, and paths are shown relative to the project or to `~`.
+
+| Tool | CLI command | What it does |
+|---|---|---|
+| `agent_show {name}` | `agent show` | one agent definition in full, with its scope and path |
+| `agent_where` | `agent where` | the directories definitions are read from, and whether each exists |
+| `agent_stats {name, last?}` | `agent stats` | runs by status, turns and cost over the newest `last` (20) runs |
+| `skill_list`, `skill_show {name}` | `skill list`, `skill show` | the skills of the project and the user, and one body |
+| `account_list` | `account list` | name, provider, label, how the key is held (a word such as `env` or `keyring`), default model, enabled. Never a key, and not where it lives |
+| `saved_session_list`, `saved_session_show {id}` | `session list`, `session show` | the sessions `busfactory run` saved (`session_list` is the live terminal sessions, which needs its own `--allow`) |
+| `handoff_list {topic?}`, `handoff_show {path?, topic?}` | `handoff list`, `handoff show` | handoffs, newest first. A `path` has to be a `.yaml` file under the handoff directory |
+| `ledger_show {topic?}` | `ledger show` | the ledger of a topic, section by section |
+| `memory_recall {query, k?}` | `memory recall` | the best matches in the memory, ledger and handoff files. The index is built in memory for the call, so nothing on disk changes |
+| `runs_list`, `runs_inspect {run, node?, event?}` | `runs list`, `runs inspect` | the recorded runs under the state directory's `traces`, which a client cannot point elsewhere |
+| `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
+| `schedule_print {name?, bin?}` | `schedule print` | the crontab line, launchd plist and systemd units of a `[[schedule]]`. Installs and writes nothing; `bin` has to be an absolute path |
+| `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
+| `version` | `version` | the version of this build |
+
+Left out on purpose: `sessions list` (it asks the `claude` binary for its sessions, which starts a process, and the live sessions are `session_list` under `--allow session-list`), `account show` and `account test` (they resolve a credential), and `doctor --session` and `doctor --devq`.
 
 ## Write tools (`--allow write`)
 

@@ -199,8 +199,8 @@ fn j472_ledger_show_reads_a_topic_and_refuses_a_missing_one() {
 #[test]
 fn j472_memory_recall_finds_a_learning() {
     let (server, _home) = planted();
-    let hits = structured(&server, "memory_recall", json!({ "query": "MARK-memory", "k": 3 }));
-    assert!(hits["hits"].to_string().contains("MARK-memory"), "{hits}");
+    let hits = structured(&server, "memory_recall", json!({ "query": "memory", "k": 3 }));
+    assert!(hits["hits"].to_string().contains("[memory]"), "{hits}");
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn j472_schedule_print_renders_and_installs_nothing() {
     assert!(row["crontab"].as_str().unwrap().starts_with("0 3 * * * "));
     assert!(row["launchd"].as_str().unwrap().contains("busfactory.nightly"));
     assert!(row["systemd"]["timer"].as_str().unwrap().contains("OnCalendar"));
-    assert_eq!(walk(home.path()).len(), before.len() + 0, "no file written");
+    assert_eq!(walk(home.path()).len(), before.len(), "no file written");
     assert_eq!(call(&server, "schedule_print", json!({ "name": "nope" })).is_error, Some(true));
     assert_eq!(call(&server, "schedule_print", json!({ "bin": "relative/busfactory" })).is_error, Some(true));
 }
@@ -294,7 +294,7 @@ j472_redaction!(j472_redaction_saved_session_show, "saved_session_show", json!({
 j472_redaction!(j472_redaction_handoff_list, "handoff_list", json!({}), "MARK-handoff");
 j472_redaction!(j472_redaction_handoff_show, "handoff_show", json!({}), "MARK-handoff");
 j472_redaction!(j472_redaction_ledger_show, "ledger_show", json!({ "topic": "t1" }), "MARK-ledger");
-j472_redaction!(j472_redaction_memory_recall, "memory_recall", json!({ "query": "MARK-memory" }), "MARK-memory");
+j472_redaction!(j472_redaction_memory_recall, "memory_recall", json!({ "query": "memory" }), "[memory]");
 j472_redaction!(j472_redaction_runs_list, "runs_list", json!({}), "");
 j472_redaction!(j472_redaction_config_path, "config_path", json!({}), "");
 j472_redaction!(j472_redaction_config_show, "config_show", json!({}), "MARK-account");

@@ -1,0 +1,46 @@
+//! `ledger show`: the ledger of one topic.
+
+use busfactory_core::continuity::{clean_topic, ledger};
+use rmcp::model::Tool;
+use serde_json::{json, Value};
+
+use super::{tool, Answer};
+use crate::read::{failed, take};
+use crate::Server;
+
+pub(super) fn tools() -> Vec<Tool> {
+    vec![tool(
+        "ledger_show",
+        "The continuity ledger of a topic (the newest one's when it is left out), section by section.",
+        json!({ "topic": { "type": "string" } }),
+        &[],
+        json!({ "topic": { "type": "string" }, "path": { "type": "string" }, "updated": { "type": ["string", "null"] }, "sections": { "type": "object" } }),
+        &["topic", "path", "sections"],
+    )]
+}
+
+pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
+    if name != "ledger_show" {
+        return None;
+    }
+    Some(take(args, name, &["topic"]).map(|map| {
+        let topic = match map.get("topic").and_then(Value::as_str).map(clean_topic).transpose() {
+            Ok(t) => t,
+            Err(e) => return failed(server, &e),
+        };
+        let layout = match super::layout(server, topic.as_deref()) {
+            Ok((l, _)) => l,
+            Err(e) => return failed(server, &e),
+        };
+        let l = match ledger::read(&layout) {
+            Ok(Some(l)) => l,
+            Ok(None) => return failed(server, &format!("no ledger for the topic {}", layout.topic)),
+            Err(e) => return failed(server, &e.to_string()),
+        };
+        let sections: serde_json::Map<String, Value> = l.sections.iter().map(|(n, b)| (n.clone(), b.clone().into())).collect();
+        server.data_result(
+            "a continuity ledger",
+            json!({ "topic": l.topic, "path": server.shorten(&layout.ledger().to_string_lossy()), "updated": l.updated, "sections": sections }),
+        )
+    }))
+}
