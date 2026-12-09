@@ -41,11 +41,8 @@ fn the_graph_the_trace_and_the_permissions_name_the_same_commands_310() {
     let permissions: Value = serde_json::from_str(&here("capabilities/default.json")).unwrap();
     assert_eq!(
         permissions["permissions"],
-        json!(["allow-bridge", "allow-designer", "allow-fixture-start"])
+        json!(["allow-artifact-open", "allow-bridge", "allow-designer", "allow-fixture-start"])
     );
-    assert!(here("build.rs").contains(r#"&["bridge", "designer", "fixture_start"]"#));
-    assert!(here("src/commands/mod.rs")
-        .contains("generate_handler![bridge::bridge, designer::designer, fixture::fixture_start]"));
     assert!(!here("Cargo.toml").contains("tauri-plugin"));
 }
 

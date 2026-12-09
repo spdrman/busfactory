@@ -9,6 +9,8 @@ publish.workspace = true
 
 [dependencies]
 aibus-core.workspace = true
+# The devq tools (#420) go through this crate's client trait, so no transport comes with them.
+aibus-devq-core.workspace = true
 # D-13: the three features, plus `elicitation` and `request-state` for E12 (the form types, and the
 # HMAC seal for `requestState`; neither pulls a transport) and nothing else. `client`, `auth*`, `reqwest` and the HTTP transports
 # would bring a second `reqwest`, which `deny.toml` bans.

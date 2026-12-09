@@ -67,7 +67,7 @@ const lost = agent("lost", null, { role: "stray", level: "unavailable" });
 function Harness({ nodes }: { nodes: ReturnType<typeof agent>[] }) {
   const [selection, select] = useState<Selection | null>(null);
   return (
-    <TraceContext.Provider value={{ run: "r", invoke, graph: graphOf(nodes), events: [], selection, select }}>
+    <TraceContext.Provider value={{ run: "r", invoke, graph: graphOf(nodes), selection, select }}>
       <GraphView />
       <InspectorView />
     </TraceContext.Provider>

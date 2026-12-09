@@ -260,6 +260,92 @@ I wrote the review, the compatibility matrix and the gate checklist (docs/SECURI
 * **Extension authoring tried by a third party.** The docs and the template exist; nobody who did not write them has followed them.
 * **Windows, Linux aarch64 and macOS x86_64** smoke runs (docs/RELEASE.md).
 
+## #427 Scheduler, journal and extension host on `workflow run`
+
+I wired `workflow run` onto the scheduler. These parts are not in it...
+
+* **One step at a time.** `max_parallel` is accepted and not used.
+* **A declared retry that asks first** (`on_fail = "retry:N:ask"`), for a chain whose author wants a yes before a step with side effects runs again. Today the opt-in is `[approvals]`, which is asked on every re-run.
+* **`openrouter` runtime and isolation on vendor steps** have no host, so such a file starts nothing.
+* **Approval inside a session or the TUI.** Only the command line answers one. `Scheduler::deny` has no command either.
+* **MCP `workflow_run`** still refuses what the chain runner could not run.
+* **`max_wall_seconds` counts one process.** A resumed run starts the clock again.
+* **A cancelled or failed run is not retried from the command line** (`durable::Run::retry` has no caller).
+* **An account fallback during an aibus step** can move it to another provider after consent was decided.
+* **Vendor CLIs were only run as stand-ins.** The live Claude Code, Codex and OpenRouter demo of docs/V1-GATE.md has still not been run.
+
+## #429 fork and send hardening (of #348)
+
+The four `#373` items above (fork, the global lock, the socket re-check with the peer check, failing closed on managed settings) are done. Left over:
+
+* The fork has not been run against a real Claude Code, only a stand-in replaying a captured stream. The live check of the `[aibus]` message line is still open.
+* The peer credential refusal has no test: it needs a listener of another user behind a socket of mine.
+* The fork is headless and one prompt long. The reply is not kept (metadata only); `claude --resume <new id>` opens it. There is no `/fork` on the TUI.
+* A socket sitting directly in a shared directory such as `/tmp` is now refused. I have not checked where a real Claude Code puts its inbox socket on every OS.
+
+## #428 Codex sessions (phase 3a of #348)
+
+* **No live check.** Everything about Codex comes from its docs and source and a fake daemon in the tests. Not run against a real Codex: the socket path and upgrade, the `thread/read` fields (`cwd`, `source`, `cliVersion`), that the hook `session_id` is the thread id (a fork may differ), and that trusted hooks reach the receiver.
+* **Steer and interrupt are off.** Turning them on needs the live check that a second client can act on a terminal's thread, and then the same confirm, one-controller lock, audit row and rate limit that `control::send` gives Claude Code.
+* **A TUI with its own embedded server** (no daemon) is not listed. That is by design.
+* **`thread/status/changed`** is only picked up while the list is being asked for; `--follow` redraws on hook events and does not poll the daemon.
+* **`codex queue`** is not used: it is in `--help` but not in the docs.
+
+## #348 The other clients (phase 3b)
+
+* **No live check of any of them.** Not run against a real CLI: the `--list-sessions` output and its empty-list wording, `qwen sessions list --json`, Kimi's index fields and lock file names, whether hooks reach the receiver, whether Gemini accepts a hook that prints nothing, and Kimi's tool call id field (I accept `tool_use_id` or `tool_call_id`).
+* **Antigravity, Copilot and Cursor** have nothing until their vendors document a list or hooks that work without a terminal. Qwen is list only.
+* **Live state.** Gemini and Qwen lists are saved sessions of the current project, with no way to tell which is open.
+* **Fork** is #429, not part of this.
+
+## #415 snapshots
+
+* **Case collisions are compared by lower case only**; two names that differ in Unicode normalisation are not caught before extraction.
+* **Sparse checkouts:** a tracked file that is not on disk is sent as deleted.
+* **A directory that git ignores entirely** (packing `target/x` itself, say) gives an empty snapshot rather than an error.
+* **`client.workspace_roots`** is the caller's check; `pack` takes the directory it is given.
+* **Large snapshots:** entries are capped at 100000 on both sides with no setting for it, and the client always uploads, even when the coordinator already has the digest.
+
+## #417 logs, results and artifacts
+
+* **No pool-wide disk quota.** Limits are per job; the total is bounded only by retention.
+* **Retention is by age only**, and job records are never deleted.
+* **A runner that loses the coordinator stops sending output for good.** The log is marked truncated; the rest is only in the engine until the service goes.
+* **Artifacts are not resumable**: a broken upload starts again from the first byte.
+* **A secret that can't be deleted** is retried when its attempt expires, and not after that.
+
+## #423 agent routing and deployment docs
+
+* **Pipes and chains are refused**, not routed.
+* **Wrappers aren't seen through** (`env`, `sh -c`, full paths, scripts). See docs/devq/ROUTING.md.
+* **Hooks, workflow checks and vendor CLIs** aren't routed.
+* **No per-route queue timeout, environment or artifacts.** They come from the devq config only.
+* **Unverified:** the two host walkthrough on physical machines, the systemd unit, Engine 29 versions other than 29.10.1, and a routed command against a real pool.
+* **Lab only:** two nodes in the approved dind lab on MARS, physical hosts not tried.
+* **"Stop unconfirmed" is remembered in the coordinator process** (a worker that was not ready when the removal was asked for). After a restart the task record is the only evidence left.
+
+## #424 devq final acceptance
+
+Exceptions to the acceptance criteria. No follow-up issues for them; the full list with what was checked is in docs/devq/ACCEPTANCE.md.
+
+* **Lab only.** Two nodes in the approved dind lab on MARS; physical hosts not tried (owner's answer, 2026-12-08).
+* **Recovery across CLI, MCP and screen:** after a killed coordinator only the CLI was checked on the lab. The screen's reconnect is covered by tests, the MCP server across a restart is not checked.
+* **No live agent client** against `busfactory mcp --devq`; a scripted stdio client only (owner's answer: fixtures, live checks listed).
+* **One engine.** Docker Engine 29.10.1 on x86_64. Not arm64 workers.
+* **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
+* **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
+* **crates/aibus-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
+
+## #311 trace timeline and inspector
+
+* **Retries.** No event of trace schema 2 records a retry, so the inspector says "not reported (unknown)". It needs the scheduler to put one in the trace (#427 is the host that could).
+* **Artifacts.** Nothing produces `artifact_created` yet (the worktree work of #290 is meant to), so reveal and open are only tested against synthetic events. Whoever produces them has to say whether `data.name` is a file in the run directory.
+* **Search** covers the ids, kind, origin and note of an event. It does not search inside kept payloads; the transcript has its own find for the page on screen.
+* **The #310 note** about the Trace workspace showing the newest 500 events is replaced by this work. I changed the row selectors in `tools/desktop/measure-310.mjs` to match and have not run it.
+* **Linux reveal** opens the directory the file is in, it does not select the file.
+* **Real webview.** First render, selection and live-append times against the condition 3 targets are not measured for the timeline, and nothing ran in WKWebView.
+* **The first filter or waterfall request on a very long run** walks every event once in Rust. I did not time it at 100k events.
+
 ## #310 live execution graph
 
 I wired the bridge into the desktop host and built the live graph. Left for later...

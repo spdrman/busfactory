@@ -39,6 +39,13 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-warning", "surface-raised", 3, "plan-only node edge (dotted)"],
   ["focus-ring", "bg-app", 3, "focus ring"],
   ["focus-ring", "bg-subtle", 3, "focus ring on the nav bar"],
+  ["text-danger", "bg-app", 4.5, "failed timeline rows"],
+  ["text-danger", "surface-selected", 3, "failed bar on a selected row (its text turns primary)"],
+  ["action-bg", "bg-app", 3, "agent bar"],
+  ["text-link", "bg-app", 3, "tool bar"],
+  ["text-link", "surface-selected", 3, "tool bar on a selected row"],
+  ["text-primary", "bg-app", 3, "handoff bar edge"],
+  ["focus-ring", "surface-selected", 3, "selected row marker and bar outline"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

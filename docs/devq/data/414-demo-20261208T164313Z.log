@@ -1,0 +1,101 @@
+16:43:13 build busfactory with bf-gate:1.89
+   Compiling aibus v0.2.1 (/tmp/src/crates/aibus)
+    Finished `dev` profile [unoptimized] target(s) in 8m 36s
+16:55:22 lab i14 is up: job image 10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME       STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+52025pqwcz47za4rr08opp9xy *   bf-lab-i14-a   Ready     Active         Leader           29.10.1
+rpmgge4ube8kzpx6x37a3ny46     bf-lab-i14-b   Ready     Active                          29.10.1
+
+== 16:55:34 serve and doctor
+ok    client          URL and token file read
+ok    coordinator     answers at http://127.0.0.1:8787
+ok    manager         Docker Engine 29.10.1, Swarm manager
+ok    nodes           2 of 2 take jobs
+ok    image rust      10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec is in its registry
+      node bf-lab-i14-a  takes jobs
+      node bf-lab-i14-b  takes jobs
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i14-a          ready     yes       2 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+
+== 16:55:54 two clients submit eight 2 CPU jobs into 6 CPUs
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+JOB                                   STATE                  BY            COMMAND
+01a25695-6d11-75fc-bbbf-dfe9a4da53c5  queued                 bob           sh -c echo bob 4; sleep 20
+01a25695-6815-74e7-a35e-4e82ffcfd8cc  submitted              alice         sh -c echo alice 4; sleep 20
+01a25695-64da-74d3-bbca-084ee2aa22a0  submitted              bob           sh -c echo bob 3; sleep 20
+01a25695-623c-74cd-ac55-a08afab001ab  pending_capacity       alice         sh -c echo alice 3; sleep 20
+01a25695-4f6f-70ca-b9fa-33df12cae1cd  pending_capacity       bob           sh -c echo bob 2; sleep 20
+01a25695-4eab-7612-94df-c3654e0bc55d  running                alice         sh -c echo alice 2; sleep 20
+01a25695-4e45-774f-a661-989df2438e06  running                bob           sh -c echo bob 1; sleep 20
+01a25695-4bbd-73e1-a53a-5c88252bcccb  running                alice         sh -c echo alice 1; sleep 20
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i14-a          ready     yes       2 cpu, 31.2 GiB         2 cpu, 0.1 GiB
+bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         4 cpu, 0.2 GiB
+
+== 16:56:13 restart the coordinator with jobs running and pending
+
+== 16:56:13 Ctrl-C detaches
+devq: detached; job 01a25695-6d11-75fc-bbbf-dfe9a4da53c5 goes on. Come back with: busfactory --devq wait 01a25695-6d11-75fc-bbbf-dfe9a4da53c5
+job      01a25695-6d11-75fc-bbbf-dfe9a4da53c5
+state    pending_capacity
+reason   no suitable node (insufficient resources on 2 nodes)
+command  sh -c echo bob 4; sleep 20
+wants    2 cpu, 0.1 GiB
+attempt  1
+
+== 16:56:15 cancel one job
+01a25695-6d11-75fc-bbbf-dfe9a4da53c5  cancel_requested
+job      01a25695-6d11-75fc-bbbf-dfe9a4da53c5
+state    cancelled
+reason   cancelled on request
+command  sh -c echo bob 4; sleep 20
+wants    2 cpu, 0.1 GiB
+attempt  1
+ended    cancelled on request
+
+== 16:56:15 the rest run as capacity frees
+JOB                                   STATE                  BY            COMMAND
+01a25695-6d11-75fc-bbbf-dfe9a4da53c5  cancelled              bob           sh -c echo bob 4; sleep 20
+01a25695-6815-74e7-a35e-4e82ffcfd8cc  succeeded              alice         sh -c echo alice 4; sleep 20
+01a25695-64da-74d3-bbca-084ee2aa22a0  succeeded              bob           sh -c echo bob 3; sleep 20
+01a25695-623c-74cd-ac55-a08afab001ab  succeeded              alice         sh -c echo alice 3; sleep 20
+01a25695-4f6f-70ca-b9fa-33df12cae1cd  succeeded              bob           sh -c echo bob 2; sleep 20
+01a25695-4eab-7612-94df-c3654e0bc55d  succeeded              alice         sh -c echo alice 2; sleep 20
+01a25695-4e45-774f-a661-989df2438e06  succeeded              bob           sh -c echo bob 1; sleep 20
+01a25695-4bbd-73e1-a53a-5c88252bcccb  succeeded              alice         sh -c echo alice 1; sleep 20
+
+== 16:57:04 a command's exit code and a job that can never fit
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+job      01a25696-5c2f-734f-89a1-1e176ae5c9c3
+state    failed
+command  sh -c exit 7
+wants    1 cpu, 0.1 GiB
+attempt  1
+worker   52025pqwcz47za4rr08opp9xy
+exit     7
+ended    task: non-zero exit (7)
+devq: not in a git worktree, so no source is sent; the command runs on the image alone
+job      01a25696-701c-71c5-ad67-df7dffd92b0f
+state    unschedulable
+reason   no eligible worker can ever hold 12 CPUs and 64MiB on Amd64
+command  true
+wants    12 cpu, 0.1 GiB
+attempt  1
+ended    no eligible worker can ever hold 12 CPUs and 64MiB on Amd64
+DEMO PASSED
+16:57:24 removed bf-lab-i14-b
+16:57:28 removed bf-lab-i14-a
+16:57:35 removed bf-lab-i14-reg
+16:57:36 removed bf-lab-i14-a-hold
+16:57:36 removed volume bf-lab-i14-a-data
+16:57:37 removed bf-lab-i14-b-hold
+16:57:38 removed volume bf-lab-i14-b-data
+16:57:38 removed bf-lab-i14-net

@@ -1,5 +1,6 @@
 //! What the commands work on, apart from Tauri so tests can drive it.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -9,6 +10,8 @@ use std::time::Duration;
 
 use aibus_bridge::Bridge;
 use serde::{Deserialize, Serialize};
+
+use crate::artifacts::{self, Action};
 
 /// Where a request reads from.
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +60,27 @@ impl Host {
             // A panic in an earlier request leaves only a cache behind, which is safe to reuse.
             .unwrap_or_else(|p| p.into_inner())
             .handle_json(request)
+    }
+
+    /// What to run to reveal or open the artifact `event_id` of `run` names.
+    pub fn artifact(
+        &self,
+        source: Source,
+        run: &str,
+        event_id: &str,
+        action: Action,
+        confirmed: bool,
+    ) -> Result<(&'static str, Vec<OsString>), String> {
+        let bridge = match source {
+            Source::Runs => &self.runs,
+            Source::Fixture => &self.fixture,
+        };
+        let (dir, name, kept) = bridge
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .artifact(run, event_id)
+            .map_err(|e| e.message)?;
+        artifacts::plan(&dir, name.as_deref(), kept.as_deref(), action, confirmed)
     }
 
     /// Writes the capture into a new run directory, one event every `pace`.

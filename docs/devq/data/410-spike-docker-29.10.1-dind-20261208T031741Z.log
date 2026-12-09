@@ -1,0 +1,196 @@
+03:17:41 devq Swarm spike, lab spike, docker:29.10.1-dind
+03:17:41 $ dk version --format outer engine {{.Server.Version}} api {{.Server.APIVersion}}
+outer engine 26.1.5+dfsg1 api 1.45
+03:17:50 preflight: an empty container took 8s
+03:25:39 lab spike is up: job image 10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME         STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+4n17xr0dm2fcl8d1dc5r5zxv1 *   bf-lab-spike-a   Ready     Active         Leader           29.10.1
+hxuyysvft5x61kd2evcbhuzvr     bf-lab-spike-b   Ready     Active                          29.10.1
+03:25:39 
+03:25:39 ==== e00_versions_and_capacity
+03:25:41 host: 15.89 12.71 17.47|cpu: some avg10=73.50 avg60=62.52 avg300=24.68 total=30488793477 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=31.18 avg60=27.54 avg300=57.69 total=136675537454 full avg10=1.11 avg60=13.21 avg300=52.71 total=124254793747 |memory: some avg10=0.51 avg60=1.15 avg300=3.32 total=20254344414 full avg10=0.00 avg60=0.74 avg300=3.19 total=18520191953 |
+03:25:42 bf-lab-spike-a: mem 453066752/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.11 avg60=0.08 avg300=0.01 total=266314|io: some avg10=12.63 avg60=6.91 avg300=2.05 total=6797885|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:25:43 bf-lab-spike-b: mem 29036544/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=74193|io: some avg10=11.49 avg60=2.34 avg300=0.51 total=1556439|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:25:44 one 'node ls' through the manager took 1s
+03:25:44 $ na info --format storage driver {{.Driver}}
+storage driver overlayfs
+03:25:45 $ na version --format node engine {{.Server.Version}} api {{.Server.APIVersion}} (min {{.Server.MinAPIVersion}}) {{.Server.Os}}/{{.Server.Arch}}
+node engine 29.10.1 api 1.57 (min 1.40) linux/amd64
+03:25:45 $ na info --format cgroup v{{.CgroupVersion}} driver {{.CgroupDriver}} kernel {{.KernelVersion}} init {{.InitBinary}}
+cgroup v2 driver cgroupfs kernel 6.12.111+deb13-amd64 init docker-init
+03:25:46 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-a
+bf-lab-spike-a NanoCPUs=2000000000 MemoryBytes=33483489280
+03:25:46 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-b
+bf-lab-spike-b NanoCPUs=4000000000 MemoryBytes=33483489280
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+03:25:47 memory advertised by both nodes is the outer host's, as expected for dind
+03:25:49 
+03:25:49 ==== e10_headroom_guard
+03:25:49 host: 15.59 12.76 17.43|cpu: some avg10=70.76 avg60=63.32 avg300=25.88 total=30494325664 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=27.25 avg60=27.20 avg300=56.81 total=136677337323 full avg10=1.60 avg60=11.81 avg300=51.34 total=124254971853 |memory: some avg10=0.22 avg60=1.00 avg300=3.23 total=20254344673 full avg10=0.00 avg60=0.64 avg300=3.10 total=18520191955 |
+03:25:50 bf-lab-spike-a: mem 453091328/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.20 avg60=0.10 avg300=0.02 total=333717|io: some avg10=5.78 avg60=6.08 avg300=2.00 total=6797885|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:25:50 bf-lab-spike-b: mem 29544448/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=79081|io: some avg10=6.31 avg60=2.12 avg300=0.50 total=1556439|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:25:50 one 'node ls' through the manager took 0s
+03:26:11 over-guard: state=pending node= exit= tasks=1
+03:26:13 over-guard: message='pending task scheduling' err='no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+03:26:14 $ na stats --no-stream --format {{.Name}} mem={{.MemUsage}}
+devq-guard-a.1.nkt4funr02j2rqga2a12rpnsf mem=404KiB / 31.18GiB
+03:26:17 
+03:26:17 ==== e40_limits
+03:26:17 host: 15.87 13.04 17.40|cpu: some avg10=68.29 avg60=65.46 avg300=29.85 total=30513759841 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=25.97 avg60=27.43 avg300=54.18 total=136685335162 full avg10=1.71 avg60=8.11 avg300=46.81 total=124255646692 |memory: some avg10=0.01 avg60=0.63 avg300=2.93 total=20254348888 full avg10=0.00 avg60=0.40 avg300=2.81 total=18520192316 |
+03:26:18 bf-lab-spike-a: mem 469622784/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.31 avg60=0.20 avg300=0.05 total=538775|io: some avg10=4.01 avg60=7.42 avg300=2.80 total=9930331|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:26:18 bf-lab-spike-b: mem 66998272/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.00 total=114201|io: some avg10=2.86 avg60=3.75 avg300=1.11 total=3671306|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:26:19 one 'node ls' through the manager took 1s
+03:26:38 limits: state=failed node=bf-lab-spike-b exit=2 tasks=1
+03:26:40 limits: message='started' err='task: non-zero exit (2)'
+03:26:40 $ na service logs --raw limits
+cpu.max=50000 100000
+memory.max=134217728
+memory.swap.max=134217728
+pids.max=64
+pid1=docker-init
+usage_usec 5080853
+nr_throttled 100
+throttled_usec 34335302
+sh: can't fork: Resource temporarily unavailable
+CHECK AC4   PASS CPU quota is the limit (50000/100000)
+CHECK AC4   PASS memory.max is the limit
+CHECK AC4   PASS PID limit applied
+CHECK AC4   SEEN 4 busy loops for 10 s under 0.5 CPU used 5080853 usec (5 s expected)
+CHECK AC4   SEEN swap: memory.swap.max=134217728 (0 means no swap beyond the limit)
+CHECK AC4   PASS --memory-swap 0 gives a job no swap
+03:26:56 
+03:26:56 ==== e45_bollard
+03:26:56 host: 18.48 14.07 17.56|cpu: some avg10=73.74 avg60=68.52 avg300=34.96 total=30541967581 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=33.54 avg60=29.58 avg300=51.42 total=136697964446 full avg10=1.31 avg60=5.25 avg300=41.34 total=124256637413 |memory: some avg10=0.00 avg60=0.33 avg300=2.56 total=20254352791 full avg10=0.00 avg60=0.21 avg300=2.46 total=18520196084 |
+03:26:57 bf-lab-spike-a: mem 470011904/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.34 avg60=0.23 avg300=0.07 total=855610|io: some avg10=0.07 avg60=3.81 avg300=2.43 total=9930331|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:26:57 bf-lab-spike-b: mem 70320128/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=4.61 avg60=8.80 avg300=2.68 total=8903563|io: some avg10=46.06 avg60=17.94 avg300=4.77 total=15378845|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:26:58 one 'node ls' through the manager took 1s
+03:27:00 $ dk run --rm --platform linux/amd64 --network container:bf-lab-spike-a --memory 256m --memory-swap 256m --cpus 0.5 -v bf-lab-probe:/probe:ro rust:1.89-bookworm /probe/target/debug/bollard-probe 10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+engine Some("29.10.1") api Some("1.57"), client speaks 1.57
+node Some("bf-lab-spike-a") resources Some(ResourceObject { nano_cpus: Some(2000000000), memory_bytes: Some(33483489280), generic_resources: None })
+node Some("bf-lab-spike-b") resources Some(ResourceObject { nano_cpus: Some(4000000000), memory_bytes: Some(33483489280), generic_resources: None })
+created ServiceCreateResponse { id: Some("l7hmtb6ampp419bc0t3v33zpk"), warnings: None }
+second create with the same name: Docker responded with status code 409: rpc error: code = AlreadyExists desc = name conflicts with an existing object: service devq-lab-bollard-a1 already exists
+state Some(FAILED) exit Some(4) err Some("task: non-zero exit (4)")
+logs: "via-bollard\n"
+after delete: Docker responded with status code 404: service devq-lab-bollard-a1 not found
+CHECK AC5   PASS bollard created, watched, read and removed a replicated job with reservations
+03:37:07 
+03:37:07 ==== e55_pending_causes_network_secrets
+03:37:08 host: 5.10 9.81 14.73|cpu: some avg10=0.01 avg60=0.08 avg300=10.37 total=30651605795 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=53.66 avg60=70.08 avg300=67.40 total=137088390608 full avg10=52.95 avg60=69.64 avg300=63.21 total=124599972802 |memory: some avg10=0.39 avg60=2.89 avg300=1.77 total=20261824617 full avg10=0.32 avg60=2.84 avg300=1.75 total=18527592640 |
+03:37:08 bf-lab-spike-a: mem 473751552/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.06 avg60=0.02 avg300=0.00 total=1626316|io: some avg10=23.16 avg60=5.82 avg300=1.55 total=13798529|memory: some avg10=0.26 avg60=0.10 avg300=0.02 total=97007|
+03:37:09 bf-lab-spike-b: mem 62062592/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.30 total=9195110|io: some avg10=0.00 avg60=0.00 avg300=0.55 total=15378845|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:37:10 one 'node ls' through the manager took 0s
+03:37:46 no-image: state=rejected node=bf-lab-spike-a exit=0 tasks=1
+03:37:49 no-image: message='preparing' err='failed to resolve reference "10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000": 10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found'
+CHECK AC3   SEEN missing image: rejected 'failed to resolve reference "10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000": 10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found'
+03:37:52 $ na service ps --no-trunc no-image
+ID                          NAME                                 IMAGE                                                                                                    NODE             DESIRED STATE   CURRENT STATE             ERROR                                                                                                                                                                                                                                                       PORTS
+sl8e2639iakwhklu7ld6mcugj   no-image.4n17xr0dm2fcl8d1dc5r5zxv1   10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000   bf-lab-spike-a   Shutdown        Rejected 40 seconds ago   "failed to resolve reference "10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000": 10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found"   
+03:38:11 net: state=complete node=bf-lab-spike-b exit=0 tasks=1
+03:38:13 net: message='finished' err=''
+03:38:13 $ na service logs --raw net
+    inet 127.0.0.1/8 scope host lo
+    inet 172.17.0.3/16 brd 172.17.255.255 scope global eth0
+{} reached-lab-address
+total 4
+-r--r--r--    1 root     root            14 Dec  8 03:37 bf-lab-secret
+14
+CHECK AC4   SEEN job with no --network: 1 successful call(s) to an address outside the node (the coordinator's case)
+03:38:18 $ na secret rm bf-lab-secret
+bf-lab-secret
+03:38:22 
+03:38:22 ==== e60_logs_and_removal
+03:38:23 host: 12.81 11.07 14.78|cpu: some avg10=0.00 avg60=0.02 avg300=8.03 total=30651695367 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=82.79 avg60=79.83 avg300=70.99 total=137151207797 full avg10=80.85 avg60=78.39 avg300=67.35 total=124661526282 |memory: some avg10=0.01 avg60=1.01 avg300=1.44 total=20262111354 full avg10=0.01 avg60=1.00 avg300=1.42 total=18527875899 |
+03:38:23 bf-lab-spike-a: mem 472657920/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.05 avg60=0.05 avg300=0.00 total=1925175|io: some avg10=0.01 avg60=1.69 avg300=1.20 total=13798721|memory: some avg10=0.00 avg60=0.02 avg300=0.00 total=97007|
+03:38:24 bf-lab-spike-b: mem 67002368/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.22 total=9223455|io: some avg10=26.24 avg60=12.70 avg300=3.64 total=25374137|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:38:25 one 'node ls' through the manager took 1s
+03:38:31 while running, from the manager:
+03:38:31 $ na service logs --timestamps logs
+2026-12-08T03:38:28.310930833Z logs.0.w29szcsiq3bh@bf-lab-spike-b    | to-stderr
+2026-12-08T03:38:28.310921675Z logs.0.w29szcsiq3bh@bf-lab-spike-b    | to-stdout
+03:38:44 after completion:
+03:38:44 $ na service logs logs
+logs.0.w29szcsiq3bh@bf-lab-spike-b    | to-stdout
+logs.0.w29szcsiq3bh@bf-lab-spike-b    | last-line
+logs.0.w29szcsiq3bh@bf-lab-spike-b    | to-stderr
+CHECK AC4   PASS manager reads a worker task's full logs after completion, before removal
+03:38:45 $ na service ls
+ID             NAME           MODE             REPLICAS              IMAGE                                                                                                    PORTS
+aexx4nyeepjr   devq-guard-a   replicated       1/1                   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+yuaef61iopk6   devq-guard-b   replicated       1/1                   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+1klo295gp2q5   logs           replicated job   0/1 (1/1 completed)   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+CHECK AC4   SEEN finished container kept on the worker until removal: 06b8eb8c9492 Exited (0) 3 seconds ago
+03:38:46 $ na service rm logs
+logs
+03:38:47 $ na service logs logs
+no such task or service: logs
+03:38:47 (exit 1)
+CHECK AC4   PASS service rm drops the logs, so devq has to collect them first
+CHECK AC4   SEEN worker containers 5 s after rm: ''
+CHECK AC4   SEEN with 2x64k rotation, 20000 lines read back as 955, first: line 19045 padding-padding-padding
+03:38:59 
+03:38:59 ==== e70_cancel
+03:39:00 host: 16.37 12.13 14.98|cpu: some avg10=0.00 avg60=0.00 avg300=7.05 total=30651754591 full avg10=0.00 avg60=0.00 avg300=0.00 total=0 |io: some avg10=75.59 avg60=79.95 avg300=72.16 total=137181218465 full avg10=71.80 avg60=77.81 avg300=68.62 total=124690489157 |memory: some avg10=0.06 avg60=0.60 avg300=1.28 total=20262204167 full avg10=0.06 avg60=0.59 avg300=1.26 total=18527967879 |
+03:39:00 bf-lab-spike-a: mem 474664960/2147483648|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.04 avg60=0.04 avg300=0.00 total=2096798|io: some avg10=0.00 avg60=0.89 avg300=1.04 total=13798721|memory: some avg10=0.00 avg60=0.01 avg300=0.00 total=97123|
+03:39:01 bf-lab-spike-b: mem 70119424/3758096384|low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 |nr_throttled 0 throttled_usec 0 |cpu: some avg10=0.00 avg60=0.00 avg300=0.19 total=9251119|io: some avg10=29.31 avg60=17.52 avg300=5.78 total=33358204|memory: some avg10=0.00 avg60=0.00 avg300=0.00 total=0|
+03:39:01 one 'node ls' through the manager took 0s
+03:39:15 $ na service rm queued
+queued
+03:39:15 $ na service rm hold
+hold
+CHECK AC4   PASS removing a pending job means it never runs
+03:39:41 $ na service update --detach --label-add devq.touched=true updated
+updated
+CHECK AC4   SEEN after a label-only update of a finished job, containers it has started: 2
+03:40:16 $ na service rm stubborn
+stubborn
+03:40:18 node time 1796701217: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:23 node time 1796701222: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:27 node time 1796701227: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:32 node time 1796701232: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:36 node time 1796701236: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:41 node time 1796701241: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:46 node time 1796701246: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:51 node time 1796701250: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:40:56 node time 1796701255: removed task's record: running desired=remove; its container: 'e6ca88caaf1d'
+03:41:00 node time 1796701260: removed task's record is gone (
+error: no such object: 6f33wr0ky2fznkrz1ip2511ce); its container: ''
+03:41:07 worker events:
+1796701217905680050 kill stubborn 15
+1796701247916063857 kill stubborn 9
+1796701256580878870 die stubborn 
+1796701258298942507 start next 
+1796701264017231855 die next 
+CHECK AC4   SEEN removed container died 38s after its first signal (grace 30s)
+CHECK AC4   PASS the next job started only after the removed container died (1s after)
+03:41:09 
+03:41:09 ==== summary
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+CHECK AC4   PASS CPU quota is the limit (50000/100000)
+CHECK AC4   PASS memory.max is the limit
+CHECK AC4   PASS PID limit applied
+CHECK AC4   SEEN 4 busy loops for 10 s under 0.5 CPU used 5080853 usec (5 s expected)
+CHECK AC4   SEEN swap: memory.swap.max=134217728 (0 means no swap beyond the limit)
+CHECK AC4   PASS --memory-swap 0 gives a job no swap
+CHECK AC5   PASS bollard created, watched, read and removed a replicated job with reservations
+CHECK AC3   SEEN missing image: rejected 'failed to resolve reference "10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000": 10.231.41.10:5000/devq-lab/job@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found'
+CHECK AC4   SEEN job with no --network: 1 successful call(s) to an address outside the node (the coordinator's case)
+CHECK AC4   PASS manager reads a worker task's full logs after completion, before removal
+CHECK AC4   SEEN finished container kept on the worker until removal: 06b8eb8c9492 Exited (0) 3 seconds ago
+CHECK AC4   PASS service rm drops the logs, so devq has to collect them first
+CHECK AC4   SEEN worker containers 5 s after rm: ''
+CHECK AC4   SEEN with 2x64k rotation, 20000 lines read back as 955, first: line 19045 padding-padding-padding
+CHECK AC4   PASS removing a pending job means it never runs
+CHECK AC4   SEEN after a label-only update of a finished job, containers it has started: 2
+CHECK AC4   SEEN removed container died 38s after its first signal (grace 30s)
+CHECK AC4   PASS the next job started only after the removed container died (1s after)
+03:45:52 removed bf-lab-spike-b
+03:46:03 removed bf-lab-spike-a
+03:46:23 removed bf-lab-spike-reg
+03:46:25 removed bf-lab-spike-a-hold
+03:46:26 removed volume bf-lab-spike-a-data
+03:46:27 removed bf-lab-spike-b-hold
+03:46:27 removed volume bf-lab-spike-b-data
+03:46:28 removed bf-lab-spike-net

@@ -393,10 +393,10 @@ fn array(items: &[String], depth: usize) -> String {
 }
 
 /// The new text of a settings file with aibus's hooks put in (`Some(command)`) or taken out
-/// (`None`), or `None` when nothing changes. Everything aibus does not touch keeps its own text
+/// (`None`) for each of `events`, or `None` when nothing changes. Everything aibus does not touch keeps its own text
 /// and its place: other keys, other events, a user's empty lists. Refuses what it cannot edit.
 /// The text it builds is two-space JSON, so a file written another way shows as reformatted.
-pub fn edit(text: &str, command: Option<&str>) -> Result<Option<String>, String> {
+pub fn edit(text: &str, command: Option<&str>, names: &[&str]) -> Result<Option<String>, String> {
     let src = if text.trim().is_empty() { "{}" } else { text };
     let mut top: IndexMap<String, Raw> = serde_json::from_str(src)
         .map_err(|e| format!("not a JSON object ({e}); aibus will not replace it"))?;
@@ -406,7 +406,7 @@ pub fn edit(text: &str, command: Option<&str>) -> Result<Option<String>, String>
         None => IndexMap::new(),
     };
     let had_events = !events.is_empty();
-    for ev in EVENTS {
+    for ev in names {
         let groups: Vec<Raw> = match events.get(*ev) {
             Some(r) => serde_json::from_str(r.get())
                 .map_err(|_| format!("hooks.{ev} is not a list; aibus will not edit it"))?,
@@ -427,7 +427,13 @@ pub fn edit(text: &str, command: Option<&str>) -> Result<Option<String>, String>
             }
         }
         if let Some(c) = command {
-            let ours = json!({"hooks": [{"command": c, "timeout": 5, "type": "command"}]});
+            // Five seconds. Gemini CLI (the one with `BeforeTool`) counts in milliseconds.
+            let timeout = if names.contains(&"BeforeTool") {
+                5000
+            } else {
+                5
+            };
+            let ours = json!({"hooks": [{"command": c, "timeout": timeout, "type": "command"}]});
             items.push(pad(
                 &serde_json::to_string_pretty(&ours).unwrap_or_default(),
                 6,
@@ -522,6 +528,7 @@ pub fn diff(before: &str, after: &str) -> String {
 pub fn apply(
     settings_path: &Path,
     command: Option<&str>,
+    events: &[&str],
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> Result<Outcome, String> {
     use std::os::unix::fs::PermissionsExt;
@@ -535,8 +542,14 @@ pub fn apply(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), 0o600),
         Err(e) => return Err(format!("{}: {e}", target.display())),
     };
+    // Kimi Code keeps its hooks in `config.toml`, everyone else in JSON.
+    let edit = if settings_path.extension().is_some_and(|x| x == "toml") {
+        crate::others::edit_toml
+    } else {
+        edit
+    };
     let Some(new_text) =
-        edit(&old_text, command).map_err(|e| format!("{}: {e}", target.display()))?
+        edit(&old_text, command, events).map_err(|e| format!("{}: {e}", target.display()))?
     else {
         return Ok(Outcome::Unchanged);
     };

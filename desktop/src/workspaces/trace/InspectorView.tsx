@@ -7,6 +7,7 @@ import { duration } from "../../data/format";
 import { keyOf } from "../../data/graph";
 import { statusOf } from "../run/graph/model";
 import { useTrace } from "./context";
+import { Metrics, Transcript } from "./Telemetry";
 
 /** The edge into a node with the event ids behind it, or why there is none to show. */
 function EdgeDetails({ node }: { node: GraphNodeDto }) {
@@ -95,7 +96,8 @@ export function InspectorView() {
   const node = selection ? graph?.nodes.get(selection.key) : undefined;
   return (
     <div className="panel" data-testid="inspector">
-      {!node && <><h3>Details</h3><p className="muted">Pick an agent, an edge label or a timeline row.</p></>}
+      {selection?.event && <Transcript key={selection.event} eventId={selection.event} />}
+      {!node && !selection?.event && <><h3>Details</h3><p className="muted">Pick an agent, an edge label or a timeline row.</p></>}
       {node && selection?.kind === "agent" && (
         <>
           <h3>Agent {node.role ?? ""}</h3>
@@ -109,6 +111,7 @@ export function InspectorView() {
             <dt>workflow run</dt><dd>{graph?.workflow_run_id ?? "unknown"}</dd>
             <dt>delegated by tool use</dt><dd>{node.via_tool_use_id ?? (node.level === null ? "none" : "unavailable")}</dd>
           </dl>
+          <Metrics title="Agent metrics" attempt={node.attempt_id} agent={node.agent_id} />
           <EdgeDetails node={node} />
           <Tools key={selection.key} node={node} />
         </>
@@ -124,6 +127,7 @@ export function InspectorView() {
           <dt>attempt</dt><dd>{graph.attempts[0]?.status ?? "no end recorded"}</dd>
         </dl>
       )}
+      {graph?.attempts.map((a) => <Metrics key={a.attempt_id} title="Attempt metrics" attempt={a.attempt_id} agent={null} />)}
     </div>
   );
 }

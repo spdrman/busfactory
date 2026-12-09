@@ -3,7 +3,8 @@
 //! Each file is checked on its own first, so a mistake is reported against the file and line that
 //! hold it: a syntax or type error, a `key = "..."` under `auth`, and unknown keys (warnings).
 //! The merge works on the TOML tables before they become a `Config`: tables merge, arrays
-//! replace, `[[account]]`, `[[provider]]` and `[[schedule]]` come from the user file only and `[hooks]` arrays concatenate.
+//! replace, `[[account]]`, `[[provider]]`, `[[schedule]]` and `tools.devq_local` come from the user file
+//! only, and the `[hooks]` arrays and `tools.devq_route` concatenate.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -109,6 +110,17 @@ fn merge(user: Table, project: Table) -> Table {
     for (key, value) in project {
         match (key.as_str(), value) {
             ("account" | "provider" | "schedule", _) => {}
+            // A project can send more to the devq pool and never pull work back to this machine.
+            ("tools", Value::Table(mut tools)) => {
+                tools.remove("devq_local");
+                if let Some(Value::Array(theirs)) = tools.remove("devq_route") {
+                    let mine = out.get("tools").and_then(|t| t.get("devq_route"));
+                    let mut all = mine.and_then(Value::as_array).cloned().unwrap_or_default();
+                    all.extend(theirs);
+                    tools.insert("devq_route".into(), Value::Array(all));
+                }
+                deep(&mut out, key, Value::Table(tools));
+            }
             ("hooks", Value::Table(hooks)) => {
                 let slot = out
                     .entry("hooks")
@@ -155,6 +167,13 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
                         find_line(&text, table).unwrap_or(1)
                     ));
                 }
+            }
+            if t.get("tools").and_then(|v| v.get("devq_local")).is_some() {
+                warnings.push(format!(
+                    "{}:{}: tools.devq_local is user-only, ignored here",
+                    path.display(),
+                    find_line(&text, "tools.devq_local").unwrap_or(1)
+                ));
             }
             table = merge(table, t);
             warnings.extend(w);
