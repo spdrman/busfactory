@@ -470,6 +470,36 @@ fn j480_workflow_resume_counts_against_the_run_caps() {
 }
 
 #[test]
+fn j480_a_resume_is_charged_the_worst_case_left() {
+    // fan-out may start 12 agent runs (four steps, and a route back taken twice). Three are started
+    // when the process goes away, so a resume may still start 9, whatever the steps left count.
+    let stopped = |r: &Rig| {
+        let mut journal = r.journal(FAN_OUT);
+        fan_out_running(&mut journal);
+        journal.run_id().to_string()
+    };
+    let r = rig(|c| {
+        c.max_runs = 8;
+        c.max_concurrent = 3;
+    });
+    let id = stopped(&r);
+    let refused = r.call("workflow_resume", json!({ "run_id": id }));
+    assert!(is_error(&refused), "{refused}");
+    assert!(message(&refused).contains("--max-runs"), "{}", message(&refused));
+    assert!(!r.started(), "nothing was started");
+    let r = rig(|c| {
+        c.max_runs = 9;
+        c.max_concurrent = 3;
+    });
+    let id = stopped(&r);
+    let run = handle(&r.call("workflow_resume", json!({ "run_id": id })));
+    let again = r.run_flow("chain", json!({}));
+    assert!(is_error(&again), "{again}");
+    assert!(message(&again).contains("--max-runs"), "{}", message(&again));
+    r.cancel(&run);
+}
+
+#[test]
 fn j480_a_client_cannot_approve_a_step_held_for_the_keyboard() {
     // build is held for shell and repo_write by the workflow's own [approvals].
     let r = rig(|c| c.max_concurrent = 2);
@@ -601,17 +631,6 @@ fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
     // The same pid, written after the child started, is the child's.
     drop(stale);
     let mine = claimed_journal(&r, &pid, Duration::ZERO);
-    {
-        let root = r.home.paths.state.join("workflow-runs");
-        for e in fs::read_dir(&root).unwrap().flatten() {
-            let p = e.path();
-            eprintln!("DIAG {} pid={:?} files={:?}", p.display(), fs::read_to_string(p.join("pid")), fs::read_dir(&p).unwrap().flatten().map(|x| x.file_name()).collect::<Vec<_>>());
-        }
-        eprintln!("DIAG childpid={:?}", fs::read_to_string(r.fake_dir.join("childpid")));
-        std::thread::sleep(Duration::from_millis(600));
-        let v = r.call("run_status", json!({ "run": run }));
-        eprintln!("DIAG status={v}");
-    }
     let status = r.status_until(&run, |b| b["scheduler"]["steps"].is_array());
     assert_eq!(status["scheduler"]["run_id"], mine.run_id().to_string(), "{status}");
     r.cancel(&run);
