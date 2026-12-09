@@ -11,10 +11,12 @@ use aibus_core::state::value::{as_str, get};
 use aibus_core::state::{run_key, ANIMATING, MODAL};
 use aibus_core::remote::Remote;
 use aibus_core::{
-    AibusError, App, Command, KeyCode, KeyEvent, Msg, RunId, Ticker, UiIntent, MSG_CAPACITY,
+    AibusError, App, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker, UiIntent, MSG_CAPACITY,
 };
 use aibus_graph::{Graph, Value};
-use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseEventKind,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
@@ -24,7 +26,7 @@ use ratatui::Terminal;
 use tokio::sync::mpsc;
 
 use crate::input::{self, AccountOp, Clip, Context, Input, Job, MouseMode};
-use crate::keys::Keymap;
+use crate::keys::{Ctx, Keymap};
 use crate::layout::Layout;
 use crate::theme::Theme;
 use crate::ui::{Chrome, Prompt, Ui};
@@ -81,6 +83,8 @@ pub struct Options {
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
     pub sessions: Option<crate::sessions::Setup>,
+    /// The pool behind the devq screen (#421). Without it the screen says it has no pool.
+    pub devq: Option<crate::devq::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
     /// messages take the same `step` as the keyboard's.
     pub remote: Option<mpsc::Receiver<Remote>>,
@@ -112,6 +116,8 @@ pub struct Handled {
     pub copies: Vec<Clip>,
     /// What keys and clicks asked the loop to do outside the graph.
     pub jobs: Vec<Job>,
+    /// What the devq screen's keys asked of its I/O task (#421).
+    pub devq: Vec<crate::devq::Effect>,
 }
 
 /// `text` for the terminal to put on the clipboard: an OSC 52 sequence, base64 inside.
@@ -245,6 +251,21 @@ pub fn terminal_events<G: Graph>(
     for ev in input::coalesce(events) {
         let cx = Context::read(&app.graph);
         let out = match ev {
+            // The wheel moves the devq screen's selection like its arrow keys do (#421).
+            Event::Mouse(m) if mouse && cx.keys() == Ctx::Devq => {
+                let code = match m.kind {
+                    MouseEventKind::ScrollUp => KeyCode::Up,
+                    MouseEventKind::ScrollDown => KeyCode::Down,
+                    _ => continue,
+                };
+                let _ = ui.devq.key(KeyEvent {
+                    code,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                });
+                continue;
+            }
             Event::Key(k) => {
                 let Some(key) = key_from_crossterm(k) else { continue };
                 // The attachment's own lines and its panel are the keyboard's (#322): they
@@ -267,6 +288,17 @@ pub fn terminal_events<G: Graph>(
                     && ctrl_c.press(now)
                 {
                     step(app, Msg::Command(Command::Quit { force: true }))?;
+                    continue;
+                }
+                // The devq screen reads its own keys (#421); Ctrl+C keeps its meaning above.
+                if cx.keys() == Ctx::Devq && !key.ctrl {
+                    match ui.devq.key(key) {
+                        Some(crate::devq::Effect::Close) => {
+                            step(app, Msg::Command(Command::CloseModal))?
+                        }
+                        Some(effect) => done.devq.push(effect),
+                        None => {}
+                    }
                     continue;
                 }
                 input.key(key, &cx, &ui.keys, &ui.drawn, &mut ui.prompt)
@@ -448,6 +480,26 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Aib
     let supported = input::mouse_supported(opts.term.as_deref());
     let mut mode = MouseMode::Off;
     let mut runs = opts.msgs.take();
+    let mut devq = None;
+    let mut devq_open = false;
+    match opts.devq.take() {
+        Some(setup) => {
+            match setup.client {
+                Ok(client) => devq = Some(crate::devq::spawn(client, crate::devq::REFRESH)),
+                Err(why) => ui.devq.apply(crate::devq::Update::Pool(Err(why))),
+            }
+            devq_open = setup.open;
+        }
+        None => {
+            let why = aibus_devq_core::DevqError::new(
+                aibus_devq_core::ErrorCode::CoordinatorUnavailable,
+                "this session has no devq pool set up",
+            );
+            ui.devq.apply(crate::devq::Update::Pool(Err(why)));
+        }
+    }
+    // Ages and staleness on the devq screen move with the clock, not with the graph.
+    let mut devq_clock = tokio::time::interval(Duration::from_secs(1));
     let mut remote = opts.remote.take();
     let mut steps = opts.steps.take();
     // A step nobody answers ends at its deadline, so the workflow waiting on it is told.
@@ -469,6 +521,13 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Aib
         }
         None => {}
     }
+    if devq_open {
+        app.step(Msg::Command(Command::OpenScreen(Screen::Devq)))?;
+        if let Some(link) = &devq {
+            link.set_open(true);
+        }
+    }
+    ui.devq.tick(crate::devq::now_ms());
     ui.note_commit(&app.graph);
     ui.draw(&mut session.term, &app.graph)?;
     loop {
@@ -511,7 +570,26 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Aib
                 std::future::pending().await
             }
         };
+        let on_devq = Context::read(&app.graph).keys() == Ctx::Devq;
+        let next_devq = async {
+            match devq.as_mut() {
+                Some(link) => link.updates.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let devq_tick = async {
+            if on_devq {
+                devq_clock.tick().await;
+            } else {
+                std::future::pending().await
+            }
+        };
         tokio::select! {
+            Some(u) = next_devq => {
+                ui.devq.tick(crate::devq::now_ms());
+                ui.devq.apply(u);
+            }
+            _ = devq_tick => {}
             Some(m) = rx.recv() => {
                 input.observe(&m);
                 step_written(&mut app, &mut writer, m)?;
@@ -586,6 +664,13 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Aib
             }
         }
         sync(&mut ui, &input);
+        ui.devq.tick(crate::devq::now_ms());
+        if let Some(link) = &devq {
+            link.set_open(Context::read(&app.graph).keys() == Ctx::Devq);
+            for effect in done.devq.drain(..) {
+                link.send(effect);
+            }
+        }
         if let Some(key) = view::ensure_lines(&mut app.graph) {
             app.keys.push(key);
         }

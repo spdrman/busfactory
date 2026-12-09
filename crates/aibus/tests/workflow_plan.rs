@@ -68,7 +68,7 @@ fn plan_dry_run_prints_the_same_plan_every_time() {
         ],
     );
     assert_eq!(json_of(&by_path)["plan_hash"], plan["plan_hash"]);
-    // The text form says what a person needs: each step, what it runs on, and that it can't run yet.
+    // The text form says what a person needs: each step, what it runs on, and how it would run.
     let text = aibus(h, &["workflow", "plan", "repo-review", "--dry-run"]);
     assert_eq!(text.status.code(), Some(0), "{}", stderr(&text));
     let shown = stdout(&text);
@@ -79,7 +79,7 @@ fn plan_dry_run_prints_the_same_plan_every_time() {
         "cli.claude",
         "native",
         "plan_hash",
-        "#288",
+        "on the scheduler",
     ] {
         assert!(shown.contains(want), "{want} missing from:\n{shown}");
     }
@@ -323,11 +323,18 @@ fn a_workflow_file_that_is_not_utf8_or_is_huge_is_refused_without_a_panic() {
     }
 }
 
+/// What neither the chain runner nor the scheduler's host (#427) can run starts nothing.
 #[test]
-fn running_a_plan_only_workflow_is_refused_before_anything_starts() {
+fn running_a_workflow_with_no_host_is_refused_before_anything_starts() {
     let home = xdg_temp();
     let h = home.path();
-    install(h, "fixtures/workflows/graph/fan-out.toml", "fan-out");
+    let dir = h.join("proj/.aibus/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("fan-out.toml"),
+        "[[step]]\nagent = \"explore\"\nruntime = \"openrouter\"\nprompt = \"{{input}}\"\n",
+    )
+    .unwrap();
     let script = h.join("s.ron");
     fs::write(&script, "[Text(\"should not be asked\"), Stop(EndTurn)]").unwrap();
     let out = command(h)
@@ -344,7 +351,7 @@ fn running_a_plan_only_workflow_is_refused_before_anything_starts() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains("the scheduler (#288)"),
+        stderr(&out).contains("openrouter") && stderr(&out).contains("nothing was started"),
         "{}",
         stderr(&out)
     );
@@ -513,4 +520,28 @@ fn the_text_dry_run_shows_the_schedule_288() {
     ] {
         assert!(shown.contains(want), "{want} missing from:\n{shown}");
     }
+}
+
+/// A chain's `on_fail` reruns steps, shell access included (D-427), so the preview says which.
+#[test]
+fn plan_dry_run_names_the_steps_a_declared_retry_reruns_and_marks_side_effects() {
+    let home = xdg_temp();
+    let h = home.path();
+    let dir = h.join("proj/.aibus/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("again.toml"),
+        "[[step]]\nagent = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
+         [[step]]\nagent = \"general\"\nprompt = \"fix it\"\non_fail = \"retry:2\"\n",
+    )
+    .unwrap();
+    let out = aibus(h, &["workflow", "plan", "again", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let shown = stdout(&out);
+    assert!(
+        shown.contains(
+            "retry: if general fails, explore, general (side effects) run again, up to 2 times"
+        ),
+        "{shown}"
+    );
 }

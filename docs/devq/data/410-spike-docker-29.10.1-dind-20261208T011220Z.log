@@ -1,0 +1,265 @@
+01:12:20 devq Swarm spike, lab spike, docker:29.10.1-dind
+01:12:20 $ dk version --format outer engine {{.Server.Version}} api {{.Server.APIVersion}}
+outer engine 26.1.5+dfsg1 api 1.45
+docker.io/library/docker:29.10.1-dind
+01:15:43 lab spike is up: job image 10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME         STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+m64hijoei0jekf5wa1qo662ev *   bf-lab-spike-a   Ready     Active         Leader           29.10.1
+kdtgl6mfulbn5ac4osf14kohi     bf-lab-spike-b   Ready     Active                          29.10.1
+01:15:44 
+01:15:44 ==== e00_versions_and_capacity
+01:15:44 $ na version --format node engine {{.Server.Version}} api {{.Server.APIVersion}} (min {{.Server.MinAPIVersion}}) {{.Server.Os}}/{{.Server.Arch}}
+node engine 29.10.1 api 1.57 (min 1.40) linux/amd64
+01:15:44 $ na info --format cgroup v{{.CgroupVersion}} driver {{.CgroupDriver}} kernel {{.KernelVersion}} init {{.InitBinary}}
+cgroup v2 driver cgroupfs kernel 6.12.111+deb13-amd64 init docker-init
+01:15:45 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-a
+bf-lab-spike-a NanoCPUs=2000000000 MemoryBytes=33483489280
+01:15:45 $ na node inspect --format {{.Description.Hostname}} NanoCPUs={{.Description.Resources.NanoCPUs}} MemoryBytes={{.Description.Resources.MemoryBytes}} bf-lab-spike-b
+bf-lab-spike-b NanoCPUs=4000000000 MemoryBytes=33483489280
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+01:15:46 memory advertised by both nodes is the outer host's, as expected for dind
+01:15:47 
+01:15:47 ==== e10_headroom_guard
+01:16:13 over-guard: state=pending node= exit= tasks=1
+01:16:15 over-guard: message='pending task scheduling' err='no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+01:16:16 $ na stats --no-stream --format {{.Name}} mem={{.MemUsage}}
+devq-guard-a.1.1ollxr5jvmqbif02bfg5ihfld mem=404KiB / 31.18GiB
+01:16:19 
+01:16:19 ==== e20_saturation_then_release
+01:17:10 placement:  1 bf-lab-spike-a; 2 bf-lab-spike-b;
+CHECK AC1   PASS three 2-CPU jobs: one on A, two on B, nothing pinned
+01:17:22 s4: state=pending node= exit= tasks=1
+01:17:24 s4: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC1   PASS the fourth job stays pending (no overcommit)
+CHECK AC3   SEEN temporarily full reads: 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC2   PASS after s1 finished (service NOT removed) the same task ran, no resubmission
+01:18:00 s4: state=complete node=bf-lab-spike-a exit=0 tasks=1
+01:18:02 s4: message='finished' err=''
+01:18:25 s6: state=pending node= exit= tasks=1
+01:18:27 s6: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+01:18:27 $ na service rm s2 s3 s5
+s2
+s3
+s5
+CHECK AC2   PASS removing services also releases reservations
+01:18:53 
+01:18:53 ==== e30_never_fits
+01:19:18 too-many-cpus: state=pending node= exit= tasks=1
+01:19:20 too-many-cpus: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-many-cpus: pending 'no suitable node (insufficient resources on 2 nodes)'
+01:19:26 too-much-mem: state=pending node= exit= tasks=1
+01:19:28 too-much-mem: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-much-mem: pending 'no suitable node (insufficient resources on 2 nodes)'
+01:19:35 over-guards: state=pending node= exit= tasks=1
+01:19:37 over-guards: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN over-guards: pending 'no suitable node (insufficient resources on 2 nodes)'
+01:19:48 bad-label: state=pending node= exit= tasks=1
+01:19:51 bad-label: message='pending task scheduling' err='no suitable node (scheduling constraints not satisfied on 2 nodes)'
+CHECK AC3   SEEN bad-label: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
+01:19:57 bad-arch: state=pending node= exit= tasks=1
+01:19:59 bad-arch: message='pending task scheduling' err='no suitable node (scheduling constraints not satisfied on 2 nodes)'
+CHECK AC3   SEEN bad-arch: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
+01:20:07 mixed: state=pending node= exit= tasks=1
+01:20:10 mixed: message='pending task scheduling' err='no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC3   SEEN mixed: pending 'no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC3   PASS oversized jobs never started a container
+01:20:22 
+01:20:22 ==== e40_limits
+01:20:43 limits: state=failed node=bf-lab-spike-b exit=2 tasks=1
+01:20:45 limits: message='started' err='task: non-zero exit (2)'
+01:20:45 $ na service logs --raw limits
+cpu.max=50000 100000
+memory.max=134217728
+memory.swap.max=134217728
+pids.max=64
+pid1=docker-init
+usage_usec 5114614
+nr_throttled 101
+throttled_usec 35231736
+sh: can't fork: Resource temporarily unavailable
+CHECK AC4   PASS CPU quota is the limit (50000/100000)
+CHECK AC4   PASS memory.max is the limit
+CHECK AC4   PASS PID limit applied
+CHECK AC4   SEEN 4 busy loops for 10 s under 0.5 CPU used 5114614 usec (5 s expected)
+CHECK AC4   SEEN swap: memory.swap.max=134217728 (0 means no swap beyond the limit)
+01:20:46 service create flags about swap on this engine:
+      --memory-swap bytes                  Swap Bytes (-1 for unlimited)
+      --memory-swappiness int              Tune memory swappiness
+01:20:52 
+01:20:52 ==== e50_exit_oom
+Error response from daemon: rpc error: code = DeadlineExceeded desc = context deadline exceeded
+01:23:25 ok did not finish (now preparing)
+01:23:29 ok: state=preparing node=bf-lab-spike-b exit= tasks=1
+01:23:31 ok: message='preparing' err=''
+01:24:59 rc7: state=failed node=bf-lab-spike-b exit=7 tasks=1
+01:25:01 rc7: message='started' err='task: non-zero exit (7)'
+01:25:09 oom: state=failed node=bf-lab-spike-b exit=137 tasks=1
+01:25:11 oom: message='started' err='task: non-zero exit (137)'
+01:25:17 oom-child: state=failed node=bf-lab-spike-b exit=3 tasks=1
+01:25:19 oom-child: message='started' err='task: non-zero exit (3)'
+CHECK AC4   PASS exit 0 is complete/0
+CHECK AC4   PASS exit 7 is failed/7
+CHECK AC4   SEEN OOM of the main process, manager view: failed/137 'task: non-zero exit (137)'
+CHECK AC4   SEEN OOM flag is only on the worker: OOMKilled=true
+01:25:28 $ na service logs --raw oom-child
+child exit 137
+low 0
+high 0
+max 35
+oom 1
+oom_kill 1
+oom_group_kill 0
+Killed
+CHECK AC4   SEEN OOM of a child with the parent surviving: failed/3, oom_kill 1
+CHECK AC4   PASS rc7: failed once, not restarted (one task after 20 s)
+CHECK AC4   PASS oom: failed once, not restarted (one task after 20 s)
+01:26:20 
+01:26:20 ==== e60_logs_and_removal
+01:27:25 logs never reached running (now preparing)
+01:27:28 while running, from the manager:
+01:27:28 $ na service logs --timestamps logs
+01:28:29 logs did not finish (now running)
+01:28:29 after completion:
+01:28:29 $ na service logs logs
+logs.0.za2w0pfrfozj@bf-lab-spike-b    | to-stdout
+logs.0.za2w0pfrfozj@bf-lab-spike-b    | last-line
+logs.0.za2w0pfrfozj@bf-lab-spike-b    | to-stderr
+CHECK AC4   PASS manager reads a worker task's full logs after completion, before removal
+01:28:56 $ na service ls
+ID             NAME           MODE             REPLICAS              IMAGE                                                                                                    PORTS
+zwoo4de0wu35   devq-guard-a   replicated       1/1                   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+jfx1mrh0q920   devq-guard-b   replicated       1/1                   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+qgi870g0dptw   logs           replicated job   0/1 (1/1 completed)   10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec   
+CHECK AC4   SEEN finished container kept on the worker until removal: 56f89e4e128a Exited (0) 59 seconds ago
+01:28:57 $ na service rm logs
+logs
+01:28:58 $ na service logs logs
+no such task or service: logs
+01:28:59 (exit 1)
+CHECK AC4   PASS service rm drops the logs, so devq has to collect them first
+CHECK AC4   SEEN worker containers 5 s after rm: '56f89e4e128a Dead'
+01:30:39 flood did not finish (now preparing)
+CHECK AC4   SEEN with 2x64k rotation, 20000 lines read back as 0, first: 
+01:30:43 
+01:30:43 ==== e70_cancel
+01:31:49 hold never reached running (now preparing)
+01:31:56 $ na service rm queued
+queued
+01:32:01 $ na service rm hold
+hold
+CHECK AC4   PASS removing a pending job means it never runs
+01:33:12 $ na service update --detach --label-add devq.touched=true updated
+updated
+CHECK AC4   SEEN after a label-only update of a finished job, containers it has started: 2
+01:34:36 zeroed never reached running (now preparing)
+01:34:36 can an update stop a job while keeping its record?
+01:34:36 $ na service update --detach --replicas 0 zeroed
+replicas can only be used with replicated mode
+01:34:37 (exit 1)
+01:34:46 zeroed: state=preparing node=bf-lab-spike-b exit= tasks=1
+01:34:49 zeroed: message='preparing' err=''
+CHECK AC4   SEEN update --replicas 0 on a running job: state preparing, running containers: 0
+01:36:10 stubborn never reached running (now starting)
+01:36:12 $ na service rm stubborn
+stubborn
+01:36:19 4 s after rm: old container '039b2a14d7ae', next job state pending
+CHECK AC4   SEEN the reservation is held while the removed container is still stopping
+CHECK AC4   FAIL removed container still running after 60 s
+01:37:23 next: state=pending node= exit= tasks=1
+01:37:24 next: message='pending task scheduling' err='no suitable node (insufficient resources on 2 nodes)'
+01:38:27 warning: job containers still running
+01:38:27 
+01:38:27 ==== e80_manager_restart
+01:39:50 long never reached running (now pending)
+01:40:51 short never reached running (now pending)
+01:40:53 $ dk restart -t 5 bf-lab-spike-a
+Error response from daemon: Cannot restart container bf-lab-spike-a: tried to kill container, but did not receive an exit event
+01:41:23 (exit 1)
+Error response from daemon: OCI runtime exec failed: exec failed: unable to start container process: error executing setns process: exit status 1: unknown
+CHECK AC4   FAIL manager did not come back
+CHECK e80_manager_restart FAIL the experiment itself stopped early
+01:42:54 
+01:42:54 ==== e85_worker_loss
+01:44:38 filler never reached running (now )
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:45:38 lost never reached running (now )
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+CHECK AC4   SEEN could not get 'lost' onto B ()
+01:45:51 
+01:45:51 ==== e90_pending_causes_network_secrets
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:46:14 no-image: state= node= exit= tasks=0
+01:46:14 no-image: message='' err=''
+CHECK AC3   SEEN missing image:  ''
+01:46:16 $ na service ps --no-trunc no-image
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:46:16 (exit 1)
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:47:16 net did not finish (now )
+01:47:18 net: state= node= exit= tasks=0
+01:47:19 net: message='' err=''
+01:47:19 $ na service logs --raw net
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:47:20 (exit 1)
+CHECK AC4   SEEN job with no --network: 0 successful call(s) to an address outside the node (the coordinator's case)
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:47:23 $ na secret rm bf-lab-secret
+Error response from daemon: container 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8 is not running
+01:47:23 (exit 1)
+01:47:24 
+01:47:24 ==== e95_bollard
+01:47:24 $ dk run --rm --platform linux/amd64 --network container:bf-lab-spike-a --memory 256m --memory-swap 256m --cpus 0.5 -v bf-lab-probe:/probe:ro rust:1.89-bookworm /probe/target/debug/bollard-probe 10.231.41.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+docker: Error response from daemon: cannot join network of a non running container: 08f82c9481441f997143e407fade94a34a977419cce0b0cdd7900257bf8960e8
+
+Run 'docker run --help' for more information
+CHECK AC5   FAIL bollard probe failed
+01:50:51 
+01:50:51 ==== summary
+CHECK AC1   PASS Swarm sees 2 and 4 CPUs through the affinity masks
+CHECK AC17  PASS a guard shrinks what Swarm will place on a node (1.5 GiB pends on the 1 GiB node)
+CHECK AC1   PASS three 2-CPU jobs: one on A, two on B, nothing pinned
+CHECK AC1   PASS the fourth job stays pending (no overcommit)
+CHECK AC3   SEEN temporarily full reads: 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC2   PASS after s1 finished (service NOT removed) the same task ran, no resubmission
+CHECK AC2   PASS removing services also releases reservations
+CHECK AC3   SEEN too-many-cpus: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN too-much-mem: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN over-guards: pending 'no suitable node (insufficient resources on 2 nodes)'
+CHECK AC3   SEEN bad-label: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
+CHECK AC3   SEEN bad-arch: pending 'no suitable node (scheduling constraints not satisfied on 2 nodes)'
+CHECK AC3   SEEN mixed: pending 'no suitable node (insufficient resources on 1 node; scheduling constraints not satisfied on 1 node)'
+CHECK AC3   PASS oversized jobs never started a container
+CHECK AC4   PASS CPU quota is the limit (50000/100000)
+CHECK AC4   PASS memory.max is the limit
+CHECK AC4   PASS PID limit applied
+CHECK AC4   SEEN 4 busy loops for 10 s under 0.5 CPU used 5114614 usec (5 s expected)
+CHECK AC4   SEEN swap: memory.swap.max=134217728 (0 means no swap beyond the limit)
+CHECK AC4   PASS exit 0 is complete/0
+CHECK AC4   PASS exit 7 is failed/7
+CHECK AC4   SEEN OOM of the main process, manager view: failed/137 'task: non-zero exit (137)'
+CHECK AC4   SEEN OOM flag is only on the worker: OOMKilled=true
+CHECK AC4   SEEN OOM of a child with the parent surviving: failed/3, oom_kill 1
+CHECK AC4   PASS rc7: failed once, not restarted (one task after 20 s)
+CHECK AC4   PASS oom: failed once, not restarted (one task after 20 s)
+CHECK AC4   PASS manager reads a worker task's full logs after completion, before removal
+CHECK AC4   SEEN finished container kept on the worker until removal: 56f89e4e128a Exited (0) 59 seconds ago
+CHECK AC4   PASS service rm drops the logs, so devq has to collect them first
+CHECK AC4   SEEN worker containers 5 s after rm: '56f89e4e128a Dead'
+CHECK AC4   SEEN with 2x64k rotation, 20000 lines read back as 0, first: 
+CHECK AC4   PASS removing a pending job means it never runs
+CHECK AC4   SEEN after a label-only update of a finished job, containers it has started: 2
+CHECK AC4   SEEN update --replicas 0 on a running job: state preparing, running containers: 0
+CHECK AC4   SEEN the reservation is held while the removed container is still stopping
+CHECK AC4   FAIL removed container still running after 60 s
+CHECK AC4   FAIL manager did not come back
+CHECK e80_manager_restart FAIL the experiment itself stopped early
+CHECK AC4   SEEN could not get 'lost' onto B ()
+CHECK AC3   SEEN missing image:  ''
+CHECK AC4   SEEN job with no --network: 0 successful call(s) to an address outside the node (the coordinator's case)
+CHECK AC5   FAIL bollard probe failed
+01:53:57 removed bf-lab-spike-b
+01:55:07 removed bf-lab-spike-a
+01:58:08 removed bf-lab-spike-reg
+01:58:37 removed bf-lab-spike-net
