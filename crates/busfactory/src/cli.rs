@@ -259,6 +259,13 @@ pub struct McpArgs {
     /// that is live, and a refusal that lists them when there are several
     #[arg(long, value_name = "ID")]
     pub session: Option<String>,
+    /// The name this process gives the live session, instead of the one its MCP client declares
+    /// (BUSFACTORY_CLIENT_NAME does the same)
+    ///
+    /// Two sessions started from the same config declare the same name, and the session takes one
+    /// connection per name, so each one needs its own.
+    #[arg(long, value_name = "NAME")]
+    pub client_name: Option<String>,
     /// Pre-approve a tool for runs started through MCP (repeatable)
     #[arg(long, value_name = "PATTERN", action = ArgAction::Append)]
     pub allow_tool: Vec<String>,

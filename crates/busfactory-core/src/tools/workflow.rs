@@ -346,6 +346,10 @@ impl Tool for RunWorkflow {
             )));
         }
         if wf.uses_attached() {
+            if let Some(pool) = &self.pool {
+                // Rows of runs that ended are dropped as the next one starts.
+                pool.with(|p| p.prune());
+            }
             let refuse = |why: String| {
                 ToolError::Invalid(format!(
                     "workflow {} has an attached step and {why}; nothing was started",

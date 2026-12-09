@@ -245,6 +245,12 @@ impl Pool {
     pub fn rows(&self) -> Vec<Row> {
         self.rows.iter().map(|(r, _)| r.clone()).collect()
     }
+
+    /// Forgets the steps that ended (done or failed), so the queue a status shows does not grow with
+    /// every run. A workflow does it as it starts, which leaves the last run's rows in view until then.
+    pub fn prune(&mut self) {
+        self.rows.retain(|(r, _)| !matches!(r.state, State::Done | State::Failed));
+    }
 }
 
 /// How many attached sessions the workflow needs at its widest point: the most attached steps

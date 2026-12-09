@@ -189,10 +189,10 @@ impl Endpoint {
             uid: self.uid,
             idle: self.idle,
             kick: self.kick.clone(),
-            busy: Mutex::new(None),
+            conns: Mutex::new(Conns::default()),
             pending: AtomicUsize::new(0),
-            // The session's limits, not a connection's: reconnecting does not refill them.
-            lines: Mutex::new(RateLimiter::new(LINES_PER_MINUTE, now)),
+            // The session's limit, not a connection's: reconnecting does not refill it. The lines a
+            // minute are each connection's own.
             changes: Mutex::new(RateLimiter::new(CHANGES_PER_MINUTE, now)),
             tx,
             redactor,
@@ -255,14 +255,22 @@ struct Shared {
     uid: u32,
     idle: Duration,
     kick: tokio::sync::broadcast::Sender<String>,
-    /// The client that controls the session now.
-    busy: Mutex<Option<String>>,
+    /// Who is connected and who controls.
+    conns: Mutex<Conns>,
     /// Connections that have not said hello yet.
     pending: AtomicUsize,
-    lines: Mutex<RateLimiter>,
     changes: Mutex<RateLimiter>,
     tx: mpsc::Sender<Remote>,
     redactor: Redactor,
+}
+
+/// The connected clients, and the one that holds the controller slot (#274). Every client that passes
+/// the uid and token checks stays connected; the slot is taken by the first call that needs it and
+/// freed when its holder leaves, so the two change together.
+#[derive(Default)]
+struct Conns {
+    names: Vec<String>,
+    controller: Option<String>,
 }
 
 /// A line past `LINE_MAX`.
@@ -306,8 +314,9 @@ fn strings(v: Option<&Value>) -> Vec<String> {
     })
 }
 
-/// One request line as an `Ask`, and whether it changes the session.
-fn ask(v: &Value) -> Result<(Ask, bool), String> {
+/// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
+/// slot. Attaching, the capabilities read, resuming and the step calls never take the slot.
+fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
     let field = |k: &str| {
         v.get(k)
             .and_then(Value::as_str)
@@ -316,17 +325,19 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
     };
     let op = field("op")?;
     Ok(match op.as_str() {
-        "status" => (Ask::Status, false),
+        "status" => (Ask::Status, false, false),
         "transcript" => (
             Ask::Transcript {
                 run: v.get("run").and_then(Value::as_str).map(str::to_owned),
             },
             false,
+            true,
         ),
         "send" => (
             Ask::Send {
                 text: field("text")?,
             },
+            true,
             true,
         ),
         "command" => (
@@ -334,13 +345,15 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 line: field("line")?,
             },
             true,
+            true,
         ),
-        "cancel" => (Ask::Cancel { run: field("run")? }, true),
+        "cancel" => (Ask::Cancel { run: field("run")? }, true, true),
         "permission" => (
             Ask::Permission {
                 id: field("prompt")?,
                 decision: field("decision")?,
             },
+            true,
             true,
         ),
         "attach" => (
@@ -350,11 +363,13 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 pid: v.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()),
                 cwd: v.get("cwd").and_then(Value::as_str).map(str::to_owned),
                 requires: strings(v.get("requires")),
+                model: v.get("model").and_then(Value::as_str).map(str::to_owned),
             },
             true,
+            false,
         ),
-        "resume" => (Ask::Resume { token: field("client_token")? }, false),
-        "next_step" => (Ask::NextStep, false),
+        "resume" => (Ask::Resume { token: field("client_token")? }, false, false),
+        "next_step" => (Ask::NextStep, false, false),
         "step_result" => (
             Ask::StepResult {
                 token: field("token")?,
@@ -362,13 +377,15 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 summary: field("summary")?,
             },
             true,
+            false,
         ),
-        "step_ack" => (Ask::StepAck { token: field("token")? }, false),
+        "step_ack" => (Ask::StepAck { token: field("token")? }, false, false),
         "step_tool_call" => (
             Ask::StepToolCall {
                 token: field("token")?,
                 name: field("name")?,
             },
+            false,
             false,
         ),
         "capability" => (
@@ -377,6 +394,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 capability: field("capability")?,
                 on: v.get("on").and_then(Value::as_bool).ok_or("missing boolean field \"on\"")?,
             },
+            true,
             true,
         ),
         "capabilities" => (
@@ -387,6 +405,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 devq: v.get("devq").and_then(Value::as_bool).unwrap_or(false),
             },
             false,
+            false,
         ),
         "tool" => {
             let action = field("action")?;
@@ -395,7 +414,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 return Err("tool: want action add, list or remove".into());
             }
             let change = action != "list";
-            (Ask::Tool { request: v.clone() }, change)
+            (Ask::Tool { request: v.clone() }, change, true)
         }
         "present" => (
             Ask::Present {
@@ -408,10 +427,11 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                     .map_or_else(Vec::new, |r| r.iter().map(|row| strings(Some(row))).collect()),
             },
             true,
+            true,
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call, capability, capabilities, tool or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, capability, capabilities, tool or present".into(),
             )
         }
     })
@@ -427,6 +447,8 @@ impl Drop for Waiting<'_> {
 }
 
 async fn connection(shared: Arc<Shared>, stream: UnixStream) {
+    /// How many clients may be connected at once.
+    const CONNECTIONS_MAX: usize = 32;
     let waiting = Waiting(&shared.pending);
     // The kernel says who is at the other end; anybody but this user is turned away first.
     let mine = stream.peer_cred().is_ok_and(|c| c.uid() == shared.uid);
@@ -450,15 +472,16 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
     }
     let client = client_name(hello.get("client").and_then(Value::as_str).unwrap_or(""));
     let taken = {
-        let mut busy = shared.busy.lock().unwrap_or_else(|e| e.into_inner());
-        match busy.as_ref() {
-            Some(other) => Some(format!(
-                "refused: another client ({other}) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke {other}"
-            )),
-            None => {
-                *busy = Some(client.clone());
-                None
-            }
+        let mut conns = shared.conns.lock().unwrap_or_else(|e| e.into_inner());
+        if conns.names.contains(&client) {
+            Some(format!(
+                "refused: a client named {client} is already connected; start this one under its own name (busfactory mcp --client-name <name>, or BUSFACTORY_CLIENT_NAME), or the user ends the other at the busfactory keyboard with /attach revoke {client}"
+            ))
+        } else if conns.names.len() >= CONNECTIONS_MAX {
+            Some(format!("refused: {CONNECTIONS_MAX} clients are connected, the most this session takes"))
+        } else {
+            conns.names.push(client.clone());
+            None
         }
     };
     if let Some(error) = taken {
@@ -480,7 +503,14 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
     {
         serve_lines(&shared, &client, &mut r, &mut w, &mut kicks).await;
     }
-    *shared.busy.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    {
+        // The name and, if this client held it, the controller slot go before the session is told.
+        let mut conns = shared.conns.lock().unwrap_or_else(|e| e.into_inner());
+        conns.names.retain(|n| *n != client);
+        if conns.controller.as_deref() == Some(client.as_str()) {
+            conns.controller = None;
+        }
+    }
     let _ = shared.tx.send(Remote::Disconnected { client }).await;
 }
 
@@ -504,12 +534,8 @@ async fn serve_lines(
     w: &mut OwnedWriteHalf,
     kicks: &mut tokio::sync::broadcast::Receiver<String>,
 ) {
-    let take = |limiter: &Mutex<RateLimiter>| {
-        limiter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take(Instant::now())
-    };
+    // The lines a minute are this connection's own; the changes a minute are the session's.
+    let mut lines = RateLimiter::new(LINES_PER_MINUTE, Instant::now());
     loop {
         let got = tokio::select! {
             got = tokio::time::timeout(shared.idle, read_line(r)) => got,
@@ -544,38 +570,72 @@ async fn serve_lines(
         // A read of the capability state is how `busfactory mcp` keeps its cache (on every tool call
         // and on a tick), not the session's work, so it does not use up the lines a minute (#476).
         let parsed = ask(&v);
-        let free = matches!(parsed, Ok((Ask::Capabilities { .. }, _)));
-        let answer = match (if free { Ok(()) } else { take(&shared.lines) }, parsed) {
-            (Err(secs), _) => Err(format!(
-                "rate limit: at most {LINES_PER_MINUTE} lines a minute, try again in {secs} s"
-            )),
-            (_, Err(why)) => Err(why),
-            (Ok(()), Ok((_, true))) if take(&shared.changes).is_err() => Err(format!(
-                "rate limit: at most {CHANGES_PER_MINUTE} changes to the session a minute"
-            )),
-            (Ok(()), Ok((ask, _))) => {
-                let (reply, answered) = oneshot::channel();
-                if shared
-                    .tx
-                    .send(Remote::Call {
-                        client: client.to_owned(),
-                        ask,
-                        reply,
-                    })
-                    .await
-                    .is_err()
-                {
-                    return;
+        let free = matches!(parsed, Ok((Ask::Capabilities { .. }, _, _)));
+        let answer = 'answer: {
+            if !free {
+                if let Err(secs) = lines.take(Instant::now()) {
+                    break 'answer Err(format!(
+                        "rate limit: at most {LINES_PER_MINUTE} lines a minute, try again in {secs} s"
+                    ));
                 }
-                // On a timeout the receiver is dropped here, and the loop drops the call
-                // instead of running it late.
-                match tokio::time::timeout(ANSWER_WITHIN, answered).await {
-                    Ok(Ok(answer)) => answer,
-                    _ => Err(format!(
-                        "the session did not answer within {} s (it may be busy, an editor open), so nothing was done",
-                        ANSWER_WITHIN.as_secs()
+            }
+            let (ask, changes, controls) = match parsed {
+                Ok(p) => p,
+                Err(why) => break 'answer Err(why),
+            };
+            if controls {
+                // The first call that needs the slot takes it; while another client holds it, this
+                // one is refused (#274). A refused call uses up none of the session's changes.
+                let held = {
+                    let mut conns = shared.conns.lock().unwrap_or_else(|e| e.into_inner());
+                    match conns.controller.clone() {
+                        Some(other) if other != client => Err(other),
+                        Some(_) => Ok(false),
+                        None => {
+                            conns.controller = Some(client.to_owned());
+                            Ok(true)
+                        }
+                    }
+                };
+                match held {
+                    Err(other) => break 'answer Err(format!(
+                        "refused: another client ({other}) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke {other}"
                     )),
+                    Ok(true) => {
+                        let told = Remote::Controls { client: client.to_owned() };
+                        if shared.tx.send(told).await.is_err() {
+                            return;
+                        }
+                    }
+                    Ok(false) => {}
                 }
+            }
+            if changes && shared.changes.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()).is_err() {
+                break 'answer Err(format!(
+                    "rate limit: at most {CHANGES_PER_MINUTE} changes to the session a minute"
+                ));
+            }
+            let (reply, answered) = oneshot::channel();
+            if shared
+                .tx
+                .send(Remote::Call {
+                    client: client.to_owned(),
+                    ask,
+                    reply,
+                })
+                .await
+                .is_err()
+            {
+                return;
+            }
+            // On a timeout the receiver is dropped here, and the loop drops the call
+            // instead of running it late.
+            match tokio::time::timeout(ANSWER_WITHIN, answered).await {
+                Ok(Ok(answer)) => answer,
+                _ => Err(format!(
+                    "the session did not answer within {} s (it may be busy, an editor open), so nothing was done",
+                    ANSWER_WITHIN.as_secs()
+                )),
             }
         };
         let out = match answer {

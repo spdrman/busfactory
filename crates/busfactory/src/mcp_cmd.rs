@@ -134,6 +134,10 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     {
         let dir = busfactory_control::default_runtime_dir();
         server = server.with_session(Arc::new(busfactory_control::Link::new(dir, args.session.clone())));
+        let named = args.client_name.clone().or_else(|| std::env::var("BUSFACTORY_CLIENT_NAME").ok());
+        if let Some(name) = named.filter(|n| !n.trim().is_empty()) {
+            server = server.with_client_name(name);
+        }
     }
     if let Some(devq) = devq {
         server = server.with_devq(devq);

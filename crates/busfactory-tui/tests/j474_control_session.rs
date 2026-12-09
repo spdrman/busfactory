@@ -75,7 +75,7 @@ fn typed(code: &str) -> Vec<K> {
 }
 
 fn attach_ask() -> Ask {
-    Ask::Attach { label: None, lineage: vec![], pid: Some(4123), cwd: Some("~/work/app".into()), requires: vec![] }
+    Ask::Attach { label: None, lineage: vec![], pid: Some(4123), cwd: Some("~/work/app".into()), requires: vec![], model: None }
 }
 
 fn present_ask(title: &str) -> Ask {

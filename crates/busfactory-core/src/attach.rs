@@ -168,6 +168,8 @@ enum Wants {
         cwd: String,
         /// What the session says its steps need, shown at the keyboard when it asks.
         requires: Vec<String>,
+        /// The model the client declared; shown as declared, and only a routing label.
+        model: String,
     },
     Present(Presented),
 }
@@ -190,6 +192,9 @@ struct Attachment {
 /// collects it, once.
 struct Grant {
     client: String,
+    /// Where and on what the client said it runs, so a resume registers it the same way.
+    cwd: String,
+    model: String,
     hash: [u8; 32],
     attach: bool,
     present: bool,
@@ -440,9 +445,13 @@ impl Attachments {
         self.presenter.as_deref() == Some(client)
     }
 
-    /// Who is accepted and what for, one line. `controller` is the client connected now.
-    pub fn list(&self, controller: Option<&str>) -> String {
+    /// Who is accepted and what for, one line. `controller` is the client that holds the controller
+    /// slot, `connected` everyone on the socket (#479).
+    pub fn list(&self, controller: Option<&str>, connected: &[String]) -> String {
         let mut parts = vec![format!("controller: {}", controller.unwrap_or("none"))];
+        if !connected.is_empty() {
+            parts.push(format!("connected: {}", connected.join(", ")));
+        }
         for g in &self.grants {
             let what: Vec<&str> = [(g.attach, "attach"), (g.present, "present")]
                 .iter()
@@ -473,11 +482,11 @@ impl Attachments {
     pub fn resume(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {
         self.expire(now);
         let want = digest(&self.boot, client, token);
-        let Some((attach, present)) = self
+        let Some((attach, present, cwd, model)) = self
             .grants
             .iter()
             .find(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
-            .map(|g| (g.attach, g.present))
+            .map(|g| (g.attach, g.present, g.cwd.clone(), g.model.clone()))
         else {
             return Err("that is not a token this session gave this client, so it is asked again".into());
         };
@@ -485,7 +494,7 @@ impl Attachments {
             self.presenter = Some(client.to_owned());
         }
         if attach && self.attach_on && !self.attachments.iter().any(|a| a.client == client) {
-            self.pool.with(|p| p.register(client, "", "", None))?;
+            self.pool.with(|p| p.register(client, &cwd, &model, None))?;
             self.attachments.push(Attachment {
                 id: format!("att-{}", Ulid::new()),
                 client: client.to_owned(),
@@ -537,7 +546,9 @@ impl Attachments {
         client: &str,
         label: Option<&str>,
         lineage: &[String],
-        who: (Option<u32>, Option<&str>),
+        // the client's process id, its working directory and the model it says it runs on (only a
+        // label for routing steps); they are asked for and drawn together
+        who: (Option<u32>, Option<&str>, Option<&str>),
         // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
         now: Instant,
@@ -580,6 +591,7 @@ impl Attachments {
                 pid: who.0,
                 cwd: clean(who.1.unwrap_or(""), 120, false),
                 requires: requires.iter().take(10).map(|r| clean(r, 60, false)).collect(),
+                model: clean(who.2.unwrap_or(""), 40, false),
             },
         });
         Ok(json!({"status": "pending", "code": code, "expires_in": ACCEPT_WITHIN.as_secs()}))
@@ -590,7 +602,7 @@ impl Attachments {
         let p = self.pending.as_ref()?;
         Some(match &p.wants {
             // The code comes first: a long directory would push it off a log row otherwise.
-            Wants::Attach { label, pid, cwd, requires } => {
+            Wants::Attach { label, pid, cwd, requires, model } => {
                 let mut who = Vec::new();
                 if !label.is_empty() {
                     who.push(format!("as {label}"));
@@ -598,6 +610,9 @@ impl Attachments {
                 if let Some(pid) = pid {
                     who.push(format!("pid {pid}"));
                     who.push(cwd.clone());
+                }
+                if !model.is_empty() {
+                    who.push(format!("model {model}, declared by the client"));
                 }
                 if !requires.is_empty() {
                     who.push(format!("needs {}", requires.join(", ")));
@@ -630,20 +645,28 @@ impl Attachments {
         };
         let token = format!("cl-{}", rand::random::<[u8; 32]>().iter().map(|b| format!("{b:02x}")).collect::<String>());
         let (attach, present) = (matches!(p.wants, Wants::Attach { .. }), matches!(p.wants, Wants::Present(_)));
-        let old = self.grants.iter().find(|g| g.client == p.client).map(|g| (g.attach, g.present));
+        let old = self.grants.iter().find(|g| g.client == p.client);
+        let old_where = old.map(|g| (g.cwd.clone(), g.model.clone()));
+        let old = old.map(|g| (g.attach, g.present));
+        // Where and on what it runs is what an attach request said; a panel keeps what it had.
+        let (cwd, model) = match &p.wants {
+            Wants::Attach { cwd, model, .. } => (cwd.clone(), model.clone()),
+            Wants::Present(_) => old_where.unwrap_or_default(),
+        };
         self.grants.retain(|g| g.client != p.client);
         self.grants.push(Grant {
             client: p.client.clone(),
+            cwd: cwd.clone(),
+            model: model.clone(),
             hash: digest(&self.boot, &p.client, &token),
             attach: attach || old.is_some_and(|o| o.0),
             present: present || old.is_some_and(|o| o.1),
             handout: Some(token),
         });
         Ok(match p.wants {
-            Wants::Attach { requires, cwd, .. } => {
+            Wants::Attach { requires, .. } => {
                 let id = format!("att-{}", Ulid::new());
-                // The request names no model, so a `model:` pattern matches nobody yet.
-                self.pool.with(|pool| pool.register(&p.client, &cwd, "", None))?;
+                self.pool.with(|pool| pool.register(&p.client, &cwd, &model, None))?;
                 self.attachments.push(Attachment {
                     id: id.clone(),
                     client: p.client.clone(),

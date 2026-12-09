@@ -144,6 +144,9 @@ fn the_screen_shows_the_badge_and_who_is_connected() {
             },
             false,
         );
+        // The status bar names the client that holds the controller slot (#479), which its first
+        // control call takes; connecting alone does not.
+        deliver(&mut r, Remote::Controls { client: "editor".into() }, false);
         assert!(
             r.text().contains("mcp editor"),
             "{name}: the status bar names the client:\n{}",
@@ -661,6 +664,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
         },
         false,
     );
+    deliver(&mut r, Remote::Controls { client: "editor".into() }, false);
 
     let status = call(&mut r, Ask::Status, false).unwrap();
     let lead: RunId = run_id(1);

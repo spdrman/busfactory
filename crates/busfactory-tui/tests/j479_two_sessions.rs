@@ -46,22 +46,6 @@ fn attach_ask() -> Ask {
     Ask::Attach { label: None, lineage: vec![], pid: Some(4123), cwd: Some("~/work/app".into()), requires: vec![], model: None }
 }
 
-/// The code on screen, typed with Enter in the pop-up.
-fn accept_on_screen(r: &mut Rig) {
-    let log: String = r
-        .app
-        .store
-        .log_rows(200)
-        .iter()
-        .filter_map(|row| busfactory_core::state::value::get(row, "text").and_then(busfactory_core::state::value::as_str).map(str::to_owned))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let at = log.rfind("code ").expect("a code on screen") + 5;
-    let mut script: Vec<K> = log[at..at + 4].chars().map(K::Char).collect();
-    script.push(K::Enter);
-    keys(r, &script);
-}
-
 fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
     let out = remote::keyboard(line, &mut r.app, &mut r.ui, Instant::now(), &mut |app, m| app.step(m))
         .expect("an /attach line is the keyboard's");
@@ -76,7 +60,19 @@ fn j479_one_client_leaving_keeps_the_other_attached_and_the_controller_shown() {
     for client in ["claude-a", "claude-b"] {
         deliver(&mut r, Remote::Connected { client: client.into() });
         call_as(&mut r, client, attach_ask()).unwrap();
-        accept_on_screen(&mut r);
+        // The keyboard types the code on screen into the pop-up and presses Enter.
+        let log: String = r
+            .app
+            .store
+            .log_rows(200)
+            .iter()
+            .filter_map(|row| busfactory_core::state::value::get(row, "text").and_then(busfactory_core::state::value::as_str).map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let at = log.rfind("code ").expect("a code on screen") + 5;
+        let mut script: Vec<K> = log[at..at + 4].chars().map(K::Char).collect();
+        script.push(K::Enter);
+        keys(&mut r, &script);
         let again = call_as(&mut r, client, attach_ask()).unwrap();
         assert_eq!(again["status"], "attached", "{again}");
     }

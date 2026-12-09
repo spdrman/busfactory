@@ -209,6 +209,9 @@ pub struct Server {
     runs: Option<Arc<run::Runs>>,
     /// The way into a live session, for the session tools (#274).
     session: Option<Arc<dyn SessionLink>>,
+    /// The name this process gives the session instead of the one its client declares (`--client-name`),
+    /// so two sessions started from the same config are two clients (#479).
+    client_name: Option<String>,
     session_limiter: Mutex<RateLimiter>,
     /// The devq pool, for the devq tools (#420).
     devq: Option<devq::Devq>,
@@ -276,6 +279,7 @@ impl Server {
             write_lock: Mutex::new(()),
             runs: None,
             session: None,
+            client_name: None,
             devq: None,
             commands: None,
             session_limiter: Mutex::new(RateLimiter::new(SESSION_CHANGES_PER_MINUTE, Instant::now())),
@@ -299,6 +303,17 @@ impl Server {
         let _ = self.shared.link.set(link.clone());
         self.session = Some(link);
         self
+    }
+
+    /// Names this process's client to the session, whatever its MCP client declares (#479).
+    pub fn with_client_name(mut self, name: String) -> Self {
+        self.client_name = Some(name);
+        self
+    }
+
+    /// Who a request is from: the name given with `--client-name`, else the one the client declared.
+    pub(crate) fn who<'a>(&'a self, client: Option<&'a Implementation>) -> &'a str {
+        self.client_name.as_deref().unwrap_or_else(|| client.map_or("client", |c| c.name.as_str()))
     }
 
     /// The binary the command tools start (#473).
@@ -368,7 +383,7 @@ impl Server {
         let started = Instant::now();
         let args = args.map_or(Value::Null, Value::Object);
         let (mut run, mut session) = (None, None);
-        let who = client.map_or("client", |c| c.name.as_str());
+        let who = self.who(client);
         // The session holds the truth: what the keyboard changed since the last call is learned here.
         self.shared.sync(who);
         let result = match self.admit(name, &args, now, who) {
@@ -410,7 +425,7 @@ impl Server {
             // The same gate and audit line as `call_from`, around calls that have to be awaited.
             let started = Instant::now();
             let args = args.map_or(Value::Null, Value::Object);
-            let who = client.map_or("client", |c| c.name.as_str());
+            let who = self.who(client);
             self.shared.sync(who);
             let result = match self.admit(name, &args, now, who) {
                 Ok(None) => self.devq_tool(who, name, &args).await,
@@ -433,7 +448,7 @@ impl Server {
         }
         let id = args.as_ref().and_then(|a| a.get("run")).and_then(Value::as_str).map(str::to_owned);
         let wait_ms = args.as_ref().and_then(|a| a.get("wait_ms")).and_then(Value::as_u64);
-        let who = client.map_or("client", |c| c.name.as_str());
+        let who = self.who(client);
         if name == "next_step" && self.caps().attach {
             return self.next_step_waiting(client, addr, args, wait_ms.unwrap_or(0), now).await;
         }
@@ -620,8 +635,8 @@ impl ServerHandler for Server {
         request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let who = context.client_info();
-        let who = who.as_ref().map_or("client", |c| c.name.as_str());
+        let info = context.client_info();
+        let who = self.who(info.as_ref());
         self.shared.remember(&context.peer, who);
         let tools = self.tools_for(who);
         let start = match request.and_then(|r| r.cursor) {
@@ -649,7 +664,7 @@ impl ServerHandler for Server {
             return Ok(stop);
         }
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
-        self.shared.remember(&context.peer, client.as_ref().map_or("client", |c| c.name.as_str()));
+        self.shared.remember(&context.peer, self.who(client.as_ref()));
         let answered = self
             .call_async(client.as_ref(), addr, &request.name, request.arguments, Instant::now())
             .await

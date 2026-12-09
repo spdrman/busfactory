@@ -61,6 +61,7 @@ async fn stand_in(mut rx: mpsc::Receiver<Remote>, seen: Seen) {
         let line = match event {
             Remote::Connected { client } => format!("connected {client}"),
             Remote::Disconnected { client } => format!("disconnected {client}"),
+            Remote::Controls { client } => format!("controls {client}"),
             Remote::Call { client, ask, reply } => {
                 let said = format!("{ask:?}");
                 let _ = reply.send(match &ask {
@@ -265,37 +266,36 @@ mod j479;
 
 #[test]
 fn one_client_controls_the_session_at_a_time() {
+    // #479: every client that passes the checks stays connected; the controller slot is the one
+    // thing that is one at a time (it used to be the connection itself).
     let (l, ep) = live("01JCONE00000000000000000AA");
     let token = std::fs::read_to_string(ep.token_file()).unwrap();
-    let (first, answer) = raw_hello(&ep.socket(), token.trim());
+    let (mut first, answer) = raw_hello(&ep.socket(), token.trim());
     assert_eq!(answer["ok"], true);
-    let (_second, answer) = raw_hello(&ep.socket(), token.trim());
+    let mut first_reader = BufReader::new(first.try_clone().unwrap());
+    let took = ask_line(&mut first, &mut first_reader, json!({"id": 1, "op": "send", "text": "go"}));
+    assert_eq!(took["ok"], true, "{took}");
+    // The same name twice is refused at hello.
+    let (_dup, answer) = raw_hello(&ep.socket(), token.trim());
     assert_eq!(answer["ok"], false, "{answer}");
-    assert!(
-        answer["error"].as_str().unwrap().contains("another client"),
-        "{answer}"
-    );
-    // Once the first one goes, the next may come in, and the session saw both ends of the first.
-    drop(first);
-    assert!(
-        wait_for(&l.seen, "disconnected raw"),
-        "{:?}",
-        l.seen.lock().unwrap()
-    );
-    let (_third, answer) = raw_hello(&ep.socket(), token.trim());
-    assert_eq!(answer["ok"], true, "{answer}");
-    // The stand-in records events on its own thread, so wait for the second connect to show up.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let connected = |seen: &[String]| {
-        seen.iter()
-            .filter(|l| l.starts_with("connected raw"))
-            .count()
-    };
-    while connected(&l.seen.lock().unwrap()) < 2 && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let seen = l.seen.lock().unwrap().clone();
-    assert_eq!(connected(&seen), 2, "{seen:?}");
+    assert!(answer["error"].as_str().unwrap().contains("--client-name"), "{answer}");
+    // Another name connects, and is refused only when it tries to control.
+    let mut second = UnixStream::connect(ep.socket()).unwrap();
+    second.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    writeln!(second, "{}", json!({"hello": 1, "token": token.trim(), "client": "other"})).unwrap();
+    let mut second_reader = BufReader::new(second.try_clone().unwrap());
+    let mut line = String::new();
+    second_reader.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ok\":true"), "{line}");
+    let refused = ask_line(&mut second, &mut second_reader, json!({"id": 1, "op": "send", "text": "me too"}));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("another client (raw)"), "{refused}");
+    // Once the first one goes, the slot is free and the session saw both ends of the first.
+    drop((first, first_reader));
+    assert!(wait_for(&l.seen, "disconnected raw"), "{:?}", l.seen.lock().unwrap());
+    let took = ask_line(&mut second, &mut second_reader, json!({"id": 2, "op": "send", "text": "now me"}));
+    assert_eq!(took["ok"], true, "{took}");
+    assert!(wait_for(&l.seen, "controls raw") && wait_for(&l.seen, "controls other"), "{:?}", l.seen.lock().unwrap());
 }
 
 #[test]

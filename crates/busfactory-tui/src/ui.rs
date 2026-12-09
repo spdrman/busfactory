@@ -690,8 +690,10 @@ pub struct Ui {
     pub selection: Option<Cells>,
     pub copied: bool,
     pub note: String,
-    /// The client of `busfactory mcp` connected to this session, for the status bar (#274).
+    /// The client of `busfactory mcp` that holds the controller slot, for the status bar (#274, #479).
     pub remote: Option<String>,
+    /// Every client on the control socket now, in the order they came (#479).
+    pub connected: Vec<String>,
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
     /// The panel an attached agent put up, until Esc.
@@ -749,6 +751,7 @@ impl Ui {
             copied: false,
             note: String::new(),
             remote: None,
+            connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
             presented: None,
             popup_typed: String::new(),

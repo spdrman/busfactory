@@ -35,20 +35,6 @@ use tokio_util::sync::CancellationToken;
 
 const FANOUT: &str = include_str!("../../../fixtures/workflows/attached/pool-fanout.toml");
 
-/// The fixture's four lanes, run on the two sessions this test has: its `split` step is an attached
-/// step too (no vendor CLI here), its lanes name no session (the fixture's `workspace-*` and
-/// `model:opus` patterns are for `j479_attach_to_model_matches_what_the_attach_request_named`),
-/// and four of them may run at once.
-fn fanout() -> String {
-    let mut out = String::new();
-    for line in FANOUT.lines().filter(|l| !l.starts_with("attach_to")) {
-        out.push_str(&line.replace("agent = \"plan\"", "agent = \"explore\"\nruntime = \"attached\""));
-        out.push('\n');
-    }
-    out.push_str("\n[limits]\nmax_parallel = 4\n");
-    out
-}
-
 const ONE_LANE: &str = r#"name = "fan"
 description = "one lane on an attached session"
 
@@ -84,35 +70,6 @@ struct Seen {
     most_on_one: usize,
 }
 
-fn answer(att: &mut Attachments, seen: &Mutex<Seen>, client: &str, ask: Ask) -> Result<Value, String> {
-    let now = Instant::now();
-    match ask {
-        Ask::Attach { label, lineage, pid, cwd, requires, model } => {
-            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref()), &requires, model.as_deref(), now)
-        }
-        Ask::Resume { token } => att.resume(client, &token, now),
-        Ask::NextStep => {
-            let out = att.next_step(client, now)?;
-            if let Some(step) = out["step"].as_object() {
-                let mut s = seen.lock().unwrap();
-                let token = step["token"].as_str().unwrap().to_owned();
-                s.pulled.push((client.to_owned(), step["prompt"].as_str().unwrap().to_owned()));
-                s.working.push((client.to_owned(), token));
-                s.most_at_once = s.most_at_once.max(s.working.len());
-                let mine = s.working.iter().filter(|w| w.0 == client).count();
-                s.most_on_one = s.most_on_one.max(mine);
-            }
-            Ok(out)
-        }
-        Ask::StepResult { token, status, summary } => {
-            seen.lock().unwrap().working.retain(|w| w.1 != token);
-            att.step_result(client, &token, &status, &summary, now)
-        }
-        Ask::Status => Ok(att.status()),
-        _ => Ok(json!({})),
-    }
-}
-
 /// The session's loop in miniature: it owns the registry, answers the socket's calls and the
 /// workflow's dispatches, and plays the keyboard (it types every code it is shown).
 async fn session_loop(mut att: Attachments, mut remote: mpsc::Receiver<Remote>, mut dispatch: mpsc::Receiver<Dispatch>, seen: Arc<Mutex<Seen>>) {
@@ -136,7 +93,30 @@ async fn session_loop(mut att: Attachments, mut remote: mpsc::Receiver<Remote>, 
                 }
                 Remote::Controls { .. } => {}
                 Remote::Call { client, ask, reply } => {
-                    let out = answer(&mut att, &seen, &client, ask);
+                    let client = client.as_str();
+                    let now = Instant::now();
+                    let out = match ask {
+                        Ask::Attach { label, lineage, pid, cwd, requires, model } => {
+                            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref()), &requires, now)
+                        }
+                        Ask::Resume { token } => att.resume(client, &token, now),
+                        Ask::NextStep => att.next_step(client, now).inspect(|out| {
+                            if let Some(step) = out["step"].as_object() {
+                                let mut s = seen.lock().unwrap();
+                                s.pulled.push((client.to_owned(), step["prompt"].as_str().unwrap().to_owned()));
+                                s.working.push((client.to_owned(), step["token"].as_str().unwrap().to_owned()));
+                                s.most_at_once = s.most_at_once.max(s.working.len());
+                                let mine = s.working.iter().filter(|w| w.0 == client).count();
+                                s.most_on_one = s.most_on_one.max(mine);
+                            }
+                        }),
+                        Ask::StepResult { token, status, summary } => {
+                            seen.lock().unwrap().working.retain(|w| w.1 != token);
+                            att.step_result(client, &token, &status, &summary, now)
+                        }
+                        Ask::Status => Ok(att.status()),
+                        _ => Ok(json!({})),
+                    };
                     let _ = reply.send(out);
                 }
             },
@@ -310,7 +290,16 @@ async fn run_fan(tool: &RunWorkflow, cx: &ToolCx) -> String {
 async fn j479_two_real_clients_run_four_attached_steps_two_at_a_time() {
     let rig = rig(8);
     let clients = two_clients(&rig, [None, None], false).await;
-    let (tool, cx, _dir) = tool_for(&fanout(), rig.dispatch.clone(), rig.pool.clone());
+    // The fixture's four lanes, run on the two sessions this test has: its `split` step is an attached
+    // step too (no vendor CLI here), its lanes name no session (the fixture's `workspace-*` and
+    // `model:opus` patterns are for the model test), and four of them may run at once.
+    let mut fanout = String::new();
+    for line in FANOUT.lines().filter(|l| !l.starts_with("attach_to")) {
+        fanout.push_str(&line.replace("agent = \"plan\"", "agent = \"explore\"\nruntime = \"attached\""));
+        fanout.push('\n');
+    }
+    fanout.push_str("\n[limits]\nmax_parallel = 4\n");
+    let (tool, cx, _dir) = tool_for(&fanout, rig.dispatch.clone(), rig.pool.clone());
     let content = run_fan(&tool, &cx).await;
     assert!(content.contains("completed, 5 steps"), "{content}");
     {
@@ -353,7 +342,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     // The accept prompt says what the client declared, and the pool remembers it.
     let mut att = Attachments::new(true, false);
     let now = Instant::now();
-    let asked = att.request_attach("claude-b", None, &[], (Some(4242), Some("/work/b")), &[], Some("opus"), now).unwrap();
+    let asked = att.request_attach("claude-b", None, &[], (Some(4242), Some("/work/b"), Some("opus")), &[], now).unwrap();
     let banner = att.banner().unwrap();
     assert!(banner.contains("opus") && banner.contains("declared by the client"), "{banner}");
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
@@ -369,6 +358,21 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
     let who: Vec<String> = rig.seen.lock().unwrap().pulled.iter().map(|p| p.0.clone()).collect();
     assert_eq!(who, ["claude-b"], "only the opus session was given the opus step");
     assert_eq!(rig.pool.with(|p| p.rows())[0].session.as_deref(), Some("claude-b"));
+    clients.end();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn j479_finished_rows_are_pruned_when_the_next_run_starts() {
+    let rig = rig(8);
+    let clients = two_clients(&rig, [None, None], false).await;
+    let (tool, cx, _dir) = tool_for(ONE_LANE, rig.dispatch.clone(), rig.pool.clone());
+    for _ in 0..3 {
+        let content = run_fan(&tool, &cx).await;
+        assert!(content.contains("completed, 1 steps"), "{content}");
+        let rows = rig.pool.with(|p| p.rows());
+        assert_eq!(rows.len(), 1, "only the last run's row is kept: {rows:?}");
+        assert_eq!(rows[0].state, State::Done);
+    }
     clients.end();
 }
 
@@ -401,6 +405,10 @@ async fn j479_the_client_name_flag_and_variable_name_the_connection() {
             cmd.env("BUSFACTORY_CLIENT_NAME", "claude-var");
         }
         cmd.env("XDG_RUNTIME_DIR", rig.run.path());
+        // A server with no flag and no accept token never connects (#486), so give it one.
+        let token = home.path().join("client.token");
+        std::fs::write(&token, "cl-j479").unwrap();
+        cmd.env("BUSFACTORY_CLIENT_TOKEN_FILE", &token);
         let mut c = McpClient::spawn(cmd, Protocol::V2026_07_28, home.path());
         let listed = c.list_tools();
         assert!(!listed.is_empty());
