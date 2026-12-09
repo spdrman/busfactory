@@ -21,7 +21,7 @@ use busfactory_core::ids::AgentName;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::workflow;
 use busfactory_core::workflow::durable;
-use busfactory_core::workflow::sched::Status;
+use busfactory_core::workflow::sched::{EventKind, Status};
 use busfactory_core::Redactor;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -1193,11 +1193,12 @@ impl Server {
             }
         }
         let agents: Vec<String> = steps.iter().map(|s| s["agent"].as_str().unwrap_or_default().to_owned()).collect();
-        let open = steps
-            .iter()
-            .filter(|s| !matches!(s["status"].as_str(), Some("done" | "skipped" | "failed" | "cancelled")))
-            .count();
-        let mut tail = vec!["workflow".to_owned(), "resume".into(), id.to_string()];
+        // What a resume may still start is what the workflow could start in all (routes back and
+        // retries included) less what this run has started already, never less than one.
+        let worst = plan["envelope"]["worst_case_agent_runs"].as_u64().unwrap_or(u64::MAX);
+        let started = durable::peek(&runs.cfg.journals, id)
+            .map_or(0, |p| p.scheduler.events().iter().filter(|e| e.kind == EventKind::Started).count());
+        let left = worst.saturating_sub(u64::try_from(started).unwrap_or(u64::MAX));        let mut tail = vec!["workflow".to_owned(), "resume".into(), id.to_string()];
         for step in approve {
             tail.extend(["--approve".to_owned(), step]);
         }
@@ -1206,7 +1207,7 @@ impl Server {
             input: String::new(),
             steps: agents,
             width: plan["envelope"]["max_parallel"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(1),
-            charge: u32::try_from(open).unwrap_or(u32::MAX).max(1),
+            charge: u32::try_from(left).unwrap_or(u32::MAX).max(1),
             scheduled: true,
             journal: Some(id),
         };
