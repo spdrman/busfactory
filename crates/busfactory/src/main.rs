@@ -198,6 +198,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             name,
             input,
             approve,
+            max_parallel,
             script,
         })) => {
             // The same session as `busfactory run --workflow <name> <input>`.
@@ -205,6 +206,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 prompt: Some(input),
                 workflow: Some(name),
                 approve,
+                max_parallel,
                 script,
                 ..RunArgs::default()
             };
@@ -215,6 +217,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             approve,
             applied,
             not_applied,
+            max_parallel,
             script,
         })) => {
             let root = cli.global.paths()?.state.join("workflow-runs");
@@ -231,6 +234,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
                 approve,
                 reconcile,
                 carry_on: Some(run_id),
+                max_parallel,
                 script,
                 ..RunArgs::default()
             };

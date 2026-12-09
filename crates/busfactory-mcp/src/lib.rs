@@ -166,6 +166,8 @@ pub struct Server {
     config: PathBuf,
     /// Every directory busfactory keeps things in, for the read tools of `cli_read` (J3, #472).
     paths: Paths,
+    /// `<state>/workflow-runs`, where the scheduler keeps its journals (#480).
+    journals: PathBuf,
     /// What `shorten` strips and puts `~` for, worked out once: the real and as-given forms.
     project_forms: Vec<String>,
     home_forms: Vec<String>,
@@ -230,6 +232,7 @@ impl Server {
             caps,
             config: paths.config.clone(),
             paths: paths.clone(),
+            journals: paths.state.join("workflow-runs"),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
             project,
@@ -250,7 +253,8 @@ impl Server {
 
     /// How runs are started (`--allow run`). Nothing is spawned until the first `workflow_run`,
     /// so a client that only reads never causes a session or a credential lookup.
-    pub fn with_runs(mut self, config: RunConfig) -> Self {
+    pub fn with_runs(mut self, mut config: RunConfig) -> Self {
+        config.journals = self.journals.clone();
         self.runs = Some(Arc::new(run::Runs::new(config)));
         self
     }
@@ -298,6 +302,7 @@ impl Server {
                 "description": { "type": "string" },
                 "ok": { "type": "boolean" },
                 "runnable": { "type": "boolean" },
+                "runner": { "type": "string", "enum": ["chain", "scheduler"] },
                 "bundle": { "type": "string" },
                 "error": { "type": "string" },
             },
@@ -498,7 +503,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         // A step from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
-        if matches!(name, "workflow_run" | "agent_run" | "session_send" | "session_command" | "next_step") {
+        if matches!(name, "workflow_run" | "workflow_resume" | "agent_run" | "session_send" | "session_command" | "next_step") {
             let held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some((token, _)) = held.filter(|(_, until)| now < *until) {
                 return Ok(self.fail(format!("would loop (step {token} is in flight on this attachment)")));
@@ -524,6 +529,7 @@ impl Server {
             "workflow_update" => self.workflow_write(true, args, now),
             "workflow_run" => self.workflow_run(args, now, run),
             "agent_run" => self.agent_run(args, now, run),
+            "workflow_resume" => self.workflow_resume(args, now, run),
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
@@ -533,26 +539,31 @@ impl Server {
 
     /// `{workflows:[{name, scope, path, description, ok, runnable, bundle?, error?}]}`, paths
     /// relative to the project or to `~`. `bundle` is the `.busfactory` file a workflow came from;
-    /// `ok` and `runnable` are false for a broken file and for a bundled workflow with a gate.
+    /// `ok` and `runnable` are false for a broken file, for a bundled workflow with a gate and for one
+    /// no runner can start; `runner` is `chain` or `scheduler` (#480) for the rest.
     fn list_workflows(&self) -> Value {
         let dirs = workflow::dirs(&self.project, Some(&self.config));
         let shorten = |text: &str| self.shorten(text);
         let rows: Vec<Value> = workflow::list(&dirs)
             .into_iter()
             .map(|found| {
+                let runner = found.runner();
                 let mut row = json!({
                     "name": found.name,
                     "scope": found.scope,
                     "path": shorten(&found.path.to_string_lossy().replace('\\', "/")),
                     "description": "",
                     // `ok` is what an older client reads as "can run", so a gated bundle is not ok.
-                    "ok": found.runnable().is_ok(),
-                    "runnable": found.runnable().is_ok(),
+                    "ok": runner.is_ok(),
+                    "runnable": runner.is_ok(),
                 });
+                if let Ok(r) = &runner {
+                    row["runner"] = json!(r);
+                }
                 if let Some(b) = &found.bundle {
                     row["bundle"] = json!(b);
                 }
-                match (&found.parsed, found.runnable()) {
+                match (&found.parsed, runner) {
                     (Ok(w), Ok(_)) => row["description"] = json!(w.description),
                     (Ok(w), Err(why)) => {
                         row["description"] = json!(w.description);

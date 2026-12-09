@@ -777,6 +777,16 @@ impl Found {
         }
     }
 
+    /// Which runner starts this workflow, `chain` or `scheduler`, or why neither can (#480). The one
+    /// answer the CLI and MCP lists and the MCP run tools give instead of "not runnable".
+    pub fn runner(&self) -> Result<&'static str, String> {
+        let w = self.trusted()?;
+        if let Some(why) = host::unhosted(w) {
+            return Err(why);
+        }
+        Ok(if w.plan_only().is_some() { "scheduler" } else { "chain" })
+    }
+
     /// The workflow, if it parsed and its gates may run here. What the scheduled path (#427) asks
     /// for: it runs what the chain runner calls plan-only.
     pub fn trusted(&self) -> Result<&Workflow, String> {

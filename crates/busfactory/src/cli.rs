@@ -317,9 +317,14 @@ pub struct RunArgs {
     /// `session resume --run`)
     #[arg(skip)]
     pub resume: Option<busfactory_core::RunId>,
-    /// `workflow run|resume --approve`: the person's yes, never a model's (#427)
-    #[arg(skip)]
+    /// Say yes to what this scheduled step is held for, once; repeat for more. The person's yes,
+    /// never a model's (#427); `workflow run|resume --approve` fills it too
+    #[arg(long, value_name = "STEP")]
     pub approve: Vec<String>,
+    /// Run at most this many steps of a scheduled workflow at once, whatever the workflow allows;
+    /// `workflow run|resume --max-parallel` fills it too. It only lowers the workflow's own limit
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_parallel: Option<u32>,
     /// `workflow resume --applied|--not-applied`: (step, applied)
     #[arg(skip)]
     pub reconcile: Vec<(String, bool)>,
@@ -870,6 +875,9 @@ pub enum WorkflowCmd {
         /// Say yes to what this step is held for, once; repeat for more (workflow plan lists them)
         #[arg(long, value_name = "STEP")]
         approve: Vec<String>,
+        /// Run at most this many steps at once, below the workflow's own limit
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
@@ -886,6 +894,9 @@ pub enum WorkflowCmd {
         /// This step that was cut off did not happen, so it may run again
         #[arg(long, value_name = "STEP")]
         not_applied: Vec<String>,
+        /// Run at most this many steps at once, below the workflow's own limit
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+        max_parallel: Option<u32>,
         /// Play this RON script on the fake provider (for tests)
         #[arg(long, value_name = "FILE", hide = true)]
         script: Option<PathBuf>,
