@@ -304,6 +304,100 @@ There are no subscriptions. A client that wants to follow a run polls `run_statu
 | `review_workflow` | `name`, `scope?` | looking for summaries nobody reads, gates that cannot block and `on_fail` in the wrong place; the file and the validator's findings are embedded as data |
 | `explain_run` | `run` | explaining a run; points the model at `run_status` and the two run resources, and says "runs are not enabled on this server" without `--allow run` |
 
+## Coverage map
+
+Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision.
+
+| Command | MCP tool | Capability | Left out because | Planned in |
+|---|---|---|---|---|
+| `run` | - | - | - | #473 |
+| `init` | - | - | - | #473 |
+| `doctor` | - | - | - | #472 |
+| `version` | - | - | - | #472 |
+| `completions` | - | - | only makes sense in a shell, which a client does not have | - |
+| `mcp` | - | - | this is the server itself | - |
+| `config path` | - | - | - | #472 |
+| `config show` | - | - | - | #472 |
+| `config validate` | - | - | - | #472 |
+| `config init` | - | - | - | #473 |
+| `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
+| `schedule print` | - | - | - | #472 |
+| `handoff list` | - | - | - | #472 |
+| `handoff show` | - | - | - | #472 |
+| `handoff create` | - | - | - | #473 |
+| `ledger show` | - | - | - | #472 |
+| `ledger new` | - | - | - | #473 |
+| `ledger update` | - | - | - | #473 |
+| `memory recall` | - | - | - | #472 |
+| `memory add` | - | - | - | #473 |
+| `memory index` | - | - | - | #473 |
+| `agent list` | `agent_list` | `default` (read-only) | - | - |
+| `agent show` | - | - | - | #472 |
+| `agent where` | - | - | - | #472 |
+| `agent stats` | - | - | - | #472 |
+| `agent validate` | - | - | - | #472 |
+| `agent new` | - | - | - | #473 |
+| `agent import` | - | - | - | #473 |
+| `agent eval` | - | - | - | #473 |
+| `skill list` | - | - | - | #472 |
+| `skill show` | - | - | - | #472 |
+| `skill validate` | - | - | - | #472 |
+| `skill import` | - | - | - | #473 |
+| `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
+| `account list` | - | - | - | #472 |
+| `account show` | - | - | - | #472 |
+| `account test` | - | - | spends the account's key against the provider, so it stays at the keyboard | - |
+| `account remove` | - | - | credential state is changed by a person, not a client | - |
+| `account enable` | - | - | credential state is changed by a person, not a client | - |
+| `account disable` | - | - | credential state is changed by a person, not a client | - |
+| `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
+| `session list` | - | - | - | #472 |
+| `session show` | - | - | - | #472 |
+| `session export` | - | - | - | #472 |
+| `session log` | - | - | - | #472 |
+| `session replay` | - | - | - | #472 |
+| `session resume` | - | - | opens the session on the terminal, which is a screen | - |
+| `session prune` | - | - | - | #473 |
+| `workflow list` | `workflow_list` | `default` (read-only) | - | - |
+| `workflow show` | `workflow_get` | `default` (read-only) | - | - |
+| `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
+| `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
+| `workflow run` | `workflow_run` | `--allow run` | - | - |
+| `workflow resume` | - | - | - | #480 |
+| `workflow pack` | - | - | - | #473 |
+| `workflow install` | - | - | - | #473 |
+| `workflow diff` | - | - | - | #473 |
+| `workflow manifest` | - | - | - | #473 |
+| `workflow export` | - | - | - | #473 |
+| `runs list` | - | - | - | #472 |
+| `runs inspect` | - | - | - | #472 |
+| `runs replay` | - | - | - | #472 |
+| `runs compare` | - | - | - | #472 |
+| `runs repro` | - | - | - | #472 |
+| `runs rerun` | - | - | - | #473 |
+| `sessions list` | - | - | - | #472 |
+| `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
+| `sessions send` | - | - | - | #478 |
+| `sessions hooks install` | - | - | - | #478 |
+| `sessions hooks uninstall` | - | - | - | #478 |
+| `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
+| `sessions fork` | - | - | - | #473 |
+| `extensions search` | - | - | - | #477 |
+| `extensions install` | - | - | - | #477 |
+| `extensions verify` | - | - | - | #477 |
+| `extensions update` | - | - | - | #477 |
+| `extensions list` | - | - | - | #477 |
+| `extensions enable` | - | - | - | #477 |
+| `extensions disable` | - | - | - | #477 |
+| `extensions pin` | - | - | - | #477 |
+| `extensions unpin` | - | - | - | #477 |
+| `extensions rollback` | - | - | - | #477 |
+| `extensions remove` | - | - | - | #477 |
+| `extensions test` | - | - | - | #473 |
+| `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
+
+The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows. `workflow_create` and `workflow_update` (`--allow write`) likewise have no command. `demo` is hidden from `--help` and is not listed.
+
 ## Limits and the audit log
 
 * At most 60 tool calls a minute per process, and within that 10 writes and 5 run starts. Past that the call is an `isError` result saying how many seconds to wait. A call that is refused does not spend a call.
