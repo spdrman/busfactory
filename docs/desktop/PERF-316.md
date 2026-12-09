@@ -92,4 +92,4 @@ What's still missing:
 * There's no run of the same harness before #316, so these aren't a before and after.
 * App start time and webview memory weren't measured.
 
-macOS (WKWebView) is not measured. The owner steps are in [VERIFY-MACOS.md](VERIFY-MACOS.md); until they're run there is no macOS number of any kind.
+macOS (WKWebView) is not measured. The owner steps are in [VERIFY-MACOS.md](VERIFY-MACOS.md); until they're run there is no macOS number of any kind. The check was waived on 2026-12-08 and not run.

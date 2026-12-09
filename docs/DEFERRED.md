@@ -39,7 +39,7 @@ the issue it came from and what picks it up.
 
 The gate record is `docs/desktop/B1.5-phase1-gate.md`: GO-WITH-CONDITIONS on ADR-B-001. What it leaves open, and who takes it...
 
-- **macOS run and numeric responsiveness targets.** They block opening Phase 2 (conditions 1 and 3 there); the owner runs `docs/desktop/VERIFY-MACOS.md`.
+- **macOS run and numeric responsiveness targets.** They blocked opening Phase 2 (conditions 1 and 3 there). The targets are in the gate record now. The macOS run (`docs/desktop/VERIFY-MACOS.md`) was waived on 2026-12-08 and not run, so it stays open.
 - **Bridge wiring, deltas, the per-call re-read of the trace, and a bounded graph** go to #310. The re-read costs about 53 ms per 500-event batch at 10,000 events and about 0.6 s at 100,000.
 - **Virtualised timeline** goes to #311, **command grants and the DTO credential test** to #312, **Playwright on the real webview and keyboard access to graph nodes** to #313.
 - **Webview timings at medium and large** (first render, latency, memory, graph interaction) and **React Flow with memoisation** are unmeasured; nothing here runs a webview at scale.
@@ -315,14 +315,15 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
 - Picking a project directory from inside the app: for now it is where the app was started.
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
-- The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
+- A step's `model` reaches `aibus` steps on the scheduler host (#288). A vendor CLI step still takes its agent's model, and only Claude Code's aliases are passed on.
 
 ## B2.5 desktop usability and integration tests (#313)
 
 - **A real, signed-in provider run.** The Phase 2 exit gate runs through the installed Codex extension with a stand-in CLI that plays a recorded stream. No live vendor CLI was started.
 - **Approving right as a hold appears** can be refused with "this app is already working on that run" while the process that stopped on the hold is still winding down. The button should stay off until it has gone.
 - **The lead model in the exit gate** is the scripted one: a stand-in `busfactory` on `PATH` adds `--script` to the real one.
-- **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`.
+- **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`. Not done for 0.3.0: waived on 2026-12-08, not run.
+- **"Replay the fixture" during the start-up listing.** With a saved run, asking for the fixture from the palette before the first listing returns gets overridden when the listing reopens that run. Nothing is lost, and asking once more gets the fixture.
 - **Restored dock layouts** saved by an older build while the workspace was hidden keep their bad sizes until the panes are dragged.
 
 ## #317 desktop security and packaging
@@ -431,3 +432,12 @@ Exceptions to the acceptance criteria. No follow-up issues for them; the full li
 * **§6.1 on a real pool:** LAN latency, real placement and recovery times, bounded memory during log handling and downloads, and client responsiveness under load are not measured.
 * **Snapshot uploads have no whole-upload deadline**, only the idle one. They need a user token, unlike a job's artifact uploads, and `limits.max_concurrent_staging` bounds them.
 * **crates/aibus-graph-causl/Cargo.lock** was bumped by hand (serde_json, pin-project-lite): its causl source is private and a container can't resolve it.
+
+## #318 release gate
+
+Exceptions to #318's acceptance criteria. No follow-up issues; the live list and the next EPIC proposals are in the release decision record in `docs/DECISIONS.md`.
+
+* **macOS:** nothing in this work ran on a Mac. The VERIFY-MACOS check was waived on 2026-12-08 and not run, so nothing about the desktop app on macOS is verified: it has never been built or opened there.
+* **Real-world workflows** ran on stand-ins. No real provider, no usability evidence from people.
+* **Full end-to-end and regression run:** not part of this pull request. It runs once on the main tip before the cut.
+* **Release readiness** is not approved yet: see the open boxes in the record.

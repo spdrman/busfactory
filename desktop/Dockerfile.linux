@@ -1,4 +1,4 @@
-# Linux toolchain for the B1.1 desktop spike: Rust 1.90 (the host crate's pin), Node 22, the
+# Linux toolchain for the desktop app: Rust 1.90 (the host crate's pin), Node 22, the
 # WebKitGTK 4.1 dev packages Tauri 2 links against, and a virtual X server for running the app
 # headless. Sources are bind-mounted, never copied in, so one image serves gates, builds and runs:
 #

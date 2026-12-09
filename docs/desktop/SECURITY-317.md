@@ -80,8 +80,8 @@ accepts `[a-z0-9_-]` names for them.)
 
 | # | Finding | Where it goes |
 |---|---|---|
-| D2 | The AppImage bundles copies of WebKitGTK, GTK and other LGPL libraries, which #317's licence rule rules out for anything I link and ship. The `.deb` only depends on the distribution's packages | the AppImage is built and tested but not published; owner decision |
-| D3 | On Linux, Tauri itself links the system's WebKitGTK and GTK (LGPL), dynamically. There is no Tauri app on Linux without them | owner to accept as a platform dependency |
+| D2 | The AppImage bundles copies of WebKitGTK, GTK and other LGPL libraries, which #317's licence rule rules out for anything I link and ship. The `.deb` only depends on the distribution's packages | the AppImage is built and tested but not published; accepted 2026-12-08 |
+| D3 | On Linux, Tauri itself links the system's WebKitGTK and GTK (LGPL), dynamically. There is no Tauri app on Linux without them | accepted as a platform dependency 2026-12-08 |
 | D4 | The AppImage build downloads packaging tools that no lockfile pins | their hashes are recorded in `provenance.json` |
 | D5 | `freezePrototype` is off: I have not checked that dockview or the graph work with it | follow-up |
 | D6 | No confirmation exists outside the page: starting and approving runs, dropping approvals or adding capabilities in the designer, importing agents, and opening artifacts (`confirmed`). **Fixed for gates:** the designer no longer writes one, so none of these hands a script a shell command of its own | the rest is deferred; the fix is a native confirmation outside the page, which needs a Tauri dialog plugin or a host window, both of which the host refuses today |
@@ -113,7 +113,7 @@ Tauri's GTK3 bindings) is ignored until 2027-03-08.
 | No signing, notarisation or updater | `boundary_317::packaging_turns_on_no_updater_or_signing_and_ships_the_notices` | ok |
 | Provenance of artefacts | `SHA256SUMS`, `provenance.json` (source commit, the tree id `tools/release-attest` signs, toolchains, lockfile hashes) | recorded, unsigned |
 
-Licences outside #317's list, each allowed by package name only, **for the owner to confirm** (see the
+Licences outside #317's list, each allowed by package name only, **accepted 2026-12-08** (see the
 three lines under "For the owner" below):
 
 - MPL-2.0: `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors`, `option-ext` (all through Tauri)
@@ -124,19 +124,19 @@ three lines under "For the owner" below):
 
 ### For the owner
 
-#317's rule has a licence list and says no LGPL-with-linking, so these three need your yes. What I
-recommend is filled in. Tick a box and date it, or say no.
+#317's rule has a licence list and says no LGPL-with-linking, so these three needed a yes. All three
+are accepted as recommended ([record](https://github.com/spdrman/busfactory/issues/303#issuecomment-7535963150)).
 
-- [ ] MPL-2.0, Zlib and Apache-2.0 WITH LLVM-exception crates, by name, as listed above. **Recommend:
+- [x] MPL-2.0, Zlib and Apache-2.0 WITH LLVM-exception crates, by name, as listed above. **Recommend:
       accept.** The root `deny.toml` already allows the three licences for the workspace (#333), the
       desktop `deny.toml` is stricter and names each crate, MPL-2.0 is file level, the crates ship
-      unmodified and the notices say where the source is. Date: ______
-- [ ] D3: dynamic linking of the distribution's WebKitGTK and GTK on Linux. **Recommend: accept as a
+      unmodified and the notices say where the source is. Date: 2026-12-08
+- [x] D3: dynamic linking of the distribution's WebKitGTK and GTK on Linux. **Recommend: accept as a
       platform dependency.** There is no Tauri app on Linux without it (ADR-B-001), and the `.deb`
       ships none of those libraries. I read "LGPL-with-linking" as "don't ship LGPL code inside our
-      artefact". Date: ______
-- [ ] D2: the AppImage is built and tested and not published. **Recommend: keep it that way,** since it
-      copies LGPL libraries into the file we would distribute. Date: ______
+      artefact". Date: 2026-12-08
+- [x] D2: the AppImage is built and tested and not published. **Recommend: keep it that way,** since it
+      copies LGPL libraries into the file we would distribute. Date: 2026-12-08
 
 ## Install tests
 

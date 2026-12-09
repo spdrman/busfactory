@@ -34,8 +34,13 @@ test("a pick in the timeline is the same pick in the graph and the details", asy
   await runs(page).selectOption("run-delegation");
   await nav(page, "Trace").click();
   const trace = region(page, "Trace");
-  const row = trace.getByRole("row", { name: /agent_started/ }).last();
+  // The list opens on its first rows and then jumps to its newest one, the 40th here. A row picked
+  // before that leaves the page, and takes the focus with it.
+  await expect(trace.getByRole("row", { name: /^Event 40,/ })).toBeInViewport();
+  const last = await trace.getByRole("row", { name: /agent_started/ }).last().getAttribute("aria-label");
+  const row = trace.getByRole("row", { name: last!, exact: true });
   await row.focus();
+  await expect(row).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(row).toHaveAttribute("aria-selected", "true");
   const inspector = trace.getByTestId("inspector");
@@ -72,6 +77,9 @@ test("switching between runs never shows one run's agents under the other's name
   await nav(page, "Run").click();
   const run = region(page, "Run");
   await runs(page).selectOption("run-delegation");
+  // The canvas is fitted a couple of frames after the first agents are drawn, which moves them all.
+  // A click that straddles that move is lost.
+  await expect(run.locator(".react-flow__viewport")).not.toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
   await run.getByRole("button", { name: /^Agent / }).first().click();
   const first = await run.getByTestId("inspector").locator("dt:text-is('id') + dd").textContent();
   await runs(page).selectOption("run-denied");

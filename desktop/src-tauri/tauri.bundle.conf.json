@@ -1,7 +1,5 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "aibus Desktop",
-  "identifier": "org.devshell.aibus.desktop",
   "bundle": {
     "active": true,
     "license": "MIT",
@@ -13,14 +11,14 @@
     "linux": {
       "deb": {
         "files": {
-          "/usr/share/doc/aibus-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
-          "/usr/share/doc/aibus-desktop/copyright": "../../LICENSE"
+          "/usr/share/doc/busfactory-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
+          "/usr/share/doc/busfactory-desktop/copyright": "../../LICENSE"
         }
       },
       "appimage": {
         "files": {
-          "/usr/share/doc/aibus-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
-          "/usr/share/doc/aibus-desktop/copyright": "../../LICENSE"
+          "/usr/share/doc/busfactory-desktop/THIRD-PARTY-NOTICES.txt": "../THIRD-PARTY-NOTICES.txt",
+          "/usr/share/doc/busfactory-desktop/copyright": "../../LICENSE"
         }
       }
     },

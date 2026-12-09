@@ -1,5 +1,5 @@
 #!/bin/sh
-# The B1.1 desktop spike on Linux, inside desktop/Dockerfile.linux with the repository at /src.
+# The desktop app on Linux, inside desktop/Dockerfile.linux with the repository at /src.
 #
 #   sh linux.sh gates   rustfmt on the host crate, clippy and check (locked), tsc, vitest
 #   sh linux.sh test    the host crate's own tests (fixture shape, provenance, boundary, golden)
@@ -35,7 +35,7 @@ test_host() {
 build() {
   npm_install
   npx tauri build --no-bundle -- --locked
-  ls -l "$CARGO_TARGET_DIR/release/aibus-desktop"
+  ls -l "$CARGO_TARGET_DIR/release/busfactory-desktop"
 }
 
 run() {
@@ -43,7 +43,7 @@ run() {
   # (it stays on on a real desktop), and software rendering stands in for a GPU.
   export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
          LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 NO_AT_BRIDGE=1 DISPLAY=:99
-  bin=$CARGO_TARGET_DIR/release/aibus-desktop
+  bin=$CARGO_TARGET_DIR/release/busfactory-desktop
   out=${OUT:-/src/desktop/run-out}
   mkdir -p "$out"
   echo "host: $(uname -m), $(nproc) cpus, $(dpkg -l libwebkit2gtk-4.1-0 | awk '/^ii/{print "webkit2gtk-4.1 " $3}')"
@@ -56,7 +56,7 @@ run() {
   app=$!
   mapped=no
   for _ in $(seq 1 150); do
-    if xwininfo -root -tree 2>/dev/null | grep -q 'aibus Desktop'; then mapped=yes; break; fi
+    if xwininfo -root -tree 2>/dev/null | grep -q 'busfactory Desktop'; then mapped=yes; break; fi
     sleep 0.1
   done
   echo "window mapped: $mapped after $(( ($(date +%s%N) - t0) / 1000000 )) ms"

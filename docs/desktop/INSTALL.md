@@ -14,7 +14,7 @@ project is the directory the app was started in.
 
 ## Check the download first
 
-Every package build writes `SHA256SUMS` and `provenance.json` (source commit and tree, toolchain
+Every package file name ends in `_unsigned-preview`. Every package build writes `SHA256SUMS` and `provenance.json` (source commit and tree, toolchain
 versions, lockfile hashes) next to the packages. Get all of them from the same place, then:
 
 ```sh
@@ -30,12 +30,12 @@ For Ubuntu 22.04 or newer and Debian 12 or newer. apt pulls in WebKitGTK 4.1 and
 distribution.
 
 ```sh
-sudo apt install ./aibus\ Desktop_*.deb
-aibus-desktop
-sudo apt remove aibus-desktop
+sudo apt install ./busfactory\ Desktop_*.deb
+busfactory-desktop
+sudo apt remove busfactory-desktop
 ```
 
-The licence and the third party notices land in `/usr/share/doc/aibus-desktop/`.
+The licence and the third party notices land in `/usr/share/doc/busfactory-desktop/`.
 
 ## Linux: the AppImage
 
@@ -43,8 +43,8 @@ Not published, for the licence reason in [SECURITY-317.md](SECURITY-317.md) (it 
 system libraries). If you build your own:
 
 ```sh
-chmod +x ./aibus*.AppImage
-./aibus*.AppImage                              # without FUSE: APPIMAGE_EXTRACT_AND_RUN=1 ./aibus*.AppImage
+chmod +x ./busfactory*.AppImage
+./busfactory*.AppImage                         # without FUSE: APPIMAGE_EXTRACT_AND_RUN=1 ./busfactory*.AppImage
 ```
 
 It still expects the desktop's own graphics and sound libraries (OpenGL, EGL, GLES, ALSA). Delete the
@@ -54,12 +54,12 @@ file to remove it.
 
 These steps have not been tried on a Mac yet (see [SECURITY-317.md](SECURITY-317.md)).
 
-Open the `.dmg` (or unpack the `.app.tar.gz`) and drag **aibus Desktop** to Applications. Gatekeeper
+Open the `.dmg` (or unpack the `.app.tar.gz`) and drag **busfactory Desktop** to Applications. Gatekeeper
 refuses an unsigned app that came from the network. After checking the checksum, do one of these:
 
 - open it once, dismiss the warning, then **System Settings > Privacy & Security > Open Anyway**, or
 - if macOS only says the app is damaged, remove the quarantine mark from this one app:
-  `xattr -dr com.apple.quarantine "/Applications/aibus Desktop.app"`
+  `xattr -dr com.apple.quarantine "/Applications/busfactory Desktop.app"`
 
 Don't turn Gatekeeper off for the whole machine. To remove the app, drag it to the Bin.
 

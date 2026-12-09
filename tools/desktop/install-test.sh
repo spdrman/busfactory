@@ -21,9 +21,9 @@ case $kind in
   deb)
     # apt resolves the dependencies the package declares, which is the point of the test.
     apt-get install -y -qq --no-install-recommends "$out"/*.deb >/dev/null
-    bin=/usr/bin/aibus-desktop
-    test -s /usr/share/doc/aibus-desktop/THIRD-PARTY-NOTICES.txt
-    test -s /usr/share/doc/aibus-desktop/copyright
+    bin=/usr/bin/busfactory-desktop
+    test -s /usr/share/doc/busfactory-desktop/THIRD-PARTY-NOTICES.txt
+    test -s /usr/share/doc/busfactory-desktop/copyright
     ls /usr/share/applications/*.desktop >/dev/null
     ;;
   appimage)
@@ -32,7 +32,7 @@ case $kind in
     # ALSA's package was renamed in Ubuntu 24.04.
     apt-get install -y -qq --no-install-recommends libasound2t64 >/dev/null 2>&1 ||
       apt-get install -y -qq --no-install-recommends libasound2 >/dev/null
-    bin=/tmp/aibus-desktop.AppImage
+    bin=/tmp/busfactory-desktop.AppImage
     cp "$out"/*.AppImage "$bin"
     chmod +x "$bin"
     export APPIMAGE_EXTRACT_AND_RUN=1  # no FUSE in a container
@@ -54,7 +54,7 @@ for _ in $(seq 1 120); do
   kill -0 $app 2>/dev/null || break
   sleep 1
 done
-xwininfo -root -tree | grep -q 'aibus Desktop' && window=yes || window=no
+xwininfo -root -tree | grep -q 'busfactory Desktop' && window=yes || window=no
 kill $app 2>/dev/null || true
 sed 's/^/  app: /' /tmp/app.log | head -40
 . /etc/os-release

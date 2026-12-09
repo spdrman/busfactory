@@ -113,6 +113,10 @@ target/release/busfactory version
 * The release pipeline and the installers have only run against fake releases in containers until the first real release is cut.
 * Only the Linux and macOS terminals I own have been tried by eye; the rest of the checklist in [docs/RELEASE.md](docs/RELEASE.md) is open.
 
+## Desktop app (preview)
+
+An unsigned desktop app for Linux and macOS that designs workflows, runs them, and shows what the agents did. [What works and what doesn't](docs/desktop/STATUS.md), [install](docs/desktop/INSTALL.md), [architecture](docs/desktop/ARCHITECTURE.md), [troubleshooting](docs/desktop/TROUBLESHOOTING.md), and [CONTRIBUTING.md](CONTRIBUTING.md) if you want to change something.
+
 ## Inside a session
 
 Everything below is typed in the prompt line of the dashboard. `/` and then `Tab` lists what is on offer right now, and a command that cannot run says why in a notice (`/retry` on a run that did not fail, `/resume` on one that is still going, `/workflow new` and `/review` once the lead has finished, since they hand their call to the lead). The table is generated from the command registry, the one place a command is declared, so it cannot drift from `/help` or from the spec (a test fails with the diff when it does).

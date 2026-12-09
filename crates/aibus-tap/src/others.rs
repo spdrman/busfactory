@@ -14,7 +14,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -306,11 +306,23 @@ fn run_list(program: &str, args: &[&str]) -> Result<Vec<u8>, String> {
         let _ = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut buf);
         let _ = tx.send(buf);
     });
+    let deadline = Instant::now() + Duration::from_secs(10);
     let out = rx.recv_timeout(Duration::from_secs(10));
     if !matches!(&out, Ok(b) if b.len() as u64 <= MAX_OUTPUT) {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    // Closing stdout is not exiting, so the wait has the same deadline.
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{what} took more than 10 seconds"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     let out = out.map_err(|_| format!("{what} took more than 10 seconds"))?;
     if out.len() as u64 > MAX_OUTPUT {
         return Err(format!("{what} printed more than 1 MiB"));
@@ -414,5 +426,23 @@ impl Pairs {
         } else {
             "PostToolUse"
         });
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_command_that_closes_stdout_and_keeps_running_is_killed_318() {
+        let started = Instant::now();
+        let got = run_list("sh", &["-c", "exec >&-; exec sleep 60"]);
+        let waited = started.elapsed();
+        assert!(
+            waited < Duration::from_secs(30),
+            "waited {waited:?}: {got:?}"
+        );
+        let err = got.unwrap_err();
+        assert!(err.contains("more than 10 seconds"), "{err}");
     }
 }

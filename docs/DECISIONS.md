@@ -1117,3 +1117,93 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 - A retry whose snapshot retention removed is refused with `snapshot_expired`. Retention itself is unchanged.
 - The attempt's two Swarm secrets belong to uid 10001, mode 0400, so a runner image has to run as that user. I didn't keep them world readable for images with another user: the one reference image is 10001, and an operator who needs something else can ask.
 - The §6.1 numbers are the coordinator's alone (fake backend, loopback, on MERCURY). Nothing measured on the Docker-in-Docker lab is quoted as a target met.
+
+## Release decision record: 0.3.0 (#318, #295)
+
+**State on 2026-12-08: not ready to cut.** I have not tagged anything and nothing was pushed to `release`.
+
+**Version.** 0.3.0 for the command, the desktop host and its package, one number for the attestation,
+`provenance.json` and the notes. The command rename (#425) breaks scripts, so under 0.x it is a minor
+bump. Not 1.0, because `docs/V1-GATE.md` says the gate is not passed. No separate release candidate.
+I had meant a macOS run on the full desktop tree to do that job, and I waived it (next paragraph), so
+nothing does.
+
+**macOS check: waived, not run.** On 2026-12-08 I waived `docs/desktop/VERIFY-MACOS.md` (condition 1
+of the B1.5 gate) so the desktop line can merge ([record](https://github.com/spdrman/busfactory/issues/303#issuecomment-7535963150)).
+It was not run: the app has never been built or opened on a Mac, and WKWebView behaviour and timings
+are not verified.
+
+**Approval.** The owner's standing answer of 2026-12-08: "yes, cut a release once everything merged and
+gates pass". It covers nothing until both of those are true.
+
+**The release notes** are the `[0.3.0]` section of `CHANGELOG.md`, "Not verified" included. Set its date
+on the day of the cut.
+
+One checklist for both EPICs, as #318 asks.
+
+### Section 1: EPIC A and devq (the command)
+
+- [x] #424 devq acceptance merged; #409 closed (2026-12-08).
+- [ ] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included.
+- [ ] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock`.
+- [ ] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise.
+- [x] Anthropic terms pages re-read, 2026-12-08 (the record's last section).
+- [ ] **Owner:** the Usage Policy now says "Effective Dec 8, 2026" (it said Nov 12 at the gate). Read it and say whether the release goes ahead.
+
+### Section 2: EPIC B (the desktop)
+
+- Waived 2026-12-08, **not run**: `docs/desktop/VERIFY-MACOS.md`, condition 1 on #303. It is not evidence for anything in this release.
+- [x] **Owner:** the three licence lines in `docs/desktop/SECURITY-317.md`, accepted as recommended 2026-12-08.
+- [ ] #309 to #317 merged, then #318; #303 closed.
+- [ ] On the main tip, once: desktop host tests, vitest, the Playwright specs, the shell tests, `cargo deny` in `desktop/src-tauri`, the npm licence check.
+- [ ] `.deb` built from the attested commit and install tested on Ubuntu 22.04, 24.04 and Debian 12; `source_tree` in `provenance.json` equals the tree hash in `release-attest/attestation.json`.
+- No macOS desktop file ships, because nobody has built or opened one. The notes keep "build from source" and say it is untried.
+
+### The cut
+
+- [ ] Sign the attestation (the key has to be in ssh-agent; if it isn't where the cut runs, the owner does this step), then push to `release` as `docs/RELEASE.md` says.
+
+### Gates this record rests on
+
+| Gate | Where | State |
+|---|---|---|
+| Security | `docs/SECURITY-REVIEW-295.md`, `docs/desktop/SECURITY-317.md` | open findings listed there; D6 beyond gates is accepted for the preview, not fixed |
+| Performance | `docs/desktop/PERF-316.md`, `docs/devq/RESULTS.md` | measured, not a pass or fail gate; nothing on macOS |
+| Integration | `docs/desktop/TESTING.md`, `release_workflows_318` | per pull request; the full run is the box above |
+
+**Real-world workflows.** `examples/workflows` build, explore, fix and review run to the end through the
+scheduler host on Linux, in step order, each step's output journaled, and fix stops at its gate on
+`RISK: HIGH` (`release_workflows_318`, 2026-12-08). The model is the scripted fake, so this is evidence
+that the files and the host work, not that the answers are any good. I collected no usability evidence
+from people, and no speed numbers from these runs.
+
+### Live checks still to do (the one list)
+
+These need the owner's signed-in tools or machines. None has been done for this release.
+
+1. A Claude Code step, a Codex step and a Gemini step through `workflow run`.
+2. The three provider demo of `docs/V1-GATE.md` (Claude Code, a second official CLI, OpenRouter).
+3. A run started from the desktop window through a signed-in CLI.
+4. Codex tap: the socket, `thread/read` fields, hooks, and whether a second client may steer.
+5. Claude Code send and fork against a live session, including the `[aibus]` message line.
+6. Gemini, Kimi, Qwen and the other watch-only clients: list output and hooks.
+7. A real MCP client against `busfactory mcp --devq`, and a routed command against a real pool.
+8. devq on two physical hosts, and the systemd unit.
+9. The desktop app on macOS, all of it: every step of `docs/desktop/VERIFY-MACOS.md` (waived, not run), WKWebView live append and timings, the `.app`/`.dmg` build and the Gatekeeper steps.
+10. Smoke runs of the Windows, Linux aarch64 and macOS x86_64 builds.
+11. Subscription sign-in and commercial use under the vendors' terms (owner questions, not tests).
+
+MARS runs Docker 26.1.5, below what devq needs; upgrading it is a host change and the owner's call.
+
+### Next EPIC proposals
+
+From measured or recorded gaps. Proposals only, no issues filed.
+
+1. **Native confirmation outside the page** for starting and approving runs, dropping approvals, importing agents and opening files (#317, D6).
+2. **Close the loop in diagnostics:** write `run-manifest.json` and `evaluation.json` beside a trace, propose a diff, apply it to a copy and run it (#314, #315).
+3. **Finish the controls:** deny, retry, cancel of any run, worktree review and merge (#290, #312).
+4. **Ask before a retry** that reruns a step with side effects, `on_fail = "retry:N:ask"` (#427).
+5. **Hosts for the libraries** nothing runs: evaluation runner, OTLP destination, parallel steps (#292, #293).
+6. **Live verification of the extensions** and the list above (#291).
+7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
+8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).

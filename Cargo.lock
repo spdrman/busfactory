@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aibus"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-bridge",
  "aibus-control",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-bridge"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-extension",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-control"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-mcp",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-graph",
  "aibus-provider",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-devq"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-devq-core",
  "async-trait",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-devq-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "ignore",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-devq-runner"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-devq",
  "aibus-devq-core",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-extension"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-supervisor",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-graph"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "indexmap",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-mcp"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-devq-core",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-otel"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-trace",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider-anthropic"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-provider",
  "aibus-provider-http",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider-gemini"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-provider",
  "aibus-provider-http",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider-http"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-provider",
  "reqwest",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-provider-openai"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-provider",
  "aibus-provider-http",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-supervisor"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-trace",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-tap"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-supervisor",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-testkit"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-graph",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-trace"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "fs4",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "aibus-tui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aibus-core",
  "aibus-devq-core",
