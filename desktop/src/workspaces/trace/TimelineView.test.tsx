@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #311: the timeline over a long run. jsdom has no layout, so the viewport's size is given to it;
 // what is checked is how many rows are mounted, what is asked of the bridge and what selection does.
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -103,11 +103,11 @@ const graph: Graph = {
 
 const artifact = vi.fn<NonNullable<TraceState["artifact"]>>(async () => {});
 let pickOutside: (s: Selection | null) => void;
-function Harness() {
+function Harness({ events = graph.events }: { events?: number }) {
   const [selection, select] = useState<Selection | null>(null);
   pickOutside = select;
   return (
-    <TraceContext.Provider value={{ run: "r", invoke, graph, selection, select, artifact }}>
+    <TraceContext.Provider value={{ run: "r", invoke, graph: { ...graph, events }, selection, select, artifact }}>
       <TimelineView />
       <InspectorView />
     </TraceContext.Provider>
@@ -131,6 +131,33 @@ describe("timeline over a long run", () => {
     const asksFor = asked.flatMap((c) => (c.cmd === "rows" ? [[c.offset, c.limit]] : []));
     expect(asksFor.every(([, limit]) => limit === 200)).toBe(true);
     expect(asksFor.length).toBeLessThan(8);
+  });
+
+  it("keeps following the tail when a scroll is reported after the run has grown (#316)", async () => {
+    const view = render(<Harness />);
+    const last = () => rows()[rows().length - 1];
+    await waitFor(() => expect(last()).toHaveAttribute("aria-rowindex", "100000"));
+    const grid = screen.getByRole("grid");
+    const grow = async (by: number) => {
+      for (let i = 0; i < by; i++) run.push(row(run.length, "lead-1"));
+      view.rerender(<Harness events={run.length} />);
+      await waitFor(() => expect(count()).toHaveTextContent(`${run.length} events`));
+    };
+    try {
+      // A webview delivers the event of our own scroll a frame late, when more rows are already in:
+      // the box has not moved up, it is just no longer at the end.
+      (grid.firstElementChild as HTMLElement).style.height = `${grid.scrollHeight + 2000}px`;
+      fireEvent.scroll(grid);
+      await grow(300);
+      await waitFor(() => expect(last()).toHaveAttribute("aria-rowindex", "100300"));
+      // Scrolling up is the reader leaving the tail, and the list stays put.
+      grid.scrollTop -= 1000;
+      fireEvent.scroll(grid);
+      await grow(300);
+      expect(last()).not.toHaveAttribute("aria-rowindex", "100600");
+    } finally {
+      run.length = 100_000;
+    }
   });
 
   it("narrows to an agent picked elsewhere, and a row picked here leaves the list alone", async () => {
