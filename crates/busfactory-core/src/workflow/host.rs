@@ -76,6 +76,8 @@ pub struct Grants {
     pub reconcile: Vec<(String, bool)>,
     /// An earlier run to carry on instead of starting a new one.
     pub resume: Option<Uuid>,
+    /// Run at most this many steps at once, below the workflow's own limit (`--max-parallel`).
+    pub max_parallel: Option<u32>,
 }
 
 /// How a session runs workflows on the scheduler.
@@ -190,6 +192,9 @@ pub async fn run(
         }
         None => Run::create(&schedule.root, &plan).map_err(says)?,
     };
+    if let Some(n) = grants.max_parallel {
+        run.apply(Input::CapParallel { n }).map_err(says)?;
+    }
     let dir = schedule.root.join(run.run_id().to_string());
     // Which process is on the run, so whoever started it can tell it is this one (#312).
     write_private(dir.join("pid"), std::process::id().to_string()).map_err(io)?;

@@ -349,6 +349,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
                 lineage: strings(v.get("lineage")),
                 pid: v.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()),
                 cwd: v.get("cwd").and_then(Value::as_str).map(str::to_owned),
+                requires: strings(v.get("requires")),
             },
             true,
         ),

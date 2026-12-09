@@ -33,10 +33,11 @@ use serde_json::{json, Value};
 use crate::Server;
 
 /// The tools that change the disk or spend money, the ones the epic puts a human in front of.
-const GATED: [&str; 4] = [
+const GATED: [&str; 5] = [
     "workflow_create",
     "workflow_update",
     "workflow_run",
+    "workflow_resume",
     "agent_run",
 ];
 
@@ -124,7 +125,7 @@ impl Server {
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
-        if !self.confirm.config.elicit || !(GATED.contains(&tool) || SESSION_GATED.contains(&tool)) {
+        if !self.confirm.config.elicit || !(GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool)) {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
@@ -133,6 +134,7 @@ impl Server {
         let session = SESSION_GATED.contains(&tool);
         let (title, description) = match session {
             true => ("Session", "Type the session id shown above again to confirm."),
+            false if crate::cmd::changes(tool) => ("Name", "Type the name shown above again to confirm."),
             false if tool == "agent_run" => (
                 "Agent name",
                 "Type the name of the agent again to confirm.",
@@ -153,7 +155,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "agent_run"));
+            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"));
         if let Some(cap) = cap {
             properties["max_cost_usd"] = json!({
                 "type": "number",
@@ -172,7 +174,9 @@ impl Server {
             "session_cancel" => format!("Confirm: cancel a run in the live busfactory session {name}."),
             "session_permission" => format!("Confirm: answer a permission prompt of the live busfactory session {name}."),
             "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
+            "workflow_resume" => format!("Confirm: carry on a run of the workflow {name}."),
             "agent_run" => format!("Confirm: start a run of the agent {name}."),
+            t if crate::cmd::changes(t) => format!("Confirm: run {t} on this project ({name})."),
             "workflow_update" => format!("Confirm: overwrite the workflow {name}."),
             _ => format!("Confirm: create the workflow {name}."),
         };
@@ -193,7 +197,18 @@ impl Server {
             let chars: Vec<char> = id.chars().collect();
             return Some(chars[chars.len().saturating_sub(SESSION_SHORT)..].iter().collect());
         }
-        args.get("name")?.as_str().filter(|n| !n.is_empty()).map(str::to_owned)
+        if tool == "workflow_resume" {
+            // The run names no workflow in its arguments: the one its journal was planned from.
+            let id = args.get("run_id")?.as_str()?.parse().ok()?;
+            let plan = self.runs.as_ref()?.plan_of(id)?;
+            return plan["workflow"]["name"].as_str().filter(|n| !n.is_empty()).map(str::to_owned);
+        }
+        // A command tool without a name of its own (init, config init) retypes the tool's name.
+        let own = args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+        if crate::cmd::changes(tool) {
+            return Some(own.unwrap_or(tool).to_owned());
+        }
+        own.map(str::to_owned)
     }
 
     /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
@@ -210,6 +225,7 @@ impl Server {
         if typed.is_none() || typed != want.as_deref() {
             return Err(match SESSION_GATED.contains(&tool) {
                 true => "the id typed in the confirmation is not the session's, so nothing was sent".into(),
+                false if crate::cmd::changes(tool) => "the name typed in the confirmation is not the one asked for, so nothing was started".into(),
                 false if tool == "agent_run" => "the name typed in the confirmation is not the agent's name, so nothing was started".into(),
                 false => "the name typed in the confirmation is not the workflow's name, so nothing was written or started".into(),
             });
@@ -218,7 +234,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "agent_run"))
+            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"))
         {
             let cost = content.and_then(|c| c.get("max_cost_usd")).and_then(Value::as_f64);
             if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
@@ -288,7 +304,7 @@ impl Server {
         addr: Option<SocketAddr>,
     ) -> Option<CallToolResponse> {
         let tool = request.name.as_ref();
-        let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool);
+        let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
         if !self.confirm.config.elicit || !gated || !self.shared.tools_for(client.map_or("client", |c| c.name.as_str())).iter().any(|t| t.name == tool) {
             return None;
         }

@@ -65,7 +65,10 @@ fn listed_tools() -> BTreeSet<String> {
     let home = busfactory_testkit::xdg_temp();
     let args: Vec<&str> = [
         "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
-        "session-cancel", "session-transcript", "permission", "attach", "present",
+        "session-cancel", "session-transcript", "permission", "attach", "present", "workflow-pack",
+        "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
+        "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update",
+        "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
     ]
     .iter()
     .flat_map(|a| ["--allow", *a])

@@ -75,6 +75,7 @@ fn attach_ask() -> Ask {
         lineage: vec![],
         pid: Some(4123),
         cwd: Some("~/work/app".into()),
+        requires: vec![],
     }
 }
 

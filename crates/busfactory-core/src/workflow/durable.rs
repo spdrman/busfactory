@@ -47,6 +47,10 @@ pub enum Input {
         spent_handoffs: BTreeSet<String>,
     },
     Advance,
+    /// Hold the run to at most `n` steps at once, whatever the plan allows (`--max-parallel`).
+    CapParallel {
+        n: u32,
+    },
     Report {
         step: String,
         outcome: Outcome,
@@ -189,6 +193,10 @@ fn step(s: &mut Scheduler, input: &Input) -> Result<Vec<Action>, String> {
             Vec::new()
         }
         Input::Advance => s.advance(),
+        Input::CapParallel { n } => {
+            s.cap_parallel(*n);
+            Vec::new()
+        }
         Input::Report { step, outcome } => s.report(step, outcome.clone()).map(|()| Vec::new())?,
         Input::Approve { step, by } => s.approve(step, by).map(|()| Vec::new())?,
         Input::Deny { step, by } => s.deny(step, by).map(|()| Vec::new())?,
