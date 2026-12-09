@@ -27,10 +27,20 @@ struct World {
 impl World {
     fn done(&self, who: &str, prompt: String) -> StepOutcome {
         let mut ran = self.ran.lock().unwrap();
-        ran.push((who.to_owned(), prompt));
-        let summary = format!("{{\"from\": \"{who}\", \"n\": {}}}", ran.len());
+        ran.push((who.to_owned(), prompt.clone()));
+        let mut summary = format!("{{\"from\": \"{who}\", \"n\": {}}}", ran.len());
+        // A step told to echo or to fail says what it was given, the way a model might.
+        let status = if prompt.starts_with("fail ") {
+            summary = prompt;
+            RunStatus::Failed
+        } else {
+            if prompt.starts_with("echo ") {
+                summary = prompt;
+            }
+            RunStatus::Completed
+        };
         StepOutcome {
-            status: RunStatus::Completed,
+            status,
             wrapped: summary.clone(),
             summary,
             error: None,
@@ -420,4 +430,43 @@ async fn a_run_nobody_named_on_the_command_line_gets_no_approval_and_no_vendor_c
     assert_eq!(first.state, RunState::Completed);
     let second = drive(HELD, &s, &world).await.unwrap();
     assert_eq!(second.state, RunState::WaitingApproval);
+}
+
+#[tokio::test]
+async fn a_key_in_the_task_or_in_a_step_is_not_written_into_the_run_directory() {
+    const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
+    const TEXT: &str = r#"
+[[step]]
+agent = "explore"
+prompt = "echo {{input}}"
+
+[[step]]
+agent = "general"
+prompt = "fail {{input}}"
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let world = Arc::new(World::default());
+    let wf = Workflow::parse("t", TEXT).unwrap();
+    let done = run(
+        &wf,
+        TEXT,
+        &format!("use {KEY}"),
+        &schedule(root.path(), &world),
+        &*world,
+        RunId::new(),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    // The steps still get what the person typed.
+    assert!(world.ran.lock().unwrap()[0].1.contains(KEY));
+    let mut leaked = Vec::new();
+    for file in std::fs::read_dir(root.path().join(done.run_id.to_string())).unwrap() {
+        let path = file.unwrap().path();
+        if String::from_utf8_lossy(&std::fs::read(&path).unwrap()).contains(KEY) {
+            leaked.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+    }
+    leaked.sort();
+    assert!(leaked.is_empty(), "the key is on disk in {leaked:?}");
 }
