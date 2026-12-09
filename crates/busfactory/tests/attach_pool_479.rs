@@ -56,6 +56,12 @@ description = "four lanes, each on an attached session"
 max_parallel = 4
 
 [[step]]
+id = "split"
+agent = "explore"
+runtime = "attached"
+prompt = "Split: {{input}}"
+
+[[step]]
 id = "a"
 agent = "explore"
 runtime = "attached"
@@ -78,8 +84,25 @@ id = "d"
 agent = "explore"
 runtime = "attached"
 prompt = "Lane D of: {{input}}"
+
+[[route]]
+from = "split"
+to = "a"
+
+[[route]]
+from = "split"
+to = "b"
+
+[[route]]
+from = "split"
+to = "c"
+
+[[route]]
+from = "split"
+to = "d"
 "#;
 
+// Steps with no routes run one after the other, so the four lanes hang off a root step.
 const ONE_LANE: &str = r#"name = "fan"
 description = "one lane on an attached session"
 
@@ -246,10 +269,10 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
         .await
         .expect("the run did not finish")
         .unwrap();
-    assert!(out.content.contains("completed, 4 steps"), "{}", out.content);
+    assert!(out.content.contains("completed, 5 steps"), "{}", out.content);
     drop(tool);
     let (_att, seen) = looped.await.unwrap();
-    assert_eq!(seen.pulled.len(), 4, "{:?}", seen.pulled);
+    assert_eq!(seen.pulled.len(), 5, "{:?}", seen.pulled);
     for lane in ["Lane A", "Lane B", "Lane C", "Lane D"] {
         assert_eq!(seen.pulled.iter().filter(|p| p.1.starts_with(lane)).count(), 1, "{lane}: {:?}", seen.pulled);
     }
@@ -259,7 +282,7 @@ async fn j479_four_parallel_attached_steps_on_two_sessions_finish_in_turn() {
     assert_eq!(seen.most_on_one, 1, "a session holds one step at a time");
     assert_eq!(seen.most_at_once, 2, "two sessions run two steps together, the rest wait their turn");
     let rows = pool.with(|p| p.rows());
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 5);
     assert!(rows.iter().all(|r| r.state == State::Done && r.attempts == 1), "{rows:?}");
 }
 
@@ -302,9 +325,9 @@ async fn j479_max_concurrent_runs_still_caps_attached_steps() {
         .await
         .expect("the run did not finish")
         .unwrap();
-    assert!(out.content.contains("completed, 4 steps"), "{}", out.content);
+    assert!(out.content.contains("completed, 5 steps"), "{}", out.content);
     drop(tool);
     let (_att, seen) = looped.await.unwrap();
-    assert_eq!(seen.pulled.len(), 4);
+    assert_eq!(seen.pulled.len(), 5);
     assert_eq!(seen.most_at_once, 1, "the cap of 1 holds across both sessions");
 }
