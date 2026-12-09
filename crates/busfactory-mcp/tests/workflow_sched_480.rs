@@ -57,10 +57,10 @@ fn rig(tune: impl FnOnce(&mut RunConfig)) -> Rig {
     fs::create_dir_all(&fake_dir).unwrap();
     let script = r#"#!/bin/sh
 [ "$1" = --busfactory-fake-probe ] && exit 0
-printf '%s\n' "$@" > "DIR/argv.txt"
 env > "DIR/env.txt"
 cat > "DIR/stdin.txt"
 if [ -f "DIR/pidfile" ]; then p=$(cat "DIR/pidfile"); echo $$ > "$p"; fi
+printf '%s\n' "$@" > "DIR/argv.txt"
 trap 'echo "{\"type\":\"RunFinished\",\"run\":\"L1\",\"status\":\"cancelled\",\"turns\":1,\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"cost_usd\":0.0},\"summary\":\"stopped\"}"; echo "{\"type\":\"SessionEnd\",\"session\":\"S1\",\"exit_code\":7}"; exit 7' INT
 echo '{"type":"RunStarted","run":"L1","agent":"lead"}'
 while :; do sleep 0.1; done
@@ -142,6 +142,11 @@ impl Rig {
     }
 
     fn argv(&self) -> Vec<String> {
+        // The child writes it a moment after the start answers.
+        let until = Instant::now() + Duration::from_secs(5);
+        while !self.started() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         fs::read_to_string(self.fake_dir.join("argv.txt"))
             .unwrap()
             .lines()
@@ -265,7 +270,7 @@ fn j480_workflow_run_starts_a_parent_and_isolation_workflow_and_run_status_repor
         "{argv:?}"
     );
 
-    // The lead (a vendor step) is running, the isolated audit under it is queued.
+    // The lead is held for the workflow's own approvals, and the isolated audit under it is queued.
     journal.apply(Input::Advance).unwrap();
     accounts(&mut journal, &["audit"]);
     let status = r.status_until(&run, |b| b["scheduler"]["steps"].is_array());
@@ -277,8 +282,14 @@ fn j480_workflow_run_starts_a_parent_and_isolation_workflow_and_run_status_repor
     assert_eq!(step(&status, "audit")["parent"], "lead", "{status}");
     assert_eq!(step(&status, "lead")["parent"], Value::Null, "{status}");
     assert_eq!(step(&status, "audit")["status"], "queued", "{status}");
-    assert_eq!(step(&status, "lead")["status"], "running", "{status}");
-    assert_eq!(status["scheduler"]["running"], json!(["lead"]), "{status}");
+    assert_eq!(step(&status, "lead")["status"], "held", "{status}");
+    assert!(
+        step(&status, "lead")["held_for"]
+            .as_array()
+            .is_some_and(|h| !h.is_empty()),
+        "{status}"
+    );
+    assert_eq!(status["scheduler"]["running"], json!([]), "{status}");
     r.cancel(&run);
 }
 
@@ -346,7 +357,7 @@ fn j480_max_runs_counts_every_step_of_a_scheduler_workflow() {
 
 #[test]
 fn j480_workflow_resume_continues_an_interrupted_run() {
-    let r = rig(|_| {});
+    let r = rig(|c| c.max_concurrent = 2);
     let mut journal = r.journal(FAN_OUT);
     fan_out_running(&mut journal);
     let id = journal.run_id().to_string();
@@ -405,13 +416,13 @@ fn j480_workflow_resume_continues_an_interrupted_run() {
 
 #[test]
 fn j480_workflow_resume_counts_against_the_run_caps() {
-    let r = rig(|_| {});
+    let r = rig(|c| c.max_concurrent = 2);
     let mut journal = r.journal(FAN_OUT);
     fan_out_running(&mut journal);
     let id = journal.run_id().to_string();
     drop(journal);
-    let other = r.run_flow("chain", json!({}));
-    let live = handle(&other);
+    let live = handle(&r.run_flow("chain", json!({})));
+    let second = handle(&r.run_flow("chain", json!({})));
     let refused = r.call("workflow_resume", json!({ "run_id": id }));
     assert!(is_error(&refused), "{refused}");
     assert!(
@@ -420,6 +431,7 @@ fn j480_workflow_resume_counts_against_the_run_caps() {
         message(&refused)
     );
     r.cancel(&live);
+    r.cancel(&second);
 }
 
 #[test]

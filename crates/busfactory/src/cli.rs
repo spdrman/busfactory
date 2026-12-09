@@ -317,8 +317,9 @@ pub struct RunArgs {
     /// `session resume --run`)
     #[arg(skip)]
     pub resume: Option<busfactory_core::RunId>,
-    /// `workflow run|resume --approve`: the person's yes, never a model's (#427)
-    #[arg(skip)]
+    /// Say yes to what this scheduled step is held for, once; repeat for more. The person's yes,
+    /// never a model's (#427); `workflow run|resume --approve` fills it too
+    #[arg(long, value_name = "STEP")]
     pub approve: Vec<String>,
     /// `workflow resume --applied|--not-applied`: (step, applied)
     #[arg(skip)]

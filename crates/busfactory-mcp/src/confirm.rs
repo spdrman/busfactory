@@ -33,10 +33,11 @@ use serde_json::{json, Value};
 use crate::Server;
 
 /// The tools that change the disk or spend money, the ones the epic puts a human in front of.
-const GATED: [&str; 4] = [
+const GATED: [&str; 5] = [
     "workflow_create",
     "workflow_update",
     "workflow_run",
+    "workflow_resume",
     "agent_run",
 ];
 
@@ -153,7 +154,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "agent_run"));
+            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"));
         if let Some(cap) = cap {
             properties["max_cost_usd"] = json!({
                 "type": "number",
@@ -172,6 +173,7 @@ impl Server {
             "session_cancel" => format!("Confirm: cancel a run in the live busfactory session {name}."),
             "session_permission" => format!("Confirm: answer a permission prompt of the live busfactory session {name}."),
             "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
+            "workflow_resume" => format!("Confirm: carry on a run of the workflow {name}."),
             "agent_run" => format!("Confirm: start a run of the agent {name}."),
             "workflow_update" => format!("Confirm: overwrite the workflow {name}."),
             _ => format!("Confirm: create the workflow {name}."),
@@ -192,6 +194,12 @@ impl Server {
             // started minutes apart share.
             let chars: Vec<char> = id.chars().collect();
             return Some(chars[chars.len().saturating_sub(SESSION_SHORT)..].iter().collect());
+        }
+        if tool == "workflow_resume" {
+            // The run names no workflow in its arguments: the one its journal was planned from.
+            let id = args.get("run_id")?.as_str()?.parse().ok()?;
+            let plan = self.runs.as_ref()?.plan_of(id)?;
+            return plan["workflow"]["name"].as_str().filter(|n| !n.is_empty()).map(str::to_owned);
         }
         args.get("name")?.as_str().filter(|n| !n.is_empty()).map(str::to_owned)
     }
@@ -218,7 +226,7 @@ impl Server {
             .confirm
             .config
             .run_cap_usd
-            .filter(|_| matches!(tool, "workflow_run" | "agent_run"))
+            .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"))
         {
             let cost = content.and_then(|c| c.get("max_cost_usd")).and_then(Value::as_f64);
             if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
