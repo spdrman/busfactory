@@ -161,7 +161,7 @@ fn j471_a_refusal_names_the_tool_that_covers_the_command() {
     for (line, tool) in [
         ("/workflow save one", "workflow_create"),
         ("/devq", "devq_list"),
-        ("/runs", "no MCP tool covers"),
+        ("/runs", "runs_list"),
         ("/sessions", "no MCP tool covers"),
         ("/cancel", "session_cancel"),
         ("/clear", "no MCP tool covers"),
@@ -190,7 +190,7 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
         ("advisor", "/advisor off", ""),
         ("router", "/router off", ""),
         ("workflow", "/workflow list", ""),
-        ("runs", "/runs", "no MCP tool covers"),
+        ("runs", "/runs", "runs_list"),
         ("sessions", "/sessions", "no MCP tool covers"),
         ("tap", "/tap abc", "no MCP tool covers"),
         ("devq", "/devq", "devq_list"),

@@ -9,7 +9,7 @@ use busfactory_core::attach::{Accepted, Attachments, Interrupt, Shown, StepState
 
 fn pending_code(a: &mut Attachments, client: &str, now: Instant) -> String {
     let out = a
-        .request_attach(client, None, &[], (Some(4123), Some("~/work/app")), now)
+        .request_attach(client, None, &[], (Some(4123), Some("~/work/app")), &[], now)
         .unwrap();
     assert_eq!(out["status"], "pending", "{out}");
     out["code"].as_str().unwrap().to_owned()
@@ -27,7 +27,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     let now = Instant::now();
     let mut off = Attachments::new(false, false);
     let why = off
-        .request_attach("claude-code", None, &[], (None, None), now)
+        .request_attach("claude-code", None, &[], (None, None), &[], now)
         .unwrap_err();
     assert!(why.contains("--control-attach"), "{why}");
 
@@ -78,12 +78,12 @@ fn one_attachment_at_a_time_and_a_second_client_is_refused() {
     let now = Instant::now();
     let mut a = attached(now);
     let why = a
-        .request_attach("codex", None, &[], (None, None), now)
+        .request_attach("codex", None, &[], (None, None), &[], now)
         .unwrap_err();
     assert!(why.contains("already attached"), "{why}");
     // The same client asking again just hears it is attached.
     let again = a
-        .request_attach("claude-code", None, &[], (None, None), now)
+        .request_attach("claude-code", None, &[], (None, None), &[], now)
         .unwrap();
     assert_eq!(again["status"], "attached");
 }
@@ -288,17 +288,17 @@ fn a_session_that_descends_from_this_one_cannot_attach_back() {
     let mut a = Attachments::new(true, false);
     let me = a.lineage().to_owned();
     let why = a
-        .request_attach("claude-code", None, &[me], (None, None), now)
+        .request_attach("claude-code", None, &[me], (None, None), &[], now)
         .unwrap_err();
     assert!(why.contains("would loop"), "{why}");
     // Any lineage at the bound is refused as well, whoever's it is: the depth is bounded.
     let deep: Vec<String> = (0..MAX_LINEAGE).map(|i| format!("lin-other{i}")).collect();
     let why = a
-        .request_attach("claude-code", None, &deep, (None, None), now)
+        .request_attach("claude-code", None, &deep, (None, None), &[], now)
         .unwrap_err();
     assert!(why.contains("would loop") && why.contains("depth"), "{why}");
     assert!(a
-        .request_attach("claude-code", None, &[], (None, None), now)
+        .request_attach("claude-code", None, &[], (None, None), &[], now)
         .is_ok());
 }
 

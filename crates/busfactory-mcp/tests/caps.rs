@@ -36,11 +36,11 @@ fn the_tool_list_follows_the_flags_and_the_fixed_order() {
             want.extend(["workflow_create", "workflow_update"]);
         }
         if run {
-            want.extend(["workflow_run", "agent_run", "run_status", "run_cancel"]);
+            want.extend(["workflow_run", "agent_run", "run_status", "run_cancel", "workflow_resume"]);
         }
         assert_eq!(names, want, "write={write} gates={gates} run={run}");
         // What is not listed cannot be called, with or without the flag.
-        for off in ["workflow_create", "workflow_update", "workflow_run", "agent_run", "run_status", "run_cancel"] {
+        for off in ["workflow_create", "workflow_update", "workflow_run", "workflow_resume", "agent_run", "run_status", "run_cancel"] {
             if names.iter().any(|n| n == off) {
                 continue;
             }
