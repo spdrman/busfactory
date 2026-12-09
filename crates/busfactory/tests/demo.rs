@@ -37,13 +37,12 @@ fn the_demo_output_holds_nothing_personal() {
     let mut all = frames(home.path());
     all.push_str(&String::from_utf8(busfactory(home.path(), &["demo"]).stdout).unwrap());
     // The recording and its script are scanned too: they are what the frames come from.
-    for f in ["msgs.jsonl", "script.ron"] {
+    for f in [
+        "../busfactory-tui/assets/demo/msgs.jsonl",
+        "../../docs/media/demo/script.ron",
+    ] {
         all.push_str(
-            &std::fs::read_to_string(format!(
-                "{}/../../docs/media/demo/{f}",
-                env!("CARGO_MANIFEST_DIR")
-            ))
-            .unwrap(),
+            &std::fs::read_to_string(format!("{}/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap(),
         );
     }
     let home_dir = home.path().to_string_lossy().into_owned();
