@@ -156,3 +156,28 @@ fn j479_the_docs_describe_the_pool_and_attach_to() {
     assert!(doc.contains("attach_to"));
     assert!(doc.contains("pool of attached sessions"));
 }
+
+#[test]
+fn j479_a_draft_step_carries_attach_to_both_ways() {
+    use busfactory_core::workflow::edit::{apply, open, DraftStep};
+    use busfactory_core::workflow::Runtime;
+    let file = "name = \"w\"\ndescription = \"d\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"attached\"\nattach_to = \"workspace-*\"\nprompt = \"p\"\n";
+    let mut draft = open(file).unwrap();
+    assert_eq!(draft.steps[0].attach_to.as_deref(), Some("workspace-*"), "the draft dropped attach_to");
+    assert_eq!(apply(file, "w", &draft).unwrap(), file, "opening and saving changes nothing");
+    draft.steps[0].attach_to = Some("model:opus".into());
+    draft.steps.push(DraftStep {
+        agent: "explore".into(),
+        prompt: "q".into(),
+        runtime: Runtime::Attached,
+        attach_to: Some("lane-*".into()),
+        ..Default::default()
+    });
+    let text = apply(file, "w", &draft).unwrap();
+    let wf = Workflow::parse("w", &text).unwrap();
+    assert_eq!(wf.steps[0].attach_to.as_deref(), Some("model:opus"), "{text}");
+    assert_eq!(wf.steps[1].attach_to.as_deref(), Some("lane-*"), "{text}");
+    draft.steps[1].attach_to = None;
+    let text = apply(&text, "w", &draft).unwrap();
+    assert_eq!(Workflow::parse("w", &text).unwrap().steps[1].attach_to, None, "{text}");
+}
