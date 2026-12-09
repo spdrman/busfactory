@@ -16,10 +16,6 @@ use crate::{check_chain, client_name, file, uid, valid_id, LINE_MAX};
 /// How long a call waits for the session.
 const WAIT: Duration = Duration::from_secs(35);
 
-/// How long a question about the session's state waits (#476): the cache asks on every tool call
-/// and on a tick, and a busy loop must not hold either for half a minute.
-const QUICK: Duration = Duration::from_secs(3);
-
 struct Conn {
     session: String,
     reader: BufReader<UnixStream>,
@@ -239,7 +235,9 @@ impl busfactory_mcp::SessionLink for Link {
     }
 
     fn call_quick(&self, client: &str, request: Value) -> Result<Value, String> {
-        self.ask(client, request, QUICK)
+        // The cache asks on every tool call and on a tick, and a busy loop must not hold either for
+        // half a minute (#476).
+        self.ask(client, request, Duration::from_secs(3))
     }
 }
 

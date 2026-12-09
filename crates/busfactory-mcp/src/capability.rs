@@ -21,10 +21,6 @@ use serde_json::{json, Value};
 
 use crate::{arguments, attach, listing, schema, text, Caps, Server, SessionLink, DRAFT_2020_12};
 
-/// How often the process asks the session whether the keyboard (or an accept, or a revoke) moved
-/// anything, between the calls that ask on their own.
-const TICK: Duration = Duration::from_secs(1);
-
 const TOOLS: [(&str, bool, &str); 3] = [
     ("capability_list", false, "Every capability, whether it is on for you, and the tools you can call now. Read-only."),
     ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, present, devq-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
@@ -233,7 +229,8 @@ impl Shared {
             let me = self.clone();
             tokio::spawn(async move {
                 loop {
-                    tokio::time::sleep(TICK).await;
+                    // Between the calls that ask on their own: did the keyboard, an accept or a revoke move anything?
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                     let names: Vec<String> = {
                         let mut peers = me.peers.lock().unwrap_or_else(|e| e.into_inner());
                         peers.retain(|(p, _)| !p.is_transport_closed());
