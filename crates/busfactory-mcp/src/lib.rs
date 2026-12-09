@@ -13,6 +13,7 @@ mod read;
 pub mod resources;
 mod run;
 mod session;
+mod tools_cap;
 mod write;
 
 use std::net::SocketAddr;
@@ -99,6 +100,8 @@ pub struct Caps {
     /// `--allow devq-control`: `devq_cancel` and `devq_retry`, on top of `--devq` (#420). They reach
     /// any job the token owns, and a retry can answer for an outcome nobody knows.
     pub devq_control: bool,
+    /// `--allow tools`: `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools (#477).
+    pub tools: bool,
 }
 
 impl Caps {
@@ -127,6 +130,7 @@ impl Caps {
             "attach" => &mut self.attach,
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
+            "tools" => &mut self.tools,
             other => return Err(format!("--allow {other:?} is not something the server can allow")),
         };
         *flag = true;
@@ -149,6 +153,7 @@ impl Caps {
             "attach" => self.attach,
             "present" => self.present,
             "devq-control" => self.devq_control,
+            "tools" => self.tools,
             _ => false,
         }
     }
@@ -163,6 +168,8 @@ pub struct Server {
     caps: Caps,
     project: PathBuf,
     config: PathBuf,
+    /// Where installed extensions live: `<data>/extensions`.
+    data: PathBuf,
     /// What `shorten` strips and puts `~` for, worked out once: the real and as-given forms.
     project_forms: Vec<String>,
     home_forms: Vec<String>,
@@ -219,6 +226,7 @@ impl Server {
                 "attach": caps.attach,
                 "present": caps.present,
                 "devq_control": caps.devq_control,
+                "tools": caps.tools,
             }),
             true,
             std::time::Duration::ZERO,
@@ -226,6 +234,7 @@ impl Server {
         Ok(Self {
             caps,
             config: paths.config.clone(),
+            data: paths.data.clone(),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
             project,
@@ -333,6 +342,9 @@ impl Server {
         }
         if self.devq.is_some() {
             tools.extend(devq::tools(self.caps.devq_control));
+        }
+        if self.caps.tools {
+            tools.extend(tools_cap::tools());
         }
         tools
     }
@@ -464,6 +476,11 @@ impl Server {
                 None,
             ));
         }
+        if tools_cap::is_ours(name) && !self.caps.tools {
+            return Ok(Some(self.fail(format!(
+                "{name} is off: the tools capability is not on. Enable it with /mcp allow tools in busfactory, or capability_allow with tools from the client"
+            ))));
+        }
         if !self.tools().iter().any(|t| t.name == name) {
             // The name is the client's text, so it goes through the redactor like everything else.
             return Err(ErrorData::invalid_params(
@@ -520,6 +537,7 @@ impl Server {
             "workflow_run" => self.workflow_run(args, now, run),
             "agent_run" => self.agent_run(args, now, run),
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
+            n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
             other => self.read_tool(other, args),

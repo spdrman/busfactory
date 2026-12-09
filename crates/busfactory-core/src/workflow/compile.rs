@@ -113,27 +113,28 @@ fn grants(tools: &[String]) -> Vec<Capability> {
         .collect()
 }
 
+/// The capabilities a step `requires` that its agent's tools don't grant.
+pub fn capability_problems(wf: &Workflow, agents: &IndexMap<AgentName, AgentDef>) -> Vec<Problem> {
+    capability_problems_with(wf, agents, &crate::live_tools::LiveTools::default())
+}
+
 /// `capability_problems` with the tools added to the running session counted as granting too.
 pub fn capability_problems_with(
     wf: &Workflow,
     agents: &IndexMap<AgentName, AgentDef>,
     live: &crate::live_tools::LiveTools,
 ) -> Vec<Problem> {
-    let _ = (wf, agents, live);
-    unimplemented!("J7")
-}
-
-/// The capabilities a step `requires` that its agent's tools don't grant.
-pub fn capability_problems(wf: &Workflow, agents: &IndexMap<AgentName, AgentDef>) -> Vec<Problem> {
     let mut out = Vec::new();
     for (i, s) in wf.steps.iter().enumerate() {
         let Some(def) = agents.get(&s.agent) else {
             continue;
         };
-        let tools = tool_names(def);
+        let mut tools = tool_names(def);
+        tools.extend(live.allow_for(s.agent.as_str()).iter().map(|p| p.tool.to_string()));
+        let named = live.grants_for(s.agent.as_str());
         for c in &s.requires {
             let by = granted_by(*c);
-            if !by.iter().any(|t| tools.iter().any(|x| x == t)) {
+            if !named.contains(c) && !by.iter().any(|t| tools.iter().any(|x| x == t)) {
                 out.push(Problem {
                     step: Some(i + 1),
                     field: Some("requires".into()),

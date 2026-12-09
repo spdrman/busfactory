@@ -359,6 +359,15 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
             },
             false,
         ),
+        "tool" => {
+            let action = field("action")?;
+            // Allowing is the keyboard's, so it has no op here.
+            if !["add", "list", "remove"].contains(&action.as_str()) {
+                return Err("tool: want action add, list or remove".into());
+            }
+            let change = action != "list";
+            (Ask::Tool { request: v.clone() }, change)
+        }
         "present" => (
             Ask::Present {
                 title: field("title")?,
@@ -373,7 +382,7 @@ fn ask(v: &Value) -> Result<(Ask, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, next_step, step_result, step_ack, step_tool_call, tool or present".into(),
             )
         }
     })

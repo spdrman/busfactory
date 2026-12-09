@@ -151,7 +151,7 @@ fn j477_a_pattern_and_a_description_can_be_quoted_and_a_pattern_must_name_a_prog
     live.run_line("add \"bash(tea issues *)\" --desc \"gitea cli\"", None).unwrap();
     let t = &live.list()[0];
     assert_eq!((t.pattern.to_string().as_str(), t.description.as_str()), ("bash(tea issues *)", "gitea cli"));
-    for bad in ["", "bash(*)", "bash(* tea)", "sh", "bash(sudo *)", "bash(env *)", "read", "bash(", "tea; rm -rf x"] {
+    for bad in ["", "bash(*)", "bash(* tea)", "sh", "bash(sudo *)", "bash(env *)", "read(src/**)", "bash(", "tea; rm -rf x"] {
         assert!(live.run_line(&format!("add {bad}"), None).is_err(), "{bad:?} must be refused");
     }
     assert_eq!(live.list().len(), 1);
@@ -194,7 +194,7 @@ fn j477_a_step_that_requires_a_capability_a_live_tool_grants_validates() {
     assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1);
     live.run_line("add tea --agents plan", None).unwrap();
     assert_eq!(capability_problems_with(&wf, &agents, &live).len(), 1, "a tool for another agent grants nothing here");
-    live.run_line("add tea --agents explore", None).unwrap();
+    live.run_line("add glab --agents explore", None).unwrap();
     assert!(capability_problems_with(&wf, &agents, &live).is_empty());
 
     let net = "[[step]]\nagent = \"explore\"\nrequires = [\"network\"]\nprompt = \"p {{input}}\"\n";

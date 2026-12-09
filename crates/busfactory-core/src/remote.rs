@@ -41,6 +41,9 @@ pub enum Ask {
     StepAck { token: String },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StepToolCall { token: String, name: String },
+    /// A tool added, listed or removed in the live session (#477): `{action, pattern, ...}`, which the
+    /// registry of the process answers. Allowing one is the keyboard's (`/tool allow`).
+    Tool { request: serde_json::Value },
     /// A read-only panel on the screen: a message and a table, never a screen with live keys.
     Present {
         title: String,

@@ -284,12 +284,15 @@ pub fn workflow_validate(g: &Global, target: Option<&str>) -> Result<u8, Busfact
     let env = crate::agent_cmd::Env::load(g)?;
     let agents = env.discover(g)?.agents;
     let roster: Vec<_> = agents.keys().cloned().collect();
+    // The tools saved to the config count as granting what they grant (#477).
+    let live = busfactory_core::live_tools::LiveTools::open(&g.paths()?.config.join("live-tools.toml"))
+        .map_err(BusfactoryError::Usage)?;
     let mut warnings = Vec::new();
     for (path, stem, text, from) in &units {
         let mut v = workflow::validate(text, stem, &roster);
         // A step that requires what its agent can't do (#283) is an error too.
         if let Ok(wf) = workflow::Workflow::parse(stem, text) {
-            v.errors.extend(workflow::compile::capability_problems(&wf, &agents));
+            v.errors.extend(workflow::compile::capability_problems_with(&wf, &agents, &live));
         }
         let tag = |list: Vec<Problem>| list.into_iter().map(|p| (path.clone(), p)).collect::<Vec<_>>();
         errors.extend(tag(v.errors));
