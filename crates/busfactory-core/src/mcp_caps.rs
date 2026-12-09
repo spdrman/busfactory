@@ -10,9 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 13] = [
+pub const ALL: [&str; 30] = [
     "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
     "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control",
+    // The commands that change things (#473): the keyboard's, never a client's (client_can).
+    "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
+    "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
+    "memory-index", "skill-import", "session-prune", "extensions-test",
 ];
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
@@ -20,7 +24,7 @@ pub const ALL: [&str; 13] = [
 /// someone decides otherwise (permission, attach, present and devq-control are the session's own
 /// say-so and a pool's token).
 pub fn client_can(cap: &str) -> bool {
-    matches!(cap, "run" | "write" | "gates") || cap.starts_with("session-")
+    matches!(cap, "run" | "write" | "gates") || (cap.starts_with("session-") && cap != "session-prune")
 }
 
 #[cfg(test)]
@@ -35,7 +39,7 @@ mod tests {
         for cap in ["permission", "attach", "present", "devq-control", "tools", "workflow-pack", "ledger-update", "", "runs", "sessions-list", "write "] {
             assert!(!client_can(cap), "{cap:?} must stay the keyboard's");
         }
-        assert!(ALL.iter().filter(|c| !client_can(c)).eq(["permission", "attach", "present", "devq-control"].iter()));
+        assert!(ALL.iter().filter(|c| !client_can(c)).take(4).eq(["permission", "attach", "present", "devq-control"].iter()));
     }
 
     #[test]

@@ -63,7 +63,7 @@ fn log_rows(r: &Rig) -> Vec<(String, String)> {
 /// Accepts `client` at the keyboard the way J5 does and returns the token it is handed.
 fn accepted(r: &mut Rig, client: &str) -> String {
     deliver(r, Remote::Connected { client: client.into() });
-    let ask = Ask::Attach { label: None, lineage: vec![], pid: Some(4123), cwd: Some("~/work/app".into()) };
+    let ask = Ask::Attach { label: None, lineage: vec![], pid: Some(4123), cwd: Some("~/work/app".into()), requires: vec![] };
     call_as(r, client, ask.clone()).unwrap();
     let text = r.app.store.log_rows(200).iter().filter_map(|row| get(row, "text").and_then(as_str).map(str::to_owned)).collect::<Vec<_>>().join("\n");
     let at = text.rfind("code ").expect("a code on screen") + 5;
