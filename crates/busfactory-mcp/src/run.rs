@@ -1429,6 +1429,7 @@ mod tests {
         let runs = Runs::new(RunConfig::new(PathBuf::from("unused"), 1.0));
         let entry = Entry {
             view: Mutex::new(v),
+            charge: 1,
             changed: watch::channel(0).0,
             pid: 0,
             done: AtomicBool::new(true),
