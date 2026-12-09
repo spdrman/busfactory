@@ -14,6 +14,7 @@ pub mod keys;
 pub mod layout;
 pub mod prompt;
 pub mod remote;
+pub mod remote_answer;
 pub mod runs;
 pub mod screens;
 pub mod sessions;
