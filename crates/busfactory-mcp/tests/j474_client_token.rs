@@ -29,6 +29,10 @@ impl SessionLink for Fake {
         Ok(SESSION.into())
     }
     fn call(&self, _client: &str, request: Value) -> Result<Value, String> {
+        // The capability sync of every call (#476) is not what these tests are about.
+        if request["op"] == "capabilities" {
+            return Ok(json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}));
+        }
         self.sent.lock().unwrap().push(request);
         Ok(match self.hand_back.lock().unwrap().clone() {
             Some(t) => json!({"status": "attached", "client_token": t}),

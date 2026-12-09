@@ -483,3 +483,42 @@ fn j476_a_client_that_was_not_accepted_is_refused() {
     let listed = call(&server, "capability_list", json!({})).unwrap().structured_content.unwrap();
     assert_eq!(listed["accepted"], false, "{listed}");
 }
+
+/// The session as `Tui` answers it, until it is told to go away.
+struct Flaky {
+    inner: Tui,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl SessionLink for Flaky {
+    fn list(&self) -> Result<Value, String> {
+        self.inner.list()
+    }
+    fn target(&self) -> Result<String, String> {
+        self.inner.target()
+    }
+    fn call(&self, client: &str, request: Value) -> Result<Value, String> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the session went away".into());
+        }
+        self.inner.call(client, request)
+    }
+}
+
+#[test]
+fn j476_one_failed_ask_keeps_the_accept_and_a_second_one_ends_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    token_file();
+    let (server, _home) = common::server(Caps::default(), Redactor::new());
+    let link = Arc::new(Flaky { inner: Tui { policy: Mutex::default(), asked: Mutex::default() }, down: false.into() });
+    let server = server.with_session(link.clone());
+    let can = |server: &Server| names_for(server, "claude-code").iter().any(|n| n == "capability_allow");
+    assert!(can(&server), "accepted while the session answers");
+    link.down.store(true, SeqCst);
+    assert!(can(&server), "one ask the session did not answer (busy, or a reconnect) is not a revoke");
+    assert!(!can(&server), "two in a row are: the session is gone");
+    let e = refusal(call(&server, "capability_allow", json!({"capability": "run"})));
+    assert_eq!(e.code.0, -32602);
+    link.down.store(false, SeqCst);
+    assert!(can(&server), "and it is back when the session answers and still knows the client");
+}
