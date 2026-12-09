@@ -312,50 +312,50 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 |---|---|---|---|---|
 | `run` | - | - | - | #473 |
 | `init` | - | - | - | #473 |
-| `doctor` | - | - | - | #472 |
-| `version` | - | - | - | #472 |
+| `doctor` | `doctor` | `default` (read-only) | - | - |
+| `version` | `version` | `default` (read-only) | - | - |
 | `completions` | - | - | only makes sense in a shell, which a client does not have | - |
 | `mcp` | - | - | this is the server itself | - |
-| `config path` | - | - | - | #472 |
-| `config show` | - | - | - | #472 |
-| `config validate` | - | - | - | #472 |
+| `config path` | `config_path` | `default` (read-only) | - | - |
+| `config show` | `config_show` | `default` (read-only) | - | - |
+| `config validate` | `config_validate` | `default` (read-only) | - | - |
 | `config init` | - | - | - | #473 |
 | `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
-| `schedule print` | - | - | - | #472 |
-| `handoff list` | - | - | - | #472 |
-| `handoff show` | - | - | - | #472 |
+| `schedule print` | `schedule_print` | `default` (read-only) | - | - |
+| `handoff list` | `handoff_list` | `default` (read-only) | - | - |
+| `handoff show` | `handoff_show` | `default` (read-only) | - | - |
 | `handoff create` | - | - | - | #473 |
-| `ledger show` | - | - | - | #472 |
+| `ledger show` | `ledger_show` | `default` (read-only) | - | - |
 | `ledger new` | - | - | - | #473 |
 | `ledger update` | - | - | - | #473 |
-| `memory recall` | - | - | - | #472 |
+| `memory recall` | `memory_recall` | `default` (read-only) | - | - |
 | `memory add` | - | - | - | #473 |
 | `memory index` | - | - | - | #473 |
 | `agent list` | `agent_list` | `default` (read-only) | - | - |
-| `agent show` | - | - | - | #472 |
-| `agent where` | - | - | - | #472 |
-| `agent stats` | - | - | - | #472 |
-| `agent validate` | - | - | - | #472 |
+| `agent show` | `agent_show` | `default` (read-only) | - | - |
+| `agent where` | `agent_where` | `default` (read-only) | - | - |
+| `agent stats` | `agent_stats` | `default` (read-only) | - | - |
+| `agent validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes an agent file, so `agent_show` (the parsed definition) is what a client needs | - |
 | `agent new` | - | - | - | #473 |
 | `agent import` | - | - | - | #473 |
 | `agent eval` | - | - | - | #473 |
-| `skill list` | - | - | - | #472 |
-| `skill show` | - | - | - | #472 |
-| `skill validate` | - | - | - | #472 |
+| `skill list` | `skill_list` | `default` (read-only) | - | - |
+| `skill show` | `skill_show` | `default` (read-only) | - | - |
+| `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
 | `skill import` | - | - | - | #473 |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
-| `account list` | - | - | - | #472 |
-| `account show` | - | - | - | #472 |
+| `account list` | `account_list` | `default` (read-only) | - | - |
+| `account show` | - | - | resolves a credential, so it stays at the keyboard | - |
 | `account test` | - | - | spends the account's key against the provider, so it stays at the keyboard | - |
 | `account remove` | - | - | credential state is changed by a person, not a client | - |
 | `account enable` | - | - | credential state is changed by a person, not a client | - |
 | `account disable` | - | - | credential state is changed by a person, not a client | - |
 | `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
-| `session list` | - | - | - | #472 |
-| `session show` | - | - | - | #472 |
-| `session export` | - | - | - | #472 |
-| `session log` | - | - | - | #472 |
-| `session replay` | - | - | - | #472 |
+| `session list` | `saved_session_list` | `default` (read-only) | - | - |
+| `session show` | `saved_session_show` | `default` (read-only) | - | - |
+| `session export` | - | - | its default form writes `export/<run>.md` into the session directory, so it is not a read; `saved_session_show` gives the data | - |
+| `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
+| `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
 | `session resume` | - | - | opens the session on the terminal, which is a screen | - |
 | `session prune` | - | - | - | #473 |
 | `workflow list` | `workflow_list` | `default` (read-only) | - | - |
@@ -369,13 +369,13 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `workflow diff` | - | - | - | #473 |
 | `workflow manifest` | - | - | - | #473 |
 | `workflow export` | - | - | - | #473 |
-| `runs list` | - | - | - | #472 |
-| `runs inspect` | - | - | - | #472 |
-| `runs replay` | - | - | - | #472 |
-| `runs compare` | - | - | - | #472 |
-| `runs repro` | - | - | - | #472 |
+| `runs list` | `runs_list` | `default` (read-only) | - | - |
+| `runs inspect` | `runs_inspect` | `default` (read-only) | - | - |
+| `runs replay` | - | - | `runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
+| `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
+| `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
 | `runs rerun` | - | - | - | #473 |
-| `sessions list` | - | - | - | #472 |
+| `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
 | `sessions send` | - | - | - | #478 |
 | `sessions hooks install` | - | - | - | #478 |
