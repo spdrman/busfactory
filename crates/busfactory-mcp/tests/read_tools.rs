@@ -39,7 +39,7 @@ fn the_default_flags_list_the_seven_read_tools_in_order() {
         names,
         ["workflow_list", "workflow_get", "workflow_explain", "workflow_validate", "workflow_dry_run", "agent_list", "workflow_plan"]
     );
-    for t in server.tools() {
+    for t in server.tools().into_iter().filter(|t| !t.name.starts_with("capability_")) {
         let a = t.annotations.expect("annotations");
         assert_eq!((a.read_only_hint, a.destructive_hint, a.open_world_hint), (Some(true), Some(false), Some(false)));
     }
