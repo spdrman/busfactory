@@ -237,6 +237,7 @@ pub fn msgs(
         Ask::Status
         | Ask::Transcript { .. }
         | Ask::Attach { .. }
+        | Ask::Resume { .. }
         | Ask::NextStep
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
@@ -494,6 +495,7 @@ pub fn handle<G: Graph>(
                     Err(why)
                 }
                 Ask::Attach { .. }
+                | Ask::Resume { .. }
                 | Ask::NextStep
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }

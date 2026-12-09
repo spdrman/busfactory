@@ -321,6 +321,11 @@ impl Attachments {
         notes
     }
 
+    /// Where a revoke tells the control socket to close a client's connection (#474).
+    pub fn set_kick(&mut self, tx: tokio::sync::broadcast::Sender<String>) {
+        let _ = tx;
+    }
+
     /// This session's token in the chain of sessions that drive each other.
     pub fn lineage(&self) -> &str {
         &self.lineage

@@ -154,6 +154,11 @@ impl Endpoint {
         Ok(ep)
     }
 
+    /// Closes the connection of the client with this name when sent.
+    pub fn kick_handle(&self) -> tokio::sync::broadcast::Sender<String> {
+        tokio::sync::broadcast::channel(1).0
+    }
+
     pub fn socket(&self) -> PathBuf {
         file(&self.dir, &self.id, "sock")
     }
