@@ -513,18 +513,7 @@ impl Attachments {
         label: Option<&str>,
         lineage: &[String],
         who: (Option<u32>, Option<&str>),
-        now: Instant,
-    ) -> Result<Value, String> {
-        self.request_attach_requiring(client, label, lineage, who, &[], now)
-    }
-
-    /// `request_attach` for a session that also declares what its steps need (`requires`).
-    pub fn request_attach_requiring(
-        &mut self,
-        client: &str,
-        label: Option<&str>,
-        lineage: &[String],
-        who: (Option<u32>, Option<&str>),
+        // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
         now: Instant,
     ) -> Result<Value, String> {

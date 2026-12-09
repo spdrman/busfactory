@@ -637,7 +637,7 @@ fn attached<G: Graph>(
             cwd,
             requires,
         } => {
-            match ui.attach.request_attach_requiring(
+            match ui.attach.request_attach(
                 client,
                 label.as_deref(),
                 lineage,
