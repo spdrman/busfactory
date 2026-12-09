@@ -15,12 +15,28 @@ pub const ALL: [&str; 13] = [
     "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control",
 ];
 
-/// What a client cannot switch on, off or for itself: the session's own say-so, and a pool's token.
-pub const KEYBOARD_ONLY: [&str; 4] = ["permission", "attach", "present", "devq-control"];
-
-/// Whether a client may switch `cap` on for itself.
+/// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
+/// nothing else. A list of what is allowed, so a capability added later is the keyboard's until
+/// someone decides otherwise (permission, attach, present and devq-control are the session's own
+/// say-so and a pool's token).
 pub fn client_can(cap: &str) -> bool {
-    !KEYBOARD_ONLY.contains(&cap)
+    matches!(cap, "run" | "write" | "gates") || cap.starts_with("session-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn j476_client_can_is_an_allow_list() {
+        for cap in ["run", "write", "gates", "session-list", "session-status", "session-send", "session-command", "session-cancel", "session-transcript"] {
+            assert!(client_can(cap), "{cap}");
+        }
+        for cap in ["permission", "attach", "present", "devq-control", "tools", "workflow-pack", "ledger-update", "", "runs", "sessions-list", "write "] {
+            assert!(!client_can(cap), "{cap:?} must stay the keyboard's");
+        }
+        assert!(ALL.iter().filter(|c| !client_can(c)).eq(["permission", "attach", "present", "devq-control"].iter()));
+    }
 }
 
 /// The lock, the keyboard's grants and denials, the clients' own grants, and what the last

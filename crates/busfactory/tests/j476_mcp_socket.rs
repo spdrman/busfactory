@@ -114,6 +114,26 @@ fn j476_without_a_live_session_or_an_accept_there_is_no_capability_allow() {
 }
 
 #[test]
+fn j476_a_no_flag_server_does_not_take_the_controller_slot() {
+    use busfactory_mcp::SessionLink;
+    let home = xdg_temp();
+    let run = short_run();
+    let (handle, _stop) = runtime();
+    let _ep = session(&handle, run.path(), Arc::default());
+    // No flags, no accept token: it lists tools, then lives through a few of the one-second ticks.
+    let none = home.path().join("no-such-token");
+    let mut c = client(home.path(), run.path(), Some(&none));
+    assert!(names(&mut c).iter().any(|n| n == "capability_list"));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(names(&mut c).iter().any(|n| n == "capability_list"));
+    // The real controller still gets the one slot.
+    let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
+    let second = busfactory_control::Link::new(dir, None);
+    let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "devq": false}));
+    assert!(got.is_ok(), "a second client could not take control: {got:?}");
+}
+
+#[test]
 fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tools_list() {
     let home = xdg_temp();
     let run = short_run();
