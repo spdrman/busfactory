@@ -74,13 +74,17 @@ fn a_denied_request_is_gone() {
 }
 
 #[test]
-fn one_attachment_at_a_time_and_a_second_client_is_refused() {
+fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_is_attached() {
     let now = Instant::now();
     let mut a = attached(now);
-    let why = a
+    // The pool (#479) holds several sessions: a second client asks and the keyboard accepts it.
+    let asked = a
         .request_attach("codex", None, &[], (None, None), &[], now)
-        .unwrap_err();
-    assert!(why.contains("already attached"), "{why}");
+        .unwrap();
+    assert_eq!(asked["status"], "pending");
+    a.accept(asked["code"].as_str().unwrap(), now).unwrap();
+    assert_eq!(a.status()["sessions"].as_array().map(Vec::len), Some(2));
+    assert_eq!(a.attached().map(|(_, c)| c), Some("claude-code"), "the first one stays the first");
     // The same client asking again just hears it is attached.
     let again = a
         .request_attach("claude-code", None, &[], (None, None), &[], now)

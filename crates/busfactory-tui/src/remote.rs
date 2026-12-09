@@ -328,7 +328,7 @@ fn text_of(app: &App<impl Graph>, v: Option<&Value>) -> String {
 }
 
 /// What the screen holds: the lead, the cards, the open permission prompts and the client.
-pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
+pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_core::attach::Attachments) -> Json {
     let cx = Context::read(&app.graph);
     let cards: Vec<Json> = cx
         .runs
@@ -351,6 +351,8 @@ pub fn status<G: Graph>(app: &App<G>, client: Option<&str>) -> Json {
         "cards": cards,
         "permissions": permissions,
         "client": client,
+        // The attached steps of a workflow: queued, running or ended, and the session each is on.
+        "attached_queue": attach.queue(),
     })
 }
 
@@ -518,7 +520,7 @@ pub fn handle<G: Graph>(
                     }
                     answer
                 }
-                Ask::Status => Ok(status(app, ui.remote.as_deref())),
+                Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {

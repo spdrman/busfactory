@@ -96,6 +96,7 @@ fn step_ask(
             name: name.into(),
             prompt: prompt.into(),
             within: Duration::from_secs(60),
+            session: None,
             reply,
         },
         rx,

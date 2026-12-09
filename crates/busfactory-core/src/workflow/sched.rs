@@ -245,7 +245,9 @@ impl Scheduler {
                             .collect()
                     })
                     .unwrap_or_default(),
-                isolated: s["isolation"] == "git_worktree",
+                // An attached step runs in a session of its own, one step to a session, so two of
+                // them do not write over each other.
+                isolated: s["isolation"] == "git_worktree" || s["runtime"] == "attached",
                 key,
                 runtime,
                 request,

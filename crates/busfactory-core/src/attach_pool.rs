@@ -7,7 +7,10 @@
 //! counts attached steps like any other. Time and IO are not touched here: the caller asks for
 //! assignments and reports how steps ended.
 
+use std::sync::{Mutex, PoisonError};
+
 use globset::Glob;
+use tokio::sync::Notify;
 
 use crate::workflow::Workflow;
 
@@ -45,6 +48,55 @@ pub struct Pool {
     max_running: usize,
     sessions: Vec<Session>,
     rows: Vec<(Row, Option<String>)>,
+}
+
+/// The pool as the session's registry and the workflow's steps share it: the registry registers and
+/// drops sessions, a step submits itself and waits to be placed. Every change wakes the waiters.
+pub struct Shared {
+    pool: Mutex<Pool>,
+    changed: Notify,
+}
+
+impl Shared {
+    pub fn new(max_running: usize) -> Self {
+        Self { pool: Mutex::new(Pool::new(max_running)), changed: Notify::new() }
+    }
+
+    /// Runs `f` on the pool, then wakes everything waiting in `placed`.
+    pub fn with<R>(&self, f: impl FnOnce(&mut Pool) -> R) -> R {
+        let out = f(&mut self.pool.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_waiters();
+        out
+    }
+
+    /// Waits until the step's ticket is running on a session (`Some(name)`), or can never be: it
+    /// failed, or no registered session matches it any more (`None`).
+    pub async fn placed(&self, ticket: u64) -> Option<String> {
+        loop {
+            let woken = self.changed.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            let (row, stuck, placed) = {
+                let mut p = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
+                let placed = p.assign();
+                // Queued and nobody registered matches it: waiting longer cannot help.
+                let stuck = p
+                    .rows
+                    .iter()
+                    .find(|(r, _)| r.ticket == ticket && r.state == State::Queued)
+                    .is_some_and(|(_, pattern)| !p.sessions.iter().any(|s| fits(pattern.as_deref(), s)));
+                (p.rows().into_iter().find(|r| r.ticket == ticket), stuck, !placed.is_empty())
+            };
+            if placed {
+                self.changed.notify_waiters();
+            }
+            match row {
+                Some(Row { state: State::Running, session, .. }) => return session,
+                Some(Row { state: State::Queued, .. }) if !stuck => woken.await,
+                _ => return None,
+            }
+        }
+    }
 }
 
 /// Whether `attach_to` is usable: `model:<name>` or a glob over session names.
@@ -149,6 +201,13 @@ impl Pool {
     pub fn finish(&mut self, ticket: u64, ok: bool) {
         if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && r.state == State::Running) {
             r.state = if ok { State::Done } else { State::Failed };
+        }
+    }
+
+    /// The step's workflow stopped waiting for it (a cancel): it leaves the queue or frees its place.
+    pub fn withdraw(&mut self, ticket: u64) {
+        if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running)) {
+            r.state = State::Failed;
         }
     }
 

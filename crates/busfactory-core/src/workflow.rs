@@ -1201,7 +1201,13 @@ pub trait StepHost: Send + Sync {
     ) -> Result<StepOutcome, HostError>;
     /// Hands a step with `runtime = "attached"` to the attached agent session and waits for how it
     /// ends (#353). A host with no such session refuses.
-    async fn run_attached(&self, _agent: &AgentName, _prompt: String) -> Result<StepOutcome, HostError> {
+    /// `attach_to` is the step's pattern over session names (or `model:<name>`).
+    async fn run_attached(
+        &self,
+        _agent: &AgentName,
+        _attach_to: Option<&str>,
+        _prompt: String,
+    ) -> Result<StepOutcome, HostError> {
         Err(HostError::Failed("no attached session".into()))
     }
     /// `run` in a git worktree of its own, for a step with `isolation = "git_worktree"` (#427).
@@ -1284,7 +1290,7 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
             failure: None,
         };
         let ran = match step.runtime {
-            Runtime::Attached => host.run_attached(&step.agent, prompt).await,
+            Runtime::Attached => host.run_attached(&step.agent, step.attach_to.as_deref(), prompt).await,
             _ => host.run(&step.agent, step.model.as_deref(), prompt).await,
         };
         let mut failure = match ran {

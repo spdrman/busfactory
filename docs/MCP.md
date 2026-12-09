@@ -244,19 +244,32 @@ attached session to give the step to. The answer comes back wrapped as data and 
 failed step with the reason. Cancelling the workflow cancels the step and queues the same interrupt. The step is
 one at a time like every step here, and it carries the same `mcp` tag and audit lines as a keyboard-queued one.
 
-**A pool of attached sessions (#479).** Every attached session registers with a name, a working directory, a model and a capacity
-(1 when it says nothing). The scheduler (`busfactory_core::attach_pool`) hands each `attached` step to a free session that matches,
-oldest step first, and a step with no free match waits in the queue instead of failing: four parallel steps on two sessions run two
-at a time and the other two take the sessions as they free up. The run screen's queue shows each step with the session it is on.
-The existing caps still count attached steps (`--max-concurrent-runs`, cost and turn limits). A step says which sessions it may
-use with `attach_to`, either a glob over session names (`attach_to = "workspace-*"`) or a model (`attach_to = "model:opus"`);
-the default is any attached session, and a step nobody matches yet waits until a session that does arrives. `attach_to` is only
-valid on a step with `runtime = "attached"`, and it is in the plan and its hash. A session that drops mid-step interrupts that
-step: it goes back to the queue and another session takes it, once. A second drop fails the step, and a late answer from the
-session that dropped is refused, so a step is never held by two sessions. `busfactory workflow plan --dry-run` prints
-`attached sessions: needs N ... at its widest point, M attached now` (and says how many are short) and puts `attached_sessions
-{needed, available}` in the JSON. A plan run on its own cannot see a live session, so `available` is filled when you pass
-`--attached-now N`; the width counts the attached steps that sit at the same depth of the routes.
+**A pool of attached sessions (#479).** Every session the keyboard accepts is registered in a pool, by its client name, with the
+directory it attached from and a capacity of 1 (one step at a time per session, as before). The attach request does not say which
+model the session runs, so a `model:` pattern matches nobody yet. The registry holds all accepted sessions at once, keyed by
+attachment id, but the control socket still admits one connected client at a time (#274), so in a live session the sessions
+accept one after another; two at once are only reachable in tests for now. A revoke, a disconnect or `/attach control attach off`
+takes the session out of the pool.
+
+A `workflow` call from the interactive session started with `--control-attach` runs a workflow with attached steps on the scheduler.
+The attached steps a batch starts (`[limits] max_parallel`) run side by side: each one queues in the pool, waits for a free
+session that matches, and goes to it. Four parallel steps on two sessions run two at a time and the other two take the sessions
+as they free up; with one session they run one after the other. The pool's cap is the run cap (`max_concurrent_runs`), so
+attached steps count against it like any other run. A step says which sessions it may use with `attach_to`, a glob over session
+names (`attach_to = "workspace-*"`) or a model (`attach_to = "model:opus"`); the default is any attached session. A step no
+registered session matches fails at once rather than waiting for ever. `attach_to` is only valid on a step with
+`runtime = "attached"`, and it is in the plan and its hash. A session that drops mid-step interrupts that step: it goes back
+to the queue and another session takes it, once. A second drop fails the step, and a late answer from the session that dropped
+is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
+those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
+
+The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
+`attached_queue` and in `/attach status` as `queue`. The run screen does not draw it yet: that is not part of this change.
+`busfactory workflow plan --dry-run` prints `attached sessions: needs N ... at its widest point, M attached now` (and says how
+many are short) and puts `attached_sessions {needed, available}` in the JSON. A plan run on its own cannot see a live session, so
+`available` is filled when you pass `--attached-now N`; the width counts the attached steps that sit at the same depth of the
+routes. `needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer
+matches (`workflow plan --locked` asks for a new plan).
 
 **The agent controls busfactory.** Besides the #274 tools, `session_present {title, message?, columns?, rows?}` (with
 `--allow present` and a session started with `--control-present`) shows plain, capped, redacted text on a panel over the

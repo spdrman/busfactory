@@ -98,6 +98,8 @@ pub struct Options {
     pub steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
     /// Closes a client's connection at the control socket: what `/attach revoke` sends (#474).
     pub remote_kick: Option<tokio::sync::broadcast::Sender<String>>,
+    /// The pool of attached sessions the `workflow` tool queues its attached steps in (#479).
+    pub attach_pool: Option<std::sync::Arc<busfactory_core::attach_pool::Shared>>,
 }
 
 /// Validates the agent definition `name` (at `path`, if it has a file) and says what it found.
@@ -492,6 +494,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
 
     let mut ui = Ui::new(opts.theme);
     ui.attach = busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1);
+    if let Some(pool) = opts.attach_pool.take() {
+        ui.attach.set_pool(pool);
+    }
     if let Some(kick) = opts.remote_kick.take() {
         ui.attach.set_kick(kick);
     }
