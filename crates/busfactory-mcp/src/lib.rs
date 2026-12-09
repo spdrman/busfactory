@@ -5,6 +5,7 @@
 
 mod attach;
 mod audit;
+mod capability;
 mod confirm;
 mod devq;
 mod limits;
@@ -34,6 +35,7 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
+pub use capability::Control;
 pub use confirm::ConfirmConfig;
 use confirm::Confirm;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
@@ -279,8 +281,20 @@ impl Server {
             .map_err(|e| format!("agent discovery failed: {e}"))
     }
 
-    pub fn caps(&self) -> &Caps {
-        &self.caps
+    pub fn caps(&self) -> Caps {
+        self.caps.clone()
+    }
+
+    pub fn caps_for(&self, _client: &str) -> Caps {
+        self.caps.clone()
+    }
+
+    pub fn tools_for(&self, _client: &str) -> Vec<Tool> {
+        self.tools()
+    }
+
+    pub fn control(&self) -> Control {
+        capability::Control::stub()
     }
 
     /// The tools the flags enable, in the epic's table order. A tool that is off is not listed.
