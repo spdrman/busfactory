@@ -63,6 +63,23 @@ refuses an unsigned app that came from the network. After checking the checksum,
 
 Don't turn Gatekeeper off for the whole machine. To remove the app, drag it to the Bin.
 
+### macOS with Homebrew
+
+Each release has a formula that installs the CLI and the desktop app together (Apple silicon only). Use the one on
+the release, after checking its checksum like any other download:
+
+```sh
+brew install --formula https://github.com/spdrman/busfactory/releases/download/vX.Y.Z/busfactory-gui.rb
+```
+
+or, from the tap that is this repository, `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew install
+spdrman/busfactory/busfactory-gui`. It conflicts with the plain `busfactory` formula, since both install `bin/busfactory`.
+
+Start the app with `busfactory-gui`. It does what I used to do by hand: in the current directory when that has a `.busfactory`
+directory, otherwise in `~/.local/share/busfactory/gui` (set `BUSFACTORY_GUI_DIR` to use another), it runs `mkdir -p .busfactory`,
+puts Homebrew's bin directory first on `PATH` so the provider CLIs are found, and starts `busfactory-desktop`. The app is still
+unsigned, so the Gatekeeper steps above apply (`xattr -dr com.apple.quarantine "$(which busfactory-desktop)"`).
+
 ## Building from source
 
 Linux, in a container (the packages come out for the container's architecture):

@@ -105,6 +105,8 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
    (`https://github.com/spdrman/busfactory/.github/workflows/release.yml@refs/heads/release`), and that
    `install.sh` from the release installs a working `busfactory` on a Linux runner whose `busfactory version`
    prints the tag and commit.
+   The `desktop` job (macOS arm64) builds the GUI archive, `package` renders `busfactory-gui.rb` from it, and the optional
+   `tap` job and the `crates` job run beside `verify`'s successors; see the bullets below.
 6. `finalize` runs only if all of the above succeeded. It renders `Formula/busfactory.rb` from the
    published `SHA256SUMS` (`packaging/homebrew/render-formula.sh <version> <SHA256SUMS>`), commits it
    to `release`, and merges `release` into `main` with a merge commit. It refuses if `release` or
@@ -393,6 +395,18 @@ message too. A bump never rides in a patch release.
   after a release. Install with `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew
   install spdrman/busfactory/busfactory`.
   [ ] On a clean macOS or Linux machine: install as above, then `busfactory version`.
+* Homebrew GUI formula: a second formula, `busfactory-gui`, installs the CLI and the desktop GUI (macOS arm64 only, the one
+  target the GUI is built for). The `desktop` job builds it the way I do by hand, with `--locked` kept on: `(cd shared-ui &&
+  npm ci && npm run build)`, `cd desktop && npm ci && npx tauri build --no-bundle -- --locked`, and `cargo build --release
+  --locked -p busfactory`. The archive `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the formula `busfactory-gui.rb`
+  (rendered in `package` by `packaging/homebrew/render-gui-formula.sh` from `busfactory-gui.rb.in`) are release assets, so they
+  are in `SHA256SUMS`, signed, and in the asset list `verify` enforces; `verify` also checks the formula's sha256 and version
+  against the archive. `finalize` commits the same file to `Formula/busfactory-gui.rb` on `release`, so this repository is the
+  tap. If the repository variable `HOMEBREW_TAP_REPO` (owner/name) is set, the `tap` job also pushes it there, with
+  `HOMEBREW_TAP_TOKEN` from the `release` environment; without the variable it is skipped. It conflicts with the `busfactory`
+  formula. The launcher `busfactory-gui` makes the project directory and starts the app (docs/desktop/INSTALL.md). It has not
+  been run on a Mac from CI yet.
+  [ ] On a clean Apple silicon Mac: `brew install --formula <url of busfactory-gui.rb on the release>`, then `busfactory-gui`.
 * Crates: the workspace crates go to the private cargo registry `busfactory`
   (`sparse+https://git.opsite.ca/api/packages/busfactory/cargo/`, set in `.cargo/config.toml`), not to crates.io.
   `publish = ["busfactory"]` is set for the workspace; `busfactory-testkit` and `busfactory-graph-causl` stay
