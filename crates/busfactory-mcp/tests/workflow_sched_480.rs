@@ -59,6 +59,7 @@ fn rig(tune: impl FnOnce(&mut RunConfig)) -> Rig {
 [ "$1" = --busfactory-fake-probe ] && exit 0
 env > "DIR/env.txt"
 cat > "DIR/stdin.txt"
+echo $$ > "DIR/childpid"
 if [ -f "DIR/pidfile" ]; then p=$(cat "DIR/pidfile"); echo $$ > "$p"; fi
 printf '%s\n' "$@" > "DIR/argv.txt"
 trap 'echo "{\"type\":\"RunFinished\",\"run\":\"L1\",\"status\":\"cancelled\",\"turns\":1,\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"cost_usd\":0.0},\"summary\":\"stopped\"}"; echo "{\"type\":\"SessionEnd\",\"session\":\"S1\",\"exit_code\":7}"; exit 7' INT
@@ -73,6 +74,8 @@ while :; do sleep 0.1; done
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let mut cfg = RunConfig::new(fake, 20.0);
+    // Room for the worst case of a fan-out (12 runs), which the default of 10 does not have.
+    cfg.max_runs = 100;
     tune(&mut cfg);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -312,40 +315,72 @@ fn j480_run_status_lists_the_steps_running_at_once_and_never_more_than_the_cap()
     r.cancel(&run);
 }
 
-#[test]
-fn j480_a_fan_out_wider_than_max_concurrent_runs_is_held_to_the_cap() {
-    // fan-out may run two steps at once; one at a time is all this server allows.
-    let r = rig(|_| {});
-    let refused = r.run_flow("fan-out", json!({}));
-    assert!(is_error(&refused), "{refused}");
-    assert!(
-        message(&refused).contains("--max-concurrent-runs"),
-        "{}",
-        message(&refused)
-    );
-    assert!(!r.started(), "nothing was started");
-
-    // With room for two it starts.
-    let r = rig(|c| c.max_concurrent = 2);
-    let run = handle(&r.run_flow("fan-out", json!({})));
-    r.cancel(&run);
+/// Whether the child is (soon) started with `--max-parallel want`.
+fn max_parallel_is(r: &Rig, want: &str) -> bool {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let argv = r.argv();
+        if argv.iter().position(|a| a == "--max-parallel").is_some_and(|at| argv[at + 1] == want) {
+            return true;
+        }
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
-fn j480_max_runs_counts_every_step_of_a_scheduler_workflow() {
+fn j480_a_fan_out_wider_than_max_concurrent_runs_is_held_to_the_cap() {
+    // fan-out may run two steps at once; one at a time is all this server allows, so it starts
+    // with its width cut to 1 (#475 decision 2.3: clamp, not refuse).
+    let r = rig(|_| {});
+    let run = handle(&r.run_flow("fan-out", json!({})));
+    let argv = r.argv();
+    let at = argv.iter().position(|a| a == "--max-parallel").unwrap_or_else(|| panic!("{argv:?}"));
+    assert_eq!(argv[at + 1], "1", "{argv:?}");
+    // The flag goes before the `--` that ends the options, and the plan is not touched.
+    assert!(at < argv.iter().position(|a| a == "--").unwrap(), "{argv:?}");
+    r.cancel(&run);
+
+    // With room for two it starts at its own width.
+    let r = rig(|c| c.max_concurrent = 2);
+    let run = handle(&r.run_flow("fan-out", json!({})));
+    assert!(max_parallel_is(&r, "2"), "{:?}", r.argv());
+    r.cancel(&run);
+
+    // Room for three, two of it taken by a live fan-out: the next one gets what is left.
+    let r = rig(|c| c.max_concurrent = 3);
+    let first = handle(&r.run_flow("fan-out", json!({})));
+    assert!(max_parallel_is(&r, "2"), "{:?}", r.argv());
+    let second = handle(&r.run_flow("fan-out", json!({})));
+    assert!(max_parallel_is(&r, "1"), "{:?}", r.argv());
+    r.cancel(&first);
+    r.cancel(&second);
+}
+
+#[test]
+fn j480_a_run_is_refused_when_live_runs_already_fill_the_cap() {
+    let r = rig(|c| c.max_concurrent = 2);
+    let wide = handle(&r.run_flow("fan-out", json!({})));
+    // The fan-out takes both slots (its width), so nothing else starts, not even one chain.
+    let refused = r.run_flow("chain", json!({}));
+    assert!(is_error(&refused), "{refused}");
+    assert!(message(&refused).contains("--max-concurrent-runs"), "{}", message(&refused));
+    r.cancel(&wide);
+}
+
+#[test]
+fn j480_max_runs_counts_the_worst_case_agent_runs_of_a_scheduler_workflow() {
+    // fan-out has four steps and a route back that may be taken twice: at most 4 + 2 * 4 = 12 runs.
     let r = rig(|c| {
-        c.max_runs = 5;
-        c.max_concurrent = 8;
+        c.max_runs = 13;
+        c.max_concurrent = 3;
     });
-    // Four scheduled steps use four of the five runs.
     let first = handle(&r.run_flow("fan-out", json!({})));
     let again = r.run_flow("fan-out", json!({}));
     assert!(is_error(&again), "{again}");
-    assert!(
-        message(&again).contains("--max-runs"),
-        "{}",
-        message(&again)
-    );
+    assert!(message(&again).contains("--max-runs"), "{}", message(&again));
     // One more run still fits, and then nothing does.
     let chain = handle(&r.run_flow("chain", json!({})));
     let last = r.run_flow("chain", json!({}));
@@ -524,4 +559,93 @@ fn j480_a_workflow_neither_runner_can_run_still_starts_nothing() {
         message(&refused)
     );
     assert!(!r.started(), "nothing was started");
+}
+
+/// The child's pid, once the stand-in has written it.
+fn child_pid(r: &Rig) -> String {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(p) = fs::read_to_string(r.fake_dir.join("childpid")) {
+            if !p.trim().is_empty() {
+                return p.trim().to_owned();
+            }
+        }
+        assert!(Instant::now() < until, "the child never wrote its pid");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A journal of fan-out that names `pid` in its pid file, which was last written `age` ago.
+fn claimed_journal(r: &Rig, pid: &str, age: Duration) -> Run {
+    let mut run = r.journal(FAN_OUT);
+    // A journal has an attempt to read once the scheduler has been advanced.
+    fan_out_running(&mut run);
+    let path = r.home.paths.state.join("workflow-runs").join(run.run_id().to_string()).join("pid");
+    let f = fs::File::create(&path).unwrap();
+    std::io::Write::write_all(&mut &f, pid.as_bytes()).unwrap();
+    f.set_modified(std::time::SystemTime::now() - age).unwrap();
+    run
+}
+
+#[test]
+fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
+    let r = rig(|c| c.max_concurrent = 3);
+    let run = handle(&r.run_flow("fan-out", json!({})));
+    let pid = child_pid(&r);
+    // Another run's journal that names the same pid (pids are reused), written an hour before.
+    let stale = claimed_journal(&r, &pid, Duration::from_secs(3600));
+    // Nothing else tells this journal from the child's but the age of its pid file.
+    std::thread::sleep(Duration::from_millis(500));
+    let status = r.call("run_status", json!({ "run": run }))["structuredContent"].clone();
+    assert!(status.get("scheduler").is_none_or(Value::is_null), "{status}");
+    // The same pid, written after the child started, is the child's.
+    drop(stale);
+    let mine = claimed_journal(&r, &pid, Duration::ZERO);
+    {
+        let root = r.home.paths.state.join("workflow-runs");
+        for e in fs::read_dir(&root).unwrap().flatten() {
+            let p = e.path();
+            eprintln!("DIAG {} pid={:?} files={:?}", p.display(), fs::read_to_string(p.join("pid")), fs::read_dir(&p).unwrap().flatten().map(|x| x.file_name()).collect::<Vec<_>>());
+        }
+        eprintln!("DIAG childpid={:?}", fs::read_to_string(r.fake_dir.join("childpid")));
+        std::thread::sleep(Duration::from_millis(600));
+        let v = r.call("run_status", json!({ "run": run }));
+        eprintln!("DIAG status={v}");
+    }
+    let status = r.status_until(&run, |b| b["scheduler"]["steps"].is_array());
+    assert_eq!(status["scheduler"]["run_id"], mine.run_id().to_string(), "{status}");
+    r.cancel(&run);
+}
+
+#[test]
+fn j480_run_status_of_an_agent_run_never_looks_for_a_journal() {
+    let r = rig(|_| {});
+    let run = handle(&r.call("agent_run", json!({ "name": "general", "input": "the issue" })));
+    let pid = child_pid(&r);
+    let _journal = claimed_journal(&r, &pid, Duration::ZERO);
+    for _ in 0..3 {
+        let status = r.call("run_status", json!({ "run": run, "wait_ms": 200 }))["structuredContent"].clone();
+        assert!(status.get("scheduler").is_none_or(Value::is_null), "{status}");
+    }
+    r.cancel(&run);
+}
+
+#[test]
+fn j480_workflow_resume_refuses_a_run_planned_in_another_project() {
+    let r = rig(|c| c.max_concurrent = 2);
+    // Planned from a workflow this project does not have.
+    let mut elsewhere = r.journal(&FAN_OUT.replace("name = \"fan-out\"", "name = \"elsewhere\""));
+    fan_out_running(&mut elsewhere);
+    // Planned under a name this project has, from a different file.
+    let mut changed = r.journal(&FAN_OUT.replace("name = \"fan-out\"", "name = \"chain\""));
+    fan_out_running(&mut changed);
+    let ids = [elsewhere.run_id().to_string(), changed.run_id().to_string()];
+    // The processes that wrote them are gone.
+    drop(elsewhere);
+    drop(changed);
+    for id in ids {
+        let refused = r.call("workflow_resume", json!({ "run_id": id }));
+        assert!(is_error(&refused), "{refused}");
+        assert!(!r.started(), "nothing was started for {id}");
+    }
 }
