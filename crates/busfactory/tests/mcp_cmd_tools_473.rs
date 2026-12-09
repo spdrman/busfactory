@@ -52,7 +52,7 @@ fn j473_an_unknown_capability_is_a_usage_error_and_help_lists_the_new_ones() {
     let out = common::busfactory(home.path(), &["mcp", "--allow", "no-such-cap"]);
     assert_eq!(out.status.code(), Some(2));
     let help = String::from_utf8(common::busfactory(home.path(), &["mcp", "--help"]).stdout).unwrap();
-    for cap in ["workflow-pack", "workflow-install", "agent-new", "config-init", "project-init", "handoff-create", "ledger-update", "memory-add", "extensions-install", "extensions-test"] {
+    for cap in ["workflow-pack", "workflow-install", "agent-new", "config-init", "project-init", "handoff-create", "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test"] {
         assert!(help.contains(cap), "mcp --help does not list {cap}");
     }
 }

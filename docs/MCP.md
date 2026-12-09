@@ -47,7 +47,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
-| `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `extensions-install`, `extensions-update`, `extensions-test` (see Command tools) | yes |
+| `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
@@ -142,8 +142,9 @@ These run a busfactory command that changes something, for a client that was giv
 | `ledger_new {topic}` | `ledger-new` | `ledger new` |
 | `ledger_update {section, text, append?}` | `ledger-update` | `ledger update` |
 | `memory_add {text, type?, scope?}` | `memory-add` | `memory add` |
-| `extensions_install {spec, accept?}` | `extensions-install` | `extensions install` |
-| `extensions_update {id, accept?}` | `extensions-update` | `extensions update` |
+| `memory_index` | `memory-index` | `memory index` |
+| `skill_import {dir}` | `skill-import` | `skill import` |
+| `session_prune {older_than?}` | `session-prune` | `session prune` |
 | `extensions_test {target}` | `extensions-test` | `extensions test` |
 
 A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
@@ -155,7 +156,7 @@ A call starts `busfactory --cwd <project> <command> ...` as a child of the serve
 * The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
 * The audit line is tagged `via: "mcp"`.
 
-Left out on purpose: `workflow run` and `workflow resume` wait for the scheduler tools (#480), and a headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
+Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `workflow run` and `workflow resume` wait for the scheduler tools (#480), and a headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -322,8 +323,8 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 
 | Command | MCP tool | Capability | Left out because | Planned in |
 |---|---|---|---|---|
-| `run` | - | - | - | #473 |
-| `init` | - | - | - | #473 |
+| `run` | `agent_run` | `run` | - | - |
+| `init` | `project_init` | `project-init` | - | - |
 | `doctor` | - | - | - | #472 |
 | `version` | - | - | - | #472 |
 | `completions` | - | - | only makes sense in a shell, which a client does not have | - |
@@ -331,30 +332,30 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `config path` | - | - | - | #472 |
 | `config show` | - | - | - | #472 |
 | `config validate` | - | - | - | #472 |
-| `config init` | - | - | - | #473 |
+| `config init` | `config_init` | `config-init` | - | - |
 | `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
 | `schedule print` | - | - | - | #472 |
 | `handoff list` | - | - | - | #472 |
 | `handoff show` | - | - | - | #472 |
-| `handoff create` | - | - | - | #473 |
+| `handoff create` | `handoff_create` | `handoff-create` | - | - |
 | `ledger show` | - | - | - | #472 |
-| `ledger new` | - | - | - | #473 |
-| `ledger update` | - | - | - | #473 |
+| `ledger new` | `ledger_new` | `ledger-new` | - | - |
+| `ledger update` | `ledger_update` | `ledger-update` | - | - |
 | `memory recall` | - | - | - | #472 |
-| `memory add` | - | - | - | #473 |
-| `memory index` | - | - | - | #473 |
+| `memory add` | `memory_add` | `memory-add` | - | - |
+| `memory index` | `memory_index` | `memory-index` | - | - |
 | `agent list` | `agent_list` | `default` (read-only) | - | - |
 | `agent show` | - | - | - | #472 |
 | `agent where` | - | - | - | #472 |
 | `agent stats` | - | - | - | #472 |
 | `agent validate` | - | - | - | #472 |
-| `agent new` | - | - | - | #473 |
-| `agent import` | - | - | - | #473 |
+| `agent new` | `agent_new` | `agent-new` | - | - |
+| `agent import` | `agent_import` | `agent-import` | - | - |
 | `agent eval` | - | - | - | #473 |
 | `skill list` | - | - | - | #472 |
 | `skill show` | - | - | - | #472 |
 | `skill validate` | - | - | - | #472 |
-| `skill import` | - | - | - | #473 |
+| `skill import` | `skill_import` | `skill-import` | - | - |
 | `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
 | `account list` | - | - | - | #472 |
 | `account show` | - | - | - | #472 |
@@ -369,18 +370,18 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `session log` | - | - | - | #472 |
 | `session replay` | - | - | - | #472 |
 | `session resume` | - | - | opens the session on the terminal, which is a screen | - |
-| `session prune` | - | - | - | #473 |
+| `session prune` | `session_prune` | `session-prune` | - | - |
 | `workflow list` | `workflow_list` | `default` (read-only) | - | - |
 | `workflow show` | `workflow_get` | `default` (read-only) | - | - |
 | `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
 | `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
 | `workflow run` | `workflow_run` | `--allow run` | - | - |
 | `workflow resume` | - | - | - | #480 |
-| `workflow pack` | - | - | - | #473 |
-| `workflow install` | - | - | - | #473 |
-| `workflow diff` | - | - | - | #473 |
-| `workflow manifest` | - | - | - | #473 |
-| `workflow export` | - | - | - | #473 |
+| `workflow pack` | `workflow_pack` | `workflow-pack` | - | - |
+| `workflow install` | `workflow_install` | `workflow-install` | - | - |
+| `workflow diff` | `workflow_diff` | `workflow-diff` | - | - |
+| `workflow manifest` | `workflow_manifest` | `workflow-manifest` | - | - |
+| `workflow export` | `workflow_export` | `workflow-export` | - | - |
 | `runs list` | - | - | - | #472 |
 | `runs inspect` | - | - | - | #472 |
 | `runs replay` | - | - | - | #472 |
@@ -405,7 +406,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `extensions unpin` | - | - | - | #477 |
 | `extensions rollback` | - | - | - | #477 |
 | `extensions remove` | - | - | - | #477 |
-| `extensions test` | - | - | - | #473 |
+| `extensions test` | `extensions_test` | `extensions-test` | - | - |
 | `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
 
 The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows. `workflow_create` and `workflow_update` (`--allow write`) likewise have no command. `demo` is hidden from `--help` and is not listed.

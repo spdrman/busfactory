@@ -40,8 +40,6 @@ enum Kind {
     PathOpt(&'static str),
     /// `--flag` when true.
     Switch(&'static str),
-    /// `--flag value` once per item.
-    Repeat(&'static str),
     /// The text goes to the child's stdin and the command line gets `--flag -`.
     Stdin(&'static str),
 }
@@ -57,7 +55,7 @@ struct Cmd {
     about: &'static str,
 }
 
-const CMDS: [Cmd; 16] = [
+const CMDS: [Cmd; 17] = [
     Cmd { tool: "workflow_pack", cap: "workflow-pack", argv: &["workflow", "pack"], writes: true,
         args: &[("output", Kind::PathOpt("--output"), true), ("description", Kind::Opt("--description"), false), ("with_agents", Kind::Switch("--with-agents"), false), ("force", Kind::Switch("--force"), false), ("names", Kind::PosList, true)],
         about: "Put workflows into one .busfactory bundle file inside the project (busfactory workflow pack)." },
@@ -97,12 +95,15 @@ const CMDS: [Cmd; 16] = [
     Cmd { tool: "memory_add", cap: "memory-add", argv: &["memory", "add"], writes: true,
         args: &[("type", Kind::Opt("--type"), false), ("scope", Kind::Opt("--scope"), false), ("text", Kind::Pos, true)],
         about: "Add a memory (busfactory memory add)." },
-    Cmd { tool: "extensions_install", cap: "extensions-install", argv: &["extensions", "install"], writes: true,
-        args: &[("accept", Kind::Repeat("--accept"), false), ("spec", Kind::Pos, true)],
-        about: "Install an extension from the registry, id or id@version (busfactory extensions install)." },
-    Cmd { tool: "extensions_update", cap: "extensions-update", argv: &["extensions", "update"], writes: true,
-        args: &[("accept", Kind::Repeat("--accept"), false), ("id", Kind::Pos, true)],
-        about: "Move an installed extension to the newest version (busfactory extensions update)." },
+    Cmd { tool: "memory_index", cap: "memory-index", argv: &["memory", "index"], writes: true,
+        args: &[],
+        about: "Rebuild the memory index (busfactory memory index)." },
+    Cmd { tool: "skill_import", cap: "skill-import", argv: &["skill", "import"], writes: true,
+        args: &[("dir", Kind::Path, true)],
+        about: "Copy the SKILL.md files of a directory of the project into .busfactory/skills (busfactory skill import)." },
+    Cmd { tool: "session_prune", cap: "session-prune", argv: &["session", "prune"], writes: true,
+        args: &[("older_than", Kind::Opt("--older-than"), false)],
+        about: "Delete recorded sessions older than an age (busfactory session prune)." },
     Cmd { tool: "extensions_test", cap: "extensions-test", argv: &["extensions", "test"], writes: true,
         args: &[("target", Kind::Pos, true)],
         about: "Run the recorded streams of a package directory or an installed id, offline (busfactory extensions test)." },
@@ -146,7 +147,7 @@ pub(crate) fn tools(on: impl Fn(&str) -> bool) -> impl Iterator<Item = Tool> {
             .map(|(key, kind, _)| {
                 let shape = match kind {
                     Kind::Switch(_) => json!({ "type": "boolean" }),
-                    Kind::PosList | Kind::Repeat(_) => strings.clone(),
+                    Kind::PosList => strings.clone(),
                     _ => json!({ "type": "string" }),
                 };
                 ((*key).to_owned(), shape)
@@ -211,18 +212,13 @@ impl Server {
                 }
                 continue;
             }
-            if let Kind::PosList | Kind::Repeat(_) = kind {
+            if let Kind::PosList = kind {
                 let items: Vec<&str> = value
                     .as_array()
                     .and_then(|a| a.iter().map(Value::as_str).collect())
                     .ok_or_else(|| wrong(key, "a list of strings"))?;
                 texts.extend(&items);
-                for item in items {
-                    match kind {
-                        Kind::Repeat(flag) => opts.extend([flag.to_owned(), item.to_owned()]),
-                        _ => pos.push(item.to_owned()),
-                    }
-                }
+                pos.extend(items.into_iter().map(str::to_owned));
                 continue;
             }
             let text = value.as_str().ok_or_else(|| wrong(key, "a string"))?;

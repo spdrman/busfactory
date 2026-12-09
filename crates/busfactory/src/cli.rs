@@ -233,7 +233,7 @@ pub struct McpArgs {
     /// devq-control (needs --devq), or one command tool each (docs/MCP.md, Command tools):
     /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
     /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
-    /// ledger-update, memory-add, extensions-install, extensions-update, extensions-test
+    /// ledger-update, memory-add, memory-index, skill-import, session-prune, extensions-test
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -247,7 +247,7 @@ pub struct McpArgs {
             "attach", "present", "devq-control",
             "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
             "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
-            "ledger-update", "memory-add", "extensions-install", "extensions-update", "extensions-test",
+            "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
         ],
         action = ArgAction::Append
     )]

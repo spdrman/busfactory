@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
 
 /// Every tool with the capability that alone switches it on.
-const TOOLS: [(&str, &str); 16] = [
+const TOOLS: [(&str, &str); 17] = [
     ("workflow_pack", "workflow-pack"),
     ("workflow_install", "workflow-install"),
     ("workflow_diff", "workflow-diff"),
@@ -27,8 +27,9 @@ const TOOLS: [(&str, &str); 16] = [
     ("ledger_new", "ledger-new"),
     ("ledger_update", "ledger-update"),
     ("memory_add", "memory-add"),
-    ("extensions_install", "extensions-install"),
-    ("extensions_update", "extensions-update"),
+    ("memory_index", "memory-index"),
+    ("skill_import", "skill-import"),
+    ("session_prune", "session-prune"),
     ("extensions_test", "extensions-test"),
 ];
 
