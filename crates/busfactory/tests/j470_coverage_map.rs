@@ -76,10 +76,23 @@ fn listed_tools() -> BTreeSet<String> {
     names
 }
 
+/// The tools of the second table, the ones no command stands behind.
+fn commandless_tools() -> Vec<String> {
+    section()
+        .split("\n### ")
+        .nth(1)
+        .expect("docs/MCP.md, Coverage map has no \"### Tools with no command\" table (#470)")
+        .lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|l| l.trim().trim_matches('|').split('|').next().unwrap().trim().trim_matches('`').to_string())
+        .collect()
+}
+
 /// The rows of the "Coverage map" table: (command, tool, capability, reason, planned).
 fn rows() -> Vec<[String; 5]> {
     section()
         .lines()
+        .take_while(|l| !l.starts_with("### "))
         .filter(|l| l.starts_with("| `"))
         .map(|l| {
             let c: Vec<String> = l.trim().trim_matches('|').split('|').map(|c| c.trim().to_string()).collect();
@@ -126,11 +139,14 @@ fn j470_every_tool_a_row_names_is_one_the_server_lists() {
         let named = tool.trim_matches('`');
         assert!(tool == "-" || listed.contains(named), "`{cmd}` names `{named}`, which the server does not list: {listed:?}");
     }
+    let stale: Vec<_> = commandless_tools().into_iter().filter(|t| !listed.contains(t)).collect();
+    assert!(stale.is_empty(), "tools in the second table that the server does not list: {stale:?}");
 }
 
 #[test]
 fn j470_every_tool_the_server_lists_has_a_row() {
-    let named: BTreeSet<String> = rows().into_iter().map(|r| r[1].trim_matches('`').to_string()).collect();
+    let mut named: BTreeSet<String> = rows().into_iter().map(|r| r[1].trim_matches('`').to_string()).collect();
+    named.extend(commandless_tools());
     let bare: Vec<_> = listed_tools().into_iter().filter(|t| !named.contains(t)).collect();
     assert!(bare.is_empty(), "tools with no row in docs/MCP.md, Coverage map (#470): {bare:?}");
 }
