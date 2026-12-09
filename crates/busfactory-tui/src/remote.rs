@@ -164,7 +164,7 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
     // What clients may do is the keyboard's alone: a client that could send `/mcp unlock` would
     // unlock itself (#476).
     if word == "/mcp" {
-        return Err("/mcp is the keyboard's: a client that could send it could unlock itself, so only the keyboard can change what clients may do".into());
+        return Err("/mcp is the keyboard's: a client that could send it could unlock itself, so only the keyboard can change what clients may do (capability_list shows it, and capability_allow switches a capability on for an accepted client)".into());
     }
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
     // The MCP tool that does the job, or the plain fact that none does yet.

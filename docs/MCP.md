@@ -393,6 +393,7 @@ These are listed by the server and no single `busfactory` command stands behind 
 | `run_status` | `--allow run` | the state of a run this server started |
 | `run_cancel` | `--allow run` | cancels a run this server started |
 | `session_list` | `--allow session-list` | the live sessions a client can reach |
+| `capability_list` | `default` (read-only) | every capability, whether it is on for the client, and the tools it can call now (`capability_allow` and `capability_deny` are listed only while a live session has accepted the client, so they are described in the capabilities section and not here) |
 | `session_status` | `--allow session-status` | one live session's lead, cards and open prompts |
 | `session_send` | `--allow session-send` | a prompt to the live session's lead |
 | `session_command` | `--allow session-command` | a slash command line in the live session |
