@@ -909,6 +909,7 @@ impl Step for EnterLoop {
                 approve: ctx.run.approve.clone(),
                 reconcile: ctx.run.reconcile.clone(),
                 resume: ctx.run.carry_on,
+                max_parallel: ctx.run.max_parallel,
             })),
             by: std::env::var("USER")
                 .ok()
@@ -1391,6 +1392,7 @@ mod tests {
                 approve: Vec::new(),
                 reconcile: Vec::new(),
                 carry_on: None,
+                max_parallel: None,
             },
             Redactor::new(),
         )

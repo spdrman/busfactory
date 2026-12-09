@@ -83,9 +83,12 @@ pub fn workflow_list(g: &Global, names: bool) -> Result<u8, BusfactoryError> {
                 row["scope"] = json!(f.scope);
                 row["bundle"] = json!(f.bundle);
                 row["source"] = json!(f.source());
-                row["runnable"] = json!(f.runnable().is_ok());
-                if let (Ok(_), Err(why)) = (&f.parsed, f.runnable()) {
-                    row["not_runnable"] = json!(why);
+                let runner = f.runner();
+                row["runnable"] = json!(runner.is_ok());
+                match (&f.parsed, &runner) {
+                    (_, Ok(r)) => row["runner"] = json!(r),
+                    (Ok(_), Err(why)) => row["not_runnable"] = json!(why),
+                    _ => {}
                 }
                 row
             })
@@ -96,10 +99,11 @@ pub fn workflow_list(g: &Global, names: bool) -> Result<u8, BusfactoryError> {
     // name, description, steps, source; a broken file or a gate from a bundle says so instead.
     for f in &found {
         let (name, source) = (&f.name, f.source());
-        match (&f.parsed, f.runnable()) {
-            (Ok(w), Ok(_)) => {
+        match (&f.parsed, f.runner()) {
+            (Ok(w), Ok(runner)) => {
                 let agents: Vec<&str> = w.steps.iter().map(|s| s.agent.as_str()).collect();
-                out(format!("{name}\t{}\t{}\t{source}", w.description, agents.join(" > ")));
+                let on = if runner == "scheduler" { " (runs on the scheduler)" } else { "" };
+                out(format!("{name}\t{}{on}\t{}\t{source}", w.description, agents.join(" > ")));
             }
             (Ok(_), Err(why)) => out(format!("{name}\t(not runnable: {why})\t\t{source}")),
             (Err(e), _) => out(format!("{name}\t(invalid: {e})\t{}\t{source}", f.path.display())),
@@ -348,7 +352,7 @@ pub fn workflow_show(g: &Global, name: &str) -> Result<u8, BusfactoryError> {
         .find(|f| f.name == name)
         .ok_or_else(|| BusfactoryError::Usage(format!("no workflow named {name} (busfactory workflow list)")))?;
     let (path, source) = (found.path.clone(), found.source());
-    let not_runnable = found.runnable().err();
+    let not_runnable = found.runner().err();
     let w = found.parsed.map_err(|e| BusfactoryError::Usage(format!("{}: {e}", path.display())))?;
     let on_fail = |retries: u32| (retries > 0).then(|| format!("retry:{retries}"));
     if g.json {

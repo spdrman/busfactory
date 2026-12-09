@@ -1,116 +1,165 @@
 //! Capabilities at runtime (#476): the same set `--allow` names, switched on and off while the
-//! server runs. The keyboard (`/mcp allow|deny|status|lock|unlock`, through [`Control`]) changes the
-//! process's set. A client may switch `run`, `write`, `gates` and the session tools on for itself
-//! only (`capability_allow`), held in memory and gone with the process; the rest stay at the
-//! keyboard, and so do lock and unlock. Every change is a line for the screen, an audit line, and a
-//! `tools/list_changed` for the clients.
+//! server runs. The terminal session holds the truth (`busfactory_core::mcp_caps::Policy`: the lock,
+//! what the keyboard allowed and denied, what each accepted client switched on for itself); this
+//! process is a cache of it. It asks over the control socket on every call and on a short tick,
+//! applies what it is told, and sends `tools/list_changed` when something moved: a keyboard
+//! change, a lock, a client's own change, an accept or a revoke.
+//!
+//! `capability_allow` and `capability_deny` are listed and answered only while this process has a
+//! live session that has accepted the client. `capability_list` is always there.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
+use busfactory_core::mcp_caps::{client_can, ALL};
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::service::{Peer, RoleServer};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-use crate::audit::AuditLog;
-use crate::{arguments, listing, schema, text, Caps, Server, DRAFT_2020_12};
-
-/// Every `--allow` value, in the order a person turns them on (gates needs write).
-const ALL: [&str; 14] = [
-    "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
-    "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control", "tools",
-];
-
-/// What a client cannot switch on, off or for itself: the session's own say-so, and a pool's token.
-const KEYBOARD_ONLY: [&str; 5] = ["permission", "attach", "present", "devq-control", "tools"];
-
-/// Whether a client may switch ` + "`cap`" + ` on for itself.
-pub(crate) fn client_can(cap: &str) -> bool {
-    !KEYBOARD_ONLY.contains(&cap)
-}
+use crate::{arguments, attach, listing, schema, text, Caps, Server, SessionLink, DRAFT_2020_12};
 
 const TOOLS: [(&str, bool, &str); 3] = [
     ("capability_list", false, "Every capability, whether it is on for you, and the tools you can call now. Read-only."),
-    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen. permission, attach, present and devq-control are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
+    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, present, devq-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
     ("capability_deny", true, "Switch off a capability you switched on for yourself. Refused while the user has locked the session."),
 ];
 
-pub(crate) fn tools() -> Vec<Tool> {
+/// The capability tools. `changeable` is whether this client may change capabilities at all: a
+/// live session has accepted it.
+pub(crate) fn tools(changeable: bool) -> Vec<Tool> {
+    let object = |props: Value, required: Vec<&str>| json!({ "$schema": DRAFT_2020_12, "type": "object", "properties": props, "required": required, "additionalProperties": false });
+    let names = json!({ "type": "array", "items": { "type": "string" } });
     TOOLS
         .iter()
+        .filter(|(_, change, _)| changeable || !change)
         .map(|(name, change, about)| {
-            let props = if *change { json!({ "capability": { "type": "string", "enum": ALL } }) } else { json!({}) };
-            Tool::new(*name, *about, schema(json!({
-                "$schema": DRAFT_2020_12,
-                "type": "object",
-                "properties": props,
-                "required": if *change { json!(["capability"]) } else { json!([]) },
-                "additionalProperties": false,
-            })))
-            .with_raw_output_schema(schema(json!({ "$schema": DRAFT_2020_12, "type": "object" })))
-            .with_annotations(ToolAnnotations::new().read_only(!change).destructive(false).idempotent(true).open_world(false))
+            let input = if *change { object(json!({ "capability": { "type": "string", "enum": ALL } }), vec!["capability"]) } else { object(json!({}), vec![]) };
+            let output = if *change {
+                object(
+                    json!({ "capability": { "type": "string" }, "on": { "type": "boolean" }, "changed": { "type": "boolean" }, "tools": names }),
+                    vec!["capability", "on", "changed", "tools"],
+                )
+            } else {
+                let row = json!({
+                    "type": "object",
+                    "properties": { "name": { "type": "string" }, "on": { "type": "boolean" }, "client_can_change": { "type": "boolean" }, "tools": names },
+                    "required": ["name", "on", "client_can_change", "tools"],
+                    "additionalProperties": false,
+                });
+                object(
+                    json!({ "capabilities": { "type": "array", "items": row }, "locked": { "type": "boolean" }, "accepted": { "type": "boolean" }, "tools": names }),
+                    vec!["capabilities", "locked", "accepted", "tools"],
+                )
+            };
+            Tool::new(*name, *about, schema(input))
+                .with_raw_output_schema(schema(output))
+                .with_annotations(ToolAnnotations::new().read_only(!change).destructive(false).idempotent(true).open_world(false))
         })
         .collect()
 }
 
-/// The live set, shared by the server and the host's [`Control`].
+/// What the session last said.
+#[derive(Default)]
+struct Mirror {
+    rev: u64,
+    locked: bool,
+    allowed: BTreeSet<String>,
+    denied: BTreeSet<String>,
+    /// What each client switched on for itself, and whether the session has accepted it.
+    own: HashMap<String, BTreeSet<String>>,
+    accepted: HashMap<String, bool>,
+    /// Asks in a row the session did not answer, by client: one is a busy loop or a reconnect, two
+    /// are a session that is gone.
+    failed: HashMap<String, u8>,
+}
+
+fn strings(v: &Value) -> BTreeSet<String> {
+    v.as_array().map_or_else(BTreeSet::new, |a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+}
+
+/// The cache, the way to the session and the clients to tell.
 pub(crate) struct Shared {
-    caps: RwLock<Caps>,
-    /// What each client switched on for itself, by client name.
-    grants: Mutex<HashMap<String, Caps>>,
-    locked: AtomicBool,
-    pub(crate) session: AtomicBool,
+    /// What the process started with (`--allow`).
+    base: Caps,
+    mirror: RwLock<Mirror>,
+    pub(crate) link: OnceLock<Arc<dyn SessionLink>>,
     pub(crate) devq: AtomicBool,
-    /// Bumped by every change, so a caller can tell one happened.
+    /// Bumped by every change this process learns of, so a caller can tell one happened.
     pub(crate) epoch: AtomicU64,
-    notices: Mutex<Vec<String>>,
-    peers: Mutex<Vec<Peer<RoleServer>>>,
-    audit: Arc<AuditLog>,
+    peers: Mutex<Vec<(Peer<RoleServer>, String)>>,
+    ticking: AtomicBool,
 }
 
 impl Shared {
-    pub(crate) fn new(caps: Caps, audit: Arc<AuditLog>) -> Self {
+    pub(crate) fn new(base: Caps) -> Self {
         Self {
-            caps: RwLock::new(caps),
-            grants: Mutex::default(),
-            locked: AtomicBool::new(false),
-            session: AtomicBool::new(false),
+            base,
+            mirror: RwLock::default(),
+            link: OnceLock::new(),
             devq: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
-            notices: Mutex::default(),
             peers: Mutex::default(),
-            audit,
+            ticking: AtomicBool::new(false),
         }
     }
 
+    pub(crate) fn linked(&self) -> bool {
+        self.link.get().is_some()
+    }
+
+    fn mirror(&self) -> std::sync::RwLockReadGuard<'_, Mirror> {
+        self.mirror.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What the process allows: its flags, with the keyboard's allows and denies on top.
     pub(crate) fn global(&self) -> Caps {
-        self.caps.read().unwrap_or_else(|e| e.into_inner()).clone()
+        let m = self.mirror();
+        let mut caps = self.base.clone();
+        m.allowed.iter().for_each(|c| {
+            caps.set(c, true);
+        });
+        m.denied.iter().for_each(|c| {
+            caps.set(c, false);
+        });
+        caps.gates &= caps.write;
+        caps
     }
 
     /// What `client` may use: the process's set and what it switched on for itself.
     pub(crate) fn merged(&self, client: &str) -> Caps {
         let mut caps = self.global();
-        if let Some(own) = self.grants.lock().unwrap_or_else(|e| e.into_inner()).get(client) {
-            for cap in ALL.iter().filter(|c| own.on(c)) {
-                let _ = caps.allow(cap);
-            }
+        if let Some(own) = self.mirror().own.get(client) {
+            own.iter().for_each(|c| {
+                caps.set(c, true);
+            });
         }
+        caps.gates &= caps.write;
         caps
     }
 
-    fn list(&self, caps: &Caps) -> Vec<Tool> {
-        listing(caps, self.session.load(Ordering::Relaxed), self.devq.load(Ordering::Relaxed))
+    /// Whether a live session has accepted `client`, as of the last time it was asked.
+    pub(crate) fn accepted(&self, client: &str) -> bool {
+        self.linked() && self.mirror().accepted.get(client) == Some(&true)
+    }
+
+    fn list(&self, caps: &Caps, changeable: bool) -> Vec<Tool> {
+        listing(caps, self.linked(), self.devq.load(Ordering::Relaxed), changeable)
+    }
+
+    /// The tools `client` is listed.
+    pub(crate) fn tools_for(&self, client: &str) -> Vec<Tool> {
+        self.list(&self.merged(client), self.accepted(client))
     }
 
     /// The tools `cap` adds when it is the only thing on.
     fn tools_of(&self, cap: &str) -> Vec<String> {
         let mut only = Caps::default();
-        let _ = only.allow(cap);
-        let base: Vec<String> = self.list(&Caps::default()).iter().map(|t| t.name.to_string()).collect();
-        self.list(&only).iter().map(|t| t.name.to_string()).filter(|n| !base.contains(n)).collect()
+        only.set(cap, true);
+        let base: Vec<String> = self.list(&Caps::default(), false).iter().map(|t| t.name.to_string()).collect();
+        self.list(&only, false).iter().map(|t| t.name.to_string()).filter(|n| !base.contains(n)).collect()
     }
 
     /// The capability whose tool is `tool`, for a refusal that names what to run.
@@ -118,161 +167,114 @@ impl Shared {
         ALL.into_iter().find(|cap| self.tools_of(cap).iter().any(|t| t == tool))
     }
 
-    fn changed(&self, who: &str, what: &str, ok: bool) {
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        let line = if who == "keyboard" { format!("keyboard: {what}") } else { format!("mcp: {who} {what}") };
-        self.notices.lock().unwrap_or_else(|e| e.into_inner()).push(line);
-        if who == "keyboard" {
-            self.audit.record(None, None, "keyboard/capability", None, None, None, &json!({ "change": what }), ok, Duration::ZERO);
+    /// Asks the session where things stand for `client` and takes the answer in, telling the
+    /// session what this process started with and lists. True when something the clients can see
+    /// moved (it also bumps `epoch`). A session that cannot be reached means the client is not
+    /// accepted: the keyboard's state is kept as it was.
+    pub(crate) fn sync(&self, client: &str) -> bool {
+        let Some(link) = self.link.get() else { return false };
+        let token = attach::client_token(client);
+        // The control socket has room for one controller, so a server that has no use for the
+        // session (no session capability, and no accept token for this client) never connects: it
+        // would take the slot from the client that does.
+        if token.is_none() && !self.base.session() {
+            return false;
         }
+        let base: Vec<&str> = ALL.iter().copied().filter(|c| self.base.on(c)).collect();
+        let mut moved = false;
+        for _ in 0..2 {
+            let tools: Vec<String> = self.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+            let asked = json!({ "op": "capabilities", "client_token": token, "base": base, "tools": tools, "devq": self.devq.load(Ordering::Relaxed) });
+            let answer = link.call_quick(client, asked).ok();
+            let mut m = self.mirror.write().unwrap_or_else(|e| e.into_inner());
+            let before = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
+            match &answer {
+                Some(a) => {
+                    m.rev = a["rev"].as_u64().unwrap_or(0);
+                    m.locked = a["locked"].as_bool().unwrap_or(false);
+                    m.allowed = strings(&a["allowed"]);
+                    m.denied = strings(&a["denied"]);
+                    m.own.insert(client.to_owned(), strings(&a["own"]));
+                    m.accepted.insert(client.to_owned(), a["accepted"].as_bool().unwrap_or(false));
+                }
+                None => {
+                    let failed = m.failed.entry(client.to_owned()).or_default();
+                    *failed = failed.saturating_add(1);
+                    if *failed >= 2 {
+                        m.accepted.insert(client.to_owned(), false);
+                    }
+                }
+            }
+            if answer.is_some() {
+                m.failed.remove(client);
+            }
+            let after = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
+            drop(m);
+            if before == after {
+                break;
+            }
+            moved = true;
+        }
+        if moved {
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+        }
+        moved
     }
 
-    pub(crate) fn remember(&self, peer: &Peer<RoleServer>) {
+    /// Remembers a client's connection so it can be told the list changed, and starts the tick
+    /// that asks the session while any connection is open.
+    pub(crate) fn remember(self: &Arc<Self>, peer: &Peer<RoleServer>, client: &str) {
         let Some(info) = peer.peer_info() else { return };
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-        peers.retain(|p| !p.is_transport_closed());
-        if !peers.iter().any(|p| p.peer_info().is_some_and(|i| Arc::ptr_eq(&i, &info))) {
-            peers.push(peer.clone());
+        peers.retain(|(p, _)| !p.is_transport_closed());
+        if !peers.iter().any(|(p, _)| p.peer_info().is_some_and(|i| Arc::ptr_eq(&i, &info))) {
+            peers.push((peer.clone(), client.to_owned()));
+        }
+        drop(peers);
+        if self.linked() && !self.ticking.swap(true, Ordering::SeqCst) {
+            let me = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    // Between the calls that ask on their own: did the keyboard, an accept or a revoke move anything?
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let names: Vec<String> = {
+                        let mut peers = me.peers.lock().unwrap_or_else(|e| e.into_inner());
+                        peers.retain(|(p, _)| !p.is_transport_closed());
+                        peers.iter().map(|(_, n)| n.clone()).collect()
+                    };
+                    if names.is_empty() {
+                        me.ticking.store(false, Ordering::SeqCst);
+                        break;
+                    }
+                    let asker = me.clone();
+                    let moved = tokio::task::spawn_blocking(move || names.iter().fold(false, |any, n| asker.sync(n) || any)).await.unwrap_or(false);
+                    if moved {
+                        me.notify().await;
+                    }
+                }
+            });
         }
     }
 
     pub(crate) async fn notify(&self) {
-        let peers: Vec<Peer<RoleServer>> = self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let peers: Vec<Peer<RoleServer>> = self.peers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(p, _)| p.clone()).collect();
         for p in peers {
             let _ = p.notify_tool_list_changed().await;
         }
     }
-
-    /// `allow` or `deny` at the keyboard: the process's own set.
-    fn keyboard(&self, allow: bool, cap: &str) -> Result<String, String> {
-        if !ALL.contains(&cap) {
-            return Err(format!("{cap:?} is not a capability. They are: {}", ALL.join(", ")));
-        }
-        let mut caps = self.caps.write().unwrap_or_else(|e| e.into_inner());
-        if allow {
-            if cap == "gates" && !caps.write {
-                return Err("gates needs write: run /mcp allow write first".into());
-            }
-            if cap == "devq-control" && !self.devq.load(Ordering::Relaxed) {
-                return Err("devq-control needs a devq pool, and this server has none: start it with --devq and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());
-            }
-            if caps.on(cap) {
-                return Ok(format!("{cap} is already on"));
-            }
-            caps.allow(cap)?;
-        } else {
-            let was = caps.on(cap);
-            let mut gone = vec![cap];
-            if cap == "write" {
-                gone.push("gates");
-            }
-            for c in &gone {
-                *caps_flag(&mut caps, c) = false;
-            }
-            let mut grants = self.grants.lock().unwrap_or_else(|e| e.into_inner());
-            let held = grants.values_mut().fold(false, |any, g| {
-                gone.iter().fold(any, |any, c| {
-                    let had = g.on(c);
-                    *caps_flag(g, c) = false;
-                    any || had
-                })
-            });
-            if !was && !held {
-                return Ok(format!("{cap} is already off"));
-            }
-        }
-        drop(caps);
-        self.changed("keyboard", &format!("{} {cap}", if allow { "allowed" } else { "denied" }), true);
-        Ok(format!("{cap} is {}", if allow { "on" } else { "off" }))
-    }
-
-    fn status(&self) -> String {
-        let caps = self.global();
-        let mut out = String::from("capabilities:\n");
-        for cap in ALL {
-            if caps.on(cap) {
-                out += &format!("  {cap}: on ({})\n", self.tools_of(cap).join(", "));
-            } else {
-                out += &format!("  {cap}: off\n");
-            }
-        }
-        let listed: Vec<String> = self.list(&caps).iter().map(|t| t.name.to_string()).collect();
-        let held: usize = self.grants.lock().unwrap_or_else(|e| e.into_inner()).values().map(|g| ALL.iter().filter(|c| g.on(c)).count()).sum();
-        out += &format!("the session is {}\n", if self.locked.load(Ordering::SeqCst) { "locked: no client can change capabilities (/mcp unlock)" } else { "not locked (/mcp lock freezes it)" });
-        out += &format!("{held} switched on by clients for themselves\ntools/list: {}\n", listed.join(", "));
-        out
-    }
-}
-
-/// The flag behind a capability name.
-fn caps_flag<'a>(caps: &'a mut Caps, cap: &str) -> &'a mut bool {
-    match cap {
-        "write" => &mut caps.write,
-        "gates" => &mut caps.gates,
-        "run" => &mut caps.run,
-        "session-list" => &mut caps.session_list,
-        "session-status" => &mut caps.session_status,
-        "session-send" => &mut caps.session_send,
-        "session-command" => &mut caps.session_command,
-        "session-cancel" => &mut caps.session_cancel,
-        "session-transcript" => &mut caps.session_transcript,
-        "permission" => &mut caps.permission,
-        "attach" => &mut caps.attach,
-        "present" => &mut caps.present,
-        "tools" => &mut caps.tools,
-        _ => &mut caps.devq_control,
-    }
-}
-
-/// The host's handle on the live set: the keyboard's `/mcp` command and the notices for the screen.
-#[derive(Clone)]
-pub struct Control(pub(crate) Arc<Shared>);
-
-impl Control {
-    /// One `/mcp` line; the reply is what the screen shows. Call [`Control::notify_changed`]
-    /// afterwards so the clients hear about it.
-    pub fn command(&self, line: &str) -> String {
-        let mut words = line.split_whitespace().skip_while(|w| *w == "/mcp");
-        let (verb, cap) = (words.next().unwrap_or(""), words.next());
-        match (verb, cap) {
-            ("allow", Some(cap)) | ("deny", Some(cap)) => self.0.keyboard(verb == "allow", cap).unwrap_or_else(|e| e),
-            ("status", _) => self.0.status(),
-            ("lock", _) | ("unlock", _) => {
-                let lock = verb == "lock";
-                if self.0.locked.swap(lock, Ordering::SeqCst) != lock {
-                    self.0.changed("keyboard", verb, true);
-                }
-                format!("the session is {}", if lock { "locked: no client can change capabilities until /mcp unlock" } else { "unlocked" })
-            }
-            _ => format!("usage: /mcp allow <cap> | deny <cap> | status | lock | unlock. Capabilities: {}", ALL.join(", ")),
-        }
-    }
-
-    /// The lines that say what changed, oldest first, each handed out once: for the log and a toast.
-    pub fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.notices.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// Tell every client that listed the tools that the list changed.
-    pub async fn notify_changed(&self) {
-        self.0.notify().await;
-    }
 }
 
 impl Server {
-    /// What `client` may use now.
+    /// What `client` may use now: the cache, brought up to date first.
     pub fn caps_for(&self, client: &str) -> Caps {
+        self.shared.sync(client);
         self.shared.merged(client)
     }
 
-    /// The tools `client` is listed.
+    /// The tools `client` is listed, the cache brought up to date first.
     pub fn tools_for(&self, client: &str) -> Vec<Tool> {
-        self.shared.list(&self.shared.merged(client))
-    }
-
-    /// The keyboard's handle on the live set.
-    pub fn control(&self) -> Control {
-        Control(self.shared.clone())
+        self.shared.sync(client);
+        self.shared.tools_for(client)
     }
 
     /// One of the three capability tools, for `client`.
@@ -285,46 +287,32 @@ impl Server {
                 .iter()
                 .map(|cap| json!({ "name": cap, "on": mine.on(cap), "client_can_change": client_can(cap), "tools": shared.tools_of(cap) }))
                 .collect();
-            let tools: Vec<String> = shared.list(&mine).iter().map(|t| t.name.to_string()).collect();
-            return Ok(self.done(json!({ "capabilities": rows, "locked": shared.locked.load(Ordering::SeqCst), "tools": tools })));
+            let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+            return Ok(self.done(json!({ "capabilities": rows, "locked": shared.mirror().locked, "accepted": shared.accepted(client), "tools": tools })));
         }
-        let allow = name == "capability_allow";
         let m = arguments(name, args, &["capability"], &[])?;
         let cap = text(name, m, "capability")?;
-        if shared.locked.load(Ordering::SeqCst) {
-            return Ok(self.fail("the session is locked: the user froze the capabilities at the keyboard, so no client can change them until /mcp unlock"));
-        }
-        if !ALL.contains(&cap) {
-            return Ok(self.fail(format!("{cap:.40} is not a capability. They are: {}", ALL.join(", "))));
-        }
-        if !client_can(cap) {
-            return Ok(self.fail(format!("{cap} is the user's to change at the keyboard (/mcp allow {cap}), not a client's")));
-        }
-        let mut grants = shared.grants.lock().unwrap_or_else(|e| e.into_inner());
-        let mine = grants.entry(client.to_owned()).or_default();
-        let (change, now_on) = if allow {
-            if cap == "gates" && !(mine.write || shared.global().write) {
-                return Ok(self.fail("gates needs write: allow write first"));
-            }
-            (!(mine.on(cap) || shared.global().on(cap)), true)
-        } else {
-            if !mine.on(cap) && shared.global().on(cap) {
-                return Ok(self.fail(format!("{cap} is on for the whole session, which only the keyboard can change (/mcp deny {cap})")));
-            }
-            (mine.on(cap), false)
+        let Some(link) = self.session.as_ref().filter(|_| shared.accepted(client)) else {
+            return Err(ErrorData::invalid_params(format!("unknown tool {name}"), None));
         };
-        if change {
-            *caps_flag(mine, cap) = now_on;
-            if !allow && cap == "write" {
-                mine.gates = false;
-            }
+        let Some(token) = attach::client_token(client) else {
+            return Ok(self.fail("this client has no token from the session, so the session cannot tell it is the accepted one: it is asked again when it attaches"));
+        };
+        let on = name == "capability_allow";
+        let answer = match link.call(client, json!({ "op": "capability", "client_token": token, "capability": cap, "on": on })) {
+            Ok(a) => a,
+            Err(why) => return Ok(self.fail(why)),
+        };
+        // The client's own set as the session now has it.
+        {
+            let mut m = shared.mirror.write().unwrap_or_else(|e| e.into_inner());
+            m.rev = answer["rev"].as_u64().unwrap_or(m.rev);
+            m.own.insert(client.to_owned(), strings(&answer["own"]));
         }
-        drop(grants);
-        if change {
-            shared.changed(client, &format!("{} {cap} for itself", if allow { "allowed" } else { "denied" }), true);
+        if answer["changed"] == true {
+            shared.epoch.fetch_add(1, Ordering::SeqCst);
         }
-        let tools: Vec<String> = self.tools_for(client).iter().map(|t| t.name.to_string()).collect();
-        Ok(self.done(json!({ "capability": cap, "on": now_on, "changed": change, "tools": tools })))
+        let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+        Ok(self.done(json!({ "capability": cap, "on": on, "changed": answer["changed"].as_bool().unwrap_or(false), "tools": tools })))
     }
 }
-

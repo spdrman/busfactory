@@ -5,7 +5,7 @@ mod common;
 
 use busfactory_testkit::xdg_temp;
 use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// Key-shaped for the redactor's `anthropic-key` pattern, and unique to this test.
 const KEY: &str = "sk-ant-api03-Zq8wLm2Xv5Rt7Yb1Nc4Hd6Gf9Jk3P";
@@ -360,8 +360,9 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             Protocol::V2026_07_28 => drop(c.discover().expect("discover")),
             Protocol::V2025_11_25 => drop(c.initialize_legacy().expect("initialize")),
         }
-        let listed: Vec<String> =
-            c.list_tools().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+        // `capability_list` (#476) is always there and reads only; the tests below are about what is off.
+        let tools: Vec<Value> = c.list_tools().into_iter().filter(|t| !t["name"].as_str().unwrap().starts_with("capability_")).collect();
+        let listed: Vec<String> = tools.iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
         // Every tool the server lists, once, with arguments that would do the most if they could.
         let args = |name: &str| match name {
             "workflow_list" | "agent_list" => json!({}),
@@ -369,9 +370,17 @@ fn with_no_flag_nothing_writes_runs_connects_or_spawns() {
             "workflow_dry_run" => json!({ "name": "trap", "input": "x" }),
             _ => json!({ "name": "trap", "scope": "project" }),
         };
-        // The six read tools and `workflow_plan` (#283), which compiles the trap and runs no gate.
-        assert_eq!(listed.len(), 7, "{p:?}: {listed:?}");
-        for name in &listed {
+        // The six read tools and `workflow_plan` (#283), which compiles the trap and runs no gate,
+        // and the read-only command tools of J3 (#472): each says it reads and changes nothing.
+        let first = ["workflow_list", "workflow_get", "workflow_explain", "workflow_validate", "workflow_dry_run", "agent_list", "workflow_plan"];
+        for name in first {
+            assert!(listed.iter().any(|l| l == name), "{p:?}: {name} missing from {listed:?}");
+        }
+        for t in tools.iter().filter(|t| !first.contains(&t["name"].as_str().unwrap())) {
+            assert_eq!(t["annotations"]["readOnlyHint"], true, "{p:?}: {t}");
+        }
+        for name in first {
+            let name = &name.to_owned();
             let r = c.call(name, args(name)).unwrap_or_else(|e| panic!("{p:?}: {name}: {e:?}"));
             assert_ne!(r["isError"], true, "{p:?}: {name}: {r}");
         }

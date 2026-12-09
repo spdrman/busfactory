@@ -82,6 +82,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     }
 
     tracing::info!(write = caps.write, gates = caps.gates, run = caps.run, session = caps.session(), "busfactory mcp starting");
+    #[cfg(not(unix))]
     let caps_session = caps.session();
     // With `--devq`, `--config` names the devq config, so it does not stand in for busfactory's own.
     let project = g.project_dir()?;
@@ -93,6 +94,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     };
     // `--max-cost-usd` defaults to the configured per-run limit. Reading the config reads no
     // credential; the first run's own process does that, when it starts.
+    let commands = !caps.commands.is_empty();
     let runs = if caps.run {
         let loaded = config::load(&paths.config_file(), Some(&project_dir(&project).join("settings.toml")))?;
         let mut runs = RunConfig::new(
@@ -121,19 +123,23 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     if let Some(runs) = runs {
         server = server.with_runs(runs);
     }
-    // The live-session tools reach a terminal session through its control socket (#274). Nothing
-    // connects until the first call.
+    // The live-session tools reach a terminal session through its control socket (#274), and so
+    // does the capability state (#476): the session holds the lock and the keyboard's grants, and
+    // this process asks it. Nothing connects until the first call.
     #[cfg(not(unix))]
     if caps_session {
         return Err(BusfactoryError::Usage("the live-session tools talk over a Unix socket, which this platform does not have".into()));
     }
     #[cfg(unix)]
-    if caps_session {
+    {
         let dir = busfactory_control::default_runtime_dir();
         server = server.with_session(Arc::new(busfactory_control::Link::new(dir, args.session.clone())));
     }
     if let Some(devq) = devq {
         server = server.with_devq(devq);
+    }
+    if commands {
+        server = server.with_commands(std::env::current_exe()?);
     }
     match http {
         Some((bind, token)) => mcp_http::serve(server, bind, args.origin.clone(), token),

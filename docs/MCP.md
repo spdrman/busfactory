@@ -31,7 +31,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | none | the read tools, resources and prompts below | yes, the default |
 | `--allow write` | `workflow_create` and `workflow_update` | yes |
 | `--allow gates` | a written workflow may carry `gate` commands; needs `write` (exit 2 otherwise) | yes |
-| `--allow run` | `workflow_run`, `agent_run`, `run_status` and `run_cancel` | yes |
+| `--allow run` | `workflow_run`, `agent_run`, `run_status`, `run_cancel` and `workflow_resume` | yes |
 | `--allow-tool <pattern>` | pre-approves a tool for runs (the only pre-approvals a run gets) | yes |
 | `--max-runs N`, `--max-concurrent-runs N`, `--max-cost-usd X` | the run caps below (10, 1 and `limits.max_cost_usd`); need `--allow run` | yes |
 | `--no-provenance` | leave the `# written through busfactory mcp` line out of written files | yes |
@@ -48,13 +48,14 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
+| `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
 | `--origin <value>` | one more `Origin` the HTTP server accepts (repeatable, needs `--http`) | yes |
 
 ## Read tools
 
-All seven are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
+The seven tools below, and the ones in the next section, are read-only (`readOnlyHint`), never destructive and never open-world. Each has an `outputSchema`, and the result is in `structuredContent`. The text block holds the same JSON under a one-line header saying it is data, with busfactory's own markers escaped and a "cut at" note past 32 KiB. `structuredContent` is never cut.
 
 | Tool | What it does |
 |---|---|
@@ -66,9 +67,32 @@ All seven are read-only (`readOnlyHint`), never destructive and never open-world
 | `agent_list` | the agents a step can name, as `busfactory agent list --json`; an agent that preloads skills has a `skills` list of names, and when the project or the user has skills the answer also has a top-level `skills` list (`name`, `scope`, `path`, `description`; the winner of each name, no `skills.extra_dirs`). Both are left out when empty, so the answer for a setup without skills is what it was |
 | `workflow_plan {name?, scope?, toml?}` | the compiled plan of an existing workflow or a draft, the same JSON `busfactory workflow plan --dry-run --json` prints (`docs/schemas/workflow/plan-v1.json`): steps with prompt and agent hashes, typed edges, fan-out, envelope, approvals, the invocation each step would get, the routing decisions and a `plan_hash`. A workflow that does not validate, misses a capability or carries something credential-shaped gets an `isError` and no plan |
 
-`workflow_plan` came with the compiler (#283) and is listed after the six older tools, which keep their names, arguments and output schemas. For a workflow that uses routes they answer inside the same schemas: `workflow_get` shows the steps' four old fields, and `workflow_explain` and `workflow_dry_run` follow the routes (a step's `{{prev.summary}}` is the step its one route comes from). `workflow_validate` also reports a step that `requires` a capability its agent has no tool for. `workflow_run` refuses a workflow that only the scheduler (#288) can run, before it starts anything.
+`workflow_plan` came with the compiler (#283) and is listed after the six older tools, which keep their names, arguments and output schemas. For a workflow that uses routes they answer inside the same schemas: `workflow_get` shows the steps' four old fields, and `workflow_explain` and `workflow_dry_run` follow the routes (a step's `{{prev.summary}}` is the step its one route comes from). `workflow_validate` also reports a step that `requires` a capability its agent has no tool for. `workflow_run` starts a workflow the scheduler (#288) runs as well as a chain (#480, see Runs below), and still refuses one that neither can run, before it starts anything.
 
 `scope` is `project` or `user`; left out, the project's file wins. The read tools see the workflows inside `*.busfactory` bundles in both directories, read in memory through every bundle check (`docs/spec/06-cli.md` section 9); inside one directory a loose file wins over a bundled one of the same name, and `path` is the bundle's. Budgets in `workflow_dry_run` are the built-in defaults, because the server does not read `config.toml`. Likewise, `agents.extra_dirs` is not on the roster.
+
+## More read tools (the rest of the CLI)
+
+These sit on the default surface too, each with the same `readOnlyHint`, an `outputSchema` and an input that refuses a field it does not name. They read files and nothing else: no credential is looked up, no provider is called and no process is started, so they work with no account set up. What leaves goes through the redactor, and paths are shown relative to the project or to `~`.
+
+| Tool | CLI command | What it does |
+|---|---|---|
+| `agent_show {name}` | `agent show` | one agent definition in full, with its scope and path |
+| `agent_where` | `agent where` | the directories definitions are read from, and whether each exists |
+| `agent_stats {name, last?}` | `agent stats` | runs by status, turns and cost over the newest `last` (20) runs |
+| `skill_list`, `skill_show {name}` | `skill list`, `skill show` | the skills of the project and the user, and one body |
+| `account_list` | `account list` | name, provider, label, how the key is held (a word such as `env` or `keyring`), default model, enabled. Never a key, and not where it lives |
+| `saved_session_list`, `saved_session_show {id}` | `session list`, `session show` | the sessions `busfactory run` saved (`session_list` is the live terminal sessions, which needs its own `--allow`) |
+| `handoff_list {topic?}`, `handoff_show {path?, topic?}` | `handoff list`, `handoff show` | handoffs, newest first. A `path` has to be a `.yaml` file under the handoff directory |
+| `ledger_show {topic?}` | `ledger show` | the ledger of a topic, section by section |
+| `memory_recall {query, k?}` | `memory recall` | the best matches in the memory, ledger and handoff files. The index is built in memory for the call, so nothing on disk changes |
+| `runs_list`, `runs_inspect {run, node?, event?}` | `runs list`, `runs inspect` | the recorded runs under the state directory's `traces`, which a client cannot point elsewhere |
+| `config_path`, `config_show`, `config_validate` | `config path`, `config show`, `config validate` | where the config lives, the merged config, and whether the files load (`ok: false` with the reason when not) |
+| `schedule_print {name?, bin?}` | `schedule print` | the crontab line, launchd plist and systemd units of a `[[schedule]]`. Installs and writes nothing; `bin` has to be an absolute path |
+| `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
+| `version` | `version` | the version of this build |
+
+Left out on purpose: `sessions list` (it asks the `claude` binary for its sessions, which starts a process, and the live sessions are `session_list` under `--allow session-list`), `account show` and `account test` (they resolve a credential), and `doctor --session` and `doctor --devq`.
 
 ## Write tools (`--allow write`)
 
@@ -93,14 +117,23 @@ At most 10 writes a minute per process. Nothing here can reach `.busfactory/sett
 
 | Tool | What it does |
 |---|---|
-| `workflow_run {name, scope, input}` | starts the workflow and answers at once with `{run, status: "starting", session}` (`session` is `null` until the run has made one) |
+| `workflow_run {name, scope, input, approve?}` | starts the workflow and answers at once with `{run, status: "starting", session}` (`session` is `null` until the run has made one). `approve` lists steps whose hold is the client's to give (see Scheduler workflows) |
+| `workflow_resume {run_id, approve?}` | carries a stopped or interrupted scheduled run on by the `run_id` that `run_status` showed, as a new `run` handle, like `busfactory workflow resume`. It answers like `workflow_run`, counts against the same caps and is asked about the same way |
 | `agent_run {name, input}` | starts one agent (a built-in, or one in the project or user definitions) the same way and answers the same way. The caps below count it together with `workflow_run`, it is asked about like `workflow_run` (see Confirmation), and it is refused for a name no agent has |
-| `run_status {run, wait_ms?}` | `{run, status, step, attempts:[{step, agent, status, failure?}], usage, exit_code, session, tail, verified}`. `wait_ms` is capped at 30 000 and returns early on any change |
+| `run_status {run, wait_ms?}` | `{run, status, step, attempts:[{step, agent, status, failure?}], usage, exit_code, session, tail, verified, scheduler?}`. `wait_ms` is capped at 30 000 and returns early on any change. `scheduler` is there once a scheduled run has planned (see Scheduler workflows) |
 | `run_cancel {run}` | cancels and answers with the final status; on a finished run it changes nothing |
 
 A run is a child `busfactory run --workflow <name> --json` of the server process, started with the permission mode `dont-ask` on its command line, `BUSFACTORY_I_KNOW` removed from its environment and `--allow-tool` as its only pre-approvals. The input of a run is not on that command line: the server starts the child as `busfactory run --workflow <name> -- -`, writes the input to the child's stdin and closes it, so nothing can answer a prompt through it either. A command line is readable by every local user with `ps` for as long as the process lives, and the input may hold a key. No file is written for it, and every trailing newline and carriage return of the input is dropped (`busfactory run` does that to any prompt it reads from stdin). The argument form of `busfactory run` (`busfactory run --workflow <name> <input>`) still works for people typing it, and it is visible to every local user in `ps` and in shell history; the server never uses it (`docs/spec/06-cli.md` says the same). A tool call that would ask is therefore denied, never queued, and `bypass` cannot be reached through the server whatever its own environment says. Each run has its own session directory with the commit log and the redacted transcript, and nothing starts until the first `workflow_run`, so a client that only reads never causes a credential lookup. The one file `--allow run` makes the server read is `config.toml`, for the default of `--max-cost-usd`.
 
 `workflow_run` does not start a workflow from a `.busfactory` bundle that has a `gate`: a bundle is someone else's file and the gate is a shell command that would run as you, so it waits until the user installs the bundle with `busfactory workflow install <file> --allow gates` (which writes it as a loose file of theirs). Nothing a model can call trusts a bundle.
+
+**Scheduler workflows (#480).** A workflow that uses routes, `[limits]`, `[approvals]`, a `parent`, `isolation` or a vendor CLI runtime goes to the scheduler (#288) and its journal, the same path `busfactory workflow run` takes; a plain chain stays on the chain runner. The child is still `busfactory run --workflow <name> -- -` with the input on stdin, so nothing about how a run starts changes. `workflow_list` and `busfactory workflow list` say which one a workflow uses (`runner`: `chain` or `scheduler`, an optional field of each `workflow_list` item that older clients can ignore) and stop calling a scheduler workflow "not runnable"; a workflow neither runner can start (the openrouter runtime, say) still starts nothing, with the reason.
+
+Once a scheduled run has planned, `run_status` gains `scheduler: {run_id, state, live, steps, running}`. Each step is `{step, agent, parent, status}` with `status` one of `queued`, `held`, `running`, `done`, `failed`, `skipped`, `cancelled`, `interrupted` or `needs_reconciliation`; a held step also lists what it waits for in `held_for`. `running` names the steps going at once, and a step the journal calls running while no process holds the run is shown as `interrupted`. `run_id` is what `workflow_resume` takes. The view is read from the run's journal without changing it, and the steps are not the model's words, so they are not wrapped as data.
+
+*Approval.* `approve` is the MCP form of `--approve <step>`, with one difference: a client can only give the yes that the workflow does not keep for a person. A step that the workflow's own `[approvals]` holds (and any other hold that is not a handoff consent) is held for the keyboard, and `workflow_run` or `workflow_resume` with that step in `approve` is an `isError` that starts nothing; so is naming a step the workflow does not have, or one that is not waiting. The answer to "did this cut-off step happen" (`--applied`, `--not-applied`) is a person's too, and there is no MCP form of it.
+
+*Caps.* The three caps count what the scheduler runs. `--max-runs` is charged one run for a chain and, for a scheduled workflow, the most agent runs its plan says it can start (`envelope.worst_case_agent_runs`, so routes back and retries count; a resume is charged the steps it has left), and a start that would pass the cap is an `isError`. `--max-concurrent-runs` bounds the steps that may run at once as well as the live runs: each live run holds as many slots as steps it may run at once, a scheduled run is started with `--max-parallel` set to its width, cut to what is left when it is wider (the plan and its hash are not touched; the scheduler records the cap in the run's journal), and one that finds no slot left is an `isError`. `running` never lists more than the cap. `busfactory workflow run|resume` and `run --workflow` take `--max-parallel N` for the same purpose; it only ever lowers the workflow's own limit. `workflow_resume` only resumes a run of a workflow this project has, that a run may start (the gate trust of `workflow_run`) and that has not changed since it was planned. `--max-cost-usd` goes to the child as its cost cap, so every step it starts spends from the one budget. The rate limit, `--confirm` (a resume asks for the name of the workflow the run was planned from) and `--allow run` apply as before.
 
 `status` is the lead's final status in `snake_case` once the process has ended (`completed`, `partial`, `failed`, `cancelled`, `denied`), `starting` and `running` before that. `exit_code` is the exit code of `busfactory run` (06 section 3, so 8 for a budget and 7 for an interrupt). What the server redacts of a child's events: the strings of an attempt (its name, status and failure), the run id and the session are redacted whole, as the child sent them, before they are stored (the failure before its 300 byte cut). The text for the tail and the log (the stream, a summary, a failure of no attempt, stdout and stderr lines) is stored raw, about 28 to 36 KiB more than what is shown, and is redacted when it is read: the whole buffer goes through the redactor first and is cut to the last 4 KiB (the tail) or the last 256 KiB (the log) after. So a key the child sent in pieces over several stream events, a private key block sent a line at a time and a token of any length are whole when the redactor sees them, and a cut falls in text that is already replaced. The result goes through the redactor once more on the way out. What this does not cover:
 
@@ -122,6 +155,41 @@ The caps are process flags, so a model can neither see nor change them:
 * 5 `workflow_run` and `agent_run` calls a minute, together.
 
 When stdin closes (or the HTTP server stops) every live run gets SIGINT, 10 seconds to write its snapshot, and then a kill. Handles live as long as the process; a handle from an earlier process is an unknown one.
+
+## Command tools (one `--allow` each)
+
+These run a busfactory command that changes something, for a client that was given the one capability and nothing else. `--allow write` and `--allow run` do not switch any of them on, and a tool that is off is not listed and answers `-32602`, like one that never existed.
+
+| Tool | `--allow` | Runs |
+|---|---|---|
+| `workflow_pack {names, output, description?, with_agents?, force?}` | `workflow-pack` | `workflow pack`, the bundle lands inside the project |
+| `workflow_install {file, user?, force?}` | `workflow-install` | `workflow install`, never with `--allow gates` |
+| `workflow_diff {a, b}` | `workflow-diff` | `workflow diff` (reads only, so it does not ask first) |
+| `workflow_manifest {target, input?, rerun_of?}` | `workflow-manifest` | `workflow manifest`, the input goes on stdin |
+| `workflow_export {target, dir?, apply?}` | `workflow-export` | `workflow export` |
+| `agent_new {name}` | `agent-new` | `agent new` |
+| `agent_import {dir}` | `agent-import` | `agent import` |
+| `config_init` | `config-init` | `config init` |
+| `project_init` | `project-init` | `init` |
+| `handoff_create {outcome?, goal?, now?}` | `handoff-create` | `handoff create` |
+| `ledger_new {topic}` | `ledger-new` | `ledger new` |
+| `ledger_update {section, text, append?}` | `ledger-update` | `ledger update` |
+| `memory_add {text, type?, scope?}` | `memory-add` | `memory add` |
+| `memory_index` | `memory-index` | `memory index` |
+| `skill_import {dir}` | `skill-import` | `skill import` |
+| `session_prune {older_than?}` | `session-prune` | `session prune` |
+| `extensions_test {target}` | `extensions-test` | `extensions test` |
+
+A call starts `busfactory --cwd <project> <command> ...` as a child of the server, so there is one implementation of each command and this page does not describe a second one. The answer is `{command, exit_code, stdout, stderr}` (the last 32 KiB of each, redacted), and a non-zero exit is an `isError` with the stderr. What every call passes, in order:
+
+* Arguments the schema forbids are `-32602`. Options come first and the positionals after a `--`, so a value that starts with a dash is only text.
+* An argument the redactor would change is refused and nothing starts: a command line is readable by every local user with `ps`. A task input (`workflow_manifest`) goes on stdin instead.
+* A path (`output`, `file`, `dir`) is relative, inside the project, with no `..` and no leading dash.
+* The write rate limit (10 a minute, shared with `workflow_create` and `workflow_update`), then the retype confirmation when the client can be asked (the `name` argument, or the tool's own name for a command with none, see Confirmation). `--confirm never` turns it off.
+* The child runs without `BUSFACTORY_I_KNOW`, with no stdin unless the tool sends an input, and is stopped after 120 seconds.
+* The audit line is tagged `via: "mcp"`.
+
+Left to the sibling tasks: `extensions install` and `extensions update` (#477, with the rest of the extension tools). Left out on purpose: `agent eval`, `runs rerun` and `sessions fork` start model runs that the run caps do not count (their rows say so). `workflow run` and `workflow resume` are `workflow_run` and `workflow_resume` under `--allow run`, which #484 (J10, #480) provides. A headless `run` is `agent_run` under `--allow run`, which keeps the run caps (`--max-runs`, `--max-concurrent-runs`, `--max-cost-usd`). None of the commands above starts a model run, so those caps do not apply to them.
 
 ## Scheduled runs
 
@@ -160,7 +228,7 @@ The session tools act on a terminal session that is already open (`busfactory` o
 | `session_list` | `{sessions:[{id, cwd, lead, model, started}]}`, oldest first |
 | `session_status` | `{lead, cards:[{run, agent, model, status, via?, client?}], permissions:[{id, run, agent, tool, summary}], client}` |
 | `session_send {text}` | the text as a prompt on my prompt line: a message to the running lead, or the lead's first prompt. A slash line is refused (use `session_command`) |
-| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), opening a screen or menu with live letter keys (`/accounts`, `/model`, `/agents`, `/workflow list`) or moving the focus, which is refused even when I am idle because my next keystroke would drive it, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
+| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), a screen or menu with live letter keys: `/workflow list`, `/workflow show <name>`, `/agents`, `/accounts`, `/model` and `/log` are answered with structured content read from the session and nothing opens on my screen, and the ones that have no answer yet (`/runs`, `/sessions`, `/tap`, `/devq`, `/login`) or that move the focus are refused even when I am idle because my next keystroke would drive them; every refusal names the MCP tool that covers the command, or says that none does yet, and an answered line is tagged `mcp` in the session log, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
 | `session_cancel {run}` | `/cancel @<run>` as typed: an id, a prefix of one, an agent or `lead`. A worker is cancelled at once; the lead asks first, so a client cannot cancel it (only the keyboard answers a confirmation) |
 | `session_transcript {run?}` | the run's transcript (the lead's without `run`), its last 32 KiB, wrapped as data with busfactory's markers escaped, and the last 200 session log rows |
 | `session_permission {id, decision}` | answers the permission prompt my screen shows (`allow`, `allow_session`, `deny`). Only with `--allow permission` here **and** a session started with `busfactory --control-permission`; without the second, the session refuses and the prompt stays mine |
@@ -180,6 +248,26 @@ The session tools act on a terminal session that is already open (`busfactory` o
 Answering a permission prompt from a client is not the relay that E12 in `DECISIONS.md` rules out for the runs the server starts: those stay on `dont_ask`. Here it is my own session, it takes an opt-in at both ends (`--allow permission` on the server, `--control-permission` on the session), a client can only answer the prompt my screen shows, and the answer is tagged like everything else.
 
 **Untrusted input.** A client is not me. Its text is a user message from a client, tagged as such; a tool result that quotes it is data like any other; and with `--confirm elicit` the four tools that change the session ask first (see Confirmation). Its name is cut to ASCII letters, digits, space, `.`, `_` and `-` (32 at most) before it reaches my screen, the log or an export heading, and what it sends wears an `[mcp <client>]` badge in the run's transcript on screen.
+
+## Connecting to a session that is already open (#478)
+
+A Claude Code session that was open before busfactory started does not need a restart. Install the hooks once
+(`busfactory sessions hooks install`; it reads `CLAUDE_CONFIG_DIR` by itself, so `--config-dir` is only for another
+directory, and it shows the diff and asks), or add busfactory as an MCP server in that session. The session's first hook
+event names its inbox socket (`messagingSocketPath`, `uds:<absolute path>`), and busfactory keeps it, so the session is
+reachable from then on. `busfactory sessions list` ends each Claude Code row with `connectable` or with what is missing:
+`no hooks`, `no inbox socket` or `attach not accepted` (the `--json` rows carry the same words in `missing`). The accept
+lives in the running busfactory, so a command run outside it always reports `attach not accepted`.
+
+`busfactory sessions send` and an attached step reach such a session, still after a confirm of the exact text. The
+session's own permission prompts stay with the person at that terminal: busfactory never answers one, never types a key
+and never changes a setting, and a send is one `{"text": ...}` line that says it is not a permission answer.
+
+**Which allow list applies.** An attached step runs in the attached session, so the allow list of the attached session applies,
+not the agent's tool list of a workflow step: the `tools`, `requires` and `[approvals]` of the step's agent do not bound it.
+What bounds it is what the session was allowed to do in its own settings. To keep that visible, the session declares what
+its steps need with `busfactory_attach {requires: [...]}` (ten entries at most), and the accept prompt shows it
+(`needs Read, Bash(git diff:*)`). It is information for the person at the keyboard, not a grant.
 
 ## Attached sessions (Phase 1 spike, #322)
 
@@ -228,10 +316,14 @@ one at a time like every step here, and it carries the same `mcp` tag and audit 
 **The agent controls busfactory.** Besides the #274 tools, `session_present {title, message?, columns?, rows?}` (with
 `--allow present` and a session started with `--control-present`) shows plain, capped, redacted text on a panel over the
 log, badged `[mcp <client>]`. It is not a screen: no live keys, no focus change, Esc closes it. The first panel of a client
-waits for `/attach accept <code>` as well, and while the user has a screen or menu open, a field being edited or text on the
-prompt line the call is refused as busy. Nothing in #274's refusals changes. To set up a workflow the agent uses
+waits for `/attach accept <code>` as well, and while the user has a screen or menu open or a field being edited the call is refused as busy (and, for a client that is already accepted, while text is on the prompt line: only the
+pop-up for a first request does not wait for an empty prompt). Nothing in #274's refusals changes. To set up a workflow the agent uses
 `workflow_validate` and `workflow_create` (`--allow write`), then `session_present` to show it; getting it into the live
 session still means the user opening it (`/workflow list` stays the keyboard's).
+
+**Control session at runtime (#474).** The flags can change in the running session: `/attach control <attach|present|permission> <on|off>` (logged as `control <flag> <on|off> at the keyboard`, and what it sets wins over `--control-*`). A connect request (an attach or a first panel) opens a pop-up over the screen by default: the client, what it wants, the code, a field for it. Enter accepts, Esc refuses, and the pop-up takes the keys without touching the prompt line, so half a prompt stays as it was and gets the keys back. `/attach popup off` goes back to the typed `/attach accept <code>` (and a first panel then waits for an empty prompt line again). An accepted client stays accepted until busfactory exits. On accept busfactory mints 32 random bytes and keeps only a hash of them in memory, bound to the client name and the boot nonce of this process; the stdio process stores the token in `~/.local/state/busfactory/accept/<client>.token` (0600 in a 0700 directory, `BUSFACTORY_CLIENT_TOKEN_FILE` overrides) and shows it first, as a `resume`, whenever it reconnects. The token is compared in constant time and never printed or given to the agent. Another process that only reuses the name has no token and is asked. A restart changes the boot nonce, so everyone is asked again. `/attach list` shows the controller and who is accepted; `/attach revoke <client>` drops the grant, the attachment and the panels, kills the token and closes the connection at once. The refusal for a second client names it: `refused: another client (probe) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke probe`. Session control calls (`session_send` and the like) are not behind the pop-up: they are gated by the socket token and the `--allow` flags as before.
+
+**A panel lives as long as the connection of the client that put it up.** When the client disconnects, its panel goes and an attachment ends; an accepted client that comes back with its token gets its attachment and its panel rights back without being asked.
 
 **No loops.** While a step is in flight on a client, that client's `workflow_run`, `session_send`, `session_command` and a
 second `next_step` are refused with `would loop (step <id> is in flight on this attachment)`, in this server and again in the
@@ -281,6 +373,128 @@ There are no subscriptions. A client that wants to follow a run polls `run_statu
 | `author_workflow` | `goal`, `scope?` | writing a new workflow: the format, every agent of the roster, the four shipped examples as fenced TOML marked as data, and the house rules; it ends by asking the model to call `workflow_validate` before `workflow_create` |
 | `review_workflow` | `name`, `scope?` | looking for summaries nobody reads, gates that cannot block and `on_fail` in the wrong place; the file and the validator's findings are embedded as data |
 | `explain_run` | `run` | explaining a run; points the model at `run_status` and the two run resources, and says "runs are not enabled on this server" without `--allow run` |
+
+## Coverage map
+
+Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision. It also lists the tools the server offers (every `--allow` value on, without `--devq`) and fails when a tool a row names is not one of them, when a listed tool is named nowhere, or when a "Planned in" cell names an issue this paragraph does not. The rows planned in a sibling task stay that way until that task's own PR fills them.
+
+| Command | MCP tool | Capability | Left out because | Planned in |
+|---|---|---|---|---|
+| `run` | `agent_run` | `run` | - | - |
+| `init` | `project_init` | `project-init` | - | - |
+| `doctor` | `doctor` | `default` (read-only) | - | - |
+| `version` | `version` | `default` (read-only) | - | - |
+| `completions` | - | - | only makes sense in a shell, which a client does not have | - |
+| `mcp` | - | - | this is the server itself | - |
+| `config path` | `config_path` | `default` (read-only) | - | - |
+| `config show` | `config_show` | `default` (read-only) | - | - |
+| `config validate` | `config_validate` | `default` (read-only) | - | - |
+| `config init` | `config_init` | `config-init` | - | - |
+| `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
+| `schedule print` | `schedule_print` | `default` (read-only) | - | - |
+| `handoff list` | `handoff_list` | `default` (read-only) | - | - |
+| `handoff show` | `handoff_show` | `default` (read-only) | - | - |
+| `handoff create` | `handoff_create` | `handoff-create` | - | - |
+| `ledger show` | `ledger_show` | `default` (read-only) | - | - |
+| `ledger new` | `ledger_new` | `ledger-new` | - | - |
+| `ledger update` | `ledger_update` | `ledger-update` | - | - |
+| `memory recall` | `memory_recall` | `default` (read-only) | - | - |
+| `memory add` | `memory_add` | `memory-add` | - | - |
+| `memory index` | `memory_index` | `memory-index` | - | - |
+| `agent list` | `agent_list` | `default` (read-only) | - | - |
+| `agent show` | `agent_show` | `default` (read-only) | - | - |
+| `agent where` | `agent_where` | `default` (read-only) | - | - |
+| `agent stats` | `agent_stats` | `default` (read-only) | - | - |
+| `agent validate` | - | - | a lint of files on disk against the accounts and providers of this build, and no tool writes an agent file, so `agent_show` (the parsed definition) is what a client needs | - |
+| `agent new` | `agent_new` | `agent-new` | - | - |
+| `agent import` | `agent_import` | `agent-import` | - | - |
+| `agent eval` | - | - | starts model runs to score an agent, which no cap counts; `agent_run` under `--allow run` is the way in that keeps the run caps | - |
+| `skill list` | `skill_list` | `default` (read-only) | - | - |
+| `skill show` | `skill_show` | `default` (read-only) | - | - |
+| `skill validate` | - | - | a lint of skill files on disk, and no tool writes a skill, so `skill_show` is what a client needs | - |
+| `skill import` | `skill_import` | `skill-import` | - | - |
+| `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
+| `account list` | `account_list` | `default` (read-only) | - | - |
+| `account show` | - | - | resolves a credential, so it stays at the keyboard | - |
+| `account test` | - | - | spends the account's key against the provider, so it stays at the keyboard | - |
+| `account remove` | - | - | credential state is changed by a person, not a client | - |
+| `account enable` | - | - | credential state is changed by a person, not a client | - |
+| `account disable` | - | - | credential state is changed by a person, not a client | - |
+| `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
+| `session list` | `saved_session_list` | `default` (read-only) | - | - |
+| `session show` | `saved_session_show` | `default` (read-only) | - | - |
+| `session export` | - | - | its default form writes `export/<run>.md` into the session directory, so it is not a read; `saved_session_show` gives the data | - |
+| `session log` | - | - | prints the commit records of a session (intent and what changed), which no client asked for yet; `saved_session_show` gives the runs and their usage | - |
+| `session replay` | - | - | only computes and prints a hash of the message log, a check for people debugging the store | - |
+| `session resume` | - | - | opens the session on the terminal, which is a screen | - |
+| `session prune` | `session_prune` | `session-prune` | - | - |
+| `workflow list` | `workflow_list` | `default` (read-only) | - | - |
+| `workflow show` | `workflow_get` | `default` (read-only) | - | - |
+| `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
+| `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
+| `workflow run` | `workflow_run` | `--allow run` | - | - |
+| `workflow resume` | `workflow_resume` | `--allow run` | - | - |
+| `workflow pack` | `workflow_pack` | `workflow-pack` | - | - |
+| `workflow install` | `workflow_install` | `workflow-install` | - | - |
+| `workflow diff` | `workflow_diff` | `workflow-diff` | - | - |
+| `workflow manifest` | `workflow_manifest` | `workflow-manifest` | - | - |
+| `workflow export` | `workflow_export` | `workflow-export` | - | - |
+| `runs list` | `runs_list` | `default` (read-only) | - | - |
+| `runs inspect` | `runs_inspect` | `default` (read-only) | - | - |
+| `runs replay` | - | - | `runs_inspect` already answers with the timeline and, with `event`, one recorded event | - |
+| `runs compare` | - | - | reads two evaluation result files from paths the client would name, and a client does not get to point the server at a file | - |
+| `runs repro` | - | - | says what a rerun would need, and `runs rerun` is refused for now, so there is nothing a client could do with it | - |
+| `runs rerun` | - | - | starts a model run again outside the run caps; a client starts a fresh one with `workflow_run` or `agent_run` under `--allow run` | - |
+| `sessions list` | - | - | asks the `claude` binary for its sessions, which starts a process (the live ones are `session_list` under `--allow session-list`) | - |
+| `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
+| `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |
+| `sessions hooks install` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
+| `sessions hooks uninstall` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
+| `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
+| `sessions fork` | - | - | starts a new session from the history of one that is open, which is a model run the caps do not count, so a person does it at the keyboard | - |
+| `extensions search` | - | - | - | #477 |
+| `extensions install` | - | - | - | #477 |
+| `extensions verify` | - | - | - | #477 |
+| `extensions update` | - | - | - | #477 |
+| `extensions list` | - | - | - | #477 |
+| `extensions enable` | - | - | - | #477 |
+| `extensions disable` | - | - | - | #477 |
+| `extensions pin` | - | - | - | #477 |
+| `extensions unpin` | - | - | - | #477 |
+| `extensions rollback` | - | - | - | #477 |
+| `extensions remove` | - | - | - | #477 |
+| `extensions test` | `extensions_test` | `extensions-test` | - | - |
+| `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
+
+The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `workflow_create` and `workflow_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
+
+### Tools with no command of their own
+
+These are listed by the server and no single `busfactory` command stands behind them, so they have no row above. The test checks that every tool the server lists is named in one of the two tables.
+
+| Tool | Capability | What it is for |
+|---|---|---|
+| `workflow_explain` | `default` (read-only) | what a workflow does, step by step |
+| `workflow_dry_run` | `default` (read-only) | a draft's plan, without writing it |
+| `workflow_create` | `--allow write` | a new workflow file |
+| `workflow_update` | `--allow write` | replacing a workflow file |
+| `agent_run` | `--allow run` | starts one agent |
+| `run_status` | `--allow run` | the state of a run this server started |
+| `run_cancel` | `--allow run` | cancels a run this server started |
+| `session_list` | `--allow session-list` | the live sessions a client can reach |
+| `capability_list` | `default` (read-only) | every capability, whether it is on for the client, and the tools it can call now (`capability_allow` and `capability_deny` are listed only while a live session has accepted the client, so they are described in the capabilities section and not here) |
+| `session_status` | `--allow session-status` | one live session's lead, cards and open prompts |
+| `session_send` | `--allow session-send` | a prompt to the live session's lead |
+| `session_command` | `--allow session-command` | a slash command line in the live session |
+| `session_cancel` | `--allow session-cancel` | cancels a run of the live session |
+| `session_transcript` | `--allow session-transcript` | a run's transcript |
+| `session_permission` | `--allow permission` | answers the session's permission prompt |
+| `session_present` | `--allow present` | a read-only panel on the session's screen |
+| `busfactory_attach` | `--allow attach` | asks to attach an agent session to the live one |
+| `next_step` | `--allow attach` | the next step the live session queued |
+| `step_ack` | `--allow attach` | says the step has begun |
+| `step_result` | `--allow attach` | answers the step |
+| `step_tool_call` | `--allow attach` | reports one tool call made for the step |
 
 ## Limits and the audit log
 
@@ -394,23 +608,25 @@ A full OAuth 2.1 resource server is a non-goal: busfactory has one user, so one 
 
 What a client may do is no longer fixed when the process starts. The `--allow` values still set where it begins, and then I can move every one of them while it runs, from the keyboard or (for some) from the client.
 
-At the keyboard:
+The terminal session (the process that owns the keyboard) holds all of it: the lock, what the keyboard allowed and denied, and what each accepted client switched on for itself. `busfactory mcp` is a cache. It asks the session over the control socket on every call and on a short tick (about a second), applies what it is told, and sends `notifications/tools/list_changed` when something moved: a keyboard change, the lock, a client's own change, an accept or a revoke.
 
-- `/mcp status` lists every capability, whether it is on and the tools it adds, whether the session is locked, and the exact `tools/list` a client with no grants of its own gets.
-- `/mcp allow <cap>` and `/mcp deny <cap>` change the process's set. The next call sees it, and clients that listed the tools get a `notifications/tools/list_changed`. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
-- `devq-control` can be switched on this way, but it needs the devq pool. When there is none, the command says it needs `--devq` and a config with `client.token_file` instead of the server exiting.
+At the keyboard (typed on the prompt line; a client cannot send these, `session_command` refuses any `/mcp` line, so a client cannot unlock itself):
+
+- `/mcp status` lists every capability and whether it is on (and whether by `--allow` or by the keyboard), whether the session is locked, what clients hold for themselves, and the `tools/list` the server last said it returns.
+- `/mcp allow <cap> [client]` and `/mcp deny <cap> [client]` change the whole session's set, or with a client name only that client's own set. The next call sees it. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
+- `devq-control` can be switched on this way, but it needs the devq pool. When the server has none, the command says it needs `--devq` and a config with `client.token_file` instead of the server exiting.
 - `/mcp lock` freezes the capabilities: `capability_allow` and `capability_deny` refuse, and say the session is locked, until `/mcp unlock`. It works at any time. Lock, unlock and the saved default are keyboard only and have no MCP tool.
 
-Over MCP, three tools are always listed:
+Over MCP, `capability_list` is always listed. `capability_allow` and `capability_deny` are listed (and answered) only while this process has a live session that has accepted the client, the way `busfactory_attach` and `session_present` get a client accepted (J5, `/attach accept`): the session knows the client by the token it was handed, which the client's side keeps in its token file. With no live session, or a client the keyboard has not accepted, they are not in `tools/list` and a call gets `-32602` that says so.
 
 | Tool | What it does |
 | --- | --- |
-| `capability_list` | every capability, whether it is on for the caller, and the tools the caller can call now |
+| `capability_list` | every capability, whether it is on for the caller, whether the session accepted it, and the tools the caller can call now |
 | `capability_allow` | switch a capability on for this client only |
 | `capability_deny` | switch off a capability this client switched on for itself |
 
-A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `devq-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in memory and dies with the process.
+A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `devq-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in the session's memory and dies with it. The output schemas of the three tools are closed (`additionalProperties: false`).
 
 A client that calls a tool it is not allowed gets a refusal that names the command (`/mcp allow run`, plus `capability_allow` when it may do that itself).
 
-Every change shows on the busfactory screen as a log line and a toast, tagged `mcp: <client>` when a client made it (`keyboard:` otherwise), and leaves an audit line. The host reads the lines with `Control::take_notices`, runs `Control::command` for the `/mcp` line, and calls `Control::notify_changed` after a keyboard change.
+Every change a client makes shows on the busfactory screen as a toast in the top right corner for a few seconds (`editor allowed run for itself`) and as a log line tagged `mcp` with the client's name. A change at the keyboard is a log line tagged `keyboard`. A refusal is a log line too, with no toast. The audit file of the `busfactory mcp` process records the `capability_allow` call as it does every call.

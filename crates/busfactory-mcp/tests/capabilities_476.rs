@@ -1,14 +1,18 @@
 //! #476 (J6): every capability can be switched on and off while the server runs, from the keyboard
-//! (`/mcp allow|deny|status|lock|unlock`) and by a client (`capability_list`, `capability_allow`, `capability_deny`). A change
-//! takes effect on the next call, the client is told with `tools/list_changed`, a client's change is
-//! shown on the screen, and `/mcp lock` freezes the set against clients.
+//! (`/mcp allow|deny|status|lock|unlock`, which the terminal session holds: `busfactory_core::mcp_caps::Policy`)
+//! and by a client (`capability_list`, `capability_allow`, `capability_deny`). `busfactory mcp` is a
+//! cache of the session: the stand-in below answers over the link the way the session does. A change
+//! takes effect on the next call, the client is told with `tools/list_changed`, and `/mcp lock`
+//! freezes the set against clients. The keyboard's own commands and the toast are tested in
+//! `busfactory-tui/tests/j476_mcp_command.rs`; the real socket in `busfactory/tests/j476_mcp_socket.rs`.
 
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Once};
 use std::time::Instant;
 
+use busfactory_core::mcp_caps::Policy;
 use busfactory_core::Redactor;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
@@ -36,26 +40,72 @@ const CAPS: [(&str, Option<&str>); 13] = [
     ("devq-control", Some("devq_cancel")),
 ];
 
-struct Fake;
+/// The token the stand-in session gave every client it accepts.
+const TOKEN: &str = "tok-j476";
 
-impl SessionLink for Fake {
+/// The terminal session as this process sees it: the keyboard's policy behind the socket. A client
+/// that shows the token is accepted.
+struct Tui {
+    policy: Mutex<Policy>,
+    asked: Mutex<Vec<(String, Value)>>,
+}
+
+impl Tui {
+    /// `/mcp allow|deny <cap>` typed at the keyboard.
+    fn keyboard(&self, allow: bool, cap: &str) -> Result<String, String> {
+        self.policy.lock().unwrap().keyboard(allow, cap, None)
+    }
+
+    fn lock(&self, on: bool) {
+        self.policy.lock().unwrap().lock(on);
+    }
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+}
+
+impl SessionLink for Tui {
     fn list(&self) -> Result<Value, String> {
         Ok(json!({"sessions": []}))
     }
     fn target(&self) -> Result<String, String> {
         Ok("01JCABCDEF0123456789XYZABC".into())
     }
-    fn call(&self, _client: &str, _request: Value) -> Result<Value, String> {
-        Ok(json!({"accepted": true}))
+    fn call(&self, client: &str, request: Value) -> Result<Value, String> {
+        self.asked.lock().unwrap().push((client.to_owned(), request.clone()));
+        let accepted = request["client_token"].as_str() == Some(TOKEN);
+        let mut policy = self.policy.lock().unwrap();
+        match request["op"].as_str() {
+            Some("capabilities") => {
+                policy.report(&strings(&request["base"]), &strings(&request["tools"]), request["devq"] == true);
+                Ok(policy.view(client, accepted))
+            }
+            Some("capability") if accepted => policy.change(client, request["capability"].as_str().unwrap_or(""), request["on"] == true),
+            Some("capability") => Err("this client is not accepted: ask the user to accept it at the busfactory keyboard".into()),
+            _ => Ok(json!({"accepted": true})),
+        }
     }
 }
 
-/// A server that starts with nothing allowed, with a session and a devq pool behind it.
-fn rig() -> (Server, busfactory_testkit::Xdg) {
+/// Every test's clients show the same token, from the file the client side reads.
+fn token_file() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let file = std::env::temp_dir().join(format!("j476-client-token-{}", std::process::id()));
+        std::fs::write(&file, TOKEN).unwrap();
+        std::env::set_var("BUSFACTORY_CLIENT_TOKEN_FILE", file);
+    });
+}
+
+/// A server that starts with nothing allowed, with a session that accepts its clients and a devq pool behind it.
+fn rig() -> (Server, Arc<Tui>, busfactory_testkit::Xdg) {
+    token_file();
     let (server, home) = common::server(Caps::default(), Redactor::new());
     let pool = Arc::new(FakeClient::default());
     let staging = pool.clone();
-    let server = server.with_session(Arc::new(Fake)).with_devq(Devq {
+    let tui = Arc::new(Tui { policy: Mutex::default(), asked: Mutex::default() });
+    let server = server.with_session(tui.clone()).with_devq(Devq {
         client: pool,
         config: DevqConfig::default(),
         stage: Box::new(move |_root| {
@@ -65,7 +115,7 @@ fn rig() -> (Server, busfactory_testkit::Xdg) {
             })
         }),
     });
-    (server, home)
+    (server, tui, home)
 }
 
 fn names(server: &Server) -> Vec<String> {
@@ -84,9 +134,15 @@ fn text(r: &CallToolResult) -> String {
     r.content[0].as_text().map(|t| t.text.clone()).unwrap_or_default()
 }
 
+/// What the process itself allows now, after it has asked the session.
+fn global(server: &Server) -> Caps {
+    server.tools_for("claude-code");
+    server.caps()
+}
+
 #[test]
 fn j476_the_capability_tools_are_listed_with_nothing_allowed() {
-    let (server, _home) = rig();
+    let (server, _tui, _home) = rig();
     let listed = names(&server);
     for tool in ["capability_list", "capability_allow", "capability_deny"] {
         assert!(listed.iter().any(|n| n == tool), "{tool} in {listed:?}");
@@ -94,24 +150,26 @@ fn j476_the_capability_tools_are_listed_with_nothing_allowed() {
     for t in server.tools().iter().filter(|t| t.name.starts_with("capability_")) {
         assert!(t.annotations.is_some() && t.output_schema.is_some(), "{}", t.name);
         assert_eq!(t.input_schema["additionalProperties"], false, "{}", t.name);
+        let out = t.output_schema.as_ref().unwrap();
+        assert_eq!(out["additionalProperties"], false, "{}: the output schema is closed", t.name);
+        assert!(out["properties"].as_object().is_some_and(|p| !p.is_empty()), "{}: the output schema says what it returns", t.name);
     }
 }
 
 #[test]
 fn j476_the_keyboard_turns_every_capability_on_and_off() {
-    let (server, _home) = rig();
-    let control = server.control();
+    let (server, tui, _home) = rig();
     for (cap, tool) in CAPS {
-        assert!(!server.caps().on(cap), "{cap} starts off");
-        let said = control.command(&format!("/mcp allow {cap}"));
-        assert!(server.caps().on(cap), "{cap} on after /mcp allow: {said}");
+        assert!(!global(&server).on(cap), "{cap} starts off");
+        let said = tui.keyboard(true, cap).unwrap();
+        assert!(global(&server).on(cap), "{cap} on after /mcp allow: {said}");
         if let Some(tool) = tool {
             assert!(names(&server).iter().any(|n| n == tool), "{tool} listed once {cap} is on");
         }
     }
     for (cap, tool) in CAPS.iter().rev() {
-        let said = control.command(&format!("/mcp deny {cap}"));
-        assert!(!server.caps().on(cap), "{cap} off after /mcp deny: {said}");
+        let said = tui.keyboard(false, cap).unwrap();
+        assert!(!global(&server).on(cap), "{cap} off after /mcp deny: {said}");
         if let Some(tool) = tool {
             assert!(!names(&server).iter().any(|n| n == tool), "{tool} gone once {cap} is off");
         }
@@ -131,12 +189,12 @@ fn names_for(server: &Server, client: &str) -> Vec<String> {
 
 #[test]
 fn j476_a_client_turns_run_write_gates_and_the_session_tools_on_and_off_for_itself() {
-    let (server, _home) = rig();
+    let (server, _tui, _home) = rig();
     for (cap, tool) in client_caps() {
         let r = call(&server, "capability_allow", json!({"capability": cap})).unwrap();
         assert_ne!(r.is_error, Some(true), "allow {cap}: {}", text(&r));
         assert!(server.caps_for("claude-code").on(cap), "{cap} on for the caller");
-        assert!(!server.caps().on(cap), "{cap} is not on for the process");
+        assert!(!global(&server).on(cap), "{cap} is not on for the process");
         if let Some(tool) = tool {
             assert!(names_for(&server, "claude-code").iter().any(|n| n == tool), "{tool} is in the caller's tools/list without reconnecting");
             assert!(!names_for(&server, "someone-else").iter().any(|n| n == tool), "{tool} stays out of another client's list");
@@ -160,60 +218,58 @@ fn j476_a_client_turns_run_write_gates_and_the_session_tools_on_and_off_for_itse
 
 #[test]
 fn j476_a_client_cannot_switch_on_what_only_the_keyboard_holds() {
-    let (server, _home) = rig();
+    let (server, tui, _home) = rig();
     for cap in KEYBOARD_ONLY {
         let r = call(&server, "capability_allow", json!({"capability": cap})).unwrap();
         assert_eq!(r.is_error, Some(true), "{cap}");
         assert!(text(&r).contains("keyboard") && text(&r).contains(&format!("/mcp allow {cap}")), "{}", text(&r));
-        assert!(!server.caps_for("claude-code").on(cap) && !server.caps().on(cap), "{cap}");
+        assert!(!server.caps_for("claude-code").on(cap) && !global(&server).on(cap), "{cap}");
     }
     // A capability the keyboard turned on stays the keyboard's: a client cannot turn it off either.
-    server.control().command("/mcp allow permission");
+    tui.keyboard(true, "permission").unwrap();
     let r = call(&server, "capability_deny", json!({"capability": "permission"})).unwrap();
     assert_eq!(r.is_error, Some(true));
-    assert!(server.caps().on("permission"));
+    assert!(global(&server).on("permission"));
     // Lock, unlock and the saved default are not tools at all.
-    for t in names(&server) {
-        assert!(!t.contains("lock") && !t.contains("save") && !t.contains("default"), "{t}");
-    }
-    for tool in ["capability_lock", "capability_unlock", "capability_save"] {
-        assert!(call(&server, tool, json!({})).is_err(), "{tool}");
+    let listed = names(&server);
+    for forbidden in ["capability_lock", "capability_unlock", "capability_save", "capability_default", "capability_save_default"] {
+        assert!(!listed.iter().any(|t| t == forbidden), "{forbidden} in {listed:?}");
+        assert!(call(&server, forbidden, json!({})).is_err(), "{forbidden}");
     }
 }
 
 #[test]
 fn j476_a_grant_is_the_clients_own_and_the_keyboard_can_take_it_back() {
-    let (server, _home) = rig();
+    let (server, tui, _home) = rig();
     let other = who("script");
     call(&server, "capability_allow", json!({"capability": "run"})).unwrap();
     let theirs = server.call(Some(&other), "capability_list", None, Instant::now()).unwrap().structured_content.unwrap();
     let run = theirs["capabilities"].as_array().unwrap().iter().find(|r| r["name"] == "run").unwrap().clone();
     assert_eq!(run["on"], false, "another client does not have it");
-    server.control().command("/mcp deny run");
+    tui.keyboard(false, "run").unwrap();
     assert!(!server.caps_for("claude-code").on("run"), "a keyboard deny takes every grant back");
-    // A new process starts with no grants: they live in memory only.
-    let (fresh, _h) = rig();
+    // A new process starts with no grants: they live in the session's memory only.
+    let (fresh, _tui, _h) = rig();
     assert!(!fresh.caps_for("claude-code").on("run"));
 }
 
 #[test]
-fn j476_status_matches_what_tools_list_returns() {
-    let (server, _home) = rig();
-    let control = server.control();
-    for line in ["/mcp allow write", "/mcp allow run", "/mcp allow session-status", "/mcp allow devq-control"] {
-        control.command(line);
+fn j476_what_the_server_reports_is_what_status_shows_and_what_tools_list_returns() {
+    let (server, tui, _home) = rig();
+    for cap in ["write", "run", "session-status", "devq-control"] {
+        tui.keyboard(true, cap).unwrap();
     }
-    let status = control.command("/mcp status");
+    let mut real = names_for(&server, "claude-code");
+    let status = tui.policy.lock().unwrap().status();
     for (cap, _) in CAPS {
         assert!(status.contains(cap), "{cap} in {status}");
     }
-    for tool in names(&server) {
-        assert!(status.contains(&tool), "{tool} is listed, so status says so: {status}");
+    for tool in &real {
+        assert!(status.contains(tool.as_str()), "{tool} is listed, so status says so: {status}");
     }
     assert!(!status.contains("session_send"), "{status}");
     let listed = call(&server, "capability_list", json!({})).unwrap().structured_content.unwrap();
     let mut from_list: Vec<String> = listed["tools"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_owned()).collect();
-    let mut real = names_for(&server, "claude-code");
     from_list.sort();
     real.sort();
     assert_eq!(from_list, real);
@@ -221,7 +277,7 @@ fn j476_status_matches_what_tools_list_returns() {
 
 #[test]
 fn j476_a_tool_that_is_off_is_refused_with_the_command_that_enables_it() {
-    let (server, _home) = rig();
+    let (server, _tui, _home) = rig();
     for (cap, tool) in CAPS {
         let Some(tool) = tool else { continue };
         let refused = match call(&server, tool, json!({})) {
@@ -234,11 +290,10 @@ fn j476_a_tool_that_is_off_is_refused_with_the_command_that_enables_it() {
 
 #[test]
 fn j476_lock_makes_capability_allow_and_deny_refuse() {
-    let (server, _home) = rig();
-    let control = server.control();
-    control.command("/mcp allow run");
-    control.command("/mcp lock");
-    let before = server.caps();
+    let (server, tui, _home) = rig();
+    tui.keyboard(true, "run").unwrap();
+    tui.lock(true);
+    let before = global(&server);
     for tool in ["capability_allow", "capability_deny"] {
         let r = call(&server, tool, json!({"capability": "run"})).unwrap();
         assert_eq!(r.is_error, Some(true), "{tool}");
@@ -246,41 +301,44 @@ fn j476_lock_makes_capability_allow_and_deny_refuse() {
     }
     let r = call(&server, "capability_allow", json!({"capability": "write"})).unwrap();
     assert_eq!(r.is_error, Some(true));
-    assert_eq!(server.caps(), before, "nothing moved while locked");
-    assert_ne!(call(&server, "capability_list", json!({})).unwrap().is_error, Some(true), "reading still works");
-    assert!(control.command("/mcp status").contains("locked"));
-    control.command("/mcp unlock");
+    assert_eq!(global(&server), before, "nothing moved while locked");
+    let listed = call(&server, "capability_list", json!({})).unwrap();
+    assert_ne!(listed.is_error, Some(true), "reading still works");
+    assert_eq!(listed.structured_content.unwrap()["locked"], true);
+    tui.lock(false);
     let r = call(&server, "capability_allow", json!({"capability": "write"})).unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(server.caps_for("claude-code").on("write"));
     // What the keyboard turned on is the keyboard's to turn off, locked or not.
     let r = call(&server, "capability_deny", json!({"capability": "run"})).unwrap();
     assert_eq!(r.is_error, Some(true));
-    assert!(server.caps().on("run"));
+    assert!(global(&server).on("run"));
 }
 
 #[test]
-fn j476_a_clients_change_is_shown_with_its_name_and_tagged_mcp() {
-    let (server, home) = rig();
-    let control = server.control();
+fn j476_a_clients_change_goes_to_the_session_with_its_name_and_token_and_is_audited() {
+    let (server, tui, home) = rig();
     call(&server, "capability_allow", json!({"capability": "run"})).unwrap();
-    let shown = control.take_notices();
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert!(shown[0].contains("mcp") && shown[0].contains("claude-code") && shown[0].contains("run"), "{shown:?}");
-    assert!(control.take_notices().is_empty(), "taken once");
-    control.command("/mcp deny run");
-    let shown = control.take_notices();
-    assert!(shown[0].contains("keyboard") && shown[0].contains("run") && !shown[0].contains("mcp:"), "{shown:?}");
+    let asked = tui.asked.lock().unwrap().clone();
+    let (client, request) = asked.iter().find(|(_, r)| r["op"] == "capability").expect("the change reached the session");
+    assert_eq!(client, "claude-code");
+    assert_eq!((request["capability"].as_str(), request["on"].as_bool(), request["client_token"].as_str()), (Some("run"), Some(true), Some(TOKEN)), "{request}");
     let lines = common::audit_lines(&home);
     assert!(lines.iter().any(|l| l["tool"] == "capability_allow" && l["client"]["name"] == "claude-code"));
 }
 
 #[test]
 fn j476_devq_control_without_a_pool_says_what_is_missing() {
-    let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let said = server.control().command("/mcp allow devq-control");
+    token_file();
+    let (server, home) = common::server(Caps::default(), Redactor::new());
+    let _ = home;
+    let tui = Arc::new(Tui { policy: Mutex::default(), asked: Mutex::default() });
+    let server = server.with_session(tui.clone());
+    // The server tells the session it has no pool the first time it asks.
+    server.tools_for("claude-code");
+    let said = tui.keyboard(true, "devq-control").unwrap_err();
     assert!(said.contains("--devq") && said.contains("token_file"), "{said}");
-    assert!(!server.caps().on("devq-control"));
+    assert!(!global(&server).on("devq-control"));
     let r = call(&server, "capability_allow", json!({"capability": "devq-control"})).unwrap();
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("keyboard"), "{}", text(&r));
@@ -288,27 +346,46 @@ fn j476_devq_control_without_a_pool_says_what_is_missing() {
 
 #[test]
 fn j476_gates_needs_write_and_denying_write_takes_gates_with_it() {
-    let (server, _home) = rig();
-    let control = server.control();
-    let said = control.command("/mcp allow gates");
-    assert!(said.contains("write") && !server.caps().on("gates"), "{said}");
-    control.command("/mcp allow write");
-    control.command("/mcp allow gates");
-    assert!(server.caps().on("gates"));
-    control.command("/mcp deny write");
-    assert!(!server.caps().on("gates"), "gates cannot outlive write");
+    let (server, tui, _home) = rig();
+    let said = tui.keyboard(true, "gates").unwrap_err();
+    assert!(said.contains("write") && !global(&server).on("gates"), "{said}");
+    tui.keyboard(true, "write").unwrap();
+    tui.keyboard(true, "gates").unwrap();
+    assert!(global(&server).on("gates"));
+    tui.keyboard(false, "write").unwrap();
+    assert!(!global(&server).on("gates"), "gates cannot outlive write");
+}
+
+/// J4's command capabilities are known to the session: the keyboard switches each on and off, a
+/// client is told it is not theirs to change, and `capability_list` shows every one.
+#[test]
+fn j476_every_command_capability_is_known_to_the_session() {
+    let (server, tui, _home) = rig();
+    let listed = call(&server, "capability_list", json!({})).unwrap();
+    let text = format!("{listed:?}");
+    for cap in [
+        "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
+        "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
+        "memory-index", "skill-import", "session-prune", "extensions-test",
+    ] {
+        assert!(text.contains(cap), "capability_list shows {cap}");
+        tui.keyboard(true, cap).unwrap_or_else(|e| panic!("{cap} is known: {e}"));
+        assert!(global(&server).on(cap), "{cap} is on");
+        let r = call(&server, "capability_deny", json!({"capability": cap})).unwrap();
+        assert_eq!(r.is_error, Some(true), "{cap} is not a client's to change");
+        tui.keyboard(false, cap).unwrap();
+        assert!(!global(&server).on(cap), "{cap} is off");
+    }
 }
 
 #[test]
-fn j476_an_unknown_capability_and_a_bad_command_are_said_not_ignored() {
-    let (server, _home) = rig();
-    let control = server.control();
-    let said = control.command("/mcp allow teleport");
+fn j476_an_unknown_capability_is_said_not_ignored() {
+    let (server, tui, _home) = rig();
+    let said = tui.keyboard(true, "teleport").unwrap_err();
     assert!(said.contains("teleport") && said.contains("session-list"), "{said}");
     let r = call(&server, "capability_allow", json!({"capability": "teleport"})).unwrap();
     assert_eq!(r.is_error, Some(true));
-    assert!(control.command("/mcp").contains("allow"), "usage");
-    assert_eq!(server.caps(), Caps::default());
+    assert_eq!(global(&server), Caps::default());
 }
 
 /// The wire: a client that listed the tools is told with `notifications/tools/list_changed`
@@ -317,8 +394,7 @@ fn j476_an_unknown_capability_and_a_bad_command_are_said_not_ignored() {
 fn j476_the_client_is_told_tools_changed_without_reconnecting() {
     use rmcp::ServiceExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let (server, _home) = rig();
-    let control = server.control();
+    let (server, tui, _home) = rig();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
         let (client, host) = tokio::io::duplex(1 << 16);
         let mut cw = client;
@@ -346,9 +422,8 @@ fn j476_the_client_is_told_tools_changed_without_reconnecting() {
             seen += 1;
             assert!(seen < 10);
         }
-        // The keyboard too.
-        control.command("/mcp allow write");
-        control.notify_changed().await;
+        // The keyboard too: the process asks the session on a short tick.
+        tui.keyboard(true, "write").unwrap();
         loop {
             let line = tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line()).await.expect("a second notification").unwrap().unwrap();
             if serde_json::from_str::<Value>(&line).unwrap()["method"] == "notifications/tools/list_changed" {
@@ -357,4 +432,115 @@ fn j476_the_client_is_told_tools_changed_without_reconnecting() {
         }
         drop(running);
     });
+}
+
+/// A link whose session is gone: there is no live session to ask.
+struct Gone;
+
+impl SessionLink for Gone {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({"sessions": []}))
+    }
+    fn target(&self) -> Result<String, String> {
+        Err("no live busfactory session to connect to: start busfactory in a terminal first".into())
+    }
+    fn call(&self, _client: &str, _request: Value) -> Result<Value, String> {
+        Err("no live busfactory session to connect to".into())
+    }
+}
+
+/// A session whose keyboard has accepted nobody: it answers, and says the client is a stranger.
+struct Strangers;
+
+impl SessionLink for Strangers {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({"sessions": []}))
+    }
+    fn target(&self) -> Result<String, String> {
+        Ok("01JCABCDEF0123456789XYZABC".into())
+    }
+    fn call(&self, _client: &str, request: Value) -> Result<Value, String> {
+        match request["op"].as_str() {
+            Some("capabilities") => Ok(json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []})),
+            _ => Err("this client is not accepted: ask the user to accept it at the busfactory keyboard".into()),
+        }
+    }
+}
+
+fn refusal(r: Result<CallToolResult, ErrorData>) -> ErrorData {
+    r.expect_err("a call to a tool that is not listed is a protocol error")
+}
+
+#[test]
+fn j476_a_server_with_no_live_session_does_not_list_or_answer_capability_allow() {
+    let (plain, _home) = common::server(Caps::default(), Redactor::new());
+    let (gone, _home2) = common::server(Caps::default(), Redactor::new());
+    for (what, server) in [("no link at all", plain), ("a link with no live session", gone.with_session(Arc::new(Gone)))] {
+        let listed = names(&server);
+        assert!(listed.iter().any(|n| n == "capability_list"), "{what}: capability_list stays: {listed:?}");
+        for tool in ["capability_allow", "capability_deny"] {
+            assert!(!listed.iter().any(|n| n == tool), "{what}: {tool} is not listed: {listed:?}");
+            let e = refusal(call(&server, tool, json!({"capability": "run"})));
+            assert_eq!(e.code.0, -32602, "{what}: {tool}");
+        }
+        assert!(!server.caps_for("claude-code").on("run"), "{what}");
+        let r = call(&server, "capability_list", json!({})).unwrap();
+        assert_ne!(r.is_error, Some(true), "{what}: {}", text(&r));
+    }
+}
+
+#[test]
+fn j476_a_client_that_was_not_accepted_is_refused() {
+    let (server, _home) = common::server(Caps::default(), Redactor::new());
+    let server = server.with_session(Arc::new(Strangers));
+    let listed = names(&server);
+    assert!(listed.iter().any(|n| n == "capability_list"), "{listed:?}");
+    for tool in ["capability_allow", "capability_deny"] {
+        assert!(!listed.iter().any(|n| n == tool), "{tool} is not listed for a client the keyboard has not accepted: {listed:?}");
+        let e = refusal(call(&server, tool, json!({"capability": "run"})));
+        assert_eq!(e.code.0, -32602, "{tool}");
+        assert!(e.message.contains("accept"), "the refusal says how to get accepted: {}", e.message);
+    }
+    assert!(!server.caps_for("claude-code").on("run"));
+    let listed = call(&server, "capability_list", json!({})).unwrap().structured_content.unwrap();
+    assert_eq!(listed["accepted"], false, "{listed}");
+}
+
+/// The session as `Tui` answers it, until it is told to go away.
+struct Flaky {
+    inner: Tui,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl SessionLink for Flaky {
+    fn list(&self) -> Result<Value, String> {
+        self.inner.list()
+    }
+    fn target(&self) -> Result<String, String> {
+        self.inner.target()
+    }
+    fn call(&self, client: &str, request: Value) -> Result<Value, String> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the session went away".into());
+        }
+        self.inner.call(client, request)
+    }
+}
+
+#[test]
+fn j476_one_failed_ask_keeps_the_accept_and_a_second_one_ends_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    token_file();
+    let (server, _home) = common::server(Caps::default(), Redactor::new());
+    let link = Arc::new(Flaky { inner: Tui { policy: Mutex::default(), asked: Mutex::default() }, down: false.into() });
+    let server = server.with_session(link.clone());
+    let can = |server: &Server| names_for(server, "claude-code").iter().any(|n| n == "capability_allow");
+    assert!(can(&server), "accepted while the session answers");
+    link.down.store(true, SeqCst);
+    assert!(can(&server), "one ask the session did not answer (busy, or a reconnect) is not a revoke");
+    assert!(!can(&server), "two in a row are: the session is gone");
+    let e = refusal(call(&server, "capability_allow", json!({"capability": "run"})));
+    assert_eq!(e.code.0, -32602);
+    link.down.store(false, SeqCst);
+    assert!(can(&server), "and it is back when the session answers and still knows the client");
 }

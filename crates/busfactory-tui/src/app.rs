@@ -96,6 +96,8 @@ pub struct Options {
     /// What a workflow run asks of the attachment: a check, or a step with `runtime = "attached"`
     /// (#353). The run's `workflow` tool holds the other end.
     pub steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// Closes a client's connection at the control socket: what `/attach revoke` sends (#474).
+    pub remote_kick: Option<tokio::sync::broadcast::Sender<String>>,
 }
 
 /// Validates the agent definition `name` (at `path`, if it has a file) and says what it found.
@@ -270,10 +272,34 @@ pub fn terminal_events<G: Graph>(
                 let Some(key) = key_from_crossterm(k) else { continue };
                 // The attachment's own lines and its panel are the keyboard's (#322): they
                 // never become a prompt, a command or a run.
+                // A connect request's pop-up has the keys while it is open (#474). The prompt line
+                // is not touched: what is on it stays, and it has the keys back afterwards.
+                if ui.attach.waiting().is_some() && !key.ctrl {
+                    match key.code {
+                        KeyCode::Esc => {
+                            let _ = crate::remote::keyboard("/attach deny", app, ui, now, step);
+                            ui.popup_typed.clear();
+                        }
+                        KeyCode::Enter => {
+                            let line = format!("/attach accept {}", ui.popup_typed);
+                            ui.popup_note = match crate::remote::keyboard(&line, app, ui, now, step) {
+                                Some(Err(why)) => why,
+                                _ => String::new(),
+                            };
+                            ui.popup_typed.clear();
+                        }
+                        KeyCode::Backspace => {
+                            ui.popup_typed.pop();
+                        }
+                        KeyCode::Char(c) if ui.popup_typed.len() < 8 => ui.popup_typed.push(c),
+                        _ => {}
+                    }
+                    continue;
+                }
                 if key.code == KeyCode::Esc && ui.presented.take().is_some() {
                     continue;
                 }
-                if key.code == KeyCode::Enter && !key.alt && ui.prompt.text.trim_start().starts_with("/attach") {
+                if key.code == KeyCode::Enter && !key.alt && (ui.prompt.text.trim_start().starts_with("/attach") || ui.prompt.text.trim_start().starts_with("/mcp")) {
                     let line = ui.prompt.text.clone();
                     if let Some(out) = crate::remote::keyboard(&line, app, ui, now, step) {
                         let _ = ui.prompt.take();
@@ -466,6 +492,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
 
     let mut ui = Ui::new(opts.theme);
     ui.attach = busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1);
+    if let Some(kick) = opts.remote_kick.take() {
+        ui.attach.set_kick(kick);
+    }
     ui.keys = opts.keys;
     ui.prompt = opts.prompt;
     let mut user = opts.user.take().unwrap_or_else(|| Box::new(|_| {}));
@@ -563,8 +592,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 None => std::future::pending().await,
             }
         };
+        let ticking = opts.remote_attach.0 || ui.attach.attach_on();
         let attach_tick = async {
-            if opts.remote_attach.0 {
+            if ticking {
                 attach_clock.tick().await;
             } else {
                 std::future::pending().await

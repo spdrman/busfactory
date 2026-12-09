@@ -6,6 +6,8 @@
 mod attach;
 mod audit;
 mod capability;
+mod cli_read;
+mod cmd;
 mod confirm;
 mod devq;
 mod limits;
@@ -36,7 +38,6 @@ use rmcp::{ErrorData, ServerHandler, ServiceExt};
 use serde_json::{json, Map, Value};
 
 use audit::AuditLog;
-pub use capability::Control;
 pub use confirm::ConfirmConfig;
 use confirm::Confirm;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
@@ -102,6 +103,8 @@ pub struct Caps {
     /// `--allow devq-control`: `devq_cancel` and `devq_retry`, on top of `--devq` (#420). They reach
     /// any job the token owns, and a retry can answer for an outcome nobody knows.
     pub devq_control: bool,
+    /// The command tools (#473): one capability each, as named in `docs/MCP.md`.
+    pub commands: std::collections::BTreeSet<String>,
     /// `--allow tools`: `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools (#477).
     pub tools: bool,
 }
@@ -118,6 +121,15 @@ impl Caps {
 
     /// Turns on what one `--allow` value names. `Err` is a value the server does not know.
     pub fn allow(&mut self, cap: &str) -> Result<(), String> {
+        if self.set(cap, true) {
+            Ok(())
+        } else {
+            Err(format!("--allow {cap:?} is not something the server can allow"))
+        }
+    }
+
+    /// Switches `cap` on or off. False for a name that is not a capability, and nothing changes.
+    pub(crate) fn set(&mut self, cap: &str, on: bool) -> bool {
         let flag = match cap {
             "write" => &mut self.write,
             "gates" => &mut self.gates,
@@ -133,10 +145,18 @@ impl Caps {
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
             "tools" => &mut self.tools,
-            other => return Err(format!("--allow {other:?} is not something the server can allow")),
+            other if cmd::CMDS.iter().any(|c| c.cap == other) => {
+                if on {
+                    self.commands.insert(other.to_owned());
+                } else {
+                    self.commands.remove(other);
+                }
+                return true;
+            }
+            _ => return false,
         };
-        *flag = true;
-        Ok(())
+        *flag = on;
+        true
     }
 
     /// Whether the `--allow` value `cap` is on.
@@ -156,7 +176,7 @@ impl Caps {
             "present" => self.present,
             "devq-control" => self.devq_control,
             "tools" => self.tools,
-            _ => false,
+            other => self.commands.contains(other),
         }
     }
 
@@ -170,6 +190,10 @@ pub struct Server {
     shared: Arc<capability::Shared>,
     project: PathBuf,
     config: PathBuf,
+    /// Every directory busfactory keeps things in, for the read tools of `cli_read` (J3, #472).
+    paths: Paths,
+    /// `<state>/workflow-runs`, where the scheduler keeps its journals (#480).
+    journals: PathBuf,
     /// Where installed extensions live: `<data>/extensions`.
     data: PathBuf,
     /// What `shorten` strips and puts `~` for, worked out once: the real and as-given forms.
@@ -188,6 +212,8 @@ pub struct Server {
     session_limiter: Mutex<RateLimiter>,
     /// The devq pool, for the devq tools (#420).
     devq: Option<devq::Devq>,
+    /// The binary the command tools start (#473).
+    commands: Option<PathBuf>,
     /// The token of the step this server handed its client and has no result for yet (#322).
     in_flight: Mutex<Option<(String, Instant)>>,
     redactor: Redactor,
@@ -228,14 +254,17 @@ impl Server {
                 "attach": caps.attach,
                 "present": caps.present,
                 "devq_control": caps.devq_control,
+                "commands": caps.commands,
                 "tools": caps.tools,
             }),
             true,
             std::time::Duration::ZERO,
         );
         Ok(Self {
-            shared: Arc::new(capability::Shared::new(caps, audit.clone())),
+            shared: Arc::new(capability::Shared::new(caps)),
             config: paths.config.clone(),
+            paths: paths.clone(),
+            journals: paths.state.join("workflow-runs"),
             data: paths.data.clone(),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
@@ -248,6 +277,7 @@ impl Server {
             runs: None,
             session: None,
             devq: None,
+            commands: None,
             session_limiter: Mutex::new(RateLimiter::new(SESSION_CHANGES_PER_MINUTE, Instant::now())),
             in_flight: Mutex::new(None),
             redactor,
@@ -257,7 +287,8 @@ impl Server {
 
     /// How runs are started (`--allow run`). Nothing is spawned until the first `workflow_run`,
     /// so a client that only reads never causes a session or a credential lookup.
-    pub fn with_runs(mut self, config: RunConfig) -> Self {
+    pub fn with_runs(mut self, mut config: RunConfig) -> Self {
+        config.journals = self.journals.clone();
         self.runs = Some(Arc::new(run::Runs::new(config)));
         self
     }
@@ -265,8 +296,14 @@ impl Server {
     /// The way into a live session (#274). Without it no session tool is listed, whatever the
     /// flags say.
     pub fn with_session(mut self, link: Arc<dyn SessionLink>) -> Self {
+        let _ = self.shared.link.set(link.clone());
         self.session = Some(link);
-        self.shared.session.store(true, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
+    /// The binary the command tools start (#473).
+    pub fn with_commands(mut self, program: PathBuf) -> Self {
+        self.commands = Some(program);
         self
     }
 
@@ -298,7 +335,7 @@ impl Server {
 
     /// The tools the process's flags enable, in the epic's table order. A tool that is off is not listed.
     pub fn tools(&self) -> Vec<Tool> {
-        listing(&self.caps(), self.session.is_some(), self.devq.is_some())
+        self.tools_for("client")
     }
 
     /// One `tools/call`, the only way in. It holds what a caller must not be able to skip: the
@@ -332,7 +369,9 @@ impl Server {
         let args = args.map_or(Value::Null, Value::Object);
         let (mut run, mut session) = (None, None);
         let who = client.map_or("client", |c| c.name.as_str());
-        let result = match self.admit(name, &args, now, &self.shared.merged(who)) {
+        // The session holds the truth: what the keyboard changed since the last call is learned here.
+        self.shared.sync(who);
+        let result = match self.admit(name, &args, now, who) {
             Ok(None) => self.dispatch(name, &args, who, now, &mut run, &mut session),
             Ok(Some(refused)) => Ok(refused),
             Err(e) => Err(e),
@@ -372,7 +411,8 @@ impl Server {
             let started = Instant::now();
             let args = args.map_or(Value::Null, Value::Object);
             let who = client.map_or("client", |c| c.name.as_str());
-            let result = match self.admit(name, &args, now, &self.shared.merged(who)) {
+            self.shared.sync(who);
+            let result = match self.admit(name, &args, now, who) {
                 Ok(None) => self.devq_tool(who, name, &args).await,
                 Ok(Some(refused)) => Ok(refused),
                 Err(e) => Err(e),
@@ -422,7 +462,7 @@ impl Server {
         name: &str,
         args: &Value,
         now: Instant,
-        caps: &Caps,
+        who: &str,
     ) -> Result<Option<CallToolResult>, ErrorData> {
         if args.to_string().len() > MAX_ARGS_BYTES {
             return Err(ErrorData::invalid_params(
@@ -430,12 +470,16 @@ impl Server {
                 None,
             ));
         }
-        if !listing(caps, self.session.is_some(), self.devq.is_some()).iter().any(|t| t.name == name) {
+        if !self.shared.tools_for(who).iter().any(|t| t.name == name) {
             // The name is the client's text, so it goes through the redactor like everything else.
             // A tool that exists but is off says which command turns it on.
-            let hint = self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
-                format!(": it is off. Enable it with /mcp allow {cap} at the keyboard{}", if capability::client_can(cap) { " or capability_allow" } else { "" })
-            });
+            let hint = if matches!(name, "capability_allow" | "capability_deny") {
+                ": it needs a live busfactory session that has accepted this client (the user accepts it at the keyboard with /attach accept <code>)".to_owned()
+            } else {
+                self.shared.cap_of_tool(name).map_or(String::new(), |cap| {
+                    format!(": it is off. Enable it with /mcp allow {cap} at the keyboard{}", if busfactory_core::mcp_caps::client_can(cap) { " or capability_allow" } else { "" })
+                })
+            };
             return Err(ErrorData::invalid_params(
                 format!("unknown tool {}{hint}", self.redactor.redact(name)),
                 None,
@@ -463,7 +507,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         // A step from busfactory is in flight on this server's client: anything that would start more
         // work through busfactory is a loop (#322).
-        if matches!(name, "workflow_run" | "agent_run" | "session_send" | "session_command" | "next_step") {
+        if matches!(name, "workflow_run" | "workflow_resume" | "agent_run" | "session_send" | "session_command" | "next_step") {
             let held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some((token, _)) = held.filter(|(_, until)| now < *until) {
                 return Ok(self.fail(format!("would loop (step {token} is in flight on this attachment)")));
@@ -490,36 +534,43 @@ impl Server {
             n if n.starts_with("capability_") => self.capability_tool(n, args, client),
             "workflow_run" => self.workflow_run(args, now, run),
             "agent_run" => self.agent_run(args, now, run),
+            "workflow_resume" => self.workflow_resume(args, now, run),
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
+            n if cmd::is_tool(n) => self.command_tool(n, args, now),
             n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
-            other => self.read_tool(other, args),
+            other => cli_read::call(self, other, args).unwrap_or_else(|| self.read_tool(other, args)),
         }
     }
 
     /// `{workflows:[{name, scope, path, description, ok, runnable, bundle?, error?}]}`, paths
     /// relative to the project or to `~`. `bundle` is the `.busfactory` file a workflow came from;
-    /// `ok` and `runnable` are false for a broken file and for a bundled workflow with a gate.
+    /// `ok` and `runnable` are false for a broken file, for a bundled workflow with a gate and for one
+    /// no runner can start; `runner` is `chain` or `scheduler` (#480) for the rest.
     fn list_workflows(&self) -> Value {
         let dirs = workflow::dirs(&self.project, Some(&self.config));
         let shorten = |text: &str| self.shorten(text);
         let rows: Vec<Value> = workflow::list(&dirs)
             .into_iter()
             .map(|found| {
+                let runner = found.runner();
                 let mut row = json!({
                     "name": found.name,
                     "scope": found.scope,
                     "path": shorten(&found.path.to_string_lossy().replace('\\', "/")),
                     "description": "",
                     // `ok` is what an older client reads as "can run", so a gated bundle is not ok.
-                    "ok": found.runnable().is_ok(),
-                    "runnable": found.runnable().is_ok(),
+                    "ok": runner.is_ok(),
+                    "runnable": runner.is_ok(),
                 });
+                if let Ok(r) = &runner {
+                    row["runner"] = json!(r);
+                }
                 if let Some(b) = &found.bundle {
                     row["bundle"] = json!(b);
                 }
-                match (&found.parsed, found.runnable()) {
+                match (&found.parsed, runner) {
                     (Ok(w), Ok(_)) => row["description"] = json!(w.description),
                     (Ok(w), Err(why)) => {
                         row["description"] = json!(w.description);
@@ -569,8 +620,10 @@ impl ServerHandler for Server {
         request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.shared.remember(&context.peer);
-        let tools = self.tools_for(context.client_info().as_ref().map_or("client", |c| c.name.as_str()));
+        let who = context.client_info();
+        let who = who.as_ref().map_or("client", |c| c.name.as_str());
+        self.shared.remember(&context.peer, who);
+        let tools = self.tools_for(who);
         let start = match request.and_then(|r| r.cursor) {
             None => 0,
             Some(c) => c
@@ -596,7 +649,7 @@ impl ServerHandler for Server {
             return Ok(stop);
         }
         let before = self.shared.epoch.load(std::sync::atomic::Ordering::SeqCst);
-        self.shared.remember(&context.peer);
+        self.shared.remember(&context.peer, client.as_ref().map_or("client", |c| c.name.as_str()));
         let answered = self
             .call_async(client.as_ref(), addr, &request.name, request.arguments, Instant::now())
             .await
@@ -705,7 +758,7 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
+pub(crate) fn listing(caps: &Caps, session: bool, devq: bool, changeable: bool) -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -715,6 +768,7 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
             "description": { "type": "string" },
             "ok": { "type": "boolean" },
             "runnable": { "type": "boolean" },
+            "runner": { "type": "string", "enum": ["chain", "scheduler"] },
             "bundle": { "type": "string" },
             "error": { "type": "string" },
         },
@@ -742,7 +796,8 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
         ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false),
     )];
     tools.extend(read::tools());
-    tools.extend(capability::tools());
+    tools.extend(cli_read::tools());
+    tools.extend(capability::tools(changeable));
     if caps.write {
         tools.extend(write::tools());
     }
@@ -756,6 +811,7 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool) -> Vec<Tool> {
     if devq {
         tools.extend(devq::tools(caps.devq_control));
     }
+    tools.extend(cmd::tools(|cap| caps.on(cap)));
     if caps.tools {
         tools.extend(tools_cap::tools());
     }

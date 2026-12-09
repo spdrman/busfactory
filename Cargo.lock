@@ -556,6 +556,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "indexmap",
+ "rand 0.9.5",
  "regex",
  "rusqlite",
  "rustix 1.1.6",
@@ -564,6 +565,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "smol_str",
+ "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -700,6 +702,7 @@ dependencies = [
  "busfactory-devq-core",
  "busfactory-extension",
  "busfactory-testkit",
+ "busfactory-trace",
  "http",
  "rand 0.9.5",
  "rmcp",
@@ -708,6 +711,7 @@ dependencies = [
  "tokio",
  "tracing",
  "ulid",
+ "uuid",
 ]
 
 [[package]]

@@ -120,7 +120,7 @@ fn tab_opens_a_completion_popup_for_commands_and_agents() {
     for _ in help..items.len() - 1 {
         r.key(K::Tab);
     }
-    for c in ["/logout", "/devq"] {
+    for c in ["/devq", "/mcp"] {
         assert!(r.text().contains(c), "the popup lacks {c} at the end");
     }
     // One more wraps to the first, and one after that is /delegate.
