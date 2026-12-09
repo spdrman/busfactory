@@ -35,6 +35,7 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 
 * On Linux an external CLI runs under a subreaper helper, so what it spawns ends with the attempt.
 * The desktop window stays on the app's own pages, and its designer cannot write a shell gate.
+* What a workflow run keeps on disk (its task, each step's answer, why a step failed) goes through the redactor. A resumed run reads that copy, so a key typed into a task is not carried over (#462).
 
 ### Fixed
 
