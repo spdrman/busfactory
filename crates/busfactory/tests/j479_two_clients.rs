@@ -29,7 +29,7 @@ use busfactory_testkit::xdg_temp;
 use common::mcp_client::{mcp_command, McpClient, Protocol};
 use common::{busfactory, stderr};
 use indexmap::IndexMap;
-use serde_json::{json, Value};
+use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
