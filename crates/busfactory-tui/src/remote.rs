@@ -5,8 +5,8 @@
 //!
 //! What stays the keyboard's is decided by what a line would do (`effect`), never by the
 //! command's name, so an alias or a later command is covered: ending the session, any
-//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening any screen with
-//! live letter keys (`/accounts`, `/model`, `/agents`, `/workflow list`), and opening or closing an
+//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening a screen with
+//! live letter keys that `remote_answer` has no answer for (those it has are answered as data, #471), and opening or closing an
 //! inert one (help, cost, status) while the user has a screen open or is typing (`busy`). A permission
 //! prompt is answered by a client only when the session was started with `--control-permission`,
 //! and `/login` opens a masked key entry, which is the keyboard's too.
@@ -162,24 +162,45 @@ fn busy_screen(cx: &Context, ui: &Ui) -> Option<&'static str> {
 fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, String> {
     let word = line.split_whitespace().next().unwrap_or(line);
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
+    // The MCP tool that does the job, or the plain fact that none does yet.
+    let covered_by = || {
+        let has = |f: fn(&Command) -> bool| msgs.iter().any(|m| matches!(m.inner(), Msg::Command(c) if f(c)));
+        if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
+            "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
+        } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
+            "workflow_create and workflow_update (--allow write) cover it"
+        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
+            "devq_list, devq_status and devq_workers (--devq) cover it"
+        } else if has(|c| matches!(c, Command::Permission { .. }))
+            || msgs.iter().any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
+        {
+            "session_status lists the prompts and session_permission answers one (--allow permission)"
+        } else {
+            "no MCP tool covers it yet"
+        }
+    };
     if effects.contains(&Effect::Quits) {
         return Err(format!(
-            "{word} would end the session, and only the keyboard can do that"
+            "{word} would end the session, and only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Confirms) {
         return Err(format!(
-            "{word} asks for a confirmation, and only the keyboard can give one"
+            "{word} asks for a confirmation, and only the keyboard can give one ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Writes) {
         return Err(format!(
-            "{word} writes files, which only the keyboard can do from a session"
+            "{word} writes files, which only the keyboard can do from a session ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Keys) {
         return Err(format!(
-            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that"
+            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if let (true, Some(busy)) = (effects.contains(&Effect::Screen), busy) {
@@ -484,6 +505,11 @@ pub fn handle<G: Graph>(
             let looping = matches!(ask, Ask::Send { .. } | Ask::Command { .. })
                 .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
                 .flatten();
+            // A screen command is answered from the session's state, and nothing opens (#471).
+            let shown = match &ask {
+                Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
+                _ => None,
+            };
             let answer = match &ask {
                 _ if looping.is_some() => {
                     let why = format!(
@@ -518,6 +544,26 @@ pub fn handle<G: Graph>(
                     }
                     answer
                 }
+                _ if shown.is_some() => match shown {
+                    Some(Ok(mut out)) => {
+                        mask_json(&mut out);
+                        let Ask::Command { line } = &ask else { unreachable!("only a command is answered") };
+                        let said = format!("answered {}", short(line, 80));
+                        note_row(app, step, &name, said)?;
+                        Ok(out)
+                    }
+                    Some(Err(why)) => {
+                        step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?;
+                        Err(why)
+                    }
+                    None => Err(String::new()),
+                },
                 Ask::Status => Ok(status(app, ui.remote.as_deref())),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {

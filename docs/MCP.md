@@ -159,7 +159,7 @@ The session tools act on a terminal session that is already open (`busfactory` o
 | `session_list` | `{sessions:[{id, cwd, lead, model, started}]}`, oldest first |
 | `session_status` | `{lead, cards:[{run, agent, model, status, via?, client?}], permissions:[{id, run, agent, tool, summary}], client}` |
 | `session_send {text}` | the text as a prompt on my prompt line: a message to the running lead, or the lead's first prompt. A slash line is refused (use `session_command`) |
-| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), opening a screen or menu with live letter keys (`/accounts`, `/model`, `/agents`, `/workflow list`) or moving the focus, which is refused even when I am idle because my next keystroke would drive it, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
+| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), a screen or menu with live letter keys: `/workflow list`, `/workflow show <name>`, `/agents`, `/accounts`, `/model` and `/log` are answered with structured content read from the session and nothing opens on my screen, and the ones that have no answer yet (`/runs`, `/sessions`, `/tap`, `/devq`, `/login`) or that move the focus are refused even when I am idle because my next keystroke would drive them; every refusal names the MCP tool that covers the command, or says that none does yet, and an answered line is tagged `mcp` in the session log, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
 | `session_cancel {run}` | `/cancel @<run>` as typed: an id, a prefix of one, an agent or `lead`. A worker is cancelled at once; the lead asks first, so a client cannot cancel it (only the keyboard answers a confirmation) |
 | `session_transcript {run?}` | the run's transcript (the lead's without `run`), its last 32 KiB, wrapped as data with busfactory's markers escaped, and the last 200 session log rows |
 | `session_permission {id, decision}` | answers the permission prompt my screen shows (`allow`, `allow_session`, `deny`). Only with `--allow permission` here **and** a session started with `busfactory --control-permission`; without the second, the session refuses and the prompt stays mine |
@@ -304,6 +304,127 @@ There are no subscriptions. A client that wants to follow a run polls `run_statu
 | `author_workflow` | `goal`, `scope?` | writing a new workflow: the format, every agent of the roster, the four shipped examples as fenced TOML marked as data, and the house rules; it ends by asking the model to call `workflow_validate` before `workflow_create` |
 | `review_workflow` | `name`, `scope?` | looking for summaries nobody reads, gates that cannot block and `on_fail` in the wrong place; the file and the validator's findings are embedded as data |
 | `explain_run` | `run` | explaining a run; points the model at `run_status` and the two run resources, and says "runs are not enabled on this server" without `--allow run` |
+
+## Coverage map
+
+Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision. It also lists the tools the server offers (every `--allow` value on, without `--devq`) and fails when a tool a row names is not one of them, when a listed tool is named nowhere, or when a "Planned in" cell names an issue this paragraph does not. The rows planned in a sibling task stay that way until that task's own PR fills them.
+
+| Command | MCP tool | Capability | Left out because | Planned in |
+|---|---|---|---|---|
+| `run` | - | - | - | #473 |
+| `init` | - | - | - | #473 |
+| `doctor` | - | - | - | #472 |
+| `version` | - | - | - | #472 |
+| `completions` | - | - | only makes sense in a shell, which a client does not have | - |
+| `mcp` | - | - | this is the server itself | - |
+| `config path` | - | - | - | #472 |
+| `config show` | - | - | - | #472 |
+| `config validate` | - | - | - | #472 |
+| `config init` | - | - | - | #473 |
+| `config edit` | - | - | opens the user's editor, so it needs a person at a terminal | - |
+| `schedule print` | - | - | - | #472 |
+| `handoff list` | - | - | - | #472 |
+| `handoff show` | - | - | - | #472 |
+| `handoff create` | - | - | - | #473 |
+| `ledger show` | - | - | - | #472 |
+| `ledger new` | - | - | - | #473 |
+| `ledger update` | - | - | - | #473 |
+| `memory recall` | - | - | - | #472 |
+| `memory add` | - | - | - | #473 |
+| `memory index` | - | - | - | #473 |
+| `agent list` | `agent_list` | `default` (read-only) | - | - |
+| `agent show` | - | - | - | #472 |
+| `agent where` | - | - | - | #472 |
+| `agent stats` | - | - | - | #472 |
+| `agent validate` | - | - | - | #472 |
+| `agent new` | - | - | - | #473 |
+| `agent import` | - | - | - | #473 |
+| `agent eval` | - | - | - | #473 |
+| `skill list` | - | - | - | #472 |
+| `skill show` | - | - | - | #472 |
+| `skill validate` | - | - | - | #472 |
+| `skill import` | - | - | - | #473 |
+| `account add` | - | - | takes a key, and no key crosses MCP in either direction | - |
+| `account list` | - | - | - | #472 |
+| `account show` | - | - | - | #472 |
+| `account test` | - | - | spends the account's key against the provider, so it stays at the keyboard | - |
+| `account remove` | - | - | credential state is changed by a person, not a client | - |
+| `account enable` | - | - | credential state is changed by a person, not a client | - |
+| `account disable` | - | - | credential state is changed by a person, not a client | - |
+| `account revoke` | - | - | forgets a key, and no key crosses MCP | - |
+| `session list` | - | - | - | #472 |
+| `session show` | - | - | - | #472 |
+| `session export` | - | - | - | #472 |
+| `session log` | - | - | - | #472 |
+| `session replay` | - | - | - | #472 |
+| `session resume` | - | - | opens the session on the terminal, which is a screen | - |
+| `session prune` | - | - | - | #473 |
+| `workflow list` | `workflow_list` | `default` (read-only) | - | - |
+| `workflow show` | `workflow_get` | `default` (read-only) | - | - |
+| `workflow validate` | `workflow_validate` | `default` (read-only) | - | - |
+| `workflow plan` | `workflow_plan` | `default` (read-only) | - | - |
+| `workflow run` | `workflow_run` | `--allow run` | - | - |
+| `workflow resume` | - | - | - | #480 |
+| `workflow pack` | - | - | - | #473 |
+| `workflow install` | - | - | - | #473 |
+| `workflow diff` | - | - | - | #473 |
+| `workflow manifest` | - | - | - | #473 |
+| `workflow export` | - | - | - | #473 |
+| `runs list` | - | - | - | #472 |
+| `runs inspect` | - | - | - | #472 |
+| `runs replay` | - | - | - | #472 |
+| `runs compare` | - | - | - | #472 |
+| `runs repro` | - | - | - | #472 |
+| `runs rerun` | - | - | - | #473 |
+| `sessions list` | - | - | - | #472 |
+| `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
+| `sessions send` | - | - | - | #478 |
+| `sessions hooks install` | - | - | - | #478 |
+| `sessions hooks uninstall` | - | - | - | #478 |
+| `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
+| `sessions fork` | - | - | - | #473 |
+| `extensions search` | - | - | - | #477 |
+| `extensions install` | - | - | - | #477 |
+| `extensions verify` | - | - | - | #477 |
+| `extensions update` | - | - | - | #477 |
+| `extensions list` | - | - | - | #477 |
+| `extensions enable` | - | - | - | #477 |
+| `extensions disable` | - | - | - | #477 |
+| `extensions pin` | - | - | - | #477 |
+| `extensions unpin` | - | - | - | #477 |
+| `extensions rollback` | - | - | - | #477 |
+| `extensions remove` | - | - | - | #477 |
+| `extensions test` | - | - | - | #473 |
+| `extensions publish` | - | - | sends an extension off the machine, so a person does it | - |
+
+The live-session tools (`session_list`, `session_send` and the rest, see Live sessions) work on sessions of a running terminal and have no command of their own, so they are not rows in this table. They, `workflow_create` and `workflow_update` (`--allow write`), and the other tools no command stands behind are in the second table below. `demo` is hidden from `--help` and is not listed.
+
+### Tools with no command of their own
+
+These are listed by the server and no single `busfactory` command stands behind them, so they have no row above. The test checks that every tool the server lists is named in one of the two tables.
+
+| Tool | Capability | What it is for |
+|---|---|---|
+| `workflow_explain` | `default` (read-only) | what a workflow does, step by step |
+| `workflow_dry_run` | `default` (read-only) | a draft's plan, without writing it |
+| `workflow_create` | `--allow write` | a new workflow file |
+| `workflow_update` | `--allow write` | replacing a workflow file |
+| `agent_run` | `--allow run` | starts one agent |
+| `run_status` | `--allow run` | the state of a run this server started |
+| `run_cancel` | `--allow run` | cancels a run this server started |
+| `session_list` | `--allow session-list` | the live sessions a client can reach |
+| `session_status` | `--allow session-status` | one live session's lead, cards and open prompts |
+| `session_send` | `--allow session-send` | a prompt to the live session's lead |
+| `session_command` | `--allow session-command` | a slash command line in the live session |
+| `session_cancel` | `--allow session-cancel` | cancels a run of the live session |
+| `session_transcript` | `--allow session-transcript` | a run's transcript |
+| `session_permission` | `--allow permission` | answers the session's permission prompt |
+| `session_present` | `--allow present` | a read-only panel on the session's screen |
+| `busfactory_attach` | `--allow attach` | asks to attach an agent session to the live one |
+| `next_step` | `--allow attach` | the next step the live session queued |
+| `step_ack` | `--allow attach` | says the step has begun |
+| `step_result` | `--allow attach` | answers the step |
+| `step_tool_call` | `--allow attach` | reports one tool call made for the step |
 
 ## Limits and the audit log
 
