@@ -14,6 +14,8 @@
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use ulid::Ulid;
 
 /// How long a request waits for the keyboard.
@@ -177,6 +179,31 @@ struct Attachment {
     client: String,
 }
 
+/// A client the keyboard accepted (#474). Only a hash of its token is kept, bound to the client
+/// name and this process's boot nonce; the token itself waits in `handout` until the client
+/// collects it, once.
+struct Grant {
+    client: String,
+    hash: [u8; 32],
+    attach: bool,
+    present: bool,
+    handout: Option<String>,
+}
+
+/// What the accept pop-up shows for the request that waits for the keyboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub client: String,
+    pub wants: &'static str,
+    pub code: String,
+}
+
+/// The hash a token is kept as: the boot nonce and the client name go in with it, so a token is
+/// good for one client of this process only.
+fn digest(boot: &str, client: &str, token: &str) -> [u8; 32] {
+    Sha256::digest(format!("{boot}\0{client}\0{token}")).into()
+}
+
 /// What a workflow run asks the session's loop, which owns the registry (#353).
 pub enum Dispatch {
     /// Is a session attached and free? Asked before a workflow with an attached step starts.
@@ -201,6 +228,13 @@ pub struct StepEnd {
 pub struct Attachments {
     attach_on: bool,
     present_on: bool,
+    /// Set at the keyboard while the session runs; it wins over `--control-permission`.
+    permission: Option<bool>,
+    /// The accept pop-up (on unless the keyboard turns it off).
+    popup: bool,
+    boot: String,
+    grants: Vec<Grant>,
+    kick: Option<tokio::sync::broadcast::Sender<String>>,
     lineage: String,
     pending: Option<Pending>,
     attachment: Option<Attachment>,
@@ -237,6 +271,11 @@ impl Attachments {
         Self {
             attach_on: attach,
             present_on: present,
+            permission: None,
+            popup: true,
+            boot: format!("boot-{}", Ulid::new()),
+            grants: Vec::new(),
+            kick: None,
             lineage: format!("lin-{}", Ulid::new()),
             pending: None,
             attachment: None,
@@ -321,6 +360,132 @@ impl Attachments {
         notes
     }
 
+    /// Where a revoke tells the control socket to close a client's connection (#474).
+    pub fn set_kick(&mut self, tx: tokio::sync::broadcast::Sender<String>) {
+        self.kick = Some(tx);
+    }
+
+    pub fn attach_on(&self) -> bool {
+        self.attach_on
+    }
+
+    /// The runtime setting of `--control-permission`, once the keyboard has set one.
+    pub fn permission(&self) -> Option<bool> {
+        self.permission
+    }
+
+    pub fn set_popup(&mut self, on: bool) {
+        self.popup = on;
+    }
+
+    /// Switches one control flag (`attach`, `present` or `permission`). The line is for the log.
+    pub fn set_flag(&mut self, flag: &str, on: bool) -> Result<String, String> {
+        let state = if on { "on" } else { "off" };
+        match flag {
+            "attach" => {
+                self.attach_on = on;
+                if !on {
+                    self.attachment = None;
+                    self.pending.take_if(|p| matches!(p.wants, Wants::Attach { .. }));
+                }
+            }
+            "present" => {
+                self.present_on = on;
+                if !on {
+                    self.presenter = None;
+                    self.pending.take_if(|p| matches!(p.wants, Wants::Present(_)));
+                }
+            }
+            "permission" => self.permission = Some(on),
+            _ => return Err("/attach control <attach|present|permission> <on|off>".into()),
+        }
+        Ok(format!("control {flag} {state} at the keyboard"))
+    }
+
+    /// The request the pop-up is for, while the pop-up is on.
+    pub fn waiting(&self) -> Option<Waiting> {
+        let p = self.pending.as_ref().filter(|_| self.popup)?;
+        Some(Waiting {
+            client: p.client.clone(),
+            wants: match p.wants {
+                Wants::Attach { .. } => "attach this session",
+                Wants::Present(_) => "show panels",
+            },
+            code: p.code.clone(),
+        })
+    }
+
+    /// Whether a first request opens the pop-up (it is on).
+    pub fn waiting_allowed(&self) -> bool {
+        self.popup
+    }
+
+    /// Whether the client's panels already show without asking.
+    pub fn presenting(&self, client: &str) -> bool {
+        self.presenter.as_deref() == Some(client)
+    }
+
+    /// Who is accepted and what for, one line. `controller` is the client connected now.
+    pub fn list(&self, controller: Option<&str>) -> String {
+        let mut parts = vec![format!("controller: {}", controller.unwrap_or("none"))];
+        for g in &self.grants {
+            let what: Vec<&str> = [(g.attach, "attach"), (g.present, "present")]
+                .iter()
+                .filter_map(|(on, n)| on.then_some(*n))
+                .collect();
+            parts.push(format!("accepted: {} ({})", g.client, what.join(", ")));
+        }
+        if self.grants.is_empty() {
+            parts.push("nobody is accepted".into());
+        }
+        parts.join("; ")
+    }
+
+    /// The token a client was just accepted with, once. After this only its hash is held.
+    pub fn take_token(&mut self, client: &str) -> Option<String> {
+        self.grants.iter_mut().find(|g| g.client == client)?.handout.take()
+    }
+
+    /// A client shows the token it was handed: it is attached again, or its panels show again,
+    /// without being asked. A token that is not the one this process gave this name is refused.
+    pub fn resume(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {
+        self.expire(now);
+        let want = digest(&self.boot, client, token);
+        let Some((attach, present)) = self
+            .grants
+            .iter()
+            .find(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
+            .map(|g| (g.attach, g.present))
+        else {
+            return Err("that is not a token this session gave this client, so it is asked again".into());
+        };
+        if present && self.present_on {
+            self.presenter = Some(client.to_owned());
+        }
+        if attach && self.attach_on && self.attachment.is_none() {
+            self.attachment = Some(Attachment {
+                id: format!("att-{}", Ulid::new()),
+                client: client.to_owned(),
+            });
+        }
+        Ok(json!({"status": "resumed"}))
+    }
+
+    /// The keyboard drops a client: its grant, its attachment and panels, and its connection.
+    /// The lines are for the log.
+    pub fn revoke(&mut self, client: &str) -> Result<Vec<String>, String> {
+        if client.is_empty() {
+            return Err("/attach revoke <client>".into());
+        }
+        self.grants.retain(|g| g.client != client);
+        let mut notes = self.detach(client);
+        if let Some(k) = &self.kick {
+            let _ = k.send(client.to_owned());
+        }
+        notes.push(format!("{client} revoked at the keyboard, its connection is closed and its token is dead"));
+        Ok(notes)
+    }
+
     /// This session's token in the chain of sessions that drive each other.
     pub fn lineage(&self) -> &str {
         &self.lineage
@@ -346,6 +511,19 @@ impl Attachments {
         who: (Option<u32>, Option<&str>),
         now: Instant,
     ) -> Result<Value, String> {
+        self.request_attach_requiring(client, label, lineage, who, &[], now)
+    }
+
+    /// `request_attach` for a session that also declares what its steps need (`requires`).
+    pub fn request_attach_requiring(
+        &mut self,
+        client: &str,
+        label: Option<&str>,
+        lineage: &[String],
+        who: (Option<u32>, Option<&str>),
+        _requires: &[String],
+        now: Instant,
+    ) -> Result<Value, String> {
         if !self.attach_on {
             return Err(
                 "attaching is off: this session was not started with --control-attach".into(),
@@ -360,7 +538,12 @@ impl Attachments {
         self.expire(now);
         if let Some(a) = &self.attachment {
             return if a.client == client {
-                Ok(json!({"status": "attached", "attachment": a.id}))
+                let id = a.id.clone();
+                let mut out = json!({"status": "attached", "attachment": id});
+                if let Some(token) = self.take_token(client) {
+                    out["client_token"] = json!(token);
+                }
+                Ok(out)
             } else {
                 Err(format!(
                     "already attached: {} holds this session, one at a time",
@@ -430,6 +613,17 @@ impl Attachments {
                 "nothing is waiting to be accepted".into()
             });
         };
+        let token = format!("cl-{}", rand::random::<[u8; 32]>().iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let (attach, present) = (matches!(p.wants, Wants::Attach { .. }), matches!(p.wants, Wants::Present(_)));
+        let old = self.grants.iter().find(|g| g.client == p.client).map(|g| (g.attach, g.present));
+        self.grants.retain(|g| g.client != p.client);
+        self.grants.push(Grant {
+            client: p.client.clone(),
+            hash: digest(&self.boot, &p.client, &token),
+            attach: attach || old.is_some_and(|o| o.0),
+            present: present || old.is_some_and(|o| o.1),
+            handout: Some(token),
+        });
         Ok(match p.wants {
             Wants::Attach { .. } => {
                 let id = format!("att-{}", Ulid::new());

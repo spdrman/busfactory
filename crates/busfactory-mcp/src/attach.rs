@@ -94,6 +94,31 @@ fn list(server: &Server, v: Option<&Value>) -> Vec<String> {
 const POLL: Duration = Duration::from_secs(3);
 const WAIT_MAX: Duration = Duration::from_secs(20);
 
+/// Where this client keeps the token busfactory handed it: `BUSFACTORY_CLIENT_TOKEN_FILE`, or
+/// `~/.local/state/busfactory/accept/<client>.token`.
+fn token_file(client: &str) -> Option<std::path::PathBuf> {
+    if let Some(f) = std::env::var_os("BUSFACTORY_CLIENT_TOKEN_FILE") {
+        return Some(f.into());
+    }
+    let safe: String = client
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
+    let home = std::env::var_os("HOME")?;
+    Some(std::path::Path::new(&home).join(".local/state/busfactory/accept").join(format!("{}.token", safe.trim_start_matches('.'))))
+}
+
+/// The file 0600 in a directory 0700.
+fn store_token(file: &std::path::Path, token: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Some(dir) = file.parent() {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
+    f.write_all(token.as_bytes())
+}
+
 impl Server {
     /// `next_step` with `wait_ms`: asks until a step comes or the wait (at most 20 s) is spent,
     /// without holding the thread.
@@ -209,6 +234,13 @@ impl Server {
             }
         };
         *session = link.target().ok();
+        // A client that was accepted before shows the token it was handed, so the session knows it
+        // from a stranger that only reuses its name. A refused resume changes nothing: it is asked.
+        let resumes = matches!(name, "busfactory_attach" | "session_present");
+        let file = token_file(client);
+        if let (true, Some(token)) = (resumes, file.as_deref().and_then(|f| std::fs::read_to_string(f).ok())) {
+            let _ = link.call(client, json!({ "op": "resume", "client_token": token.trim() }));
+        }
         let change = !matches!(name, "next_step" | "step_ack" | "step_tool_call");
         if change {
             let limited = self
@@ -232,10 +264,18 @@ impl Server {
                 *held = None;
             }
         }
-        let answer = match answer {
+        let mut answer = match answer {
             Ok(a) => a,
             Err(why) => return Ok(self.fail(why)),
         };
+        // The token the session hands back goes to a private file, never to the agent.
+        if let Some(token) = answer.as_object_mut().and_then(|o| o.remove("client_token")) {
+            if let (Some(f), Some(t)) = (file.as_deref(), token.as_str()) {
+                if let Err(e) = store_token(f, t) {
+                    return Ok(self.fail(format!("accepted, but the client token could not be stored: {e}")));
+                }
+            }
+        }
         // An interrupt ends the wait: the step is over, and a late result would be refused.
         if answer["interrupt"].as_bool() == Some(true) {
             let mut held = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
