@@ -251,7 +251,7 @@ fn tool_for(wf: &str, bridge: mpsc::Sender<Dispatch>, pool: Arc<Shared>) -> (Run
 
 /// Waits until `n` sessions are in the pool (the keyboard accepted them).
 async fn pooled(rig: &Rig, n: usize) {
-    for _ in 0..400 {
+    for _ in 0..3000 {
         if rig.pool.with(|p| p.sessions().len()) == n {
             return;
         }

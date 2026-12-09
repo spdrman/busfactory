@@ -394,7 +394,7 @@ pub fn status<G: Graph>(app: &App<G>, client: Option<&str>, attach: &busfactory_
         // The attached steps of a workflow: queued, running or ended, and the session each is on.
         "attached_queue": attach.queue(),
         // How many sessions are attached and in the pool right now: `workflow plan` reads it.
-        "attached_sessions": attach.status()["sessions"].as_array().map_or(0, Vec::len),
+        "attached_sessions": attach.status()["pool"].as_array().map_or(0, Vec::len),
     })
 }
 

@@ -414,17 +414,17 @@ pub fn plan(
 /// control socket (a status read never takes the controller slot). None when none answers.
 fn attached_in_live_session(session: Option<&str>) -> Option<usize> {
     #[cfg(unix)]
-    {
+    let asked = {
         use busfactory_mcp::SessionLink;
         let link = busfactory_control::Link::new(busfactory_control::default_runtime_dir(), session.map(str::to_owned));
-        let status = link.call_quick("workflow-plan", serde_json::json!({"op": "status"})).ok()?;
-        return status["attached_sessions"].as_u64().map(|n| n as usize);
-    }
+        link.call_quick("workflow-plan", serde_json::json!({"op": "status"})).ok()
+    };
     #[cfg(not(unix))]
-    {
+    let asked: Option<Value> = {
         let _ = session;
         None
-    }
+    };
+    asked?["attached_sessions"].as_u64().map(|n| n as usize)
 }
 
 /// A plan saved with `plan --dry-run --json`. One whose stored hash does not match its content

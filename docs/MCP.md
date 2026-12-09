@@ -349,7 +349,7 @@ refuses attached steps, the pool is started from the session side). The rows of 
 attached steps starts.
 `busfactory workflow plan --dry-run` prints `attached sessions: needs N ... at its widest point, M attached now` (and says how
 many are short) and puts `attached_sessions {needed, available}` in the JSON. `available` is how many sessions are attached to the live session: the plan asks it over its control socket
-(`--session <id>`, or the only live one; the status answer carries `attached_sessions`), and `--attached-now N` overrides that. With no
+(`--session <id>`, or the only live one; the status answer carries `attached_sessions`, and `/attach status` lists the pool's sessions), and `--attached-now N` overrides that. With no
 live session it is not known. The width (`widest`) counts the attached steps that sit at the same depth of the routes, and `needed` is the smaller of
 that and `max_parallel` (one when the workflow names none), because the run takes that many lanes at a time; the printed plan says both when they differ.
 `needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer

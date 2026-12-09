@@ -1071,6 +1071,8 @@ impl Attachments {
             "requires": self.attachments.first().map(|a| &a.requires),
             "sessions": self.attachments.iter().map(|a| json!({"id": a.id, "client": a.client})).collect::<Vec<_>>(),
             "queue": self.queue(),
+            // The pool's view of the same sessions: where each one works, on what model, and how many steps it takes.
+            "pool": self.pool.with(|p| p.sessions().iter().map(|s| json!({"name": s.name, "cwd": s.cwd, "model": s.model, "capacity": s.capacity})).collect::<Vec<_>>()),
             "waiting": self.pending.as_ref().map(|p| p.client.as_str()),
             "steps": self.steps.iter().rev().take(5).map(Step::row).collect::<Vec<_>>(),
         })
