@@ -114,6 +114,27 @@ fn j473_every_tool_says_whether_it_changes_things() {
 }
 
 #[test]
+fn j473_destructive_hint_is_true_for_every_tool_that_deletes_overwrites_or_forces() {
+    // The tools whose command deletes, prunes, overwrites, or takes a force or apply flag.
+    let destructive = [
+        "workflow_pack",
+        "workflow_install",
+        "workflow_export",
+        "ledger_update",
+        "memory_index",
+        "session_prune",
+    ];
+    for (tool, cap) in TOOLS {
+        let mut caps = Caps::default();
+        caps.allow(cap).unwrap();
+        let (server, _home) = common::server(caps, Redactor::new());
+        let t = server.tools().into_iter().find(|t| t.name == tool).expect(tool);
+        let hint = t.annotations.expect("annotations").destructive_hint;
+        assert_eq!(hint, Some(destructive.contains(&tool)), "{tool}");
+    }
+}
+
+#[test]
 fn j473_the_child_gets_the_command_and_its_arguments_after_a_double_dash() {
     let mut caps = Caps::default();
     for cap in ["workflow-pack", "agent-new", "memory-add", "workflow-manifest"] {
