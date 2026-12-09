@@ -1073,3 +1073,9 @@ The B1.5 gate record says payloads stay out of the bridge, and #311 asks for tra
 I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and a new `gate` command needs its own yes. A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
 
 **Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.
+
+## #312 the desktop app starts runs through the busfactory command
+
+The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
+
+Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.

@@ -31,10 +31,13 @@ tauri-build = { version = "=2.7.4", features = [] }
 tauri = { version = "=2.12.5", features = [] }
 aibus-bridge = { path = "../../crates/aibus-bridge" }
 aibus-core = { path = "../../crates/aibus-core" }
+aibus-extension = { path = "../../crates/aibus-extension" }
 aibus-supervisor = { path = "../../crates/aibus-supervisor" }
 aibus-trace = { path = "../../crates/aibus-trace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
 tempfile = "3"

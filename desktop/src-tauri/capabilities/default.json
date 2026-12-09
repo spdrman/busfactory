@@ -7,6 +7,12 @@
     "allow-artifact-open",
     "allow-bridge",
     "allow-designer",
-    "allow-fixture-start"
+    "allow-fixture-start",
+    "allow-provider-overview",
+    "allow-provider-probe",
+    "allow-run-cancel",
+    "allow-run-overview",
+    "allow-workflow-resume",
+    "allow-workflow-start"
   ]
 }

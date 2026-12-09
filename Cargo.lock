@@ -92,6 +92,7 @@ name = "aibus-bridge"
 version = "0.2.1"
 dependencies = [
  "aibus-core",
+ "aibus-extension",
  "aibus-trace",
  "serde",
  "serde_json",

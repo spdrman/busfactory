@@ -7,6 +7,12 @@ fn main() {
             "bridge",
             "designer",
             "fixture_start",
+            "provider_overview",
+            "provider_probe",
+            "run_cancel",
+            "run_overview",
+            "workflow_resume",
+            "workflow_start",
         ]),
     ))
     .expect("tauri build");
