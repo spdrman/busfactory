@@ -186,6 +186,20 @@ fn j472_handoff_list_and_show_stay_inside_the_handoff_directory() {
     }
 }
 
+/// The newest of nothing is an empty answer, so a client can call the tool as it is on a fresh
+/// setup; a topic the client named that has nothing is still a miss.
+#[test]
+fn j472_the_newest_handoff_or_ledger_of_nothing_is_an_empty_answer() {
+    let (server, _home) = common::server(Caps::default(), Redactor::new());
+    let h = structured(&server, "handoff_show", json!({}));
+    assert_eq!(h["path"], Value::Null);
+    let l = structured(&server, "ledger_show", json!({}));
+    assert_eq!(l["topic"], Value::Null);
+    assert_eq!(l["sections"], json!({}));
+    assert_eq!(call(&server, "handoff_show", json!({ "topic": "nope" })).is_error, Some(true));
+    assert_eq!(call(&server, "ledger_show", json!({ "topic": "nope" })).is_error, Some(true));
+}
+
 #[test]
 fn j472_ledger_show_reads_a_topic_and_refuses_a_missing_one() {
     let (server, _home) = planted();

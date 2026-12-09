@@ -14,7 +14,7 @@ pub(super) fn tools() -> Vec<Tool> {
         "The continuity ledger of a topic (the newest one's when it is left out), section by section.",
         json!({ "topic": { "type": "string" } }),
         &[],
-        json!({ "topic": { "type": "string" }, "path": { "type": "string" }, "updated": { "type": ["string", "null"] }, "sections": { "type": "object" } }),
+        json!({ "topic": { "type": ["string", "null"] }, "path": { "type": ["string", "null"] }, "updated": { "type": ["string", "null"] }, "sections": { "type": "object" } }),
         &["topic", "path", "sections"],
     )]
 }
@@ -34,6 +34,10 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         };
         let l = match ledger::read(&layout) {
             Ok(Some(l)) => l,
+            // Asking for "the newest" of nothing is an empty answer; a topic that was named is a miss.
+            Ok(None) if topic.is_none() => {
+                return server.data_result("no ledger yet", json!({ "topic": null, "path": null, "updated": null, "sections": {} }))
+            }
             Ok(None) => return failed(server, &format!("no ledger for the topic {}", layout.topic)),
             Err(e) => return failed(server, &e.to_string()),
         };

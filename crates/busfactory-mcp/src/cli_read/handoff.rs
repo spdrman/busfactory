@@ -27,7 +27,7 @@ pub(super) fn tools() -> Vec<Tool> {
             json!({ "path": { "type": "string" }, "topic": { "type": "string" } }),
             &[],
             json!({
-                "path": { "type": "string" }, "session": {}, "date": {}, "status": {}, "outcome": {},
+                "path": { "type": ["string", "null"] }, "session": {}, "date": {}, "status": {}, "outcome": {},
                 "goal": {}, "now": {}, "test": {}, "done_this_session": {}, "blockers": {}, "questions": {}, "decisions": {},
                 "findings": {}, "worked": {}, "failed": {}, "next": {}, "files": {},
                 // Any other key a person put in the file.
@@ -74,7 +74,9 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
             },
             None => match found.into_iter().next() {
                 Some(p) => p,
-                None => return Ok(failed(server, "no handoff yet")),
+                // Asking for "the newest" of nothing is an empty answer; a topic that was named is a miss.
+                None if topic.is_none() => return Ok(server.data_result("no handoff yet", json!({ "path": null }))),
+                None => return Ok(failed(server, "no handoff yet for that topic")),
             },
         };
         let text = match std::fs::read_to_string(&path) {
