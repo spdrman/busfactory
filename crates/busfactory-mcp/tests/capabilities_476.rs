@@ -358,3 +358,75 @@ fn j476_the_client_is_told_tools_changed_without_reconnecting() {
         drop(running);
     });
 }
+
+/// A link whose session is gone: there is no live session to ask.
+struct Gone;
+
+impl SessionLink for Gone {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({"sessions": []}))
+    }
+    fn target(&self) -> Result<String, String> {
+        Err("no live busfactory session to connect to: start busfactory in a terminal first".into())
+    }
+    fn call(&self, _client: &str, _request: Value) -> Result<Value, String> {
+        Err("no live busfactory session to connect to".into())
+    }
+}
+
+/// A session whose keyboard has accepted nobody: it answers, and says the client is a stranger.
+struct Strangers;
+
+impl SessionLink for Strangers {
+    fn list(&self) -> Result<Value, String> {
+        Ok(json!({"sessions": []}))
+    }
+    fn target(&self) -> Result<String, String> {
+        Ok("01JCABCDEF0123456789XYZABC".into())
+    }
+    fn call(&self, _client: &str, request: Value) -> Result<Value, String> {
+        match request["op"].as_str() {
+            Some("capabilities") => Ok(json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []})),
+            _ => Err("this client is not accepted: ask the user to accept it at the busfactory keyboard".into()),
+        }
+    }
+}
+
+fn refusal(r: Result<CallToolResult, ErrorData>) -> ErrorData {
+    r.expect_err("a call to a tool that is not listed is a protocol error")
+}
+
+#[test]
+fn j476_a_server_with_no_live_session_does_not_list_or_answer_capability_allow() {
+    let (plain, _home) = common::server(Caps::default(), Redactor::new());
+    let (gone, _home2) = common::server(Caps::default(), Redactor::new());
+    for (what, server) in [("no link at all", plain), ("a link with no live session", gone.with_session(Arc::new(Gone)))] {
+        let listed = names(&server);
+        assert!(listed.iter().any(|n| n == "capability_list"), "{what}: capability_list stays: {listed:?}");
+        for tool in ["capability_allow", "capability_deny"] {
+            assert!(!listed.iter().any(|n| n == tool), "{what}: {tool} is not listed: {listed:?}");
+            let e = refusal(call(&server, tool, json!({"capability": "run"})));
+            assert_eq!(e.code.0, -32602, "{what}: {tool}");
+        }
+        assert!(!server.caps_for("claude-code").on("run"), "{what}");
+        let r = call(&server, "capability_list", json!({})).unwrap();
+        assert_ne!(r.is_error, Some(true), "{what}: {}", text(&r));
+    }
+}
+
+#[test]
+fn j476_a_client_that_was_not_accepted_is_refused() {
+    let (server, _home) = common::server(Caps::default(), Redactor::new());
+    let server = server.with_session(Arc::new(Strangers));
+    let listed = names(&server);
+    assert!(listed.iter().any(|n| n == "capability_list"), "{listed:?}");
+    for tool in ["capability_allow", "capability_deny"] {
+        assert!(!listed.iter().any(|n| n == tool), "{tool} is not listed for a client the keyboard has not accepted: {listed:?}");
+        let e = refusal(call(&server, tool, json!({"capability": "run"})));
+        assert_eq!(e.code.0, -32602, "{tool}");
+        assert!(e.message.contains("accept"), "the refusal says how to get accepted: {}", e.message);
+    }
+    assert!(!server.caps_for("claude-code").on("run"));
+    let listed = call(&server, "capability_list", json!({})).unwrap().structured_content.unwrap();
+    assert_eq!(listed["accepted"], false, "{listed}");
+}
