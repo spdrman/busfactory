@@ -11,21 +11,21 @@ edition = "2021"
 rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/spdrman/busfactory"
-publish = false
+publish = ["busfactory"]
 
 [workspace.dependencies]
-busfactory-core = { path = "crates/busfactory-core" }
-busfactory-graph = { path = "crates/busfactory-graph" }
-busfactory-control = { path = "crates/busfactory-control" }
-busfactory-devq = { path = "crates/busfactory-devq" }
-busfactory-devq-core = { path = "crates/busfactory-devq-core" }
-busfactory-mcp = { path = "crates/busfactory-mcp" }
-busfactory-provider = { path = "crates/busfactory-provider" }
-busfactory-provider-anthropic = { path = "crates/busfactory-provider-anthropic" }
-busfactory-provider-gemini = { path = "crates/busfactory-provider-gemini" }
-busfactory-provider-http = { path = "crates/busfactory-provider-http" }
-busfactory-provider-openai = { path = "crates/busfactory-provider-openai" }
-busfactory-tui = { path = "crates/busfactory-tui" }
+busfactory-core = { path = "crates/busfactory-core", version = "0.3.0", registry = "busfactory" }
+busfactory-graph = { path = "crates/busfactory-graph", version = "0.3.0", registry = "busfactory" }
+busfactory-control = { path = "crates/busfactory-control", version = "0.3.0", registry = "busfactory" }
+busfactory-devq = { path = "crates/busfactory-devq", version = "0.3.0", registry = "busfactory" }
+busfactory-devq-core = { path = "crates/busfactory-devq-core", version = "0.3.0", registry = "busfactory" }
+busfactory-mcp = { path = "crates/busfactory-mcp", version = "0.3.0", registry = "busfactory" }
+busfactory-provider = { path = "crates/busfactory-provider", version = "0.3.0", registry = "busfactory" }
+busfactory-provider-anthropic = { path = "crates/busfactory-provider-anthropic", version = "0.3.0", registry = "busfactory" }
+busfactory-provider-gemini = { path = "crates/busfactory-provider-gemini", version = "0.3.0", registry = "busfactory" }
+busfactory-provider-http = { path = "crates/busfactory-provider-http", version = "0.3.0", registry = "busfactory" }
+busfactory-provider-openai = { path = "crates/busfactory-provider-openai", version = "0.3.0", registry = "busfactory" }
+busfactory-tui = { path = "crates/busfactory-tui", version = "0.3.0", registry = "busfactory" }
 busfactory-testkit = { path = "crates/busfactory-testkit" }
 
 # wasmtime's compiler is unusably slow in an unoptimised build (seconds per small module), and the

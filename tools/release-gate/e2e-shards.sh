@@ -137,6 +137,7 @@ units >"$work/units"
 if [ $verb = status ]; then
   total=0 good=0 bad=0
   while IFS="$tab" read -r shard image kind id h cmd; do
+    [ -z "$want" ] || [[ " $want " == *" $shard "* ]] || continue
     total=$((total + 1))
     r=$(row "$id" "$h" "$tree")
     if [ -z "$r" ]; then echo "not run  $shard  $id"; bad=$((bad + 1)); continue; fi
@@ -247,4 +248,7 @@ for shard in $(cut -d' ' -f1 "$work/groups" | awk '!seen[$0]++'); do
   ( for image in $(awk -v s="$shard" '$1 == s { print $2 }' "$work/groups"); do run_group "$shard" "$image"; done ) &
 done
 wait
-E2E_LEDGER=$ledger bash tools/release-gate/e2e-shards.sh status
+sargs=
+for s in $want; do sargs="$sargs --shard $s"; done
+# shellcheck disable=SC2086
+E2E_LEDGER=$ledger bash tools/release-gate/e2e-shards.sh status $sargs

@@ -1,0 +1,128 @@
+name: release-verify
+
+# The pre-merge gate on the release PR (main into `release`): fmt, clippy and a build, then the whole e2e
+# of tools/release-gate/e2e-units.conf in 8 shards, with a bounded automatic retry of flaky
+# tests. Make `gate` a required status check on `release`.
+#
+# Resume: each shard keeps its ledger (tools/release-gate/e2e-shards.sh) in the Actions cache. "Re-run failed
+# jobs" runs only the shards that failed, and inside one only the units that did not pass; after a fix
+# commit on main a new run carries over every unit whose inputs the fix did not touch. A flaky unit (it
+# failed, then passed on a retry of the failed tests only) is reported as flaky in the shard summary and
+# does not fail the gate. E2E_RETRIES (default 2) bounds the retries.
+#
+# The lab shard (privileged containers on the swarm lab) is not run here, it needs the lab hosts; docs/RELEASE.md
+# says how it runs.
+
+on:
+  pull_request:
+    branches: [release]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: -D warnings
+  # The commit under test is the PR head (main's tip), never the merge ref: the shard ledger compares trees
+  # of real commits.
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  lint:
+    name: fmt, clippy, build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install 1.89 --profile minimal --component clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --workspace --locked
+
+  e2e:
+    name: e2e ${{ matrix.shard }}
+    needs: lint
+    runs-on: ubuntu-22.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [cli, core, surfaces, rest, browser, shell, release, install]
+    env:
+      E2E_RUNNER: tools/release-gate/e2e-ci-runner.sh
+      E2E_RETRIES: '2'
+      E2E_TIMEOUT: '18000'
+      E2E_CI_VOLUMES: >-
+        e2e-cargo-registry:/usr/local/cargo/registry
+        e2e-cargo-git:/usr/local/cargo/git
+        e2e-npm:/root/.npm
+        e2e-target-${{ matrix.shard }}:/tmp/target
+        e2e-out:/out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Ledger location
+        run: echo "E2E_LEDGER=$RUNNER_TEMP/e2e-ledger/shards.tsv" >> "$GITHUB_ENV"
+      - name: Ledger from the last attempt
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/e2e-ledger
+          key: e2e-ledger-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            e2e-ledger-${{ matrix.shard }}-${{ github.run_id }}-
+            e2e-ledger-${{ matrix.shard }}-
+      - name: Run what this tree still needs
+        run: |
+          mkdir -p "$(dirname "$E2E_LEDGER")"
+          git checkout --detach "$HEAD_SHA"
+          bash tools/release-gate/e2e-shards.sh resume --shard "${{ matrix.shard }}"
+      - name: Ledger for the next attempt
+        if: always()
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/e2e-ledger
+          key: e2e-ledger-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Shard summary
+        if: always()
+        run: |
+          {
+            echo "### e2e ${{ matrix.shard }}"
+            echo '```'
+            bash tools/release-gate/e2e-shards.sh status --shard "${{ matrix.shard }}" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Shard logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-logs-${{ matrix.shard }}
+          path: .git/release-e2e/shard-logs
+          if-no-files-found: ignore
+
+  # The one check to require on `release`: green only when lint and every shard are.
+  gate:
+    name: gate
+    needs: [lint, e2e]
+    if: always()
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+      - name: Everything passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "lint $LINT, e2e $E2E"
+          [ "$LINT" = success ] && [ "$E2E" = success ]

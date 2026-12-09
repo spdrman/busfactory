@@ -1,0 +1,5 @@
+# The private registry the release publishes the crates to. The token is never in the repo:
+# CI passes it as CARGO_REGISTRIES_BUSFACTORY_TOKEN from the `release` environment secret
+# BUSFACTORY_CARGO_TOKEN.
+[registries.busfactory]
+index = "sparse+https://git.opsite.ca/api/packages/busfactory/cargo/"

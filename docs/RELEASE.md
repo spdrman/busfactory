@@ -393,11 +393,26 @@ message too. A bump never rides in a patch release.
   after a release. Install with `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew
   install spdrman/busfactory/busfactory`.
   [ ] On a clean macOS or Linux machine: install as above, then `busfactory version`.
-* crates.io: the workspace sets `publish = false`, so `cargo install busfactory` does not work yet. When
-  I decide to publish, `busfactory` needs its path dependencies published first (or a single-crate
-  package), `publish` turned on, and a crates.io token. None of that is done.
-  [ ] On a clean machine: `cargo install busfactory --locked`, then `busfactory version`. A crates.io build
-      has no git checkout, so it prints `commit unknown`, which is expected.
+* Crates: the workspace crates go to the private cargo registry `busfactory`
+  (`sparse+https://git.opsite.ca/api/packages/busfactory/cargo/`, set in `.cargo/config.toml`), not to crates.io.
+  `publish = ["busfactory"]` is set for the workspace; `busfactory-testkit` and `busfactory-graph-causl` stay
+  `publish = false`. The `crates` job of release.yml runs `tools/release-gate/publish-crates.sh` (`--plan` prints the
+  order) after `verify`, in the `release` environment, with the secret `BUSFACTORY_CARGO_TOKEN`. A version the
+  registry already has is skipped, so a rerun after a partial publish is safe.
+  [ ] On a clean machine: `cargo install busfactory --locked --registry busfactory`, then `busfactory version`. A registry
+      build has no git checkout, so it prints `commit unknown`, which is expected.
+* `latest`: `finalize` moves the `latest` tag to the release commit (forced), just before it merges release into main.
+
+### The release PR
+
+`release-open.yml` (by hand, from main) opens the PR main into `release` and starts `release-verify.yml`, the pre-merge
+gate: fmt, clippy, build, then the full e2e of `tools/release-gate/e2e-units.conf` in 8 shards (the lab shard needs the
+lab hosts and runs by hand with `DEVQ_LAB_PRIVILEGED_OK=1`). A failed test is retried on its own up to `E2E_RETRIES`
+(2) times; one that then passes is reported as flaky and does not fail the gate. Each shard's ledger lives in the Actions
+cache, so "Re-run failed jobs" and a later run after a fix on main only run what did not pass or what the fix touched.
+Require the `gate` check on `release`. One-time setup: the `release` environment with the secret
+`BUSFACTORY_CARGO_TOKEN` (a token for the `busfactory` namespace on git.opsite.ca), and the repository setting that lets
+Actions create pull requests.
 * Record the result of each clean-machine run (OS, date, outcome) in the release notes.
 
 ### Advisories

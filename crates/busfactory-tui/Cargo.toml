@@ -12,8 +12,8 @@ busfactory-core.workspace = true
 # The devq screen (#421) reads a pool through this crate's client trait.
 busfactory-devq-core.workspace = true
 busfactory-graph.workspace = true
-busfactory-trace = { path = "../busfactory-trace" }
-busfactory-tap = { path = "../busfactory-tap" }
+busfactory-trace = { path = "../busfactory-trace", version = "0.3.0", registry = "busfactory" }
+busfactory-tap = { path = "../busfactory-tap", version = "0.3.0", registry = "busfactory" }
 busfactory-provider.workspace = true
 arboard = { version = "3", default-features = false }
 crossterm = "0.29"

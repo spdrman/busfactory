@@ -9,6 +9,11 @@ name: release
 # prepare also runs tools/release-attest/verify.sh: the release commit must carry a signed local run of
 # the suites in docs/TESTING.md, or a push stops there and publish never starts (a dry run only warns).
 #
+# crates publishes the Rust crates to the private cargo registry `busfactory` once verify has passed, from
+# the `release` environment that holds BUSFACTORY_CARGO_TOKEN. finalize then moves the `latest` tag to the
+# release commit, before it merges release into main. The PR gate in front of all this is release-verify.yml;
+# release-open.yml opens that PR.
+#
 # `workflow_dispatch` is a dry run: prepare, build and package run, and nothing else. Every job that
 # tags, signs, publishes or merges has the push-to-release condition on the job itself (and the
 # steps that do the writing repeat it), so a dispatch, from any ref, skips them whatever the inputs.
@@ -369,17 +374,43 @@ jobs:
           echo "$out"
           case "$out" in *"tag $TAG, commit ${SHA:0:12}"*) ;; *) echo "::error::unexpected version output"; exit 1 ;; esac
 
+  # Publishes the crates, dependencies first, to the registry in .cargo/config.toml. The only job that sees
+  # the registry token: it comes from the `release` environment, never from the repository.
+  crates:
+    name: crates
+    needs: [prepare, verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release'
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install 1.89 --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Publish
+        env:
+          # Gitea wants "Bearer <token>" as the cargo token.
+          CARGO_REGISTRIES_BUSFACTORY_TOKEN: Bearer ${{ secrets.BUSFACTORY_CARGO_TOKEN }}
+          BUSFACTORY_CARGO_TOKEN_SET: ${{ secrets.BUSFACTORY_CARGO_TOKEN != '' }}
+        run: |
+          if [ "$BUSFACTORY_CARGO_TOKEN_SET" != true ]; then echo "::error::secret BUSFACTORY_CARGO_TOKEN is not set in the release environment"; exit 1; fi
+          tools/release-gate/publish-crates.sh
+
   # Only runs when prepare, build, package, publish and verify all succeeded (a skipped or failed
   # need stops it), and the conditions are spelled out so that stays true if someone adds an
   # `always()` here. It commits the formula to `release`, then merges `release` into `main`.
   finalize:
     name: finalize
-    needs: [prepare, build, package, publish, verify]
+    needs: [prepare, build, package, publish, verify, crates]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/release' &&
       needs.prepare.result == 'success' && needs.build.result == 'success' &&
       needs.package.result == 'success' && needs.publish.result == 'success' &&
-      needs.verify.result == 'success'
+      needs.verify.result == 'success' && needs.crates.result == 'success'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -419,18 +450,23 @@ jobs:
           git push origin HEAD:refs/heads/release
           tip=$(git rev-parse HEAD)
 
+          # `latest` follows the release commit, the one the version tag names. Moving it is a forced push of
+          # a tag, which is the point of it.
+          git tag -f latest "$SHA"
+          git push --force origin refs/tags/latest
+
           git checkout -B main origin/main
           git merge --no-ff -m "Merge release $TAG into main" "$tip"
           git push origin HEAD:refs/heads/main
           {
             echo "### finalize"
-            echo "formula committed to release (\`${tip:0:12}\`), release merged into main"
+            echo "formula committed to release (\`${tip:0:12}\`), \`latest\` moved to \`${SHA:0:12}\`, release merged into main"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Says why in the run summary when a real release did not get all the way through.
   summary:
     name: summary
-    needs: [prepare, build, package, publish, verify, finalize]
+    needs: [prepare, build, package, publish, verify, crates, finalize]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/release'
     runs-on: ubuntu-22.04
     permissions: {}
@@ -443,6 +479,7 @@ jobs:
             package ${{ needs.package.result }}
             publish ${{ needs.publish.result }}
             verify ${{ needs.verify.result }}
+            crates ${{ needs.crates.result }}
             finalize ${{ needs.finalize.result }}
         run: |
           {

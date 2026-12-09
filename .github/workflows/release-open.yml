@@ -1,0 +1,63 @@
+name: release-open
+
+# Opens the release PR: main into `release`. release-verify.yml is the pre-merge gate on that PR.
+# Started by hand. Needs "Allow GitHub Actions to create and approve pull requests" in the repository
+# settings.
+#
+# A PR opened with GITHUB_TOKEN does not start pull_request workflows, so this one starts release-verify
+# itself (workflow_dispatch is the exception GITHUB_TOKEN has). The run is on main's tip, which is the
+# head of the PR, so its checks show on the PR.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-open
+  cancel-in-progress: false
+
+jobs:
+  open:
+    name: open the release PR
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          set -eu
+          if [ "$REF" != refs/heads/main ]; then echo "::error::start this from main, not $REF"; exit 1; fi
+          git fetch --no-tags origin release || { echo "::error::there is no release branch yet; create it at the last release first"; exit 1; }
+          if [ "$(git rev-list --count origin/release..origin/main)" = 0 ]; then
+            echo "::error::main has nothing that release does not have"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor origin/release origin/main; then
+            echo "::error::release has commits main does not have; merge release into main first"
+            exit 1
+          fi
+          open=$(gh pr list --base release --head main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            echo "release PR #$open is already open"
+            pr=$open
+          else
+            version=$(awk '/^\[/ { in_ws = ($0 == "[workspace.package]") } in_ws && /^version[ ]*=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' Cargo.toml)
+            body=$(printf '%s\n' \
+              "Release PR for $version: main into release." \
+              "" \
+              "release-verify runs fmt, clippy, the build and the full e2e in shards on this PR, and it is the gate. Once it is green and the release commit carries its signed attestation (docs/RELEASE.md), merging this pushes to release, which publishes.")
+            pr=$(gh pr create --base release --head main --title "Release $version" --body "$body" | sed 's#.*/##')
+          fi
+          gh workflow run release-verify.yml --ref main
+          echo "release PR #$pr, release-verify started on main" >> "$GITHUB_STEP_SUMMARY"

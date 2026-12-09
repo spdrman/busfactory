@@ -14,8 +14,8 @@ publish.workspace = true
 # Hook events go through the supervisor's `Normalizer` into a tap run directory with `PayloadPolicy::MetadataOnly`. It never reads a `.key` file or a token.
 [dependencies]
 busfactory-core.workspace = true
-busfactory-supervisor = { path = "../busfactory-supervisor" }
-busfactory-trace = { path = "../busfactory-trace" }
+busfactory-supervisor = { path = "../busfactory-supervisor", version = "0.3.0", registry = "busfactory" }
+busfactory-trace = { path = "../busfactory-trace", version = "0.3.0", registry = "busfactory" }
 indexmap = { version = "2", features = ["serde"] }
 serde_json = { version = "1", features = ["raw_value"] }
 subtle = "2"
