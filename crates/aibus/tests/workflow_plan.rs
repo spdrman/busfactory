@@ -521,3 +521,27 @@ fn the_text_dry_run_shows_the_schedule_288() {
         assert!(shown.contains(want), "{want} missing from:\n{shown}");
     }
 }
+
+/// A chain's `on_fail` reruns steps, shell access included (D-427), so the preview says which.
+#[test]
+fn plan_dry_run_names_the_steps_a_declared_retry_reruns_and_marks_side_effects() {
+    let home = xdg_temp();
+    let h = home.path();
+    let dir = h.join("proj/.aibus/workflows");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("again.toml"),
+        "[[step]]\nagent = \"explore\"\nprompt = \"look at {{input}}\"\n\n\
+         [[step]]\nagent = \"general\"\nprompt = \"fix it\"\non_fail = \"retry:2\"\n",
+    )
+    .unwrap();
+    let out = aibus(h, &["workflow", "plan", "again", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let shown = stdout(&out);
+    assert!(
+        shown.contains(
+            "retry: if general fails, explore, general (side effects) run again, up to 2 times"
+        ),
+        "{shown}"
+    );
+}

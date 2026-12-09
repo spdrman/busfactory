@@ -15,8 +15,9 @@
 #![forbid(unsafe_code)]
 
 pub mod controls;
+pub mod designer;
 mod live;
-pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE};
+pub use live::{Bridge, MAX_GRAPH_NODES, MAX_PAGE, MAX_ROWS};
 
 use std::fmt;
 use std::path::Path;
@@ -126,7 +127,8 @@ impl From<&aibus_trace::Edge> for EdgeDto {
     }
 }
 
-/// One event of a run. Metadata only: payloads and tool input never cross the bridge.
+/// One event of a run. Metadata only: no list carries a payload or tool input. The one way kept
+/// text crosses is `Command::Transcript`, a redacted page of one event's payload (#311).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct EventDto {
     /// A uuid v7 and the ordering key.
@@ -311,6 +313,100 @@ pub struct GraphDelta {
     pub parent_unavailable: String,
 }
 
+/// Which events of a run to list. Every field that is set has to match.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct RowFilter {
+    /// With `agent_id`, one agent's events.
+    pub attempt_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    /// The trace's `EventKind` wire name.
+    pub kind: Option<String>,
+    pub level: Option<Visibility>,
+    /// Only failed tools and attempts, gaps and warnings.
+    pub failures: bool,
+    /// Case-insensitive, over the ids, kind, origin and note of an event.
+    pub search: String,
+}
+
+/// One row of the event list.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct RowDto {
+    pub event: EventDto,
+    /// What the event says, from its metadata, redacted.
+    pub note: String,
+    pub failed: bool,
+    /// The artifact's name, on an `artifact_created` event. The file itself never crosses.
+    pub artifact: Option<String>,
+    /// The run kept a payload for this event.
+    pub has_transcript: bool,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SpanKind {
+    Agent,
+    Tool,
+    /// A delegation: the moment (or the tool call) that started a child.
+    Handoff,
+}
+
+/// One bar of the waterfall. Times are milliseconds on aibus's clock after the run's first event.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct SpanDto {
+    pub kind: SpanKind,
+    pub attempt_id: String,
+    pub agent_id: Option<String>,
+    pub tool_use_id: Option<String>,
+    /// The first event behind this bar.
+    pub event_id: Option<String>,
+    pub depth: u32,
+    pub label: String,
+    pub status: String,
+    pub failed: bool,
+    pub start_ms: Option<u32>,
+    /// `None` while no end is recorded.
+    pub end_ms: Option<u32>,
+    pub duration: String,
+    pub children: u32,
+    pub collapsed: bool,
+}
+
+/// A number with how good it is. `text` is the stored label, so a missing one reads the same here
+/// and in the TUI.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct MetricDto {
+    pub name: String,
+    pub text: String,
+    pub quality: Option<String>,
+    pub source: Option<String>,
+}
+
+/// The numbers of one agent, or of an attempt.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct MetricsDto {
+    pub duration: String,
+    pub status: Option<String>,
+    pub tools: u32,
+    pub tools_failed: u32,
+    pub retries: String,
+    pub usage: Vec<MetricDto>,
+}
+
+/// A page of one kept payload, redacted in Rust before it crosses.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct TranscriptDto {
+    pub event_id: String,
+    pub origin: String,
+    pub visibility: Visibility,
+    pub offset: u32,
+    pub total_lines: u32,
+    pub lines: Vec<String>,
+    /// Why there is nothing to show, or what was left out.
+    pub note: Option<String>,
+}
+
 /// The closed set of things the UI can ask for. Every one is a read. There is no command that runs
 /// a process, writes the store or takes a path, and an unknown command does not deserialize.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -345,6 +441,32 @@ pub enum Command {
         attempt_id: String,
         child: String,
     },
+    /// A window of the events that match, in event id order. No `offset`: the last window.
+    Rows {
+        run: String,
+        filter: RowFilter,
+        offset: Option<u32>,
+        limit: Option<u32>,
+    },
+    /// A window of the waterfall. `collapsed` and `reveal` name agents as `attempt/agent`.
+    Spans {
+        run: String,
+        collapsed: Vec<String>,
+        offset: u32,
+        limit: Option<u32>,
+        reveal: Option<String>,
+    },
+    Metrics {
+        run: String,
+        attempt_id: String,
+        agent_id: Option<String>,
+    },
+    Transcript {
+        run: String,
+        event_id: String,
+        offset: u32,
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -377,6 +499,29 @@ pub enum Reply {
     Edge {
         edge: EdgeDto,
         total_sources: u32,
+    },
+    Rows {
+        /// Events in the run.
+        total: u32,
+        /// Events that match the filter.
+        matched: u32,
+        offset: u32,
+        rows: Vec<RowDto>,
+    },
+    Spans {
+        total: u32,
+        offset: u32,
+        /// First to last event of the run.
+        run_ms: u32,
+        /// The row of the agent asked for, when it is not under a collapsed one.
+        reveal: Option<u32>,
+        spans: Vec<SpanDto>,
+    },
+    Metrics {
+        metrics: MetricsDto,
+    },
+    Transcript {
+        transcript: TranscriptDto,
     },
 }
 

@@ -93,6 +93,72 @@ dd { margin: 0; word-break: break-all; }
   .run { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(18rem, 2fr) minmax(0, 1fr); }
 }
 
+/* The timeline (#311): rows are absolutely placed by the virtualiser, one fixed height each. */
+.timeline { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--ui-bg-app); color: var(--ui-text-primary); }
+.timeline__views, .timeline__bar { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: center; padding: var(--ui-space-1) var(--ui-space-2); border-bottom: 1px solid var(--ui-divider); }
+.timeline__bar input, .timeline__bar select, .panel input[type="search"] { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }
+.timeline__error { color: var(--ui-text-danger); margin: 0; padding: 0 var(--ui-space-2); }
+.timeline__scroll { flex: 1; min-height: 0; overflow: auto; }
+.timeline__space { position: relative; width: 100%; }
+.event, .span { position: absolute; top: 0; left: 0; width: 100%; display: grid; gap: var(--ui-space-2); align-items: center; box-sizing: border-box; padding: 0 var(--ui-space-2); border-bottom: 1px solid var(--ui-divider); white-space: nowrap; cursor: pointer; }
+.event { grid-template-columns: 4rem minmax(9rem, 1fr) 7rem minmax(8rem, 2fr) 6rem 7rem; }
+.span { grid-template-columns: minmax(10rem, 1fr) minmax(8rem, 2fr) 6rem; }
+.event > span, .span__name { overflow: hidden; text-overflow: ellipsis; }
+.event[aria-selected="true"], .span[aria-selected="true"] { background: var(--ui-surface-selected); box-shadow: inset 3px 0 0 var(--ui-focus-ring); }
+.event:focus-visible, .span:focus-visible { outline: 2px solid var(--ui-focus-ring); outline-offset: -2px; }
+.event[data-failed="true"] > span:nth-child(2), .span[data-failed="true"] .span__name { color: var(--ui-text-danger); }
+/* Red on the selected ground is under 4.5:1 in the dark theme: the words "!" and "(failed)" stay. */
+.event[aria-selected="true"] > span:nth-child(2), .span[aria-selected="true"] .span__name { color: var(--ui-text-primary) !important; }
+.artifact { display: inline-flex; gap: var(--ui-space-1); align-items: center; }
+.span__track { position: relative; height: 100%; }
+.span__bar { position: absolute; top: 6px; bottom: 6px; min-width: 3px; box-sizing: border-box; background: var(--ui-action-bg); }
+.span[data-kind="tool"] .span__bar { top: 8px; bottom: 8px; background: var(--ui-text-link); }
+.span[data-kind="handoff"] .span__bar { background: none; border: 2px solid var(--ui-text-primary); }
+.span[data-failed="true"] .span__bar { background: var(--ui-text-danger); }
+.span__bar[data-open="true"] { border-right: 4px dotted var(--ui-text-primary); }
+.span[aria-selected="true"][data-kind="agent"] .span__bar { top: 3px; bottom: 3px; outline: 2px solid var(--ui-focus-ring); }
+.metric { display: contents; }
+.transcript { max-height: 24rem; overflow: auto; padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); white-space: pre-wrap; word-break: break-word; font-family: var(--ui-font-mono); }
+.transcript mark { background: var(--ui-surface-selected); color: var(--ui-text-primary); }
+.transcript mark[data-redacted="true"] { outline: 1px dashed var(--ui-text-primary); }
+
+/* The workflow designer (#309). A planned node is dashed, so it never reads as a recorded one. */
+.designer { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.designer__error { margin: 0; padding: var(--ui-space-2); color: var(--ui-text-danger); background: var(--ui-surface-raised); }
+.designer__planned { margin: 0; padding: var(--ui-space-1) var(--ui-space-3); background: var(--ui-surface-selected); border-bottom: 1px solid var(--ui-border-strong); }
+.designer__body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr) minmax(16rem, 26rem); }
+.designer__body > .graph__canvas { min-height: 18rem; }
+.designer__steps, .designer__inspector { overflow: auto; padding: var(--ui-space-2); }
+.designer__steps ol { list-style: none; margin: 0 0 var(--ui-space-2); padding: 0; }
+.designer__steps li { display: flex; gap: var(--ui-space-1); margin-bottom: var(--ui-space-1); }
+.designer__steps section li { display: list-item; }
+.designer__steps li[data-level="error"] { color: var(--ui-text-danger); }
+.designer__steps li[data-level="warning"] { color: var(--ui-text-warning); }
+.designer input, .designer select, .designer textarea { background: var(--ui-bg-app); color: var(--ui-text-primary); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); font: inherit; }
+.designer__form { display: flex; flex-direction: column; gap: var(--ui-space-2); margin-bottom: var(--ui-space-4); }
+.designer__form label { display: flex; flex-direction: column; }
+.designer__form .designer__choices label { flex-direction: row; gap: var(--ui-space-1); }
+.designer__route { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); align-items: end; margin-bottom: var(--ui-space-2); }
+.designer__diff { overflow: auto; border: 1px solid var(--ui-border); padding: var(--ui-space-2); background: var(--ui-bg-app); }
+.designer__diff span[data-change="added"] { color: var(--ui-text-success); }
+.designer__diff span[data-change="removed"] { color: var(--ui-text-danger); }
+.designer__gates { display: block; margin-bottom: var(--ui-space-2); color: var(--ui-text-warning); }
+.plan-node { width: 240px; height: 96px; box-sizing: border-box; overflow: hidden; background: var(--ui-surface-raised); color: var(--ui-text-primary); border: 2px dashed var(--ui-border); border-radius: var(--ui-radius-md); }
+.plan-node[data-plan-only="true"] { border-style: dotted; border-color: var(--ui-text-warning); }
+.plan-node[data-error="true"] { border-style: solid; border-color: var(--ui-text-danger); }
+.plan-node[data-selected="true"] { outline: 3px solid var(--ui-focus-ring); }
+.plan-node__main { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: flex-start; padding: var(--ui-space-1) var(--ui-space-2); background: none; border: 0; color: inherit; font: inherit; line-height: 1.25; text-align: left; cursor: pointer; }
+.plan-node__main > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-node__main .sub { color: var(--ui-text-secondary); font-size: 11px; }
+.designer .react-flow__handle { visibility: visible; }
+.designer .react-flow { --xy-background-color: var(--ui-bg-app); --xy-edge-label-color: var(--ui-text-primary); --xy-edge-label-background-color: var(--ui-bg-app); --xy-edge-stroke: var(--ui-text-primary); --xy-controls-button-background-color: var(--ui-surface-raised); --xy-controls-button-color: var(--ui-text-primary); --xy-controls-button-border-color: var(--ui-border); }
+.designer .react-flow__edge.plan-edge--loop path { stroke-dasharray: 8 4; }
+.designer .react-flow__edge.plan-edge--delegation path { stroke-dasharray: 2 5; }
+
+@media (max-width: 900px) {
+  .designer__body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+}
+
 .providers h2 { font-size: var(--ui-font-size-md); }
 .providers .card { margin: 0 0 var(--ui-space-3); padding: var(--ui-space-3); background: var(--ui-surface-raised); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); }
 .providers .card h3 { margin: 0; font-size: var(--ui-font-size-sm); }

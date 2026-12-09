@@ -1,8 +1,9 @@
-//! `busfactory sessions` (#355, phase 1 of #348): list the Claude Code sessions open in other
-//! terminals and tap in to one, read-only. The texts come from `aibus_tap::show`, which builds on
+//! `busfactory sessions` (#355, phase 1 of #348): list the Claude Code sessions (and the Codex
+//! threads, #428) open in other terminals and tap in to one, read-only. The texts come from `aibus_tap::show`, which builds on
 //! `aibus_trace::view`, so this prints what `/sessions` and `/tap` show and what `aibus runs
-//! inspect` prints for the graph and timeline. `send` (#373) is the one way to reach a session:
-//! the inbox socket, a keyboard confirmation each time, never a permission answer.
+//! inspect` prints for the graph and timeline. `send` (#373) is the one way to reach a Claude Code session:
+//! the inbox socket, a keyboard confirmation each time, never a permission answer. `fork` (#429)
+//! leaves the session alone and runs a copy of it under the supervisor.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::MetadataExt;
@@ -12,7 +13,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use aibus_core::{AibusError, Redactor};
-use aibus_tap::{agents, control, hooks, show, tap, transcript, Env};
+use aibus_supervisor::cli::{bounded_env, capture, discover, probe};
+use aibus_supervisor::{supervise, Normalizer};
+use aibus_tap::client::{Claude, Client};
+use aibus_tap::codex::Codex;
+use aibus_tap::others::{Kind, Other};
+use aibus_tap::{agents, fork, hooks, show, tap, transcript, Env};
+use aibus_trace::{AttemptStatus, PayloadPolicy, StoreLimits, TraceStore};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
@@ -20,8 +27,10 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use crate::cli::{Global, SessionsArgs, SessionsCmd, SessionsHooksCmd};
+use crate::signals::{Signal, Signals};
 
 fn usage(s: impl Into<String>) -> AibusError {
     AibusError::Usage(s.into())
@@ -38,15 +47,8 @@ fn env(g: &Global, config_dir: &Option<PathBuf>) -> Result<Env, AibusError> {
     })
 }
 
-fn claude_only(client: &str) -> Result<(), AibusError> {
-    if client == "claude" {
-        Ok(())
-    } else {
-        Err(usage(format!(
-            "client {}: phase 1 of tap-in knows only `claude`",
-            aibus_trace::view::clean(client, 40)
-        )))
-    }
+fn codex() -> Option<Codex> {
+    Codex::home_from_env().map(|home| Codex { home })
 }
 
 pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<u8, AibusError> {
@@ -55,23 +57,47 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
         SessionsCmd::List => {
             let e = env(g, &None)?;
             if g.json {
-                let mut list = agents::parse_agents(&agents::run_agents_json().map_err(usage)?)
-                    .map_err(usage)?;
-                agents::merge_local(&mut list, &e.config.join("sessions"));
-                let rows: Vec<_> = list
+                let row = |client: &str, s: &agents::Session| {
+                    json!({
+                        "client": client, "session_id": s.session_id, "job_id": s.job_id,
+                        "name": s.name, "cwd": s.cwd, "kind": s.kind, "state": s.state,
+                        "started_ms": s.started_ms, "pid": s.pid,
+                        "can_do": if s.socket.is_some() { json!(["watch", "send"]) } else { json!(["watch"]) },
+                    })
+                };
+                let threads = codex().and_then(|c| c.discover()?.ok()).unwrap_or_default();
+                let others: Vec<_> = Other::from_env()
                     .iter()
-                    .map(|s| {
-                        json!({
-                            "client": "claude", "session_id": s.session_id, "job_id": s.job_id,
-                            "name": s.name, "cwd": s.cwd, "kind": s.kind, "state": s.state,
-                            "started_ms": s.started_ms, "pid": s.pid,
-                            "can_do": if s.socket.is_some() { json!(["watch", "send"]) } else { json!(["watch"]) },
+                    .flat_map(|o| {
+                        let can = if o.observe().is_some() {
+                            "watch"
+                        } else {
+                            "list"
+                        };
+                        let list = o.discover().and_then(Result::ok).unwrap_or_default();
+                        list.into_iter().map(move |s| {
+                            let mut r = row(o.name(), &s);
+                            r["can_do"] = json!([can]);
+                            r
                         })
                     })
                     .collect();
+                // Claude Code missing is an error only when there is nothing else to show.
+                let claude = match claude_sessions(&e) {
+                    Err(why) if threads.is_empty() && others.is_empty() => return Err(why),
+                    other => other.unwrap_or_default(),
+                };
+                let rows: Vec<_> = claude
+                    .iter()
+                    .map(|s| row("claude", s))
+                    .chain(threads.iter().map(|s| row("codex", s)))
+                    .chain(others)
+                    .collect();
                 writeln!(out, "{}", serde_json::Value::Array(rows))?;
             } else {
-                let text = show::list(&e, &agents::run_agents_json, redactor).map_err(usage)?;
+                let text =
+                    show::list_with(&e, &agents::run_agents_json, codex().as_ref(), redactor);
+                let text = show::others_list(text, &Other::from_env(), redactor).map_err(usage)?;
                 out.write_all(text.as_bytes())?;
             }
         }
@@ -81,7 +107,15 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             config_dir,
         } => {
             let e = env(g, config_dir)?;
-            let text = show::tap(&e, &agents::run_agents_json, redactor, session).map_err(usage)?;
+            let text = show::tap_with(
+                &e,
+                &agents::run_agents_json,
+                codex().as_ref(),
+                redactor,
+                session,
+            )
+            .or_else(|why| show::other_tap(&e, &Other::from_env(), redactor, session).ok_or(why))
+            .map_err(usage)?;
             out.write_all(text.as_bytes())?;
             if *follow {
                 out.flush()?;
@@ -95,9 +129,29 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             config_dir,
         } => {
             let e = env(g, config_dir)?;
-            let mut list =
-                agents::parse_agents(&agents::run_agents_json().map_err(usage)?).map_err(usage)?;
-            agents::merge_local(&mut list, &e.config.join("sessions"));
+            let list = claude_sessions(&e);
+            let found = list
+                .as_ref()
+                .ok()
+                .and_then(|l| agents::resolve(l, session).ok());
+            // A Codex thread is refused before anything else is asked of the person.
+            if found.is_none() {
+                if let Some(c) = codex() {
+                    let threads = c.discover().and_then(Result::ok).unwrap_or_default();
+                    if let Ok(t) = agents::resolve(&threads, session) {
+                        if let Some(said) = c.send(&e, t, text, redactor, 0, &mut |_| false) {
+                            writeln!(out, "{}", said.map_err(usage)?)?;
+                            return Ok(0);
+                        }
+                    }
+                }
+            }
+            if found.is_none() {
+                if let Some((o, _)) = show::find_other(&e, &Other::from_env(), session) {
+                    return Err(usage(o.kind.watch_only()));
+                }
+            }
+            let list = list?;
             let s = agents::resolve(&list, session).map_err(usage)?;
             // No terminal, no send: the confirmation is the consent, and there is no `--yes`.
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -115,9 +169,133 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            let said =
-                control::send(&e, s, text, redactor, None, now, &mut confirm).map_err(usage)?;
+            let claude = Claude {
+                config: &e.config,
+                lister: &agents::run_agents_json,
+            };
+            let said = claude
+                .send(&e, s, text, redactor, now, &mut confirm)
+                .ok_or_else(|| usage("watch only: claude has no documented way in"))?
+                .map_err(usage)?;
             writeln!(out, "{said}")?;
+        }
+        SessionsCmd::Fork {
+            session,
+            text,
+            config_dir,
+        } => {
+            let e = env(g, config_dir)?;
+            let mut list =
+                agents::parse_agents(&agents::run_agents_json().map_err(usage)?).map_err(usage)?;
+            agents::merge_local(&mut list, &e.config.join("sessions"));
+            let s = agents::resolve(&list, session).map_err(usage)?;
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err(usage(
+                    "forking needs a terminal for both input and output to confirm at: there is no --yes, and no tty means no fork",
+                ));
+            }
+            let set: Vec<(&str, &str)> = config_dir
+                .as_deref()
+                .and_then(std::path::Path::to_str)
+                .map(|d| ("CLAUDE_CONFIG_DIR", d))
+                .into_iter()
+                .collect();
+            let child_env =
+                bounded_env(std::env::vars_os(), &[], &set).map_err(|e| usage(e.to_string()))?;
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            // The official CLI from PATH, held to the supervisor's rules, and what it can do.
+            let (exe, probed) = rt.block_on(async {
+                let path = std::env::var_os("PATH").unwrap_or_default();
+                let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+                let found = discover(&dirs, "claude", &child_env).await;
+                let exe = found
+                    .chosen
+                    .and_then(|i| found.candidates[i].resolved.clone())
+                    .ok_or_else(|| usage("no usable `claude` on PATH"))?;
+                let wait = Duration::from_secs(10);
+                let version = capture(&exe, &["--version"], &child_env, wait, 4096).await?;
+                let help = capture(&exe, &["--help"], &child_env, wait, 1 << 20).await?;
+                let probed = probe(
+                    &String::from_utf8_lossy(&version),
+                    &String::from_utf8_lossy(&help),
+                )
+                .map_err(|e| usage(e.to_string()))?;
+                Ok::<_, AibusError>((exe, probed))
+            })?;
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            let mut confirm = |p: &str| {
+                let _ = write!(out, "{p}\nstart it? [y/N] ");
+                let _ = out.flush();
+                let mut line = String::new();
+                std::io::stdin().lock().read_line(&mut line).is_ok()
+                    && matches!(line.trim(), "y" | "Y" | "yes")
+            };
+            let (mut launch, attempt) = fork::launch(
+                &e,
+                s,
+                text,
+                (exe, &probed, child_env),
+                redactor,
+                now,
+                &mut confirm,
+            )
+            .map_err(usage)?;
+            if cfg!(target_os = "linux") {
+                launch.helper = Some("/proc/self/exe".into());
+            }
+            let run = attempt.workflow_run_id.to_string();
+            let dir = g.paths()?.state.join("traces").join(&run);
+            let (mut store, _) = TraceStore::open(
+                &dir,
+                redactor.clone(),
+                PayloadPolicy::MetadataOnly,
+                StoreLimits::default(),
+            )
+            .map_err(|e| usage(format!("run {run}: {e}")))?;
+            let mut norm = Normalizer::with_ids(attempt, store.ids());
+            writeln!(out, "run {run}: started; Ctrl-C stops it")?;
+            out.flush()?;
+            let outcome = rt.block_on(async {
+                let mut signals = Signals::new()?;
+                let cancel = CancellationToken::new();
+                let work = supervise(launch, &mut norm, &mut store, cancel.clone());
+                tokio::pin!(work);
+                let done = loop {
+                    tokio::select! {
+                        done = &mut work => break done,
+                        s = signals.recv() => if s == Signal::Stop { cancel.cancel() },
+                    }
+                };
+                done.map_err(|e| usage(e.to_string()))
+            })?;
+            drop(store);
+            let completed = outcome.status == AttemptStatus::Completed;
+            writeln!(
+                out,
+                "run {run}: {}; `busfactory runs inspect {run}` shows it",
+                if completed {
+                    "completed"
+                } else {
+                    "did not complete"
+                }
+            )?;
+            let new_session = TraceStore::read(&dir)?
+                .0
+                .into_iter()
+                .filter_map(|ev| ev.native.session_id)
+                .find(|id| id != &s.session_id && tap::valid_id(id));
+            if let Some(id) = new_session {
+                writeln!(
+                    out,
+                    "the new session is {id}: `claude --resume {id}` opens it"
+                )?;
+            }
+            out.flush()?;
+            return Ok(u8::from(!completed));
         }
         SessionsCmd::Hooks(h) => {
             let (cmd, client, config_dir, yes) = match h {
@@ -132,9 +310,55 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                     yes,
                 } => (false, client, config_dir, *yes),
             };
-            claude_only(client)?;
-            let e = env(g, config_dir)?;
-            let path = e.config.join("settings.json");
+            // `--config-dir` is the client's own config directory.
+            let (e, observe) = match client.as_str() {
+                "claude" => {
+                    let e = env(g, config_dir)?;
+                    let claude = Claude {
+                        config: &e.config,
+                        lister: &agents::run_agents_json,
+                    };
+                    let observe = claude.observe();
+                    (e, observe)
+                }
+                "codex" => {
+                    let home = config_dir.clone().or_else(Codex::home_from_env).ok_or_else(
+                        || usage("cannot tell where Codex keeps its config: set CODEX_HOME or pass --config-dir"),
+                    )?;
+                    let e = Env {
+                        state: g.paths()?.state,
+                        config: home.clone(),
+                    };
+                    (e, Codex { home }.observe())
+                }
+                other => {
+                    let none = || {
+                        usage(format!(
+                            "client {}: hooks exist for `claude`, `codex`, `gemini` and `kimi`",
+                            aibus_trace::view::clean(other, 40)
+                        ))
+                    };
+                    let kind = [Kind::Gemini, Kind::Kimi]
+                        .into_iter()
+                        .find(|k| k.name() == other)
+                        .ok_or_else(none)?;
+                    let home = config_dir.clone().or_else(|| kind.home()).ok_or_else(|| {
+                        usage("cannot tell where the client keeps its config: pass --config-dir")
+                    })?;
+                    let e = Env {
+                        state: g.paths()?.state,
+                        config: home.clone(),
+                    };
+                    let o = Other {
+                        kind,
+                        home,
+                        run: |_, _| Err("hooks need no list".into()),
+                    };
+                    (e, o.observe())
+                }
+            };
+            let observe = observe.ok_or_else(|| usage("nothing to watch for this client"))?;
+            let path = observe.hooks_file;
             let ep = hooks::Endpoint::load_or_create(&e.state).map_err(usage)?;
             // The script holds no secret, so it is written before the diff names it; the
             // settings change only after the yes.
@@ -156,7 +380,15 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
                 std::io::stdin().lock().read_line(&mut line).is_ok()
                     && matches!(line.trim(), "y" | "Y" | "yes")
             };
-            match hooks::apply(&path, command.as_deref(), &mut confirm).map_err(usage)? {
+            match hooks::apply(&path, command.as_deref(), observe.events, &mut confirm).map_err(usage)? {
+                hooks::Outcome::Changed if cmd && client == "codex" => writeln!(
+                    out,
+                    "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your hooks file). Codex skips them until you trust them with `/hooks`. If busfactory is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client codex` takes them out."
+                )?,
+                hooks::Outcome::Changed if cmd && client != "claude" => writeln!(
+                    out,
+                    "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your {client} config). If busfactory is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client {client}` takes them out."
+                )?,
                 hooks::Outcome::Changed if cmd => writeln!(
                     out,
                     "hooks installed (command hooks running a script in aibus's state directory; the token is in a 0600 file next to it, not in your settings). Claude Code reloads hook edits into sessions that are already open, so they start posting to aibus; if aibus is not listening, the script gives up at once (one second at most) and prints nothing. `busfactory sessions hooks uninstall --client claude` takes them out."
@@ -171,7 +403,12 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
             }
         }
         SessionsCmd::AllowTranscripts { client, revoke } => {
-            claude_only(client)?;
+            if client != "claude" {
+                return Err(usage(format!(
+                    "client {}: transcripts are read for `claude` only",
+                    aibus_trace::view::clean(client, 40)
+                )));
+            }
             let e = env(g, &None)?;
             transcript::set_allowed(&e.state, !revoke).map_err(usage)?;
             if *revoke {
@@ -188,20 +425,66 @@ pub fn sessions(args: &SessionsArgs, g: &Global, redactor: &Redactor) -> Result<
     Ok(0)
 }
 
+fn claude_sessions(e: &Env) -> Result<Vec<agents::Session>, AibusError> {
+    Claude {
+        config: &e.config,
+        lister: &agents::run_agents_json,
+    }
+    .discover()
+    .unwrap_or_else(|| Ok(Vec::new()))
+    .map_err(usage)
+}
+
 /// Listens for the hook events of every session on the install's owner-only unix socket, records the
 /// tapped one's, and prints the tap text again (at most twice a second) when it changed.
 fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), AibusError> {
-    let list = agents::parse_agents(&agents::run_agents_json().map_err(usage)?).map_err(usage)?;
-    let id = agents::resolve(&list, arg)
-        .map(|s| s.session_id.clone())
-        .unwrap_or_else(|_| arg.to_owned());
+    let claude = claude_sessions(e);
+    let live = claude
+        .as_ref()
+        .ok()
+        .and_then(|l| agents::resolve(l, arg).ok())
+        .map(|s| s.session_id.clone());
+    // Not a Claude Code session: a Codex thread by that name, or one tapped before.
+    let codex_root = e.state.join("taps").join("codex");
+    let mut threads = None;
+    let mut codex_id = None;
+    if live.is_none() {
+        threads = codex().and_then(|c| c.discover()?.ok());
+        codex_id = threads
+            .as_deref()
+            .and_then(|l| agents::resolve(l, arg).ok())
+            .map(|s| s.session_id.clone())
+            .or_else(|| {
+                (tap::valid_id(arg) && codex_root.join(arg).is_dir()).then(|| arg.to_owned())
+            });
+    }
+    let is_codex = codex_id.is_some();
+    // Neither: a session of one of the other clients (#348).
+    let others = Other::from_env();
+    let other = (live.is_none() && !is_codex)
+        .then(|| show::find_other(e, &others, arg))
+        .flatten();
+    let list = if is_codex || other.is_some() {
+        Vec::new()
+    } else {
+        claude?
+    };
+    let root = match &other {
+        Some((o, _)) => e.state.join("taps").join(o.name()),
+        None if is_codex => codex_root,
+        None => e.taps(),
+    };
+    let id = codex_id
+        .or_else(|| other.as_ref().map(|(_, s)| s.session_id.clone()))
+        .or(live)
+        .unwrap_or_else(|| arg.to_owned());
     let ep = hooks::Endpoint::load_or_create(&e.state).map_err(usage)?;
     let sock = hooks::socket_path(&e.state, &hooks::default_short()).map_err(usage)?;
     let bound = hooks::bind_socket(&sock).map_err(usage)?;
     bound.set_nonblocking(true)?;
     let ours = std::fs::metadata(&sock)?.uid();
     let tapper = Arc::new(Mutex::new(
-        tap::Tap::open(&e.taps(), &id, redactor).map_err(usage)?,
+        tap::Tap::open(&root, &id, redactor).map_err(usage)?,
     ));
     let dirty = Arc::new(AtomicBool::new(false));
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -219,7 +502,15 @@ fn follow_session(e: &Env, arg: &str, redactor: &Redactor) -> Result<(), AibusEr
                 _ = tick.tick() => {
                     if dirty.swap(false, Ordering::Relaxed) {
                         let cached = serde_json::to_vec(&list_json(&list)).unwrap_or_default();
-                        match show::tap(e, &|| Ok(cached.clone()), redactor, &id) {
+                        let text = if let Some((o, s)) = &other {
+                            Ok(show::other_text(e, o, s.clone(), redactor))
+                        } else if is_codex {
+                            show::codex_tap(e, threads.as_deref(), redactor, &id)
+                                .ok_or_else(|| "the tap run is gone".to_owned())
+                        } else {
+                            show::tap(e, &|| Ok(cached.clone()), redactor, &id)
+                        };
+                        match text {
                             Ok(t) => println!("\n--- {} ---\n{t}", aibus_core::persist::time::rfc3339(SystemTime::now())),
                             Err(err) => eprintln!("{err}"),
                         }

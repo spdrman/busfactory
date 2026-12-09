@@ -102,6 +102,7 @@ pub fn options(
         workflows: None,
         recorded: None,
         sessions: None,
+        devq: None,
         remote: None,
         remote_permission: false,
         remote_attach: (false, false),
@@ -310,12 +311,17 @@ fn control(
 }
 
 /// Returns the process exit code.
-pub fn run(global: Global, prompt: Option<String>, redactor: Redactor) -> Result<u8, AibusError> {
+pub fn run(
+    global: Global,
+    prompt: Option<String>,
+    redactor: Redactor,
+    devq: aibus_tui::devq::Setup,
+) -> Result<u8, AibusError> {
     let args = RunArgs { prompt, ..RunArgs::default() };
     let mut ctx = Ctx::new(global, args, redactor);
     ctx.interactive = true;
     let started = startup::start(startup::interactive_steps(), &mut ctx)?;
-    let driven = drive(&mut ctx);
+    let driven = drive(&mut ctx, devq);
     // The end of the session's continuity work (a handoff if the ledger changed, the index)
     // needs the runtime, so it comes before the steps stop.
     crate::continuity::end(&mut ctx);
@@ -325,7 +331,7 @@ pub fn run(global: Global, prompt: Option<String>, redactor: Redactor) -> Result
     Ok(0)
 }
 
-fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
+fn drive(ctx: &mut Ctx, devq: aibus_tui::devq::Setup) -> Result<(), AibusError> {
     let (Some(loaded), Some(paths)) = (ctx.loaded.as_ref(), ctx.paths.as_ref()) else {
         return Err(not_ready("config"));
     };
@@ -375,9 +381,12 @@ fn drive(ctx: &mut Ctx) -> Result<(), AibusError> {
     opts.sessions = Some(aibus_tui::sessions::Setup {
         state: paths.state.clone(),
         config: aibus_tap::Env::claude_config_from_env(),
+        codex: aibus_tap::codex::Codex::home_from_env(),
+        others: aibus_tap::others::Other::from_env(),
         redactor: ctx.redactor.clone(),
     });
     count_session(&paths.state);
+    opts.devq = Some(devq);
     // Permission answers and messages reach the run that is waiting through its mailbox. The
     // map of which run asked is kept from what the runs say.
     let author = ctx.launcher.clone().map(|launcher| {

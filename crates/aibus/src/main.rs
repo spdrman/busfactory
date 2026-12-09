@@ -12,6 +12,7 @@ mod completions;
 mod continuity;
 mod continuity_cmd;
 mod control;
+mod devq_screen;
 mod doctor;
 mod env;
 mod events;
@@ -60,6 +61,18 @@ fn main() -> std::process::ExitCode {
             .is_some_and(|a| a == aibus_supervisor::reaper::MARKER)
         {
             return std::process::ExitCode::from(aibus_supervisor::reaper::run(args.collect()));
+        }
+    }
+    // devq (#409) has a parser of its own: `--devq` first hands it the rest of the line, so its
+    // words never meet the prompt argument.
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_some_and(|a| a == "--devq") {
+            let devq = aibus_devq::cli::parse(args);
+            return std::process::ExitCode::from(match devq.action {
+                None => devq_screen::open(devq.config.as_deref()),
+                Some(_) => aibus_devq::cli::run(devq),
+            });
         }
     }
     let redactor = Redactor::new();
@@ -191,7 +204,10 @@ fn real_main(redactor: &Redactor) -> Result<u8, AibusError> {
         }
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
-        Some(Command::Doctor { session }) => {
+        Some(Command::Doctor { devq: true, .. }) => {
+            Ok(aibus_devq::cli::doctor(cli.global.config.as_deref(), cli.global.json))
+        }
+        Some(Command::Doctor { session, devq: false }) => {
             doctor::doctor(&cli.global, session.as_deref(), redactor, &keychain::OsKeychain)
         }
         Some(Command::Demo { text }) => aibus_tui::demo::print(text, std::io::stdout().lock())
@@ -220,5 +236,10 @@ fn bare(
         return headless::run(global, args, redactor.clone());
     }
     term::check_tui(std::env::var("TERM").ok().as_deref())?;
-    tui::run(global, prompt, redactor.clone())
+    tui::run(
+        global,
+        prompt,
+        redactor.clone(),
+        devq_screen::setup(None, false),
+    )
 }

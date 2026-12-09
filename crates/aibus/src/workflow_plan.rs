@@ -236,6 +236,35 @@ pub fn plan(
         for note in plan["notes"].as_array().into_iter().flatten() {
             println!("note: {}", short(note));
         }
+        // What each `on_fail` runs again (D-427): the chain's step before it and itself. Only
+        // printed, so no plan hash moves.
+        for e in plan["edges"].as_array().into_iter().flatten() {
+            if e["kind"] != "retry" {
+                continue;
+            }
+            let mut again = vec![&e["to"], &e["from"]];
+            again.dedup();
+            let again: Vec<String> = again
+                .into_iter()
+                .map(|step| {
+                    let side_effects = plan["jev"]["decisions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|d| {
+                            d["step"] == *step && d["request"]["risk_class"] == "side_effects"
+                        });
+                    let mark = if side_effects { " (side effects)" } else { "" };
+                    format!("{}{mark}", short(step))
+                })
+                .collect();
+            println!(
+                "retry: if {} fails, {} run again, up to {} times",
+                short(&e["from"]),
+                again.join(", "),
+                e["max_iterations"]
+            );
+        }
         // What the scheduler would do (#288): who Jev picks and why, what a person is asked, what
         // each step hands on, and which steps can run together. Nothing runs.
         let d = match workflow::sched::dry_run(plan) {

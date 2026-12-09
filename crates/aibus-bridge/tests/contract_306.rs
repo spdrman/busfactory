@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use aibus_bridge::controls::{ControlsDto, ProbeDto, ProvidersDto};
+use aibus_bridge::designer::{DesignerRequest, DesignerResponse};
 use aibus_bridge::{Request, Response};
 use ts_rs::TS;
 
@@ -29,6 +30,8 @@ fn generated_bindings_match_the_checked_in_files_306() {
     let tmp = tempfile::tempdir().unwrap();
     Request::export_all_to(tmp.path()).unwrap();
     Response::export_all_to(tmp.path()).unwrap();
+    DesignerRequest::export_all_to(tmp.path()).unwrap();
+    DesignerResponse::export_all_to(tmp.path()).unwrap();
     // #312: the control views are replies of their own commands, not of `bridge`.
     ProvidersDto::export_all_to(tmp.path()).unwrap();
     ControlsDto::export_all_to(tmp.path()).unwrap();

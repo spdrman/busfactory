@@ -206,6 +206,9 @@ pub enum Command {
         /// Also print the live memory numbers of this session
         #[arg(long, value_name = "ID")]
         session: Option<String>,
+        /// Check the devq pool instead; --config then names the devq config
+        #[arg(long, conflicts_with = "session")]
+        devq: bool,
     },
     /// Print a shell completion script
     Completions { shell: Shell },
@@ -226,7 +229,8 @@ pub enum Command {
 pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
-    /// session-cancel, session-transcript, permission, or attach and present (#322)
+    /// session-cancel, session-transcript, permission, attach and present (#322), or
+    /// devq-control (needs --devq)
     ///
     /// Same name as the global `--allow`, which this shadows for `mcp`; the values are text in
     /// both so clap can share the argument. Each session value lists one tool that acts on a
@@ -237,7 +241,7 @@ pub struct McpArgs {
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present",
+            "attach", "present", "devq-control",
         ],
         action = ArgAction::Append
     )]
@@ -278,6 +282,9 @@ pub struct McpArgs {
     /// Do not put the "written through aibus mcp" line at the top of written workflows
     #[arg(long)]
     pub no_provenance: bool,
+    /// Serve the devq tools (the local build and test queue); --config then names the devq config
+    #[arg(long)]
+    pub devq: bool,
 }
 
 /// `busfactory mcp --confirm`.
@@ -508,22 +515,32 @@ pub enum SessionsCmd {
         #[arg(long, value_name = "DIR")]
         config_dir: Option<PathBuf>,
     },
-    /// Put aibus's hooks in your Claude Code settings, or take them out again
+    /// Put aibus's hooks in your Claude Code or Codex config, or take them out again
     #[command(subcommand)]
     Hooks(SessionsHooksCmd),
     /// Let `busfactory sessions tap` read the end of a session's transcript (off by default)
     AllowTranscripts {
-        /// The client; only `claude` exists in phase 1
+        /// The client; transcripts are read for `claude` only
         client: String,
         /// Switch it off again
         #[arg(long)]
         revoke: bool,
     },
+    /// Start a run busfactory owns from a copy of a session, after you confirm the prompt
+    Fork {
+        /// A session id or a unique prefix of one, a background job id or a unique name
+        session: String,
+        /// The prompt for the copy (redacted before it leaves; 8 KiB at most)
+        text: String,
+        /// The Claude Code config directory (default: CLAUDE_CONFIG_DIR, else ~/.claude)
+        #[arg(long, value_name = "DIR")]
+        config_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsHooksCmd {
-    /// Show the exact change to `<config>/settings.json` and ask before writing it
+    /// Show the exact change to the client's hooks file and ask before writing it
     Install {
         #[arg(long, value_name = "CLIENT")]
         client: String,
@@ -924,6 +941,7 @@ mod tests {
         "sessions hooks install",
         "sessions hooks uninstall",
         "sessions allow-transcripts",
+        "sessions fork",
         "extensions search",
         "extensions install",
         "extensions verify",
@@ -1072,7 +1090,7 @@ mod tests {
     #[test]
     fn doctor_takes_a_session_and_the_name_helpers_parse() {
         let cli = Cli::try_parse_from(["busfactory", "doctor", "--session", "01JC0000000000000000000000"]).unwrap();
-        let Some(Command::Doctor { session }) = cli.command else { panic!() };
+        let Some(Command::Doctor { session, devq: false }) = cli.command else { panic!() };
         assert_eq!(session.as_deref(), Some("01JC0000000000000000000000"));
         for sub in ["agent", "account", "session", "workflow"] {
             assert!(Cli::try_parse_from(["busfactory", sub, "list", "--names"]).is_ok(), "{sub}");

@@ -1,0 +1,81 @@
+17:15:19 build busfactory with bf-gate:1.89
+   Compiling aibus v0.2.1 (/tmp/src/crates/aibus)
+    Finished `dev` profile [unoptimized] target(s) in 2m 25s
+17:22:03 lab i14 is up: job image 10.231.54.10:5000/devq-lab/job@sha256:63f227048c13ddea8a12507cd21e61ad3a37da419a3fe0d1ffc318ccb9cd1fec
+ID                            HOSTNAME       STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+pdj3kg7ek99m00cntspj6aojz *   bf-lab-i14-a   Ready     Active         Leader           29.10.1
+x1x38dl24aej6z2jqfuoiixbx     bf-lab-i14-b   Ready     Active                          29.10.1
+
+== 17:22:15 serve
+WORKER                STATE     ELIGIBLE  CAPACITY                RESERVED
+bf-lab-i14-a          ready     yes       2 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+bf-lab-i14-b          ready     yes       4 cpu, 31.2 GiB         0 cpu, 0.0 GiB
+
+== 17:22:30 auth on the real listener
+OK 401 without a token and with a wrong one
+
+== 17:22:36 kill while a snapshot is being staged
+OK killed mid staging: no job, nothing left over, the same key then makes one job (client exit 202)
+
+== 17:22:53 kill while services are being created
+services at the manager when it died: 2 of 12
+clients left without an answer: 0; all 12 ask again with the same keys
+OK 12 jobs from 12 keys, one attempt each, output once
+
+== 17:23:12 kill while a job is running
+OK the running job carried on and kept its exit code
+
+== 17:23:34 a job that ends while the coordinator is dead
+OK collected after the restart
+
+== 17:24:03 kill during collection
+OK all 8 succeeded with their output once
+
+== 17:24:58 twenty at once on six CPUs
+DEVQ-STATS
+17:26:16 use on bf-lab-i14-a:
+devq-local-01a256b03903765f9076704cece8dbf4-a1.pdj3kg7ek99m00cntspj6aojz.z1qptbo1vxcs9pjep53quqeq5 cpu=100.25% mem=820KiB / 128MiB
+17:26:17 use on bf-lab-i14-b:
+devq-local-01a256b02b2972b9961365ea21af504e-a1.x1x38dl24aej6z2jqfuoiixbx.5d17nqi2iyb4oijs0av9jo0z0 cpu=99.94% mem=844KiB / 128MiB
+OK 20 of 20 succeeded, at most 5 read as running at once
+
+== 17:26:25 a worker is cut off
+DEVQ-PARTITION-B
+17:26:32 cutting bf-lab-i14-b off
+01a256b1-3c35-7478-b02f-d9ff57834877  attempt 2
+devq: warning: nobody knows how the earlier attempt ended, so its effects may now happen twice
+OK cut off: unknown, no rerun by itself, retry needs the acknowledgement, attempt 2 is pending_capacity
+DEVQ-HEAL-B
+17:27:19 reconnecting bf-lab-i14-b
+01a256b1-3c35-7478-b02f-d9ff57834877  cancel_requested
+OK healed: attempt 2 ran, then cancelled
+
+== 17:27:26 cancel while the worker cannot be heard
+DEVQ-PARTITION-B
+17:27:28 cutting bf-lab-i14-b off
+01a256b2-2959-7648-89ed-2812bc769789  cancel_requested
+OK still cancel_requested 45 s later
+DEVQ-HEAL-B
+17:28:19 reconnecting bf-lab-i14-b
+OK cancelled once the worker answered
+
+== 17:28:37 the manager stops answering
+DEVQ-PAUSE-A
+17:28:38 pausing bf-lab-i14-a
+OK no manager: accepted and held, nothing concluded
+DEVQ-UNPAUSE-A
+17:29:28 unpausing bf-lab-i14-a
+OK manager back: both succeeded on their first attempt
+OK no devq service left
+INSIDE PASSED
+17:31:01 containers started: 48, most at once: a=2 b=4
+OUTER SEEN attempt 2 started 0.6 s after attempt 1 died (negative: both ran at once)
+OUTER PASSED every attempt started once, no node over its CPUs, the foreign service is there
+17:31:46 removed bf-lab-i14-b
+17:31:49 removed bf-lab-i14-a
+17:31:51 removed bf-lab-i14-reg
+17:31:52 removed bf-lab-i14-a-hold
+17:31:53 removed volume bf-lab-i14-a-data
+17:31:54 removed bf-lab-i14-b-hold
+17:31:54 removed volume bf-lab-i14-b-data
+17:31:56 removed bf-lab-i14-net
