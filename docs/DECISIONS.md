@@ -204,7 +204,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** The vendor is data and the wire is code, so adding Groq is a review of a JSON entry.
 
-
 ## G5 (2026-11-11): the per-agent commands
 
 **Context.** #124 adds `/status`, `/cost`, `/log`, `/cancel`, `/retry`, `/message`, `/resume` and `/background` to the registry, two menu items and two keys. A few things the issue left open had to be picked.
@@ -536,7 +535,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** One decision function with one error and one clock keeps the loop change small, and a message plus a meta field is how the rest of the graph hears about a run's account.
 
-
 ## D-F10: The capability matrix is a test that writes a page, and the loose ends of the docs pass (#118)
 
 **Context.** Issue #118 asks for a generated `docs/CAPABILITIES.md`, a rewrite of `docs/PROVIDERS.md`, a migration page, security rows, a doctor row per provider and a warning for a plain-http base URL. It leaves some details open and I took the recommended default for each.
@@ -564,7 +562,6 @@ Gated calls, taken at the recommended default:
 
 **Why.** Each test now fails for the reason it names, and not for a number somebody had to remember to bump.
 
-
 ## D-0.2.0-C: The dashboard stabilisation, what I changed in the code and what in the tests (#172)
 
 **Context.** The first full gate on `cut/0.2.0` was red for 17 tests, 2 clippy lints, 1 test-module lint and 1 rustc warning in `aibus-tui`. For each one I read the issue that introduced the behaviour and decided which side was wrong.
@@ -580,7 +577,6 @@ Snapshots: regenerated with `AIBUS_UPDATE_SNAPSHOTS=1` on arm64 (MERCURY) after 
 **Alternatives.** Drawing the commands on the help screen (left alone, as D-G9 item 3 says: it does not fit 80x24 and I did not want to change every help frame twice). Masking only the argument that looks like a key (rejected: anything after the provider is refused anyway, so there is nothing legitimate to show). Boxing `AibusError` (core's call, not the dashboard's).
 
 **Why.** A red gate is only useful if each failure is traced to the side that moved, and a snapshot is only evidence once the logic it photographs is right.
-
 
 ## D-F11: The MCP rate limits count calls that can change something, and a run's exit code waits for the process (0.2.0 stabilisation, #172)
 
@@ -610,7 +606,6 @@ Snapshots: regenerated with `AIBUS_UPDATE_SNAPSHOTS=1` on arm64 (MERCURY) after 
 **Alternatives.** Give `Login` test-only timeout knobs, or drop `start_paused` and wait the real 5 s device interval (rejected: product code bent for a harness, or a 20 s test).
 
 **Why.** The bug was in the harness, so the harness changed.
-
 
 ## D-R1: Provider fixes from the first full gate on cut/0.2.0 (#172)
 
@@ -942,7 +937,6 @@ The open questions on #282: restart in A1.2 means a restart never corrupts the t
 
 **Alternatives.** Saving the whole scheduler after every change (#288's `save`) is simpler, but it overwrites: there is no immutable trace per attempt and no way to tell a replayed decision from an edited one. Causl for the events: spec 7.4 wants its persistence and snapshot durability validated first, and nobody has, so it is plain synced JSONL for now.
 
-
 ## D-391: No `aibus serve` daemon for now; scheduled runs are a recipe plus `agent_run` (#391, H1.4)
 
 **Context.** Every run started from a person or an outer process. #391 adds `agent_run` beside `workflow_run` and a `[[schedule]]` table that `busfactory schedule print` renders for cron, launchd and systemd. The open question was a long-lived headless lead (`aibus serve`) that owns the control socket and takes webhooks on the loopback listener. D-11's "no daemon" is about continuity, so serve needs a record of its own and not a reading of D-11. A 10-expert panel argued it (8 against for now, 2 for later, none for this issue).
@@ -1073,3 +1067,9 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
 
 **Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.
+
+## D-309: The designer edits the file through Rust, and what you review is what gets written (#309, B2.1)
+
+I keep one rule set. The desktop sends a draft, and Rust applies it to the file with `toml_edit` (so comments and layout survive), runs the same validator and compiler as `workflow validate` and `plan`, and returns the diff. Saving writes exactly that text, only against the revision the diff was made from, and a new `gate` command needs its own yes. A step can now name a `model`, and node positions live in a `[ui]` table keyed by step, which the compiler strips before it hashes, so moving a node changes no `plan_hash`. The webview names a workflow by scope and name, never a path: the project is the directory the app was started in when it has `.aibus`, import takes the bytes of a file picked in the page, and export writes into `exports/` beside the workflows.
+
+**Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.

@@ -194,7 +194,7 @@ pub fn native_agents(
             "prompt": format!("{}\n\n{}", def.system_prompt.trim_end(), s.prompt.trim_end()),
             "tools": claude_tools(def, false),
         });
-        if let Some(m) = claude_model(def) {
+        if let Some(m) = s.model.as_deref().or_else(|| claude_model(def)) {
             agent["model"] = json!(m);
         }
         out.insert(wf.key(i).to_owned(), agent);
@@ -295,7 +295,7 @@ pub fn compile(
         ] {
             argv.push(a.into());
         }
-        if let Some(m) = claude_model(def) {
+        if let Some(m) = wf.steps[i].model.as_deref().or_else(|| claude_model(def)) {
             argv.extend(["--model".into(), m.into()]);
         }
         let read_only = ["Agent", "Glob", "Grep", "Read"];
@@ -492,7 +492,7 @@ pub fn compile(
                 }),
             }
         };
-        steps.push(json!({
+        let mut step = json!({
             "key": key,
             "n": i + 1,
             "agent": s.agent.as_str(),
@@ -513,7 +513,12 @@ pub fn compile(
                 "volatile_at_end": s.prompt.rfind("}}").is_none_or(|end| s.prompt[end + 2..].trim().is_empty()),
             },
             "invocation": invocation,
-        }));
+        });
+        // Only when set, so a plan of a file without one is what it always was.
+        if let Some(m) = &s.model {
+            step["model"] = json!(m);
+        }
+        steps.push(step);
     }
 
     let mut edges = Vec::new();
@@ -623,7 +628,7 @@ pub fn compile(
             "name": wf.name,
             "revision": wf.revision,
             "description": wf.description,
-            "source_sha256": content_hash(source),
+            "source_sha256": content_hash(&super::edit::without_ui(source)),
         },
         "entry": wf.key(0),
         "runnable_now": plan_only.is_none(),

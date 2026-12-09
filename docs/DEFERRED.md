@@ -356,3 +356,11 @@ I wired the bridge into the desktop host and built the live graph. Left for late
 - **The virtualised timeline** is #311. The Trace workspace shows the newest 500 events.
 - **Listing runs** (`list_runs`) still reads every recorded run in full on each call.
 - **Agents past 200 on one canvas** are counted and reachable by search, focus or expand, not drawn.
+
+## B2.1 workflow designer (#309)
+
+- Subagent definitions (agent files) are picked in the designer, not written by it.
+- Provider capability checks are the compiler's (a step's `requires` against its agent's tools, and each runtime's status). The negotiated per extension vector comes with the runtime controls (#312).
+- Picking a project directory from inside the app: for now it is where the app was started.
+- Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
+- The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).

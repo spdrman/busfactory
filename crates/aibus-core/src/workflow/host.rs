@@ -371,9 +371,15 @@ pub async fn run(
                     )))
                 }
                 Runtime::Aibus if step.isolation == StepIsolation::GitWorktree => {
-                    steps.run_isolated(&step.agent, prompt).await
+                    steps
+                        .run_isolated(&step.agent, step.model.as_deref(), prompt)
+                        .await
                 }
-                Runtime::Aibus => steps.run(&step.agent, prompt).await,
+                Runtime::Aibus => {
+                    steps
+                        .run(&step.agent, step.model.as_deref(), prompt)
+                        .await
+                }
                 runtime => {
                     let natives = compile::native_agents(wf, &agents, i)
                         .into_iter()

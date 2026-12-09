@@ -91,6 +91,7 @@ dependencies = [
 name = "aibus-bridge"
 version = "0.2.1"
 dependencies = [
+ "aibus-core",
  "aibus-trace",
  "serde",
  "serde_json",
@@ -145,8 +146,10 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+ "toml_edit 0.22.27",
  "tracing",
  "tracing-subscriber",
+ "ts-rs",
  "ulid",
  "uuid",
  "yaml-rust2",
