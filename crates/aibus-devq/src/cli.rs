@@ -1,0 +1,187 @@
+//! The command line of `busfactory --devq` (spec section 5.1). Every action and flag parses; an
+//! action without a body says so and exits [`exit::NOT_BUILT`].
+//!
+//! `busfactory` hands over everything after `--devq` before its own parser runs, so devq's words
+//! never collide with the prompt argument.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use aibus_devq_core::outcome::exit;
+use aibus_devq_core::{JobId, JobState};
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "busfactory --devq",
+    bin_name = "busfactory --devq",
+    about = "Queue builds and tests on a local pool of workers; without an action, open the devq screen"
+)]
+pub struct DevqCli {
+    /// devq config file (default: $DEVQ_CONFIG, else <config home>/devq/config.toml)
+    #[arg(long, global = true, value_name = "PATH")]
+    pub config: Option<PathBuf>,
+    /// Machine output on stdout, diagnostics on stderr
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub action: Option<Action>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Action {
+    /// Run the coordinator
+    Serve,
+    /// Submit, follow the output and exit with the command's status
+    Run {
+        #[command(flatten)]
+        job: JobArgs,
+        /// Ctrl-C cancels the job instead of detaching from it
+        #[arg(long)]
+        cancel_on_interrupt: bool,
+    },
+    /// Submit and print the job id
+    Submit(JobArgs),
+    /// Jobs, newest first
+    List {
+        #[arg(long, value_name = "STATE")]
+        state: Option<JobState>,
+        #[arg(long, value_name = "NAME")]
+        project: Option<String>,
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        #[arg(long, value_name = "N")]
+        limit: Option<u32>,
+        /// The cursor the previous page printed
+        #[arg(long, value_name = "ID")]
+        cursor: Option<JobId>,
+    },
+    /// One job
+    Status { job: JobId },
+    /// Wait until a job settles; giving up never cancels it
+    Wait {
+        job: JobId,
+        /// e.g. 45s, 30m, 2h
+        #[arg(long, value_name = "DURATION")]
+        timeout: Option<String>,
+    },
+    /// A job's output
+    Logs {
+        job: JobId,
+        /// Keep printing until the job is over
+        #[arg(long)]
+        follow: bool,
+        /// Start after this log cursor
+        #[arg(long, value_name = "N", default_value_t = 0)]
+        cursor: u64,
+    },
+    /// A job's saved files
+    #[command(subcommand)]
+    Artifacts(ArtifactsAction),
+    /// Ask for a job to stop
+    Cancel { job: JobId },
+    /// A new attempt of a finished job
+    Retry {
+        job: JobId,
+        /// Accept that the previous attempt, outcome unknown, may already have had effects
+        #[arg(long)]
+        acknowledge_unknown: bool,
+    },
+    /// Workers, their capacity and their reservations
+    Workers,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ArtifactsAction {
+    /// Names, sizes and digests
+    List { job: JobId },
+    /// Download into a directory, checking each digest
+    Fetch {
+        job: JobId,
+        #[arg(long, value_name = "DIR")]
+        output: PathBuf,
+        /// Only this artifact id (repeatable; default all)
+        #[arg(long = "artifact", value_name = "ID")]
+        artifacts: Vec<String>,
+    },
+}
+
+/// What `run` and `submit` share.
+#[derive(Args, Debug, Default)]
+pub struct JobArgs {
+    /// Resource profile: lint, unit-test, build, integration, e2e, release-build or your own
+    #[arg(long, value_name = "NAME")]
+    pub profile: Option<String>,
+    /// CPUs to reserve and limit to, e.g. 2.5
+    #[arg(long, value_name = "N")]
+    pub cpu: Option<String>,
+    /// Memory to reserve and limit to, e.g. 4GiB
+    #[arg(long, value_name = "SIZE")]
+    pub memory: Option<String>,
+    /// An approved image alias
+    #[arg(long, value_name = "ALIAS")]
+    pub image: Option<String>,
+    /// The worktree to snapshot (default: the one around the current directory)
+    #[arg(long, value_name = "DIR")]
+    pub workspace: Option<PathBuf>,
+    /// Working directory, relative to the workspace
+    #[arg(long, value_name = "DIR")]
+    pub cwd: Option<String>,
+    /// How long the command may run, e.g. 30m
+    #[arg(long, value_name = "DURATION")]
+    pub timeout: Option<String>,
+    /// How long the job may wait to start
+    #[arg(long, value_name = "DURATION")]
+    pub queue_timeout: Option<String>,
+    /// Save files matching this glob (repeatable)
+    #[arg(long = "artifact", value_name = "GLOB")]
+    pub artifacts: Vec<String>,
+    /// Like --artifact, and the job fails when nothing matches (repeatable)
+    #[arg(long = "require-artifact", value_name = "GLOB")]
+    pub required_artifacts: Vec<String>,
+    /// Set a variable for the command (repeatable)
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+    /// Submitting again with the same key returns the same job
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: Option<String>,
+    #[arg(long, value_name = "NAME")]
+    pub project: Option<String>,
+    #[arg(long, value_name = "NAME")]
+    pub agent: Option<String>,
+    /// The command, after `--`; it runs without a shell
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub argv: Vec<String>,
+}
+
+/// Parses what follows `--devq`. Help and usage errors print and exit here (0 or 2), as clap does
+/// for the rest of the command.
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> DevqCli {
+    DevqCli::parse_from(std::iter::once(OsString::from("busfactory --devq")).chain(args))
+}
+
+/// Says that `what` has no body in this build.
+pub fn not_built(what: &str) -> u8 {
+    eprintln!("devq: {what} is not built yet");
+    exit::NOT_BUILT
+}
+
+/// Runs one action. The screen (no action) is opened by the `busfactory` binary, which has the TUI.
+pub fn run(cli: DevqCli) -> u8 {
+    match cli.action {
+        None => not_built("the devq screen"),
+        Some(Action::Serve) => match crate::serve::serve(cli.config.as_deref()) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("devq: {e}");
+                exit::VALIDATION
+            }
+        },
+        Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
+    }
+}
+
+/// `busfactory doctor --devq`.
+pub fn doctor(config: Option<&Path>, json: bool) -> u8 {
+    crate::doctor::run(config, json)
+}

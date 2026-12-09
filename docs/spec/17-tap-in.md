@@ -10,6 +10,7 @@ busfactory sessions tap <session> [--follow]   header, sources, graph, timeline,
 busfactory sessions hooks install --client claude [--config-dir DIR] [--yes]
 busfactory sessions hooks uninstall --client claude [--config-dir DIR] [--yes]
 busfactory sessions allow-transcripts claude [--revoke]
+busfactory sessions fork <session> <text>      a copy of the session as a run busfactory owns (#429, D-429)
 /sessions    /tap <session>               the same texts on the runs screen
 ```
 

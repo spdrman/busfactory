@@ -1,0 +1,61 @@
+{
+  "jobs": [
+    {
+      "id": "019a0000-0000-7000-8000-000000000001",
+      "state": "failed",
+      "reason": null,
+      "attempt": {
+        "id": "019a0000-0000-7000-8000-000000000002",
+        "number": 1,
+        "state": "failed",
+        "worker_id": "node-1",
+        "created_at_ms": 1000,
+        "started_at_ms": 2000,
+        "finished_at_ms": 3000,
+        "outcome": {
+          "outcome": "command_failed",
+          "command_exit_code": 101,
+          "error_code": null,
+          "oom": "none"
+        }
+      },
+      "request": {
+        "argv": [
+          "cargo",
+          "test"
+        ],
+        "cwd": ".",
+        "image": "rust",
+        "resources": {
+          "nano_cpus": 2500000000,
+          "memory_bytes": 4294967296
+        },
+        "platform": {
+          "arch": "amd64"
+        },
+        "queue_timeout_seconds": 600,
+        "execution_timeout_seconds": 1800,
+        "pids_limit": 1024,
+        "env": {
+          "CARGO_TERM_COLOR": "never"
+        },
+        "artifacts": [
+          {
+            "glob": "target/release/app",
+            "required": true
+          }
+        ],
+        "idempotency_key": "key-1",
+        "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "profile": "unit-test",
+        "project": "demo",
+        "agent": null
+      },
+      "principal": "local",
+      "created_at_ms": 1000,
+      "updated_at_ms": 3000
+    }
+  ],
+  "next_cursor": "019a0000-0000-7000-8000-000000000001",
+  "observed_at_ms": 4000
+}
