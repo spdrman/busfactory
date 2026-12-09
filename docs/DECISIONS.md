@@ -1067,3 +1067,9 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 - A retry whose snapshot retention removed is refused with `snapshot_expired`. Retention itself is unchanged.
 - The attempt's two Swarm secrets belong to uid 10001, mode 0400, so a runner image has to run as that user. I didn't keep them world readable for images with another user: the one reference image is 10001, and an operator who needs something else can ask.
 - The §6.1 numbers are the coordinator's alone (fake backend, loopback, on MERCURY). Nothing measured on the Docker-in-Docker lab is quoted as a target met.
+
+## D-311: kept text crosses the bridge one redacted page at a time (#311, B2.3)
+
+The B1.5 gate record says payloads stay out of the bridge, and #311 asks for transcript inspection. I kept both: no list, delta or event carries a payload, and `Command::Transcript` returns at most 200 lines of one event's kept payload when someone asks for it. Rust redacts it again with the current rules, writes out hidden characters, and drops private model reasoning before anything crosses. Artifacts never cross at all: the webview names an event, and the host finds the file inside the run directory, reveals it, or opens it (text, images and PDF only, after a yes).
+
+**Alternatives.** Showing payloads only in the TUI leaves the Trace workspace without the thing #311 asks for. Sending the whole payload and paging in React puts up to 1 MiB of unwrapped text in the webview per click and makes the redaction check harder to state.

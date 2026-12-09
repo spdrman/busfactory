@@ -2,7 +2,8 @@
 import type { Visibility } from "./Visibility";
 
 /**
- * One event of a run. Metadata only: payloads and tool input never cross the bridge.
+ * One event of a run. Metadata only: no list carries a payload or tool input. The one way kept
+ * text crosses is `Command::Transcript`, a redacted page of one event's payload (#311).
  */
 export type EventDto = { 
 /**
