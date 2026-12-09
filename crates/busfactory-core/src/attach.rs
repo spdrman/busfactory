@@ -469,6 +469,7 @@ impl Attachments {
             self.attachment = Some(Attachment {
                 id: format!("att-{}", Ulid::new()),
                 client: client.to_owned(),
+                requires: Vec::new(),
             });
         }
         Ok(json!({"status": "resumed"}))
