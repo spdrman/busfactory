@@ -362,6 +362,22 @@ pub const REGISTRY: &[Spec] = &[
         run: tap_in,
     },
     Spec {
+        name: "tool",
+        args: "add|list|remove|allow <tool>",
+        help: "add, list, remove or allow a CLI tool such as tea for the next runs, no restart",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(35, 0, 0),
+        run: |c, out| {
+            let said = busfactory_core::live_tools::LiveTools::session().run_line(c.args, None)?;
+            out.msgs.push(Msg::Said { text: format!("tool: {said}") });
+            Ok(())
+        },
+    },
+    Spec {
         name: "devq",
         args: "",
         help: "the devq pool: workers, reservations and the job queue",

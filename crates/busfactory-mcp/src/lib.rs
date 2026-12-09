@@ -16,6 +16,7 @@ mod read;
 pub mod resources;
 mod run;
 mod session;
+mod tools_cap;
 mod write;
 
 use std::net::SocketAddr;
@@ -104,6 +105,8 @@ pub struct Caps {
     pub devq_control: bool,
     /// The command tools (#473): one capability each, as named in `docs/MCP.md`.
     pub commands: std::collections::BTreeSet<String>,
+    /// `--allow tools`: `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools (#477).
+    pub tools: bool,
 }
 
 impl Caps {
@@ -141,6 +144,7 @@ impl Caps {
             "attach" => &mut self.attach,
             "present" => &mut self.present,
             "devq-control" => &mut self.devq_control,
+            "tools" => &mut self.tools,
             other if cmd::CMDS.iter().any(|c| c.cap == other) => {
                 if on {
                     self.commands.insert(other.to_owned());
@@ -171,6 +175,7 @@ impl Caps {
             "attach" => self.attach,
             "present" => self.present,
             "devq-control" => self.devq_control,
+            "tools" => self.tools,
             other => self.commands.contains(other),
         }
     }
@@ -189,6 +194,8 @@ pub struct Server {
     paths: Paths,
     /// `<state>/workflow-runs`, where the scheduler keeps its journals (#480).
     journals: PathBuf,
+    /// Where installed extensions live: `<data>/extensions`.
+    data: PathBuf,
     /// What `shorten` strips and puts `~` for, worked out once: the real and as-given forms.
     project_forms: Vec<String>,
     home_forms: Vec<String>,
@@ -248,6 +255,7 @@ impl Server {
                 "present": caps.present,
                 "devq_control": caps.devq_control,
                 "commands": caps.commands,
+                "tools": caps.tools,
             }),
             true,
             std::time::Duration::ZERO,
@@ -257,6 +265,7 @@ impl Server {
             config: paths.config.clone(),
             paths: paths.clone(),
             journals: paths.state.join("workflow-runs"),
+            data: paths.data.clone(),
             project_forms: read::path_forms(&project),
             home_forms: home.as_deref().map(read::path_forms).unwrap_or_default(),
             project,
@@ -528,6 +537,7 @@ impl Server {
             "workflow_resume" => self.workflow_resume(args, now, run),
             "run_status" | "run_cancel" => self.run_tool(name, args, run),
             n if cmd::is_tool(n) => self.command_tool(n, args, now),
+            n if tools_cap::is_ours(n) => self.tools_tool(n, args, client, now, session),
             n if n.starts_with("session_") => self.session_tool(n, args, client, now, session),
             // The read tools; it answers `-32602` for a name it does not know either.
             other => cli_read::call(self, other, args).unwrap_or_else(|| self.read_tool(other, args)),
@@ -802,6 +812,9 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool, changeable: bool) 
         tools.extend(devq::tools(caps.devq_control));
     }
     tools.extend(cmd::tools(|cap| caps.on(cap)));
+    if caps.tools {
+        tools.extend(tools_cap::tools());
+    }
     tools
 }
 

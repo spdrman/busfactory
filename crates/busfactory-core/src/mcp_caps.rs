@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 30] = [
+pub const ALL: [&str; 31] = [
     "write", "gates", "run", "session-list", "session-status", "session-send", "session-command",
     "session-cancel", "session-transcript", "permission", "attach", "present", "devq-control",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
     "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
     "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update", "memory-add",
     "memory-index", "skill-import", "session-prune", "extensions-test",
+    // The tool and extension tools (#477): the keyboard's too (client_can).
+    "tools",
 ];
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
@@ -52,7 +54,13 @@ mod tests {
             assert!(ALL.contains(&cap), "{cap} is a command capability and must be known");
             assert!(!client_can(cap), "{cap} stays the keyboard's");
         }
-        assert!(!ALL.contains(&"tools"), "tools is #490's");
+        // #477: the tool and extension tools are one capability, and a client cannot switch it on.
+        assert!(ALL.contains(&"tools"), "tools is a capability the keyboard can switch on");
+        assert!(!client_can("tools"), "tools stays the keyboard's");
+        let mut p = Policy::default();
+        let refused = p.change("claude-code", "tools", true).unwrap_err();
+        assert!(refused.contains("/mcp allow tools"), "{refused}");
+        assert!(p.keyboard(true, "tools", None).is_ok());
         let mut all = ALL.to_vec();
         all.sort_unstable();
         all.dedup();

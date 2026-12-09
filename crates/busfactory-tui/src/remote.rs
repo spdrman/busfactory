@@ -279,6 +279,7 @@ pub fn msgs(
         | Ask::StepToolCall { .. }
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
+        | Ask::Tool { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -294,6 +295,11 @@ pub fn msgs(
             let line = line.trim();
             if !line.starts_with('/') {
                 return Err("a command is a slash line such as /model haiku; a prompt goes through session_send".into());
+            }
+            // The command acts as soon as it is parsed, so it is stopped here: a tool a client adds
+            // goes through tool_add, which starts it at ask, and allowing one is the keyboard's.
+            if line.split_whitespace().next() == Some("/tool") {
+                return Err("/tool is the keyboard's: a client uses tool_add, tool_list and tool_remove (--allow tools)".into());
             }
             checked(line, sent(commands::send(line, &env))?, busy)
         }
@@ -604,6 +610,23 @@ pub fn handle<G: Graph>(
                         )?,
                     }
                     answer
+                }
+                Ask::Tool { request } => {
+                    let action = request.get("action").and_then(Json::as_str).unwrap_or("").to_owned();
+                    match busfactory_core::live_tools::LiveTools::session().apply(request, Some(&name)) {
+                        Ok(done) => {
+                            if action != "list" {
+                                let tool = request.get("pattern").and_then(Json::as_str).unwrap_or("");
+                                let tool = short(tool, 80);
+                                note_row(app, step, &name, format!("tool {action} {tool}, added over mcp and held at ask until /tool allow"))?;
+                            }
+                            Ok(done)
+                        }
+                        Err(why) => {
+                            step(app, Msg::Client { name: name.clone(), event: ClientEvent::Refused(why.clone()) })?;
+                            Err(why)
+                        }
+                    }
                 }
                 Ask::Status => Ok(status(app, ui.remote.as_deref())),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),

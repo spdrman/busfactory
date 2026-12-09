@@ -15,6 +15,7 @@ pub mod effects;
 pub mod error;
 pub mod hooks;
 pub mod ids;
+pub mod live_tools;
 pub mod mcp;
 pub mod mcp_caps;
 pub mod mem;

@@ -16,7 +16,7 @@ pub const SENTINEL: &str = "SECRET-SENTINEL-7731";
 
 pub type A = App<MiniGraph>;
 
-pub const ALL_NAMES: [&str; 32] = [
+pub const ALL_NAMES: [&str; 33] = [
     "Key",
     "Mouse",
     "Ui",
@@ -40,6 +40,7 @@ pub const ALL_NAMES: [&str; 32] = [
     "Compacted",
     "HandoffWritten",
     "AgentsReloaded",
+    "Said",
     "AccountsReloaded",
     "AccountOpDone",
     "AccountPrompt",
@@ -596,6 +597,12 @@ pub fn cases() -> Vec<Case> {
                 warnings: vec![t.clone()],
             },
             expect: vec!["model:agents:defs", "model:agents:warnings", "model:log"],
+        },
+        Case {
+            name: "Said",
+            setup: none,
+            msg: Msg::Said { text: t.clone() },
+            expect: vec!["model:log"],
         },
         Case {
             name: "AccountsReloaded",

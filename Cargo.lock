@@ -700,6 +700,7 @@ version = "0.3.0"
 dependencies = [
  "busfactory-core",
  "busfactory-devq-core",
+ "busfactory-extension",
  "busfactory-testkit",
  "busfactory-trace",
  "http",

@@ -61,6 +61,9 @@ pub enum Ask {
         tools: Vec<String>,
         devq: bool,
     },
+    /// A tool added, listed or removed in the live session (#477): `{action, pattern, ...}`, which the
+    /// registry of the process answers. Allowing one is the keyboard's (`/tool allow`).
+    Tool { request: serde_json::Value },
     /// A read-only panel on the screen: a message and a table, never a screen with live keys.
     Present {
         title: String,

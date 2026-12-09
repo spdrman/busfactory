@@ -158,6 +158,7 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/sessions` |  | the Claude Code sessions open in other terminals (read-only) | no |
 | `/tap` | `<session>` | watch one open Claude Code session: its graph, timeline and plan; no control in this phase | no |
 | `/devq` |  | the devq pool: workers, reservations and the job queue | no |
+| `/tool` | `add\|list\|remove\|allow <tool>` | add, list, remove or allow a CLI tool such as tea for the next runs, no restart | no |
 | `/mcp` | `allow <cap> [client] \| deny <cap> [client] \| status \| lock \| unlock` | what MCP clients may do, at the keyboard only (a client cannot send it) | no |
 <!-- busfactory:commands:end -->
 

@@ -69,6 +69,7 @@ fn listed_tools() -> BTreeSet<String> {
         "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export", "agent-new",
         "agent-import", "config-init", "project-init", "handoff-create", "ledger-new", "ledger-update",
         "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
+        "tools",
     ]
     .iter()
     .flat_map(|a| ["--allow", *a])
