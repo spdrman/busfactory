@@ -250,9 +250,13 @@ fn j476_lock_makes_capability_allow_and_deny_refuse() {
     assert_ne!(call(&server, "capability_list", json!({})).unwrap().is_error, Some(true), "reading still works");
     assert!(control.command("/mcp status").contains("locked"));
     control.command("/mcp unlock");
-    let r = call(&server, "capability_deny", json!({"capability": "run"})).unwrap();
+    let r = call(&server, "capability_allow", json!({"capability": "write"})).unwrap();
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
-    assert!(!server.caps().on("run"));
+    assert!(server.caps_for("claude-code").on("write"));
+    // What the keyboard turned on is the keyboard's to turn off, locked or not.
+    let r = call(&server, "capability_deny", json!({"capability": "run"})).unwrap();
+    assert_eq!(r.is_error, Some(true));
+    assert!(server.caps().on("run"));
 }
 
 #[test]
@@ -317,8 +321,7 @@ fn j476_the_client_is_told_tools_changed_without_reconnecting() {
     let control = server.control();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
         let (client, host) = tokio::io::duplex(1 << 16);
-        let (mut cw, cr) = (client, ());
-        let _ = cr;
+        let mut cw = client;
         let (host_r, host_w) = tokio::io::split(host);
         let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"1"}}});
         cw.write_all(format!("{init}\n").as_bytes()).await.unwrap();

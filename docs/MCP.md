@@ -369,3 +369,28 @@ ssh -N -L 7777:127.0.0.1:7777 me@the-busfactory-machine
 with `busfactory mcp --http 127.0.0.1:7777` running on that machine. The client talks to `http://127.0.0.1:7777/mcp` on its own side with the same bearer token, and the request still arrives on the loopback interface, so every check above holds. Put the token in the client's configuration, not on the command line of a shared machine.
 
 A full OAuth 2.1 resource server is a non-goal: busfactory has one user, so one token.
+
+## Capabilities at runtime (#476)
+
+What a client may do is no longer fixed when the process starts. The `--allow` values still set where it begins, and then I can move every one of them while it runs, from the keyboard or (for some) from the client.
+
+At the keyboard:
+
+- `/mcp status` lists every capability, whether it is on and the tools it adds, whether the session is locked, and the exact `tools/list` a client with no grants of its own gets.
+- `/mcp allow <cap>` and `/mcp deny <cap>` change the process's set. The next call sees it, and clients that listed the tools get a `notifications/tools/list_changed`. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
+- `devq-control` can be switched on this way, but it needs the devq pool. When there is none, the command says it needs `--devq` and a config with `client.token_file` instead of the server exiting.
+- `/mcp lock` freezes the capabilities: `capability_allow` and `capability_deny` refuse, and say the session is locked, until `/mcp unlock`. It works at any time. Lock, unlock and the saved default are keyboard only and have no MCP tool.
+
+Over MCP, three tools are always listed:
+
+| Tool | What it does |
+| --- | --- |
+| `capability_list` | every capability, whether it is on for the caller, and the tools the caller can call now |
+| `capability_allow` | switch a capability on for this client only |
+| `capability_deny` | switch off a capability this client switched on for itself |
+
+A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `devq-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in memory and dies with the process.
+
+A client that calls a tool it is not allowed gets a refusal that names the command (`/mcp allow run`, plus `capability_allow` when it may do that itself).
+
+Every change shows on the busfactory screen as a log line and a toast, tagged `mcp: <client>` when a client made it (`keyboard:` otherwise), and leaves an audit line. The host reads the lines with `Control::take_notices`, runs `Control::command` for the `/mcp` line, and calls `Control::notify_changed` after a keyboard change.

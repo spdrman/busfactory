@@ -52,7 +52,7 @@ fn text_of(r: &rmcp::model::CallToolResult) -> String {
 #[test]
 fn workflow_plan_is_a_read_only_tool_after_the_six_older_ones() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
-    let names: Vec<String> = server.tools().iter().map(|t| t.name.to_string()).collect();
+    let names: Vec<String> = server.tools().iter().map(|t| t.name.to_string()).filter(|n| !n.starts_with("capability_")).collect();
     assert_eq!(
         names,
         [

@@ -106,6 +106,7 @@ impl Server {
         update: bool,
         args: &Value,
         now: Instant,
+        gates: bool,
     ) -> Result<CallToolResult, ErrorData> {
         let tool = if update { "workflow_update" } else { "workflow_create" };
         let required: &[&str] = if update {
@@ -151,7 +152,7 @@ impl Server {
         if parsed.steps.len() > MAX_STEPS {
             return Ok(self.fail(format!("the workflow has {} steps, the most is {MAX_STEPS}", parsed.steps.len())));
         }
-        if !self.caps.gates {
+        if !gates {
             if let Some((i, step)) = parsed.steps.iter().enumerate().find(|(_, s)| s.gate.is_some()) {
                 return Ok(self.fail(format!(
                     "step {} has a gate, a shell command busfactory runs as the user; start the server with --allow gates to write one ({})",
@@ -207,7 +208,7 @@ impl Server {
         // The provenance line is added once: a copy in the submitted text is dropped, and an
         // update keeps the line the file already had.
         let submitted = body.strip_prefix(PROVENANCE).map_or(body, |rest| rest.split_once('\n').map_or("", |(_, r)| r));
-        let bytes = if self.caps.no_provenance {
+        let bytes = if self.caps().no_provenance {
             body.to_owned()
         } else {
             let kept = current
