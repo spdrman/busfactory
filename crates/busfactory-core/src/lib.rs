@@ -7,6 +7,7 @@ pub mod agent;
 pub mod app;
 pub mod assist;
 pub mod attach;
+pub mod attach_pool;
 pub mod config;
 pub mod context;
 pub mod continuity;

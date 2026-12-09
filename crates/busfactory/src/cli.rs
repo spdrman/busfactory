@@ -840,6 +840,9 @@ pub enum WorkflowCmd {
         /// A saved plan (`plan --dry-run --json`) this one must match; exit 13 when it does not
         #[arg(long, value_name = "FILE")]
         locked: Option<PathBuf>,
+        /// How many sessions are attached right now, to compare with what the plan needs (a live session knows; a plan run on its own does not)
+        #[arg(long, value_name = "N")]
+        attached_now: Option<usize>,
     },
     /// Compare two workflows or saved plans (names, .toml paths or .json plans)
     Diff { a: String, b: String },

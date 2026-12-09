@@ -224,6 +224,20 @@ attached session to give the step to. The answer comes back wrapped as data and 
 failed step with the reason. Cancelling the workflow cancels the step and queues the same interrupt. The step is
 one at a time like every step here, and it carries the same `mcp` tag and audit lines as a keyboard-queued one.
 
+**A pool of attached sessions (#479).** Every attached session registers with a name, a working directory, a model and a capacity
+(1 when it says nothing). The scheduler (`busfactory_core::attach_pool`) hands each `attached` step to a free session that matches,
+oldest step first, and a step with no free match waits in the queue instead of failing: four parallel steps on two sessions run two
+at a time and the other two take the sessions as they free up. The run screen's queue shows each step with the session it is on.
+The existing caps still count attached steps (`--max-concurrent-runs`, cost and turn limits). A step says which sessions it may
+use with `attach_to`, either a glob over session names (`attach_to = "workspace-*"`) or a model (`attach_to = "model:opus"`);
+the default is any attached session, and a step nobody matches yet waits until a session that does arrives. `attach_to` is only
+valid on a step with `runtime = "attached"`, and it is in the plan and its hash. A session that drops mid-step interrupts that
+step: it goes back to the queue and another session takes it, once. A second drop fails the step, and a late answer from the
+session that dropped is refused, so a step is never held by two sessions. `busfactory workflow plan --dry-run` prints
+`attached sessions: needs N ... at its widest point, M attached now` (and says how many are short) and puts `attached_sessions
+{needed, available}` in the JSON. A plan run on its own cannot see a live session, so `available` is filled when you pass
+`--attached-now N`; the width counts the attached steps that sit at the same depth of the routes.
+
 **The agent controls busfactory.** Besides the #274 tools, `session_present {title, message?, columns?, rows?}` (with
 `--allow present` and a session started with `--control-present`) shows plain, capped, redacted text on a panel over the
 log, badged `[mcp <client>]`. It is not a screen: no live keys, no focus change, Esc closes it. The first panel of a client

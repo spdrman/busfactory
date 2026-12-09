@@ -129,6 +129,7 @@ pub fn plan(
     target: &str,
     dry_run: bool,
     locked: Option<&Path>,
+    attached_now: Option<usize>,
     redactor: &Redactor,
 ) -> Result<u8, BusfactoryError> {
     fn print_plan(path: &Path, plan: &Value, unhosted: Option<&str>) {
@@ -213,6 +214,15 @@ pub fn plan(
                 }
             }
             println!("{line}");
+        }
+        if let Some(needed) = plan["attached_sessions"]["needed"].as_u64() {
+            let now = match plan["attached_sessions"]["available"].as_u64() {
+                None => "how many are attached now is not known here (pass --attached-now N)".to_owned(),
+                Some(n) if n >= needed => format!("{n} attached now"),
+                Some(n) => format!("{n} attached now, {} short", needed - n),
+            };
+            let s = if needed == 1 { "" } else { "s" };
+            println!("\nattached sessions: needs {needed} attached session{s} at its widest point, {now}");
         }
         let env = &plan["envelope"];
         println!(
@@ -353,7 +363,7 @@ pub fn plan(
         ));
     }
     let agents = agents(g)?;
-    let (path, wf, plan) = match plan_of(g, target, &agents, redactor)? {
+    let (path, wf, mut plan) = match plan_of(g, target, &agents, redactor)? {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
@@ -370,6 +380,9 @@ pub fn plan(
             // Drift from the locked plan.
             return Ok(13);
         }
+    }
+    if let (Some(n), true) = (attached_now, plan["attached_sessions"].is_object()) {
+        plan["attached_sessions"]["available"] = n.into();
     }
     if g.json {
         println!(
