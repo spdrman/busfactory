@@ -858,10 +858,24 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     }
     if let Some(text) = sc.toast {
         // One line of news in the top right corner: it takes no key and covers one row.
-        let width = u16::try_from(text.chars().count() + 2).unwrap_or(u16::MAX).min(full.width);
-        let area = Rect { x: full.x + full.width - width, y: full.y, width, height: 1 };
+        let width = u16::try_from(text.chars().count() + 2)
+            .unwrap_or(u16::MAX)
+            .min(full.width);
+        let area = Rect {
+            x: full.x + full.width - width,
+            y: full.y,
+            width,
+            height: 1,
+        };
         Clear.render(area, buf);
-        put(buf, area, 0, 0, &widgets::clip(&format!(" {text} "), usize::from(width)), Style::new().fg(th.warn).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            area,
+            0,
+            0,
+            &widgets::clip(&format!(" {text} "), usize::from(width)),
+            Style::new().fg(th.warn).add_modifier(Modifier::BOLD),
+        );
     }
     if th.ascii {
         glyphs::sweep(buf);
@@ -1001,7 +1015,11 @@ impl Ui {
         let now = (size.width, size.height);
         let chrome = Chrome::read(g);
         // A toast stays on the screen for a few seconds.
-        if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(6)) {
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > std::time::Duration::from_secs(6))
+        {
             self.toast = None;
         }
         let waiting = self.attach.waiting();
@@ -1021,7 +1039,9 @@ impl Ui {
             note: self.note.clone(),
             remote: self.remote.clone(),
             presented: self.presented.clone(),
-            popup: waiting.clone().map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
+            popup: waiting
+                .clone()
+                .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
             toast: self.toast.as_ref().map(|(t, _)| t.clone()),
             devq: chrome
                 .modal
@@ -1050,7 +1070,9 @@ impl Ui {
             note: &self.note,
             remote: self.remote.as_deref(),
             presented: self.presented.as_ref(),
-            popup: waiting.as_ref().map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
+            popup: waiting
+                .as_ref()
+                .map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
             toast: self.toast.as_ref().map(|(t, _)| t.as_str()),
         };
         let mut drawn = None;

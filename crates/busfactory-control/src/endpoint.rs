@@ -478,7 +478,9 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
                 "refused: a client named {client} is already connected; start this one under its own name (busfactory mcp --client-name <name>, or BUSFACTORY_CLIENT_NAME), or the user ends the other at the busfactory keyboard with /attach revoke {client}"
             ))
         } else if conns.names.len() >= CONNECTIONS_MAX {
-            Some(format!("refused: {CONNECTIONS_MAX} clients are connected, the most this session takes"))
+            Some(format!(
+                "refused: {CONNECTIONS_MAX} clients are connected, the most this session takes"
+            ))
         } else {
             conns.names.push(client.clone());
             None
@@ -616,7 +618,12 @@ async fn serve_lines(
             let spent = if !changes {
                 false
             } else if controls {
-                shared.changes.lock().unwrap_or_else(|e| e.into_inner()).take(Instant::now()).is_err()
+                shared
+                    .changes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take(Instant::now())
+                    .is_err()
             } else {
                 own_changes.take(Instant::now()).is_err()
             };

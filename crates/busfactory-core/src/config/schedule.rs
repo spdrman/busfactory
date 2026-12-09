@@ -333,4 +333,3 @@ pub fn systemd(s: &Schedule, argv: &[String], cron: &Cron) -> (String, String) {
     );
     (service, timer)
 }
-

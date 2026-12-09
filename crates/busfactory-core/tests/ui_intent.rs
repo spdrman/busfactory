@@ -477,16 +477,32 @@ fn a_finished_card_gives_way_to_a_later_run_of_the_same_agent() {
 #[test]
 fn j474_every_pane_scrolls_sideways_without_an_unregistered_key() {
     let mut a = app();
-    for pane in [Pane::Advisor, Pane::Forks, Pane::Cards, Pane::Log, Pane::Input] {
-        a.step(Msg::Ui(UiIntent::Scroll { pane, lines: 1, sideways: true }))
-            .unwrap_or_else(|e| panic!("{pane:?} sideways: {e}"));
-        a.step(Msg::Command(Command::Scroll(pane, 1))).unwrap_or_else(|e| panic!("{pane:?}: {e}"));
+    for pane in [
+        Pane::Advisor,
+        Pane::Forks,
+        Pane::Cards,
+        Pane::Log,
+        Pane::Input,
+    ] {
+        a.step(Msg::Ui(UiIntent::Scroll {
+            pane,
+            lines: 1,
+            sideways: true,
+        }))
+        .unwrap_or_else(|e| panic!("{pane:?} sideways: {e}"));
+        a.step(Msg::Command(Command::Scroll(pane, 1)))
+            .unwrap_or_else(|e| panic!("{pane:?}: {e}"));
     }
 }
 
 #[test]
 fn j474_a_ctrl_scroll_key_for_any_pane_registers_when_first_written() {
     let mut a = app();
-    a.step(Msg::Ui(UiIntent::Scroll { pane: Pane::Log, lines: 1, sideways: true })).unwrap();
+    a.step(Msg::Ui(UiIntent::Scroll {
+        pane: Pane::Log,
+        lines: 1,
+        sideways: true,
+    }))
+    .unwrap();
     assert!(a.graph.read_key("ctrl:scroll:log:x").is_some());
 }

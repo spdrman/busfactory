@@ -77,7 +77,12 @@ struct Mirror {
 }
 
 fn strings(v: &Value) -> BTreeSet<String> {
-    v.as_array().map_or_else(BTreeSet::new, |a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+    v.as_array().map_or_else(BTreeSet::new, |a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// The cache, the way to the session and the clients to tell.
@@ -146,7 +151,12 @@ impl Shared {
     }
 
     fn list(&self, caps: &Caps, changeable: bool) -> Vec<Tool> {
-        listing(caps, self.linked(), self.devq.load(Ordering::Relaxed), changeable)
+        listing(
+            caps,
+            self.linked(),
+            self.devq.load(Ordering::Relaxed),
+            changeable,
+        )
     }
 
     /// The tools `client` is listed.
@@ -158,13 +168,22 @@ impl Shared {
     fn tools_of(&self, cap: &str) -> Vec<String> {
         let mut only = Caps::default();
         only.set(cap, true);
-        let base: Vec<String> = self.list(&Caps::default(), false).iter().map(|t| t.name.to_string()).collect();
-        self.list(&only, false).iter().map(|t| t.name.to_string()).filter(|n| !base.contains(n)).collect()
+        let base: Vec<String> = self
+            .list(&Caps::default(), false)
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        self.list(&only, false)
+            .iter()
+            .map(|t| t.name.to_string())
+            .filter(|n| !base.contains(n))
+            .collect()
     }
 
     /// The capability whose tool is `tool`, for a refusal that names what to run.
     pub(crate) fn cap_of_tool(&self, tool: &str) -> Option<&'static str> {
-        ALL.into_iter().find(|cap| self.tools_of(cap).iter().any(|t| t == tool))
+        ALL.into_iter()
+            .find(|cap| self.tools_of(cap).iter().any(|t| t == tool))
     }
 
     /// Asks the session where things stand for `client` and takes the answer in, telling the
@@ -172,7 +191,9 @@ impl Shared {
     /// moved (it also bumps `epoch`). A session that cannot be reached means the client is not
     /// accepted: the keyboard's state is kept as it was.
     pub(crate) fn sync(&self, client: &str) -> bool {
-        let Some(link) = self.link.get() else { return false };
+        let Some(link) = self.link.get() else {
+            return false;
+        };
         let token = attach::client_token(client);
         // The control socket has room for one controller, so a server that has no use for the
         // session (no session capability, and no accept token for this client) never connects: it
@@ -183,11 +204,22 @@ impl Shared {
         let base: Vec<&str> = ALL.iter().copied().filter(|c| self.base.on(c)).collect();
         let mut moved = false;
         for _ in 0..2 {
-            let tools: Vec<String> = self.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+            let tools: Vec<String> = self
+                .tools_for(client)
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect();
             let asked = json!({ "op": "capabilities", "client_token": token, "base": base, "tools": tools, "devq": self.devq.load(Ordering::Relaxed) });
             let answer = link.call_quick(client, asked).ok();
             let mut m = self.mirror.write().unwrap_or_else(|e| e.into_inner());
-            let before = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
+            let before = (
+                m.rev,
+                m.locked,
+                m.allowed.clone(),
+                m.denied.clone(),
+                m.own.get(client).cloned(),
+                m.accepted.get(client).copied(),
+            );
             match &answer {
                 Some(a) => {
                     m.rev = a["rev"].as_u64().unwrap_or(0);
@@ -195,7 +227,8 @@ impl Shared {
                     m.allowed = strings(&a["allowed"]);
                     m.denied = strings(&a["denied"]);
                     m.own.insert(client.to_owned(), strings(&a["own"]));
-                    m.accepted.insert(client.to_owned(), a["accepted"].as_bool().unwrap_or(false));
+                    m.accepted
+                        .insert(client.to_owned(), a["accepted"].as_bool().unwrap_or(false));
                 }
                 None => {
                     let failed = m.failed.entry(client.to_owned()).or_default();
@@ -208,7 +241,14 @@ impl Shared {
             if answer.is_some() {
                 m.failed.remove(client);
             }
-            let after = (m.rev, m.locked, m.allowed.clone(), m.denied.clone(), m.own.get(client).cloned(), m.accepted.get(client).copied());
+            let after = (
+                m.rev,
+                m.locked,
+                m.allowed.clone(),
+                m.denied.clone(),
+                m.own.get(client).cloned(),
+                m.accepted.get(client).copied(),
+            );
             drop(m);
             if before == after {
                 break;
@@ -227,7 +267,10 @@ impl Shared {
         let Some(info) = peer.peer_info() else { return };
         let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         peers.retain(|(p, _)| !p.is_transport_closed());
-        if !peers.iter().any(|(p, _)| p.peer_info().is_some_and(|i| Arc::ptr_eq(&i, &info))) {
+        if !peers
+            .iter()
+            .any(|(p, _)| p.peer_info().is_some_and(|i| Arc::ptr_eq(&i, &info)))
+        {
             peers.push((peer.clone(), client.to_owned()));
         }
         drop(peers);
@@ -247,7 +290,11 @@ impl Shared {
                         break;
                     }
                     let asker = me.clone();
-                    let moved = tokio::task::spawn_blocking(move || names.iter().fold(false, |any, n| asker.sync(n) || any)).await.unwrap_or(false);
+                    let moved = tokio::task::spawn_blocking(move || {
+                        names.iter().fold(false, |any, n| asker.sync(n) || any)
+                    })
+                    .await
+                    .unwrap_or(false);
                     if moved {
                         me.notify().await;
                     }
@@ -257,7 +304,13 @@ impl Shared {
     }
 
     pub(crate) async fn notify(&self) {
-        let peers: Vec<Peer<RoleServer>> = self.peers.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(p, _)| p.clone()).collect();
+        let peers: Vec<Peer<RoleServer>> = self
+            .peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
         for p in peers {
             let _ = p.notify_tool_list_changed().await;
         }
@@ -278,7 +331,12 @@ impl Server {
     }
 
     /// One of the three capability tools, for `client`.
-    pub(crate) fn capability_tool(&self, name: &str, args: &Value, client: &str) -> Result<CallToolResult, ErrorData> {
+    pub(crate) fn capability_tool(
+        &self,
+        name: &str,
+        args: &Value,
+        client: &str,
+    ) -> Result<CallToolResult, ErrorData> {
         let shared = &self.shared;
         if name == "capability_list" {
             arguments(name, args, &[], &[])?;
@@ -287,19 +345,29 @@ impl Server {
                 .iter()
                 .map(|cap| json!({ "name": cap, "on": mine.on(cap), "client_can_change": client_can(cap), "tools": shared.tools_of(cap) }))
                 .collect();
-            let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+            let tools: Vec<String> = shared
+                .tools_for(client)
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect();
             return Ok(self.done(json!({ "capabilities": rows, "locked": shared.mirror().locked, "accepted": shared.accepted(client), "tools": tools })));
         }
         let m = arguments(name, args, &["capability"], &[])?;
         let cap = text(name, m, "capability")?;
         let Some(link) = self.session.as_ref().filter(|_| shared.accepted(client)) else {
-            return Err(ErrorData::invalid_params(format!("unknown tool {name}"), None));
+            return Err(ErrorData::invalid_params(
+                format!("unknown tool {name}"),
+                None,
+            ));
         };
         let Some(token) = attach::client_token(client) else {
             return Ok(self.fail("this client has no token from the session, so the session cannot tell it is the accepted one: it is asked again when it attaches"));
         };
         let on = name == "capability_allow";
-        let answer = match link.call(client, json!({ "op": "capability", "client_token": token, "capability": cap, "on": on })) {
+        let answer = match link.call(
+            client,
+            json!({ "op": "capability", "client_token": token, "capability": cap, "on": on }),
+        ) {
             Ok(a) => a,
             Err(why) => return Ok(self.fail(why)),
         };
@@ -312,7 +380,11 @@ impl Server {
         if answer["changed"] == true {
             shared.epoch.fetch_add(1, Ordering::SeqCst);
         }
-        let tools: Vec<String> = shared.tools_for(client).iter().map(|t| t.name.to_string()).collect();
+        let tools: Vec<String> = shared
+            .tools_for(client)
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
         Ok(self.done(json!({ "capability": cap, "on": on, "changed": answer["changed"].as_bool().unwrap_or(false), "tools": tools })))
     }
 }

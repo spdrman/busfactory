@@ -21,8 +21,8 @@ pub fn learn_socket(env: &Env, s: &mut Session) {
 pub fn missing(env: &Env, s: &Session, accepted: bool) -> Vec<&'static str> {
     let mut known = s.clone();
     learn_socket(env, &mut known);
-    let hooks = tap::valid_id(&s.session_id)
-        && env.taps().join(&s.session_id).join(tap::META).is_file();
+    let hooks =
+        tap::valid_id(&s.session_id) && env.taps().join(&s.session_id).join(tap::META).is_file();
     [
         (!hooks).then_some("no hooks"),
         known.socket.is_none().then_some("no inbox socket"),

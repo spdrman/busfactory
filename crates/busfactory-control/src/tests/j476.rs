@@ -31,7 +31,13 @@ fn j476_a_quick_ask_gives_up_in_seconds_when_the_loop_does_not_answer() {
     }
     let link = Link::new(dir, None);
     let started = std::time::Instant::now();
-    let why = link.call_quick("editor", json!({"op": "capabilities"})).unwrap_err();
-    assert!(started.elapsed() < Duration::from_secs(10), "gave up after {:?}: {why}", started.elapsed());
+    let why = link
+        .call_quick("editor", json!({"op": "capabilities"}))
+        .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "gave up after {:?}: {why}",
+        started.elapsed()
+    );
     drop(ep);
 }

@@ -8,9 +8,9 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use busfactory_testkit::xdg_temp;
 use busfactory_core::workflow::durable::peek;
 use busfactory_core::workflow::sched::EventKind;
+use busfactory_testkit::xdg_temp;
 use common::{busfactory, command, ndjson, stderr};
 
 const FAN_OUT: &str = include_str!("../../../fixtures/workflows/graph/fan-out.toml");
@@ -137,9 +137,17 @@ fn run_wide(extra: &[&str]) -> usize {
     let h = home.path();
     workflow(h, "wide", WIDE);
     let script = h.join("s.ron");
-    fs::write(&script, format!("[{}]", [r#"Text("ok"), Stop(EndTurn)"#; 6].join(", "))).unwrap();
+    fs::write(
+        &script,
+        format!("[{}]", [r#"Text("ok"), Stop(EndTurn)"#; 6].join(", ")),
+    )
+    .unwrap();
     let mut c = command(h);
-    c.args(["--json", "run", "--workflow", "wide"]).args(extra).arg("--script").arg(&script).args(["--", "the bug"]);
+    c.args(["--json", "run", "--workflow", "wide"])
+        .args(extra)
+        .arg("--script")
+        .arg(&script)
+        .args(["--", "the bug"]);
     let out = c.output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     // The most steps the journal has running at once, from its started and finished events.
@@ -150,7 +158,12 @@ fn run_wide(extra: &[&str]) -> usize {
         .map(|e| e.path().join("workflow-runs"))
         .find(|p| p.is_dir())
         .unwrap_or_else(|| h.join(".local/state/busfactory/workflow-runs"));
-    let id = fs::read_dir(&root).unwrap().flatten().next().expect("a run was journaled").file_name();
+    let id = fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .next()
+        .expect("a run was journaled")
+        .file_name();
     let seen = peek(&root, id.to_str().unwrap().parse().unwrap()).unwrap();
     let (mut now, mut most) = (0usize, 0usize);
     for e in seen.scheduler.events() {

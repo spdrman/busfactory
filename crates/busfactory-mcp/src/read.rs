@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use busfactory_core::agent::{self, def::model_str, def::to_json, Scope};
 use busfactory_core::config::Limits;
-use busfactory_core::run::result::escape_markers;
 use busfactory_core::live_tools::LiveTools;
+use busfactory_core::run::result::escape_markers;
 use busfactory_core::workflow::compile::{capability_problems, compile};
 use busfactory_core::workflow::{self, Workflow};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
@@ -121,7 +121,13 @@ pub(crate) fn tools() -> Vec<Tool> {
         "required": ["agent", "prompt", "retries"],
         "additionalProperties": false,
     });
-    let read_only = || ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false);
+    let read_only = || {
+        ToolAnnotations::new()
+            .read_only(true)
+            .destructive(false)
+            .idempotent(true)
+            .open_world(false)
+    };
     vec![
         Tool::new(
             "workflow_get",
@@ -362,19 +368,38 @@ pub(crate) fn failed(server: &Server, why: &str) -> CallToolResult {
 
 /// `-32602` for anything the tool's schema forbids: a key it does not have, or one of the wrong
 /// type. Returns the arguments as a map.
-pub(crate) fn take(args: &Value, tool: &str, allowed: &[&str]) -> Result<Map<String, Value>, ErrorData> {
+pub(crate) fn take(
+    args: &Value,
+    tool: &str,
+    allowed: &[&str],
+) -> Result<Map<String, Value>, ErrorData> {
     let map = match args {
         Value::Null => Map::new(),
         Value::Object(m) => m.clone(),
-        _ => return Err(ErrorData::invalid_params(format!("{tool} takes an object"), None)),
+        _ => {
+            return Err(ErrorData::invalid_params(
+                format!("{tool} takes an object"),
+                None,
+            ))
+        }
     };
     if let Some(extra) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
         let extra = extra.chars().take(40).collect::<String>();
-        let takes = if allowed.is_empty() { "no arguments".to_owned() } else { allowed.join(", ") };
-        return Err(ErrorData::invalid_params(format!("{tool} takes {takes}, not {extra:?}"), None));
+        let takes = if allowed.is_empty() {
+            "no arguments".to_owned()
+        } else {
+            allowed.join(", ")
+        };
+        return Err(ErrorData::invalid_params(
+            format!("{tool} takes {takes}, not {extra:?}"),
+            None,
+        ));
     }
     if let Some((k, _)) = map.iter().find(|(_, v)| !v.is_string()) {
-        return Err(ErrorData::invalid_params(format!("{tool}: {k} must be a string"), None));
+        return Err(ErrorData::invalid_params(
+            format!("{tool}: {k} must be a string"),
+            None,
+        ));
     }
     Ok(map)
 }
@@ -438,8 +463,14 @@ impl Server {
     /// The agent definitions of this project and user, and the built-ins. A bad definition is
     /// skipped, as in the CLI. The server never reads `agents.extra_dirs`, which lives in config.
     pub(crate) fn discovered(&self) -> agent::discover::Discovered {
-        agent::discover::discover(None, &self.project, Some(&self.config.join("agents")), &[], &[])
-            .unwrap_or_default()
+        agent::discover::discover(
+            None,
+            &self.project,
+            Some(&self.config.join("agents")),
+            &[],
+            &[],
+        )
+        .unwrap_or_default()
     }
 
     /// The agents the CLI's `agent list --json` shows.
@@ -507,7 +538,9 @@ impl Server {
     ) -> Result<Option<(&'static str, PathBuf, String)>, ErrorData> {
         let sane = !name.is_empty()
             && name.len() <= 64
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !sane {
             return Err(ErrorData::invalid_params(
                 "a workflow name is letters, digits, `-` and `_`, at most 64",
@@ -518,7 +551,12 @@ impl Server {
             None => &["project", "user"],
             Some("project") => &["project"],
             Some("user") => &["user"],
-            Some(_) => return Err(ErrorData::invalid_params("scope is `project` or `user`", None)),
+            Some(_) => {
+                return Err(ErrorData::invalid_params(
+                    "scope is `project` or `user`",
+                    None,
+                ))
+            }
         };
         let dirs = workflow::dirs(&self.project, Some(&self.config));
         for scope in scopes {
@@ -538,7 +576,10 @@ impl Server {
                 continue;
             };
             if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-                return Err(ErrorData::invalid_params("that is not a plain workflow file of a sane size", None));
+                return Err(ErrorData::invalid_params(
+                    "that is not a plain workflow file of a sane size",
+                    None,
+                ));
             }
             if let Ok(text) = std::fs::read_to_string(&path) {
                 return Ok(Some((scope, path, text)));
@@ -556,17 +597,32 @@ impl Server {
             "workflow_validate" => self.validate_tool(args),
             "workflow_plan" => self.plan_tool(args),
             _ => {
-                let allowed: &[&str] = if name == "workflow_dry_run" { &["name", "scope", "input"] } else { &["name", "scope"] };
+                let allowed: &[&str] = if name == "workflow_dry_run" {
+                    &["name", "scope", "input"]
+                } else {
+                    &["name", "scope"]
+                };
                 let map = take(args, name, allowed)?;
                 let Some(wanted) = text_of(&map, "name") else {
-                    return Err(ErrorData::invalid_params(format!("{name} needs a name"), None));
+                    return Err(ErrorData::invalid_params(
+                        format!("{name} needs a name"),
+                        None,
+                    ));
                 };
                 let input = text_of(&map, "input");
                 if name == "workflow_dry_run" && input.is_none() {
-                    return Err(ErrorData::invalid_params("workflow_dry_run needs an input", None));
+                    return Err(ErrorData::invalid_params(
+                        "workflow_dry_run needs an input",
+                        None,
+                    ));
                 }
-                let Some((scope, path, text)) = self.workflow_file(wanted, text_of(&map, "scope"))? else {
-                    return Ok(failed(self, &format!("no workflow named {wanted} (workflow_list shows what exists)")));
+                let Some((scope, path, text)) =
+                    self.workflow_file(wanted, text_of(&map, "scope"))?
+                else {
+                    return Ok(failed(
+                        self,
+                        &format!("no workflow named {wanted} (workflow_list shows what exists)"),
+                    ));
                 };
                 let shown = self.shorten(&path.to_string_lossy().replace('\\', "/"));
                 let wf = match Workflow::parse(wanted, &text) {
@@ -611,12 +667,24 @@ impl Server {
     ) -> Result<Result<(String, String, String), CallToolResult>, ErrorData> {
         Ok(Ok(match (text_of(map, "name"), text_of(map, "toml")) {
             (Some(_), Some(_)) | (None, None) => {
-                return Err(ErrorData::invalid_params(format!("{tool} takes either name or toml"), None))
+                return Err(ErrorData::invalid_params(
+                    format!("{tool} takes either name or toml"),
+                    None,
+                ))
             }
             (None, Some(draft)) => ("draft".to_owned(), "draft".to_owned(), draft.to_owned()),
             (Some(name), None) => match self.workflow_file(name, text_of(map, "scope"))? {
-                None => return Ok(Err(failed(self, &format!("no workflow named {name} (workflow_list shows what exists)")))),
-                Some((_, path, text)) => (self.shorten(&path.to_string_lossy().replace('\\', "/")), name.to_owned(), text),
+                None => {
+                    return Ok(Err(failed(
+                        self,
+                        &format!("no workflow named {name} (workflow_list shows what exists)"),
+                    )))
+                }
+                Some((_, path, text)) => (
+                    self.shorten(&path.to_string_lossy().replace('\\', "/")),
+                    name.to_owned(),
+                    text,
+                ),
             },
         }))
     }
@@ -634,7 +702,9 @@ impl Server {
         if let Ok(wf) = Workflow::parse(&stem, &text) {
             // The tools saved to the config count too; a file that cannot be read counts for nothing.
             let live = LiveTools::open(&self.config.join("live-tools.toml")).unwrap_or_default();
-            checked.errors.extend(capability_problems(&wf, &found.agents, &live));
+            checked
+                .errors
+                .extend(capability_problems(&wf, &found.agents, &live));
             checked.ok = checked.errors.is_empty();
         }
         let row = |p: &workflow::Problem| json!({ "path": path, "step": p.step, "field": p.field, "message": p.message });
@@ -667,9 +737,18 @@ impl Server {
         };
         let why: Vec<String> = problems
             .iter()
-            .map(|p| format!("{}{}", p.step.map_or(String::new(), |n| format!("step {n}: ")), p.message))
+            .map(|p| {
+                format!(
+                    "{}{}",
+                    p.step.map_or(String::new(), |n| format!("step {n}: ")),
+                    p.message
+                )
+            })
             .collect();
-        Ok(failed(self, &format!("{path} gets no plan: {}", why.join("; "))))
+        Ok(failed(
+            self,
+            &format!("{path} gets no plan: {}", why.join("; ")),
+        ))
     }
 
     fn dry_run(&self, wf: &Workflow, input: &str) -> Value {
@@ -680,7 +759,12 @@ impl Server {
             .enumerate()
             .map(|(i, (rendered, s))| {
                 let def = found.agents.get(&s.agent).map(to_json);
-                let field = |k: &str| def.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+                let field = |k: &str| {
+                    def.as_ref()
+                        .and_then(|d| d.get(k))
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                };
                 let mut step = json!({
                     "n": i + 1,
                     "prompt_rendered": rendered,
@@ -725,7 +809,10 @@ fn explain(wf: &Workflow) -> Value {
             // comes from with routes.
             let (from, what) = match wf.source(i, key) {
                 None => (0, "the workflow input".to_owned()),
-                Some(j) => (j + 1, format!("the summary of step {} ({})", j + 1, wf.steps[j].agent)),
+                Some(j) => (
+                    j + 1,
+                    format!("the summary of step {} ({})", j + 1, wf.steps[j].agent),
+                ),
             };
             edges.push(json!({ "from": from, "to": n, "via": key }));
             sees.push(what);
@@ -758,8 +845,14 @@ fn explain(wf: &Workflow) -> Value {
 /// `dir` as its resolved form (when it exists) and as given, without a trailing slash. A root or
 /// empty `dir` has no forms: shortening by it would garble every path.
 pub(crate) fn path_forms(dir: &Path) -> Vec<String> {
-    let mut forms: Vec<String> = fs::canonicalize(dir).into_iter().chain([dir.to_path_buf()]).map(|d| d.display().to_string()).collect();
-    forms.iter_mut().for_each(|f| *f = f.trim_end_matches('/').to_owned());
+    let mut forms: Vec<String> = fs::canonicalize(dir)
+        .into_iter()
+        .chain([dir.to_path_buf()])
+        .map(|d| d.display().to_string())
+        .collect();
+    forms
+        .iter_mut()
+        .for_each(|f| *f = f.trim_end_matches('/').to_owned());
     forms.retain(|f| !f.is_empty());
     forms.dedup();
     forms
@@ -784,7 +877,11 @@ fn replace_dir(text: &str, dir: &str, with: &str, strip: bool) -> String {
         // closing `/`) is `.`, never an empty string.
         let below = after == Some('/') && text[end + 1..].chars().next().is_some_and(in_path);
         out.push_str(if strip && !below { "." } else { with });
-        at = if strip && after == Some('/') { end + 1 } else { end };
+        at = if strip && after == Some('/') {
+            end + 1
+        } else {
+            end
+        };
     }
     out.push_str(&text[at..]);
     out
@@ -799,7 +896,14 @@ mod tests {
     fn server(home: Option<&str>) -> Server {
         let xdg = busfactory_testkit::xdg_temp();
         let paths = &xdg.paths;
-        Server::new(Caps::default(), "/w/proj".into(), paths, home.map(Into::into), Redactor::new()).unwrap()
+        Server::new(
+            Caps::default(),
+            "/w/proj".into(),
+            paths,
+            home.map(Into::into),
+            Redactor::new(),
+        )
+        .unwrap()
     }
 
     /// #349: a prefix only counts at a path boundary, never in the middle of a name or path.
@@ -810,7 +914,10 @@ mod tests {
         assert_eq!(s.shorten("/x/w/proj/a"), "/x/w/proj/a");
         assert_eq!(s.shorten("/data/home/ab/x"), "/data/home/ab/x");
         assert_eq!(s.shorten("/w/proj/a and /home/ab/f"), "a and ~/f");
-        assert_eq!(s.shorten("cannot read '/home/ab': gone"), "cannot read '~': gone");
+        assert_eq!(
+            s.shorten("cannot read '/home/ab': gone"),
+            "cannot read '~': gone"
+        );
         // A home given with a trailing slash still shortens as `~/f`.
         assert_eq!(server(Some("/home/ab/")).shorten("/home/ab/f"), "~/f");
     }
@@ -819,7 +926,11 @@ mod tests {
     #[test]
     fn shorten_ignores_an_empty_or_root_home() {
         for home in ["", "/"] {
-            assert_eq!(server(Some(home)).shorten("/etc/a: no /usr/b"), "/etc/a: no /usr/b", "home {home:?}");
+            assert_eq!(
+                server(Some(home)).shorten("/etc/a: no /usr/b"),
+                "/etc/a: no /usr/b",
+                "home {home:?}"
+            );
         }
     }
 
@@ -843,10 +954,25 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let link = xdg.path().join("via");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let s = Server::new(Caps::default(), link.clone(), &xdg.paths, None, Redactor::new()).unwrap();
+        let s = Server::new(
+            Caps::default(),
+            link.clone(),
+            &xdg.paths,
+            None,
+            Redactor::new(),
+        )
+        .unwrap();
         let resolved = std::fs::canonicalize(&real).unwrap();
-        for dir in [resolved.display().to_string(), format!("{}/", resolved.display()), link.display().to_string()] {
-            assert_eq!(s.shorten(&format!("cannot read {dir}")), "cannot read .", "{dir}");
+        for dir in [
+            resolved.display().to_string(),
+            format!("{}/", resolved.display()),
+            link.display().to_string(),
+        ] {
+            assert_eq!(
+                s.shorten(&format!("cannot read {dir}")),
+                "cannot read .",
+                "{dir}"
+            );
         }
     }
 }

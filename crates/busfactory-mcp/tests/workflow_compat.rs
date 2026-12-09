@@ -106,8 +106,15 @@ fn the_tools_older_clients_call_answer_exactly_as_before() {
         if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
             if props.remove(key).is_some() {
                 found += 1;
-                let required = v.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
-                assert!(!required.iter().any(|r| r == key), "{key} is required, so an older client's results break");
+                let required = v
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                assert!(
+                    !required.iter().any(|r| r == key),
+                    "{key} is required, so an older client's results break"
+                );
             }
         }
         match v {
@@ -118,7 +125,11 @@ fn the_tools_older_clients_call_answer_exactly_as_before() {
     }
     for (tool, key, issue) in added {
         let schema = &mut got.get_mut("tools").unwrap()[tool]["outputSchema"];
-        assert_eq!(strip(schema, key), 1, "{tool} should carry the optional {key} of {issue}");
+        assert_eq!(
+            strip(schema, key),
+            1,
+            "{tool} should carry the optional {key} of {issue}"
+        );
     }
     let expected_path = root().join("fixtures/mcp-server/compat-before-283.json");
     if std::env::var_os("BUSFACTORY_BLESS").is_some() {

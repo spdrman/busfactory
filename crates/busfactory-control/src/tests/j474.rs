@@ -28,10 +28,20 @@ fn j474_a_kick_closes_the_connection_and_frees_the_session() {
     assert_eq!(still["ok"], true, "{still}");
 
     ep.kick_handle().send("raw".into()).unwrap();
-    assert!(wait_for(&l.seen, "disconnected raw"), "{:?}", l.seen.lock().unwrap());
+    assert!(
+        wait_for(&l.seen, "disconnected raw"),
+        "{:?}",
+        l.seen.lock().unwrap()
+    );
     let mut line = String::new();
     let n = std::io::BufRead::read_line(&mut reader, &mut line).unwrap_or(0);
-    assert!(n == 0 || line.contains("released"), "the connection is closed: {line:?}");
+    assert!(
+        n == 0 || line.contains("released"),
+        "the connection is closed: {line:?}"
+    );
     let (_next, answer) = raw_hello(&ep.socket(), token.trim());
-    assert_eq!(answer["ok"], true, "the session is free for the next client: {answer}");
+    assert_eq!(
+        answer["ok"], true,
+        "the session is free for the next client: {answer}"
+    );
 }

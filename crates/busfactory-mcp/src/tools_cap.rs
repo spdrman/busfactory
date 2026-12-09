@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use busfactory_core::attach::clean;
-use busfactory_extension::policy::Policy;
 use busfactory_extension::package::Package;
+use busfactory_extension::policy::Policy;
 use busfactory_extension::registry::{Registry, Revocation};
 use busfactory_extension::store::{Store, StoreError};
 use busfactory_extension::version::exact;
@@ -106,7 +106,9 @@ fn settle_install(
     revoked: &[Revocation],
     policy: &Policy,
 ) -> Result<Package, StoreError> {
-    let settled = store.set_disabled(id, true).and_then(|_| store.verify(id, revoked, policy));
+    let settled = store
+        .set_disabled(id, true)
+        .and_then(|_| store.verify(id, revoked, policy));
     if settled.is_err() {
         // Best effort: nothing else is left to try, and the caller gets the first error.
         let _ = store.remove(id);
@@ -128,8 +130,14 @@ impl Server {
         }
         let request = match name {
             "tool_add" => {
-                let m = arguments(name, args, &["pattern"], &["description", "agents", "grants", "save"])?;
-                let mut r = json!({ "op": "tool", "action": "add", "pattern": text(name, m, "pattern")? });
+                let m = arguments(
+                    name,
+                    args,
+                    &["pattern"],
+                    &["description", "agents", "grants", "save"],
+                )?;
+                let mut r =
+                    json!({ "op": "tool", "action": "add", "pattern": text(name, m, "pattern")? });
                 if m.contains_key("description") {
                     r["description"] = json!(text(name, m, "description")?);
                 }
@@ -137,13 +145,19 @@ impl Server {
                     if let Some(v) = m.get(k) {
                         let ok = v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
                         if !ok {
-                            return Err(ErrorData::invalid_params(format!("{name}: {k} must be an array of strings"), None));
+                            return Err(ErrorData::invalid_params(
+                                format!("{name}: {k} must be an array of strings"),
+                                None,
+                            ));
                         }
                         r[k] = v.clone();
                     }
                 }
                 if let Some(v) = m.get("save") {
-                    r["save"] = json!(v.as_bool().ok_or_else(|| ErrorData::invalid_params(format!("{name}: save must be a boolean"), None))?);
+                    r["save"] = json!(v.as_bool().ok_or_else(|| ErrorData::invalid_params(
+                        format!("{name}: save must be a boolean"),
+                        None
+                    ))?);
                 }
                 r
             }
@@ -160,7 +174,11 @@ impl Server {
             return Ok(self.fail(format!("{name} needs a live busfactory session: start busfactory in a terminal, and busfactory mcp with --session")));
         };
         if name != "tool_list" {
-            let limited = self.session_limiter.lock().unwrap_or_else(|e| e.into_inner()).take(now);
+            let limited = self
+                .session_limiter
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(now);
             if let Err(secs) = limited {
                 return Ok(self.fail(format!("rate limit: at most {SESSION_CHANGES_PER_MINUTE} session changes a minute, try again in {secs} s")));
             }
@@ -182,7 +200,8 @@ impl Server {
         let given = text(name, m, field)?;
         let result = (|| -> Result<Value, String> {
             let store = Store::open(&self.data.join("extensions"));
-            let policy = Policy::load(&self.config.join("extension-policy.toml")).map_err(|e| format!("policy: {e}"))?;
+            let policy = Policy::load(&self.config.join("extension-policy.toml"))
+                .map_err(|e| format!("policy: {e}"))?;
             let registry_dir = std::env::var_os("BUSFACTORY_EXTENSION_REGISTRY")
                 .filter(|v| !v.is_empty())
                 .map_or_else(|| self.config.join("extension-registry"), PathBuf::from);
@@ -199,13 +218,19 @@ impl Server {
                 }
                 "extension_install" => {
                     let (id, version) = match given.split_once('@') {
-                        Some((id, v)) => (id, Some(exact(v).ok_or_else(|| format!("{v:?} is not a version x.y.z"))?)),
+                        Some((id, v)) => (
+                            id,
+                            Some(exact(v).ok_or_else(|| format!("{v:?} is not a version x.y.z"))?),
+                        ),
                         None => (given, None),
                     };
                     let reg = registry()?;
-                    let rec = store.install(&reg, &policy, id, version.as_ref(), &[]).map_err(store_err)?;
+                    let rec = store
+                        .install(&reg, &policy, id, version.as_ref(), &[])
+                        .map_err(store_err)?;
                     // Verified before it is enabled, and left off until the keyboard enables it.
-                    let pkg = settle_install(&store, id, &reg.revoked, &policy).map_err(store_err)?;
+                    let pkg =
+                        settle_install(&store, id, &reg.revoked, &policy).map_err(store_err)?;
                     Ok(json!({
                         "id": id,
                         "version": rec.active,
@@ -218,12 +243,20 @@ impl Server {
                 "extension_update" => {
                     let reg = registry()?;
                     let rec = store.update(&reg, &policy, given, &[]).map_err(store_err)?;
-                    let pkg = store.verify(given, &reg.revoked, &policy).map_err(store_err)?;
-                    Ok(json!({ "id": given, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }))
+                    let pkg = store
+                        .verify(given, &reg.revoked, &policy)
+                        .map_err(store_err)?;
+                    Ok(
+                        json!({ "id": given, "version": rec.active, "hash": pkg.hash, "verified": true, "enabled": !rec.disabled }),
+                    )
                 }
                 "extension_verify" => {
-                    let pkg = store.verify(given, &registry()?.revoked, &policy).map_err(store_err)?;
-                    Ok(json!({ "id": given, "ok": true, "version": pkg.manifest.version, "hash": pkg.hash }))
+                    let pkg = store
+                        .verify(given, &registry()?.revoked, &policy)
+                        .map_err(store_err)?;
+                    Ok(
+                        json!({ "id": given, "ok": true, "version": pkg.manifest.version, "hash": pkg.hash }),
+                    )
                 }
                 _ => {
                     store.remove(given).map_err(store_err)?;
@@ -244,12 +277,15 @@ mod tests {
 
     /// A store with the template extension installed from a throwaway registry; the id comes back.
     fn installed(home: &std::path::Path) -> (Store, String) {
-        let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/extensions/template");
+        let template = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/extensions/template");
         let registry = home.join("registry");
         let entry = Registry::publish(&registry, &template).unwrap();
         let store = Store::open(&home.join("extensions"));
         let reg = Registry::open(&registry).unwrap();
-        store.install(&reg, &Policy::default(), &entry.id, None, &[]).unwrap();
+        store
+            .install(&reg, &Policy::default(), &entry.id, None, &[])
+            .unwrap();
         (store, entry.id)
     }
 
@@ -258,12 +294,23 @@ mod tests {
         let home = busfactory_testkit::xdg_temp();
         let (store, id) = installed(home.path());
         // Revoked after the install went in, so the verify that follows it fails.
-        let revoked = [Revocation { id: id.clone(), version: None, hash: None, reason: "withdrawn".into() }];
+        let revoked = [Revocation {
+            id: id.clone(),
+            version: None,
+            hash: None,
+            reason: "withdrawn".into(),
+        }];
         let err = settle_install(&store, &id, &revoked, &Policy::default()).unwrap_err();
         assert!(err.to_string().contains("withdrawn"), "{err}");
         let state = store.state().unwrap();
-        assert!(state.extensions.get(&id).is_none_or(|r| r.disabled), "left installed and enabled: {state:?}");
-        assert!(!state.extensions.contains_key(&id), "an install that fails to verify is removed");
+        assert!(
+            state.extensions.get(&id).is_none_or(|r| r.disabled),
+            "left installed and enabled: {state:?}"
+        );
+        assert!(
+            !state.extensions.contains_key(&id),
+            "an install that fails to verify is removed"
+        );
     }
 
     #[test]

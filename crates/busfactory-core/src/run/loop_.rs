@@ -341,7 +341,8 @@ async fn task(
         cfg.max_spawn_depth,
     );
     // What was added to the session since the last run counts from this one (#477).
-    eff.allow.extend(deps.tools.live().allow_for(cfg.def.name.as_str()));
+    eff.allow
+        .extend(deps.tools.live().allow_for(cfg.def.name.as_str()));
     // A fork cannot fork (01 section 5.2).
     if kind == Kind::Fork {
         eff.allow.retain(|p| p.tool != "fork");

@@ -243,7 +243,13 @@ impl StepHost for Host<'_> {
                     attach_to.map_or_else(String::new, |p| format!(" (attach_to {p})"))
                 )));
             };
-            let requeued = || pool.with(|p| p.rows().iter().any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued));
+            let requeued = || {
+                pool.with(|p| {
+                    p.rows()
+                        .iter()
+                        .any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued)
+                })
+            };
             let end = match self.ask(Some(session.clone()), agent, prompt.clone()).await {
                 Ok(end) => end,
                 Err(e) => {
@@ -338,7 +344,9 @@ impl Tool for RunWorkflow {
             (Some(schedule), Some(found)) => {
                 let wf = found.trusted().map_err(ToolError::Invalid)?.clone();
                 match &found.text {
-                    Some(text) if !wf.uses_attached() || self.pool.is_some() => (wf, Some((schedule, text.clone()))),
+                    Some(text) if !wf.uses_attached() || self.pool.is_some() => {
+                        (wf, Some((schedule, text.clone())))
+                    }
                     _ => (found.runnable().map_err(ToolError::Invalid)?.clone(), None),
                 }
             }

@@ -35,13 +35,19 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
             Ok(l) => l,
             Err(e) => return failed(server, &e),
         };
-        let k = map.get("k").and_then(Value::as_u64).map_or(config.memory.recall_k as usize, |k| k.clamp(1, 50) as usize);
+        let k = map
+            .get("k")
+            .and_then(Value::as_u64)
+            .map_or(config.memory.recall_k as usize, |k| k.clamp(1, 50) as usize);
         let hits = Index::in_memory().and_then(|mut i| {
             i.sync(&layout)?;
             i.recall(&layout, query, k)
         });
         match hits {
-            Ok(hits) => server.data_result("the memory files that match a query", json!({ "hits": hits })),
+            Ok(hits) => server.data_result(
+                "the memory files that match a query",
+                json!({ "hits": hits }),
+            ),
             Err(e) => failed(server, &e.to_string()),
         }
     }))

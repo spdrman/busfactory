@@ -34,7 +34,11 @@ const TOOLS: [(&str, &str); 17] = [
 ];
 
 fn names(server: &Server) -> Vec<String> {
-    server.tools().into_iter().map(|t| t.name.to_string()).collect()
+    server
+        .tools()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect()
 }
 
 /// A server whose child is a script that records its arguments, its stdin and how many
@@ -57,12 +61,20 @@ fn fake(caps: Caps) -> (Server, busfactory_testkit::Xdg, std::path::PathBuf) {
     (server.with_commands(program), home, dir)
 }
 
-fn call(server: &Server, tool: &str, args: Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+fn call(
+    server: &Server,
+    tool: &str,
+    args: Value,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
     server.call(None, tool, args.as_object().cloned(), Instant::now())
 }
 
 fn argv(dir: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join("argv.txt")).unwrap().lines().map(str::to_owned).collect()
+    std::fs::read_to_string(dir.join("argv.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
@@ -70,7 +82,10 @@ fn j473_flags_off_none_of_them_is_listed_or_reachable() {
     let (server, _home) = common::server(Caps::default(), Redactor::new());
     let listed = names(&server);
     for (tool, _) in TOOLS {
-        assert!(!listed.iter().any(|n| n == tool), "{tool} is listed with no flags");
+        assert!(
+            !listed.iter().any(|n| n == tool),
+            "{tool} is listed with no flags"
+        );
         let err = call(&server, tool, json!({})).expect_err(tool);
         assert_eq!(err.code.0, -32602, "{tool}");
     }
@@ -80,10 +95,15 @@ fn j473_flags_off_none_of_them_is_listed_or_reachable() {
 fn j473_a_capability_for_one_tool_adds_that_tool_and_no_other() {
     for (tool, cap) in TOOLS {
         let mut caps = Caps::default();
-        caps.allow(cap).unwrap_or_else(|e| panic!("--allow {cap}: {e}"));
+        caps.allow(cap)
+            .unwrap_or_else(|e| panic!("--allow {cap}: {e}"));
         let (server, _home) = common::server(caps, Redactor::new());
         let listed = names(&server);
-        let on: Vec<_> = TOOLS.iter().filter(|(t, _)| listed.iter().any(|n| n == t)).map(|(t, _)| *t).collect();
+        let on: Vec<_> = TOOLS
+            .iter()
+            .filter(|(t, _)| listed.iter().any(|n| n == t))
+            .map(|(t, _)| *t)
+            .collect();
         assert_eq!(on, [tool], "--allow {cap}");
     }
 }
@@ -96,7 +116,10 @@ fn j473_write_and_run_do_not_switch_any_of_them_on() {
     }
     let (server, _home) = common::server(caps, Redactor::new());
     let listed = names(&server);
-    assert!(TOOLS.iter().all(|(t, _)| !listed.iter().any(|n| n == t)), "{listed:?}");
+    assert!(
+        TOOLS.iter().all(|(t, _)| !listed.iter().any(|n| n == t)),
+        "{listed:?}"
+    );
 }
 
 #[test]
@@ -105,7 +128,11 @@ fn j473_every_tool_says_whether_it_changes_things() {
         let mut caps = Caps::default();
         caps.allow(cap).unwrap();
         let (server, _home) = common::server(caps, Redactor::new());
-        let t = server.tools().into_iter().find(|t| t.name == tool).expect(tool);
+        let t = server
+            .tools()
+            .into_iter()
+            .find(|t| t.name == tool)
+            .expect(tool);
         let a = t.annotations.expect("annotations");
         // A diff only reads; every other one writes.
         assert_eq!(a.read_only_hint, Some(tool == "workflow_diff"), "{tool}");
@@ -128,7 +155,11 @@ fn j473_destructive_hint_is_true_for_every_tool_that_deletes_overwrites_or_force
         let mut caps = Caps::default();
         caps.allow(cap).unwrap();
         let (server, _home) = common::server(caps, Redactor::new());
-        let t = server.tools().into_iter().find(|t| t.name == tool).expect(tool);
+        let t = server
+            .tools()
+            .into_iter()
+            .find(|t| t.name == tool)
+            .expect(tool);
         let hint = t.annotations.expect("annotations").destructive_hint;
         assert_eq!(hint, Some(destructive.contains(&tool)), "{tool}");
     }
@@ -137,7 +168,12 @@ fn j473_destructive_hint_is_true_for_every_tool_that_deletes_overwrites_or_force
 #[test]
 fn j473_the_child_gets_the_command_and_its_arguments_after_a_double_dash() {
     let mut caps = Caps::default();
-    for cap in ["workflow-pack", "agent-new", "memory-add", "workflow-manifest"] {
+    for cap in [
+        "workflow-pack",
+        "agent-new",
+        "memory-add",
+        "workflow-manifest",
+    ] {
         caps.allow(cap).unwrap();
     }
     let (server, home, dir) = fake(caps);
@@ -150,16 +186,57 @@ fn j473_the_child_gets_the_command_and_its_arguments_after_a_double_dash() {
     call(&server, "workflow_pack", json!({ "names": ["a", "b"], "output": "out.busfactory", "description": "d", "force": true })).unwrap();
     assert_eq!(
         argv(&dir),
-        ["--cwd", &cwd, "workflow", "pack", "--output", "out.busfactory", "--description", "d", "--force", "--", "a", "b"]
+        [
+            "--cwd",
+            &cwd,
+            "workflow",
+            "pack",
+            "--output",
+            "out.busfactory",
+            "--description",
+            "d",
+            "--force",
+            "--",
+            "a",
+            "b"
+        ]
     );
 
-    call(&server, "memory_add", json!({ "text": "-rf is just text", "type": "note" })).unwrap();
-    assert_eq!(argv(&dir), ["--cwd", &cwd, "memory", "add", "--type", "note", "--", "-rf is just text"]);
+    call(
+        &server,
+        "memory_add",
+        json!({ "text": "-rf is just text", "type": "note" }),
+    )
+    .unwrap();
+    assert_eq!(
+        argv(&dir),
+        [
+            "--cwd",
+            &cwd,
+            "memory",
+            "add",
+            "--type",
+            "note",
+            "--",
+            "-rf is just text"
+        ]
+    );
 
     // The manifest's task input goes on stdin, never on the command line.
-    call(&server, "workflow_manifest", json!({ "target": "ship", "input": "the task" })).unwrap();
-    assert_eq!(argv(&dir), ["--cwd", &cwd, "workflow", "manifest", "--input", "-", "--", "ship"]);
-    assert_eq!(std::fs::read_to_string(dir.join("stdin.txt")).unwrap(), "the task");
+    call(
+        &server,
+        "workflow_manifest",
+        json!({ "target": "ship", "input": "the task" }),
+    )
+    .unwrap();
+    assert_eq!(
+        argv(&dir),
+        ["--cwd", &cwd, "workflow", "manifest", "--input", "-", "--", "ship"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("stdin.txt")).unwrap(),
+        "the task"
+    );
 }
 
 #[test]
@@ -171,14 +248,20 @@ fn j473_the_result_is_the_childs_output_and_a_failure_is_an_error_without_a_key(
     assert_ne!(ok.is_error, Some(true));
     let body = ok.structured_content.expect("structured");
     assert_eq!(body["exit_code"], 0);
-    assert!(body["stdout"].as_str().unwrap().contains("out-line"), "{body}");
+    assert!(
+        body["stdout"].as_str().unwrap().contains("out-line"),
+        "{body}"
+    );
 
     std::fs::write(dir.join("exit"), "3").unwrap();
     let bad = call(&server, "config_init", json!({})).unwrap();
     assert_eq!(bad.is_error, Some(true));
     let text = format!("{bad:?}");
     assert!(text.contains("exit 3"), "{text}");
-    assert!(!text.contains("sk-ant-api03-Zq8w"), "the child's stderr was not redacted: {text}");
+    assert!(
+        !text.contains("sk-ant-api03-Zq8w"),
+        "the child's stderr was not redacted: {text}"
+    );
 }
 
 #[test]
@@ -188,7 +271,12 @@ fn j473_the_child_never_sees_the_override_variable() {
     caps.allow("project-init").unwrap();
     let (server, _home, dir) = fake(caps);
     call(&server, "project_init", json!({})).unwrap();
-    assert_eq!(std::fs::read_to_string(dir.join("know.txt")).unwrap().trim(), "0");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("know.txt"))
+            .unwrap()
+            .trim(),
+        "0"
+    );
 }
 
 #[test]
@@ -196,10 +284,21 @@ fn j473_a_secret_in_an_argument_is_refused_and_nothing_is_started() {
     let mut caps = Caps::default();
     caps.allow("ledger-update").unwrap();
     let (server, _home, dir) = fake(caps);
-    let r = call(&server, "ledger_update", json!({ "section": "Notes", "text": format!("token {KEY}") })).unwrap();
+    let r = call(
+        &server,
+        "ledger_update",
+        json!({ "section": "Notes", "text": format!("token {KEY}") }),
+    )
+    .unwrap();
     assert_eq!(r.is_error, Some(true));
-    assert!(!format!("{r:?}").contains("Zq8wLm2Xv5"), "the key was echoed");
-    assert!(!dir.join("argv.txt").exists(), "a child was started with a key on its command line");
+    assert!(
+        !format!("{r:?}").contains("Zq8wLm2Xv5"),
+        "the key was echoed"
+    );
+    assert!(
+        !dir.join("argv.txt").exists(),
+        "a child was started with a key on its command line"
+    );
 }
 
 #[test]
@@ -209,7 +308,12 @@ fn j473_paths_stay_inside_the_project() {
     caps.allow("workflow-install").unwrap();
     let (server, _home, dir) = fake(caps);
     for bad in ["../out.busfactory", "/etc/out.busfactory", "a/../../b", ""] {
-        let r = call(&server, "workflow_pack", json!({ "names": ["a"], "output": bad })).unwrap();
+        let r = call(
+            &server,
+            "workflow_pack",
+            json!({ "names": ["a"], "output": bad }),
+        )
+        .unwrap();
         assert_eq!(r.is_error, Some(true), "{bad:?}");
         let r = call(&server, "workflow_install", json!({ "file": bad })).unwrap();
         assert_eq!(r.is_error, Some(true), "{bad:?}");
@@ -222,7 +326,11 @@ fn j473_arguments_the_schema_forbids_are_invalid_params() {
     let mut caps = Caps::default();
     caps.allow("agent-new").unwrap();
     let (server, _home, _dir) = fake(caps);
-    for args in [json!({}), json!({ "name": "x", "extra": 1 }), json!({ "name": 3 })] {
+    for args in [
+        json!({}),
+        json!({ "name": "x", "extra": 1 }),
+        json!({ "name": 3 }),
+    ] {
         let err = call(&server, "agent_new", args.clone()).expect_err(&args.to_string());
         assert_eq!(err.code.0, -32602);
     }
@@ -234,10 +342,32 @@ fn j473_an_install_never_trusts_gates() {
     caps.allow("workflow-install").unwrap();
     let (server, home, dir) = fake(caps);
     let cwd = home.path().join("proj").display().to_string();
-    call(&server, "workflow_install", json!({ "file": "x.busfactory", "user": true, "force": true })).unwrap();
+    call(
+        &server,
+        "workflow_install",
+        json!({ "file": "x.busfactory", "user": true, "force": true }),
+    )
+    .unwrap();
     let got = argv(&dir);
-    assert_eq!(got, ["--cwd", &cwd, "workflow", "install", "--user", "--force", "--", "x.busfactory"]);
-    let err = call(&server, "workflow_install", json!({ "file": "x.busfactory", "allow": ["gates"] })).expect_err("allow");
+    assert_eq!(
+        got,
+        [
+            "--cwd",
+            &cwd,
+            "workflow",
+            "install",
+            "--user",
+            "--force",
+            "--",
+            "x.busfactory"
+        ]
+    );
+    let err = call(
+        &server,
+        "workflow_install",
+        json!({ "file": "x.busfactory", "allow": ["gates"] }),
+    )
+    .expect_err("allow");
     assert_eq!(err.code.0, -32602);
 }
 
@@ -249,17 +379,39 @@ fn j473_the_audit_line_is_tagged_mcp_and_a_retype_confirm_is_asked() {
     let (server, home, _dir) = fake(caps);
     call(&server, "agent_new", json!({ "name": "scout" })).unwrap();
     let lines = common::audit_lines(&home);
-    let line = lines.iter().find(|l| l["tool"] == "agent_new").expect("an audit line");
+    let line = lines
+        .iter()
+        .find(|l| l["tool"] == "agent_new")
+        .expect("an audit line");
     assert_eq!(line["via"], "mcp");
     assert_eq!(line["ok"], true);
 
     // The user retypes the name; a command with no name retypes the tool's own name.
-    assert!(server.confirmation_form("agent_new", &json!({ "name": "scout" })).is_some(), "no form for agent_new");
-    assert!(server.confirmation_form("project_init", &json!({})).is_some(), "no form for project_init");
-    let typed = |t: &str| rmcp::model::ElicitResult::new(rmcp::model::ElicitationAction::Accept).with_content(json!({ "name": t }));
-    assert!(server.confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("other")).is_err());
-    assert!(server.confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("scout")).is_ok());
-    assert!(server.confirmation_check("project_init", &json!({}), &typed("project_init")).is_ok());
+    assert!(
+        server
+            .confirmation_form("agent_new", &json!({ "name": "scout" }))
+            .is_some(),
+        "no form for agent_new"
+    );
+    assert!(
+        server
+            .confirmation_form("project_init", &json!({}))
+            .is_some(),
+        "no form for project_init"
+    );
+    let typed = |t: &str| {
+        rmcp::model::ElicitResult::new(rmcp::model::ElicitationAction::Accept)
+            .with_content(json!({ "name": t }))
+    };
+    assert!(server
+        .confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("other"))
+        .is_err());
+    assert!(server
+        .confirmation_check("agent_new", &json!({ "name": "scout" }), &typed("scout"))
+        .is_ok());
+    assert!(server
+        .confirmation_check("project_init", &json!({}), &typed("project_init"))
+        .is_ok());
 }
 
 #[test]

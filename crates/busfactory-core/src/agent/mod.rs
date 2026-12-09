@@ -175,7 +175,11 @@ pub fn reload_summary(old: &[AgentDef], new: &[AgentDef]) -> Vec<String> {
             Some(_) => {}
         }
     }
-    out.extend(old.iter().filter(|d| find(new, &d.name).is_none()).map(|d| format!("removed {}", d.name)));
+    out.extend(
+        old.iter()
+            .filter(|d| find(new, &d.name).is_none())
+            .map(|d| format!("removed {}", d.name)),
+    );
     out
 }
 

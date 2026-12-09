@@ -39,7 +39,11 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         return None;
     }
     Some((|| {
-        let map = take(args, name, if name == "skill_show" { &["name"] } else { &[] })?;
+        let map = take(
+            args,
+            name,
+            if name == "skill_show" { &["name"] } else { &[] },
+        )?;
         let set = skill::discover(&server.project, Some(&server.config.join("skills")), &[]);
         let row = |n: &str| {
             let s = &set.skills[n];
@@ -58,7 +62,10 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         }
         let wanted = needs(&map, name, "name")?;
         let Some(body) = set.body(wanted) else {
-            return Ok(failed(server, &format!("no skill named {wanted} (skill_list shows what exists)")));
+            return Ok(failed(
+                server,
+                &format!("no skill named {wanted} (skill_list shows what exists)"),
+            ));
         };
         let mut v = row(wanted);
         v["body"] = json!(body);

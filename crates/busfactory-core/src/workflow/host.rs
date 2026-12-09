@@ -261,23 +261,24 @@ pub async fn run(
         }
     }
 
-    let prompt_for = |i: usize, summaries: &BTreeMap<String, String>, note: &Option<(String, usize)>| {
-        let prev = wf
-            .source(i, "prev.summary")
-            .and_then(|j| summaries.get(wf.key(j)));
-        let mut prompt = render(
-            &wf.steps[i].prompt,
-            &Scope {
-                input,
-                prev: prev.map(String::as_str),
-                steps: summaries,
-            },
-        );
-        if let Some((why, _)) = note {
-            prompt.push_str(&format!("\n\nThe previous attempt did not pass: {why}"));
-        }
-        prompt
-    };
+    let prompt_for =
+        |i: usize, summaries: &BTreeMap<String, String>, note: &Option<(String, usize)>| {
+            let prev = wf
+                .source(i, "prev.summary")
+                .and_then(|j| summaries.get(wf.key(j)));
+            let mut prompt = render(
+                &wf.steps[i].prompt,
+                &Scope {
+                    input,
+                    prev: prev.map(String::as_str),
+                    steps: summaries,
+                },
+            );
+            if let Some((why, _)) = note {
+                prompt.push_str(&format!("\n\nThe previous attempt did not pass: {why}"));
+            }
+            prompt
+        };
     let mut approve = grants.approve.clone();
     let mut attempts: Vec<Attempt> = Vec::new();
     // Why the last attempt failed, and the step whose re-run ends the note.
@@ -335,7 +336,9 @@ pub async fn run(
         let mut attached_ran: BTreeMap<String, Result<StepOutcome, HostError>> = BTreeMap::new();
         {
             /// A step handed to `StepHost::run_attached`, still running.
-            type Ran<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<StepOutcome, HostError>> + Send + 'a>>;
+            type Ran<'a> = std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<StepOutcome, HostError>> + Send + 'a>,
+            >;
             let batch: Vec<(String, usize)> = starting
                 .iter()
                 .filter_map(|k| Some((k.clone(), wf.index(k)?)))
@@ -347,21 +350,32 @@ pub async fn run(
                     let step = &wf.steps[*i];
                     let prompt = prompt_for(*i, &summaries, &note);
                     let ran: Ran<'_> = Box::pin(async move {
-                        steps.run_attached(&step.agent, step.attach_to.as_deref(), prompt).await
+                        steps
+                            .run_attached(&step.agent, step.attach_to.as_deref(), prompt)
+                            .await
                     });
                     ran
                 })
                 .collect();
-            let mut ended: Vec<Option<Result<StepOutcome, HostError>>> = futs.iter().map(|_| None).collect();
+            let mut ended: Vec<Option<Result<StepOutcome, HostError>>> =
+                futs.iter().map(|_| None).collect();
             std::future::poll_fn(|cx| {
                 let mut waiting = false;
-                for (f, out) in futs.iter_mut().zip(ended.iter_mut()).filter(|(_, o)| o.is_none()) {
+                for (f, out) in futs
+                    .iter_mut()
+                    .zip(ended.iter_mut())
+                    .filter(|(_, o)| o.is_none())
+                {
                     match std::future::Future::poll(f.as_mut(), cx) {
                         std::task::Poll::Ready(v) => *out = Some(v),
                         std::task::Poll::Pending => waiting = true,
                     }
                 }
-                if waiting { std::task::Poll::Pending } else { std::task::Poll::Ready(()) }
+                if waiting {
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(())
+                }
             })
             .await;
             for ((key, _), out) in batch.into_iter().zip(ended) {
@@ -416,7 +430,11 @@ pub async fn run(
             };
             let ran = match step.runtime {
                 // The keyboard's accept of the session is the person's yes to an attached step.
-                Runtime::Attached => attached_ran.remove(&key).unwrap_or_else(|| Err(HostError::Failed("the attached step was not started".into()))),
+                Runtime::Attached => attached_ran.remove(&key).unwrap_or_else(|| {
+                    Err(HostError::Failed(
+                        "the attached step was not started".into(),
+                    ))
+                }),
                 runtime if runtime != Runtime::Busfactory && grants.workflow.is_empty() => {
                     Err(HostError::Failed(format!(
                         "a {} step runs only from `busfactory workflow run`",

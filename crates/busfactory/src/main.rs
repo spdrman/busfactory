@@ -180,7 +180,15 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
             locked,
             attached_now,
             session,
-        })) => workflow_plan::plan(&cli.global, &target, dry_run, locked.as_deref(), attached_now, session.as_deref(), redactor),
+        })) => workflow_plan::plan(
+            &cli.global,
+            &target,
+            dry_run,
+            locked.as_deref(),
+            attached_now,
+            session.as_deref(),
+            redactor,
+        ),
         Some(Command::Workflow(WorkflowCmd::Diff { a, b })) => {
             workflow_plan::diff_cmd(&cli.global, &a, &b, redactor)
         }

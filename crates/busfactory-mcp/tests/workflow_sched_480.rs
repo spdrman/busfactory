@@ -320,7 +320,11 @@ fn max_parallel_is(r: &Rig, want: &str) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
         let argv = r.argv();
-        if argv.iter().position(|a| a == "--max-parallel").is_some_and(|at| argv[at + 1] == want) {
+        if argv
+            .iter()
+            .position(|a| a == "--max-parallel")
+            .is_some_and(|at| argv[at + 1] == want)
+        {
             return true;
         }
         if Instant::now() > until {
@@ -337,10 +341,16 @@ fn j480_a_fan_out_wider_than_max_concurrent_runs_is_held_to_the_cap() {
     let r = rig(|_| {});
     let run = handle(&r.run_flow("fan-out", json!({})));
     let argv = r.argv();
-    let at = argv.iter().position(|a| a == "--max-parallel").unwrap_or_else(|| panic!("{argv:?}"));
+    let at = argv
+        .iter()
+        .position(|a| a == "--max-parallel")
+        .unwrap_or_else(|| panic!("{argv:?}"));
     assert_eq!(argv[at + 1], "1", "{argv:?}");
     // The flag goes before the `--` that ends the options, and the plan is not touched.
-    assert!(at < argv.iter().position(|a| a == "--").unwrap(), "{argv:?}");
+    assert!(
+        at < argv.iter().position(|a| a == "--").unwrap(),
+        "{argv:?}"
+    );
     r.cancel(&run);
 
     // With room for two it starts at its own width.
@@ -366,7 +376,11 @@ fn j480_a_run_is_refused_when_live_runs_already_fill_the_cap() {
     // The fan-out takes both slots (its width), so nothing else starts, not even one chain.
     let refused = r.run_flow("chain", json!({}));
     assert!(is_error(&refused), "{refused}");
-    assert!(message(&refused).contains("--max-concurrent-runs"), "{}", message(&refused));
+    assert!(
+        message(&refused).contains("--max-concurrent-runs"),
+        "{}",
+        message(&refused)
+    );
     r.cancel(&wide);
 }
 
@@ -380,7 +394,11 @@ fn j480_max_runs_counts_the_worst_case_agent_runs_of_a_scheduler_workflow() {
     let first = handle(&r.run_flow("fan-out", json!({})));
     let again = r.run_flow("fan-out", json!({}));
     assert!(is_error(&again), "{again}");
-    assert!(message(&again).contains("--max-runs"), "{}", message(&again));
+    assert!(
+        message(&again).contains("--max-runs"),
+        "{}",
+        message(&again)
+    );
     // One more run still fits, and then nothing does.
     let chain = handle(&r.run_flow("chain", json!({})));
     let last = r.run_flow("chain", json!({}));
@@ -485,7 +503,11 @@ fn j480_a_resume_is_charged_the_worst_case_left() {
     let id = stopped(&r);
     let refused = r.call("workflow_resume", json!({ "run_id": id }));
     assert!(is_error(&refused), "{refused}");
-    assert!(message(&refused).contains("--max-runs"), "{}", message(&refused));
+    assert!(
+        message(&refused).contains("--max-runs"),
+        "{}",
+        message(&refused)
+    );
     assert!(!r.started(), "nothing was started");
     let r = rig(|c| {
         c.max_runs = 9;
@@ -495,7 +517,11 @@ fn j480_a_resume_is_charged_the_worst_case_left() {
     let run = handle(&r.call("workflow_resume", json!({ "run_id": id })));
     let again = r.run_flow("chain", json!({}));
     assert!(is_error(&again), "{again}");
-    assert!(message(&again).contains("--max-runs"), "{}", message(&again));
+    assert!(
+        message(&again).contains("--max-runs"),
+        "{}",
+        message(&again)
+    );
     r.cancel(&run);
 }
 
@@ -610,7 +636,13 @@ fn claimed_journal(r: &Rig, pid: &str, age: Duration) -> Run {
     let mut run = r.journal(FAN_OUT);
     // A journal has an attempt to read once the scheduler has been advanced.
     fan_out_running(&mut run);
-    let path = r.home.paths.state.join("workflow-runs").join(run.run_id().to_string()).join("pid");
+    let path = r
+        .home
+        .paths
+        .state
+        .join("workflow-runs")
+        .join(run.run_id().to_string())
+        .join("pid");
     let f = fs::File::create(&path).unwrap();
     std::io::Write::write_all(&mut &f, pid.as_bytes()).unwrap();
     f.set_modified(std::time::SystemTime::now() - age).unwrap();
@@ -627,24 +659,39 @@ fn j480_run_status_ignores_a_journal_whose_pid_file_is_older_than_the_child() {
     // Nothing else tells this journal from the child's but the age of its pid file.
     std::thread::sleep(Duration::from_millis(500));
     let status = r.call("run_status", json!({ "run": run }))["structuredContent"].clone();
-    assert!(status.get("scheduler").is_none_or(Value::is_null), "{status}");
+    assert!(
+        status.get("scheduler").is_none_or(Value::is_null),
+        "{status}"
+    );
     // The same pid, written after the child started, is the child's.
     drop(stale);
     let mine = claimed_journal(&r, &pid, Duration::ZERO);
     let status = r.status_until(&run, |b| b["scheduler"]["steps"].is_array());
-    assert_eq!(status["scheduler"]["run_id"], mine.run_id().to_string(), "{status}");
+    assert_eq!(
+        status["scheduler"]["run_id"],
+        mine.run_id().to_string(),
+        "{status}"
+    );
     r.cancel(&run);
 }
 
 #[test]
 fn j480_run_status_of_an_agent_run_never_looks_for_a_journal() {
     let r = rig(|_| {});
-    let run = handle(&r.call("agent_run", json!({ "name": "general", "input": "the issue" })));
+    let run = handle(&r.call(
+        "agent_run",
+        json!({ "name": "general", "input": "the issue" }),
+    ));
     let pid = child_pid(&r);
     let _journal = claimed_journal(&r, &pid, Duration::ZERO);
     for _ in 0..3 {
-        let status = r.call("run_status", json!({ "run": run, "wait_ms": 200 }))["structuredContent"].clone();
-        assert!(status.get("scheduler").is_none_or(Value::is_null), "{status}");
+        let status = r.call("run_status", json!({ "run": run, "wait_ms": 200 }))
+            ["structuredContent"]
+            .clone();
+        assert!(
+            status.get("scheduler").is_none_or(Value::is_null),
+            "{status}"
+        );
     }
     r.cancel(&run);
 }

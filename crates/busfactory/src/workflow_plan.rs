@@ -218,12 +218,16 @@ pub fn plan(
         }
         if let Some(needed) = plan["attached_sessions"]["needed"].as_u64() {
             let now = match plan["attached_sessions"]["available"].as_u64() {
-                None => "how many are attached now is not known here (pass --attached-now N)".to_owned(),
+                None => {
+                    "how many are attached now is not known here (pass --attached-now N)".to_owned()
+                }
                 Some(n) if n >= needed => format!("{n} attached now"),
                 Some(n) => format!("{n} attached now, {} short", needed - n),
             };
             let s = if needed == 1 { "" } else { "s" };
-            let widest = plan["attached_sessions"]["widest"].as_u64().unwrap_or(needed);
+            let widest = plan["attached_sessions"]["widest"]
+                .as_u64()
+                .unwrap_or(needed);
             let wide = if widest > needed {
                 let lanes = plan["envelope"]["max_parallel"].as_u64().unwrap_or(1);
                 format!(" ({widest} wide, but max_parallel {lanes} runs {needed} at a time)")
@@ -416,8 +420,12 @@ fn attached_in_live_session(session: Option<&str>) -> Option<usize> {
     #[cfg(unix)]
     let asked = {
         use busfactory_mcp::SessionLink;
-        let link = busfactory_control::Link::new(busfactory_control::default_runtime_dir(), session.map(str::to_owned));
-        link.call_quick("workflow-plan", serde_json::json!({"op": "status"})).ok()
+        let link = busfactory_control::Link::new(
+            busfactory_control::default_runtime_dir(),
+            session.map(str::to_owned),
+        );
+        link.call_quick("workflow-plan", serde_json::json!({"op": "status"}))
+            .ok()
     };
     #[cfg(not(unix))]
     let asked: Option<Value> = {

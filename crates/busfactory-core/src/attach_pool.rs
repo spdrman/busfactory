@@ -61,7 +61,10 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(max_running: usize) -> Self {
-        Self { pool: Mutex::new(Pool::new(max_running)), changed: Notify::new() }
+        Self {
+            pool: Mutex::new(Pool::new(max_running)),
+            changed: Notify::new(),
+        }
     }
 
     /// Runs `f` on the pool, then wakes everything waiting in `placed`.
@@ -86,15 +89,28 @@ impl Shared {
                     .rows
                     .iter()
                     .find(|(r, _)| r.ticket == ticket && r.state == State::Queued)
-                    .is_some_and(|(_, pattern)| !p.sessions.iter().any(|s| fits(pattern.as_deref(), s)));
-                (p.rows().into_iter().find(|r| r.ticket == ticket), stuck, !placed.is_empty())
+                    .is_some_and(|(_, pattern)| {
+                        !p.sessions.iter().any(|s| fits(pattern.as_deref(), s))
+                    });
+                (
+                    p.rows().into_iter().find(|r| r.ticket == ticket),
+                    stuck,
+                    !placed.is_empty(),
+                )
             };
             if placed {
                 self.changed.notify_waiters();
             }
             match row {
-                Some(Row { state: State::Running, session, .. }) => return session,
-                Some(Row { state: State::Queued, .. }) if !stuck => woken.await,
+                Some(Row {
+                    state: State::Running,
+                    session,
+                    ..
+                }) => return session,
+                Some(Row {
+                    state: State::Queued,
+                    ..
+                }) if !stuck => woken.await,
                 _ => return None,
             }
         }
@@ -125,10 +141,21 @@ fn fits(pattern: Option<&str>, s: &Session) -> bool {
 impl Pool {
     /// `max_running` is the run cap: at most that many attached steps run at once.
     pub fn new(max_running: usize) -> Self {
-        Self { max_running, sessions: Vec::new(), rows: Vec::new(), next: 0 }
+        Self {
+            max_running,
+            sessions: Vec::new(),
+            rows: Vec::new(),
+            next: 0,
+        }
     }
 
-    pub fn register(&mut self, name: &str, cwd: &str, model: &str, capacity: Option<usize>) -> Result<(), String> {
+    pub fn register(
+        &mut self,
+        name: &str,
+        cwd: &str,
+        model: &str,
+        capacity: Option<usize>,
+    ) -> Result<(), String> {
         let capacity = capacity.unwrap_or(1);
         if capacity == 0 {
             return Err(format!("{name}: capacity 0 can never take a step"));
@@ -157,7 +184,13 @@ impl Pool {
         self.next += 1;
         let ticket = self.next;
         self.rows.push((
-            Row { ticket, step: step.to_owned(), state: State::Queued, session: None, attempts: 0 },
+            Row {
+                ticket,
+                step: step.to_owned(),
+                state: State::Queued,
+                session: None,
+                attempts: 0,
+            },
             attach_to.map(str::to_owned),
         ));
         Ok(ticket)
@@ -175,7 +208,11 @@ impl Pool {
     pub fn assign(&mut self) -> Vec<(u64, String)> {
         let mut placed = Vec::new();
         for i in 0..self.rows.len() {
-            let running = self.rows.iter().filter(|(r, _)| r.state == State::Running).count();
+            let running = self
+                .rows
+                .iter()
+                .filter(|(r, _)| r.state == State::Running)
+                .count();
             if running >= self.max_running {
                 break;
             }
@@ -203,14 +240,22 @@ impl Pool {
     /// The step ended, as reported by whoever runs it. Whatever its row says (a session that answered
     /// and left may have put it back in the queue first), an end that was reported closes it.
     pub fn finish(&mut self, ticket: u64, ok: bool) {
-        if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running)) {
+        if let Some((r, _)) = self
+            .rows
+            .iter_mut()
+            .find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running))
+        {
             r.state = if ok { State::Done } else { State::Failed };
         }
     }
 
     /// The step's workflow stopped waiting for it (a cancel): it leaves the queue or frees its place.
     pub fn withdraw(&mut self, ticket: u64) {
-        if let Some((r, _)) = self.rows.iter_mut().find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running)) {
+        if let Some((r, _)) = self
+            .rows
+            .iter_mut()
+            .find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running))
+        {
             r.state = State::Failed;
         }
     }
@@ -218,10 +263,9 @@ impl Pool {
     /// Like `finish`, but only when `session` is the one holding the step: a session that dropped
     /// and answers late is refused. False when it was refused.
     pub fn finish_by(&mut self, session: &str, ticket: u64, ok: bool) -> bool {
-        let held = self
-            .rows
-            .iter()
-            .any(|(r, _)| r.ticket == ticket && r.state == State::Running && r.session.as_deref() == Some(session));
+        let held = self.rows.iter().any(|(r, _)| {
+            r.ticket == ticket && r.state == State::Running && r.session.as_deref() == Some(session)
+        });
         if held {
             self.finish(ticket, ok);
         }
@@ -233,14 +277,24 @@ impl Pool {
     pub fn drop_session(&mut self, name: &str) -> Vec<String> {
         self.sessions.retain(|s| s.name != name);
         let mut notes = Vec::new();
-        for (r, _) in self.rows.iter_mut().filter(|(r, _)| r.state == State::Running && r.session.as_deref() == Some(name)) {
+        for (r, _) in self
+            .rows
+            .iter_mut()
+            .filter(|(r, _)| r.state == State::Running && r.session.as_deref() == Some(name))
+        {
             r.session = None;
             if r.attempts < MAX_ATTEMPTS {
                 r.state = State::Queued;
-                notes.push(format!("step {} interrupted: {name} dropped, queued for another session", r.step));
+                notes.push(format!(
+                    "step {} interrupted: {name} dropped, queued for another session",
+                    r.step
+                ));
             } else {
                 r.state = State::Failed;
-                notes.push(format!("step {} interrupted again: {name} dropped, not retried a second time", r.step));
+                notes.push(format!(
+                    "step {} interrupted again: {name} dropped, not retried a second time",
+                    r.step
+                ));
             }
         }
         notes
@@ -253,7 +307,8 @@ impl Pool {
     /// Forgets the steps that ended (done or failed), so the queue a status shows does not grow with
     /// every run. A workflow does it as it starts, which leaves the last run's rows in view until then.
     pub fn prune(&mut self) {
-        self.rows.retain(|(r, _)| !matches!(r.state, State::Done | State::Failed));
+        self.rows
+            .retain(|(r, _)| !matches!(r.state, State::Done | State::Failed));
     }
 }
 

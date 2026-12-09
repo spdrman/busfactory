@@ -34,10 +34,18 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
             None => std::env::current_exe().unwrap_or_else(|_| "busfactory".into()),
         };
         if !bin.is_absolute() {
-            return failed(server, &format!("bin {}: a scheduler needs an absolute path", bin.display()));
+            return failed(
+                server,
+                &format!("bin {}: a scheduler needs an absolute path", bin.display()),
+            );
         }
         let wanted = map.get("name").and_then(Value::as_str);
-        let picked: Vec<_> = loaded.config.schedules.iter().filter(|s| wanted.is_none_or(|n| n == s.name)).collect();
+        let picked: Vec<_> = loaded
+            .config
+            .schedules
+            .iter()
+            .filter(|s| wanted.is_none_or(|n| n == s.name))
+            .collect();
         if let (Some(n), true) = (wanted, picked.is_empty()) {
             return failed(server, &format!("no [[schedule]] named {n}"));
         }
@@ -55,6 +63,9 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
                 "systemd": { "service": service, "timer": timer },
             }));
         }
-        server.data_result("the rendered schedules, nothing installed", json!({ "schedules": rows }))
+        server.data_result(
+            "the rendered schedules, nothing installed",
+            json!({ "schedules": rows }),
+        )
     }))
 }

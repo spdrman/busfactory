@@ -17,8 +17,8 @@
 
 pub mod agents;
 pub mod client;
-pub mod connect;
 pub mod codex;
+pub mod connect;
 pub mod control;
 pub mod fork;
 pub mod hooks;

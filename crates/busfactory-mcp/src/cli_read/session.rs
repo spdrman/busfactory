@@ -37,14 +37,29 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         return None;
     }
     Some((|| {
-        let map = take(args, name, if name == "saved_session_show" { &["id"] } else { &[] })?;
+        let map = take(
+            args,
+            name,
+            if name == "saved_session_show" {
+                &["id"]
+            } else {
+                &[]
+            },
+        )?;
         let index = match super::sessions_index(server) {
             Ok(i) => i,
-            Err(e) => return Ok(failed(server, &format!("the saved sessions would not read: {e}"))),
+            Err(e) => {
+                return Ok(failed(
+                    server,
+                    &format!("the saved sessions would not read: {e}"),
+                ))
+            }
         };
         if name == "saved_session_list" {
             return Ok(match index.list() {
-                Ok(rows) => server.data_result("the list of saved sessions", json!({ "sessions": rows })),
+                Ok(rows) => {
+                    server.data_result("the list of saved sessions", json!({ "sessions": rows }))
+                }
                 Err(e) => failed(server, &e.to_string()),
             });
         }
@@ -52,12 +67,20 @@ pub(super) fn call(server: &Server, name: &str, args: &Value) -> Answer {
         let id = needs(&map, name, "id")?;
         let dir = server.paths.state.join("sessions").join(id);
         if id.parse::<SessionId>().is_err() || !dir.join("session.json").is_file() {
-            return Ok(failed(server, &format!("no saved session {id} (saved_session_list shows what exists)")));
+            return Ok(failed(
+                server,
+                &format!("no saved session {id} (saved_session_list shows what exists)"),
+            ));
         }
         let shown = index.show(id).ok().flatten();
-        let meta = SessionMeta::read(&dir).ok().and_then(|m| serde_json::to_value(m).ok());
+        let meta = SessionMeta::read(&dir)
+            .ok()
+            .and_then(|m| serde_json::to_value(m).ok());
         let (Some(mut shown), Some(meta)) = (shown, meta) else {
-            return Ok(failed(server, &format!("saved session {id} would not read")));
+            return Ok(failed(
+                server,
+                &format!("saved session {id} would not read"),
+            ));
         };
         shown["summary"] = shown["session"].take();
         shown["session"] = meta;

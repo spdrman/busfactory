@@ -294,7 +294,9 @@ impl Attachments {
             lineage: format!("lin-{}", Ulid::new()),
             pending: None,
             attachments: Vec::new(),
-            pool: Arc::new(crate::attach_pool::Shared::new(crate::Limits::default().max_concurrent_runs as usize)),
+            pool: Arc::new(crate::attach_pool::Shared::new(
+                crate::Limits::default().max_concurrent_runs as usize,
+            )),
             presenter: None,
             steps: Vec::new(),
             waiting: Vec::new(),
@@ -306,7 +308,11 @@ impl Attachments {
         match ask {
             Dispatch::Check(reply) => {
                 self.expire(now);
-                let idle = self.attachments.iter().any(|a| self.steps.iter().all(|s| s.client != a.client || !s.state.open()));
+                let idle = self.attachments.iter().any(|a| {
+                    self.steps
+                        .iter()
+                        .all(|s| s.client != a.client || !s.state.open())
+                });
                 let free = match self.steps.iter().find(|s| s.state.open()) {
                     _ if !self.attach_on => {
                         Err("this session was not started with --control-attach".to_owned())
@@ -403,17 +409,24 @@ impl Attachments {
             "attach" => {
                 self.attach_on = on;
                 if !on {
-                    for client in self.attachments.iter().map(|a| a.client.clone()).collect::<Vec<_>>() {
+                    for client in self
+                        .attachments
+                        .iter()
+                        .map(|a| a.client.clone())
+                        .collect::<Vec<_>>()
+                    {
                         self.detach(&client);
                     }
-                    self.pending.take_if(|p| matches!(p.wants, Wants::Attach { .. }));
+                    self.pending
+                        .take_if(|p| matches!(p.wants, Wants::Attach { .. }));
                 }
             }
             "present" => {
                 self.present_on = on;
                 if !on {
                     self.presenter = None;
-                    self.pending.take_if(|p| matches!(p.wants, Wants::Present(_)));
+                    self.pending
+                        .take_if(|p| matches!(p.wants, Wants::Present(_)));
                 }
             }
             "permission" => self.permission = Some(on),
@@ -467,14 +480,20 @@ impl Attachments {
 
     /// The token a client was just accepted with, once. After this only its hash is held.
     pub fn take_token(&mut self, client: &str) -> Option<String> {
-        self.grants.iter_mut().find(|g| g.client == client)?.handout.take()
+        self.grants
+            .iter_mut()
+            .find(|g| g.client == client)?
+            .handout
+            .take()
     }
 
     /// Whether `token` is the one this process handed `client`. Nothing changes: `resume` is the call
     /// that attaches.
     pub fn accepted(&self, client: &str, token: &str) -> bool {
         let want = digest(&self.boot, client, token);
-        self.grants.iter().any(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
+        self.grants
+            .iter()
+            .any(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
     }
 
     /// A client shows the token it was handed: it is attached again, or its panels show again,
@@ -488,7 +507,9 @@ impl Attachments {
             .find(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
             .map(|g| (g.attach, g.present, g.cwd.clone(), g.model.clone()))
         else {
-            return Err("that is not a token this session gave this client, so it is asked again".into());
+            return Err(
+                "that is not a token this session gave this client, so it is asked again".into(),
+            );
         };
         if present && self.present_on {
             self.presenter = Some(client.to_owned());
@@ -515,7 +536,9 @@ impl Attachments {
         if let Some(k) = &self.kick {
             let _ = k.send(client.to_owned());
         }
-        notes.push(format!("{client} revoked at the keyboard, its connection is closed and its token is dead"));
+        notes.push(format!(
+            "{client} revoked at the keyboard, its connection is closed and its token is dead"
+        ));
         Ok(notes)
     }
 
@@ -590,7 +613,11 @@ impl Attachments {
                 label: clean(label.unwrap_or(""), 40, false),
                 pid: who.0,
                 cwd: clean(who.1.unwrap_or(""), 120, false),
-                requires: requires.iter().take(10).map(|r| clean(r, 60, false)).collect(),
+                requires: requires
+                    .iter()
+                    .take(10)
+                    .map(|r| clean(r, 60, false))
+                    .collect(),
                 model: clean(who.2.unwrap_or(""), 40, false),
             },
         });
@@ -643,8 +670,17 @@ impl Attachments {
                 "nothing is waiting to be accepted".into()
             });
         };
-        let token = format!("cl-{}", rand::random::<[u8; 32]>().iter().map(|b| format!("{b:02x}")).collect::<String>());
-        let (attach, present) = (matches!(p.wants, Wants::Attach { .. }), matches!(p.wants, Wants::Present(_)));
+        let token = format!(
+            "cl-{}",
+            rand::random::<[u8; 32]>()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        let (attach, present) = (
+            matches!(p.wants, Wants::Attach { .. }),
+            matches!(p.wants, Wants::Present(_)),
+        );
         let old = self.grants.iter().find(|g| g.client == p.client);
         let old_where = old.map(|g| (g.cwd.clone(), g.model.clone()));
         let old = old.map(|g| (g.attach, g.present));
@@ -666,7 +702,8 @@ impl Attachments {
         Ok(match p.wants {
             Wants::Attach { requires, .. } => {
                 let id = format!("att-{}", Ulid::new());
-                self.pool.with(|pool| pool.register(&p.client, &cwd, &model, None))?;
+                self.pool
+                    .with(|pool| pool.register(&p.client, &cwd, &model, None))?;
                 self.attachments.push(Attachment {
                     id: id.clone(),
                     client: p.client.clone(),
@@ -716,12 +753,16 @@ impl Attachments {
                 Some(a) => a.client.clone(),
                 None => {
                     let s = busy(&self.attachments[0].client).unwrap_or_default();
-                    return Err(format!("busy: step {s} is in flight on the attached session"));
+                    return Err(format!(
+                        "busy: step {s} is in flight on the attached session"
+                    ));
                 }
             },
         };
         if let Some(token) = busy(&client) {
-            return Err(format!("busy: step {token} is in flight on the attached session"));
+            return Err(format!(
+                "busy: step {token} is in flight on the attached session"
+            ));
         }
         let token = format!("st-{}", Ulid::new());
         self.steps.push(Step {
@@ -771,7 +812,11 @@ impl Attachments {
                 json!({"step": null, "interrupt": {"token": s.token, "why": "cancelled at the busfactory keyboard or with its workflow"}}),
             );
         }
-        let Some(s) = self.steps.iter_mut().find(|s| s.client == client && s.state == StepState::Queued) else {
+        let Some(s) = self
+            .steps
+            .iter_mut()
+            .find(|s| s.client == client && s.state == StepState::Queued)
+        else {
             return Ok(json!({"step": null}));
         };
         s.state = StepState::Delivered;
@@ -804,7 +849,11 @@ impl Attachments {
                 ))
             }
         };
-        let Some(s) = self.steps.iter_mut().find(|s| s.token == token && s.client == client) else {
+        let Some(s) = self
+            .steps
+            .iter_mut()
+            .find(|s| s.token == token && s.client == client)
+        else {
             return Err(format!("no step {}", clean(token, 40, false)));
         };
         if !s.state.open() {
@@ -983,7 +1032,11 @@ impl Attachments {
             {
                 s.interrupt = Interrupt::Seen;
             }
-            for s in self.steps.iter_mut().filter(|s| s.client == client && s.state.open()) {
+            for s in self
+                .steps
+                .iter_mut()
+                .filter(|s| s.client == client && s.state.open())
+            {
                 s.state = StepState::Unavailable;
                 notes.push(format!(
                     "step {} unavailable: the attached session went away",
@@ -998,7 +1051,9 @@ impl Attachments {
     /// The step this client holds, if any: while it does, the client may not start more work.
     pub fn in_flight(&self, client: &str) -> Option<&Step> {
         self.attachments.iter().find(|a| a.client == client)?;
-        self.steps.iter().find(|s| s.client == client && s.state.open())
+        self.steps
+            .iter()
+            .find(|s| s.client == client && s.state.open())
     }
 
     /// A client asks for a panel. The first one of a client waits for the keyboard.

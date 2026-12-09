@@ -9,8 +9,8 @@ use busfactory_graph::{Graph, Value};
 use serde_json::{json, Value as Json};
 
 use crate::commands;
-use crate::prompt::Sent;
 use crate::input::Context;
+use crate::prompt::Sent;
 
 /// A graph value as JSON the way a client reads it (a map is an object, not a tagged variant).
 /// A handle or bytes is left out: the answers only hold short fields.
@@ -35,7 +35,9 @@ fn rows<G: Graph>(app: &App<G>, key: &str, keep: &[&str]) -> Vec<Json> {
         .iter()
         .map(|row| {
             let all = json_of(row);
-            let kept = keep.iter().filter_map(|k| Some((k.to_string(), all.get(*k)?.clone())));
+            let kept = keep
+                .iter()
+                .filter_map(|k| Some((k.to_string(), all.get(*k)?.clone())));
             Json::Object(kept.collect())
         })
         .collect()
@@ -44,23 +46,42 @@ fn rows<G: Graph>(app: &App<G>, key: &str, keep: &[&str]) -> Vec<Json> {
 /// What `line` answers when it is a screen command, read from the graph; `None` for any other
 /// line, which goes the way it always went. `Err` is the sentence for the client.
 pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result<Json, String>> {
-    let Sent::Msgs(msgs) = commands::send(line, &cx.env(&cx.workflows)) else { return None };
-    let [Msg::Command(command)] = &msgs[..] else { return None };
+    let Sent::Msgs(msgs) = commands::send(line, &cx.env(&cx.workflows)) else {
+        return None;
+    };
+    let [Msg::Command(command)] = &msgs[..] else {
+        return None;
+    };
     let out = match command {
         Command::WorkflowFile(WorkflowFile::List) => {
             json!({"workflows": rows(app, WORKFLOWS, &["name", "scope", "description", "agents", "error", "bundle"])})
         }
         Command::WorkflowFile(WorkflowFile::Show(name)) => {
-            let found = rows(app, WORKFLOWS, &["name", "scope", "description", "agents", "error", "bundle"])
-                .into_iter()
-                .find(|w| w["name"] == name.as_str());
+            let found = rows(
+                app,
+                WORKFLOWS,
+                &["name", "scope", "description", "agents", "error", "bundle"],
+            )
+            .into_iter()
+            .find(|w| w["name"] == name.as_str());
             match found {
                 Some(w) => json!({"workflow": w, "text_from": "workflow_get"}),
                 None => return Some(Err(format!("no workflow named {name} (/workflow list)"))),
             }
         }
         Command::OpenScreen(Screen::Agents) => {
-            let keep = ["name", "description", "role", "account", "background", "isolation", "max_turns", "scope", "model", "tools"];
+            let keep = [
+                "name",
+                "description",
+                "role",
+                "account",
+                "background",
+                "isolation",
+                "max_turns",
+                "scope",
+                "model",
+                "tools",
+            ];
             json!({"agents": rows(app, AGENTS_DEFS, &keep)})
         }
         Command::OpenScreen(Screen::Accounts) => {
@@ -69,7 +90,9 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
         Command::OpenScreen(Screen::Models(_)) => {
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "default_model", "models"])})
         }
-        Command::OpenTranscript(run) => return Some(crate::remote::transcript(app, Some(&run.to_string()))),
+        Command::OpenTranscript(run) => {
+            return Some(crate::remote::transcript(app, Some(&run.to_string())))
+        }
         _ => return None,
     };
     Some(Ok(out))

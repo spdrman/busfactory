@@ -70,7 +70,10 @@ pub fn plan_hash(plan: &Value) -> String {
     if let Some(m) = body.as_object_mut() {
         m.remove("plan_hash");
         // How many sessions are attached right now is a fact about the machine, not the plan (#479).
-        if let Some(a) = m.get_mut("attached_sessions").and_then(Value::as_object_mut) {
+        if let Some(a) = m
+            .get_mut("attached_sessions")
+            .and_then(Value::as_object_mut)
+        {
             a.remove("available");
         }
     }
@@ -130,7 +133,11 @@ pub fn capability_problems(
             continue;
         };
         let mut tools = tool_names(def);
-        tools.extend(live.allow_for(s.agent.as_str()).iter().map(|p| p.tool.to_string()));
+        tools.extend(
+            live.allow_for(s.agent.as_str())
+                .iter()
+                .map(|p| p.tool.to_string()),
+        );
         let named = live.grants_for(s.agent.as_str());
         for c in &s.requires {
             let by = granted_by(*c);
@@ -269,7 +276,11 @@ pub fn compile(
             });
         }
     }
-    problems.extend(capability_problems(wf, agents, &crate::live_tools::LiveTools::default()));
+    problems.extend(capability_problems(
+        wf,
+        agents,
+        &crate::live_tools::LiveTools::default(),
+    ));
     if !problems.is_empty() {
         return Err(problems);
     }

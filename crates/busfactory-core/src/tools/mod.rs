@@ -382,7 +382,13 @@ impl ToolExecutor {
         let live = self.gate.live.approved_patterns();
         let pre = !every_time && {
             let session = lock(&self.session);
-            let pats: Vec<&ToolPattern> = self.gate.allow.iter().chain(session.iter()).chain(live.iter()).collect();
+            let pats: Vec<&ToolPattern> = self
+                .gate
+                .allow
+                .iter()
+                .chain(session.iter())
+                .chain(live.iter())
+                .collect();
             covers(&pats, name, &adm.subjects, adm.outside)
         };
         // A command only a tool a client added covers asks in every mode that can ask, bypass

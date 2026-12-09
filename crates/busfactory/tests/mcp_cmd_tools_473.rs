@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 
 fn examples(home: &Path) -> bool {
     std::fs::read_dir(home.join("proj/.busfactory/workflows"))
-        .map(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x == "toml")))
+        .map(|d| {
+            d.flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "toml"))
+        })
         .unwrap_or(false)
 }
 
@@ -24,10 +27,19 @@ fn examples(home: &Path) -> bool {
 fn j473_stdio_runs_init_when_allowed() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
-        let mut c = McpClient::start(home.path(), p, &["--allow", "project-init", "--confirm", "never"]);
+        let mut c = McpClient::start(
+            home.path(),
+            p,
+            &["--allow", "project-init", "--confirm", "never"],
+        );
         let tools = c.list_tools();
-        assert!(tools.iter().any(|t| t["name"] == "project_init"), "{p:?}: not listed");
-        let r = c.call("project_init", json!({})).unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
+        assert!(
+            tools.iter().any(|t| t["name"] == "project_init"),
+            "{p:?}: not listed"
+        );
+        let r = c
+            .call("project_init", json!({}))
+            .unwrap_or_else(|e| panic!("{p:?}: {e:?}"));
         assert_ne!(r["isError"], true, "{p:?}: {r}");
         assert_eq!(r["structuredContent"]["exit_code"], 0, "{p:?}: {r}");
         assert!(examples(home.path()), "{p:?}: busfactory init did not run");
@@ -39,8 +51,13 @@ fn j473_flags_off_the_tool_is_neither_listed_nor_callable_over_stdio() {
     for p in Protocol::BOTH {
         let home = xdg_temp();
         let mut c = McpClient::start(home.path(), p, &["--allow", "write", "--allow", "run"]);
-        assert!(!c.list_tools().iter().any(|t| t["name"] == "project_init"), "{p:?}");
-        let e = c.call("project_init", json!({})).expect_err("a tool that is off");
+        assert!(
+            !c.list_tools().iter().any(|t| t["name"] == "project_init"),
+            "{p:?}"
+        );
+        let e = c
+            .call("project_init", json!({}))
+            .expect_err("a tool that is off");
         assert_eq!(e.code, -32602, "{p:?}");
         assert!(!examples(home.path()), "{p:?}: it ran anyway");
     }
@@ -51,8 +68,22 @@ fn j473_an_unknown_capability_is_a_usage_error_and_help_lists_the_new_ones() {
     let home = xdg_temp();
     let out = common::busfactory(home.path(), &["mcp", "--allow", "no-such-cap"]);
     assert_eq!(out.status.code(), Some(2));
-    let help = String::from_utf8(common::busfactory(home.path(), &["mcp", "--help"]).stdout).unwrap();
-    for cap in ["workflow-pack", "workflow-install", "agent-new", "config-init", "project-init", "handoff-create", "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test"] {
+    let help =
+        String::from_utf8(common::busfactory(home.path(), &["mcp", "--help"]).stdout).unwrap();
+    for cap in [
+        "workflow-pack",
+        "workflow-install",
+        "agent-new",
+        "config-init",
+        "project-init",
+        "handoff-create",
+        "ledger-update",
+        "memory-add",
+        "memory-index",
+        "skill-import",
+        "session-prune",
+        "extensions-test",
+    ] {
         assert!(help.contains(cap), "mcp --help does not list {cap}");
     }
 }
@@ -87,19 +118,50 @@ fn post(addr: &str, token: &str, body: &Value, name: Option<&str>) -> Value {
 fn j473_loopback_http_runs_init_when_allowed() {
     let home = xdg_temp();
     let token = "test-token-0123456789abcdef";
-    let mut cmd = mcp_command(home.path(), &["--http", "127.0.0.1:0", "--allow", "project-init", "--confirm", "never"]);
-    cmd.env("BUSFACTORY_MCP_TOKEN", token).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut cmd = mcp_command(
+        home.path(),
+        &[
+            "--http",
+            "127.0.0.1:0",
+            "--allow",
+            "project-init",
+            "--confirm",
+            "never",
+        ],
+    );
+    cmd.env("BUSFACTORY_MCP_TOKEN", token)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     let mut child = cmd.spawn().expect("start busfactory mcp");
     let mut first = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut first).unwrap();
-    let addr = first.trim().strip_prefix("busfactory mcp listening on http://").and_then(|r| r.strip_suffix("/mcp")).unwrap_or_else(|| panic!("first line {first:?}")).to_owned();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    let addr = first
+        .trim()
+        .strip_prefix("busfactory mcp listening on http://")
+        .and_then(|r| r.strip_suffix("/mcp"))
+        .unwrap_or_else(|| panic!("first line {first:?}"))
+        .to_owned();
     let meta = json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
         "io.modelcontextprotocol/clientInfo": { "name": "http-test", "version": "1" },
     });
-    let listed = post(&addr, token, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta } }), None);
-    assert!(listed["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "project_init"), "{listed}");
+    let listed = post(
+        &addr,
+        token,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta } }),
+        None,
+    );
+    assert!(
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "project_init"),
+        "{listed}"
+    );
     let called = post(
         &addr,
         token,
@@ -107,7 +169,10 @@ fn j473_loopback_http_runs_init_when_allowed() {
         Some("project_init"),
     );
     assert_ne!(called["result"]["isError"], true, "{called}");
-    assert!(examples(home.path()), "busfactory init did not run over HTTP");
+    assert!(
+        examples(home.path()),
+        "busfactory init did not run over HTTP"
+    );
     let _ = child.kill();
     let _ = child.wait();
 }

@@ -495,9 +495,15 @@ pub fn latest(root: &Path, topic: Option<&str>) -> Option<PathBuf> {
 
 /// One handoff as `handoff list --json` shows it.
 pub fn summary(path: &Path) -> Value {
-    let topic = path.parent().and_then(Path::file_name).map(|t| t.to_string_lossy().into_owned());
+    let topic = path
+        .parent()
+        .and_then(Path::file_name)
+        .map(|t| t.to_string_lossy().into_owned());
     let mut v = serde_json::json!({ "path": path, "topic": topic });
-    if let Some(h) = std::fs::read_to_string(path).ok().and_then(|t| Handoff::parse(&t).ok()) {
+    if let Some(h) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| Handoff::parse(&t).ok())
+    {
         for k in ["session", "date", "status", "outcome"] {
             v[k] = h.text(k).map_or(Value::Null, Value::String);
         }

@@ -26,7 +26,10 @@ const TOKEN: &str = "tok-j476-real-socket";
 type Keyboard = Arc<Mutex<Policy>>;
 
 fn short_run() -> tempfile::TempDir {
-    tempfile::Builder::new().prefix("ab").tempdir_in("/tmp").unwrap()
+    tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap()
 }
 
 /// A live session in `run`'s runtime directory, answered by a stand-in loop that holds the policy.
@@ -68,7 +71,10 @@ fn client(home: &Path, run: &Path, token_file: Option<&Path>) -> McpClient {
 }
 
 fn names(c: &mut McpClient) -> Vec<String> {
-    c.list_tools().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
+    c.list_tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// `tools/list` until `tool` is (or is not) in it, for as long as a tick and a bit.
@@ -83,10 +89,17 @@ fn listed_soon(c: &mut McpClient, tool: &str, want: bool) -> bool {
 }
 
 fn runtime() -> (tokio::runtime::Handle, tokio::sync::oneshot::Sender<()>) {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let handle = rt.handle().clone();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    std::thread::spawn(move || rt.block_on(async { let _ = stopped.await; }));
+    std::thread::spawn(move || {
+        rt.block_on(async {
+            let _ = stopped.await;
+        })
+    });
     (handle, stop)
 }
 
@@ -98,8 +111,18 @@ fn j476_without_a_live_session_or_an_accept_there_is_no_capability_allow() {
     let mut c = client(home.path(), run.path(), None);
     let listed = names(&mut c);
     assert!(listed.iter().any(|n| n == "capability_list"), "{listed:?}");
-    assert!(!listed.iter().any(|n| n == "capability_allow" || n == "capability_deny"), "{listed:?}");
-    assert_eq!(c.call("capability_allow", json!({"capability": "run"})).unwrap_err().code, -32602);
+    assert!(
+        !listed
+            .iter()
+            .any(|n| n == "capability_allow" || n == "capability_deny"),
+        "{listed:?}"
+    );
+    assert_eq!(
+        c.call("capability_allow", json!({"capability": "run"}))
+            .unwrap_err()
+            .code,
+        -32602
+    );
     drop(c);
     // A session that has accepted nobody: this client has no token file.
     let (handle, _stop) = runtime();
@@ -108,7 +131,12 @@ fn j476_without_a_live_session_or_an_accept_there_is_no_capability_allow() {
     let none = home.path().join("no-such-token");
     let mut c = client(home.path(), run.path(), Some(&none));
     assert!(!names(&mut c).iter().any(|n| n == "capability_allow"));
-    assert_eq!(c.call("capability_allow", json!({"capability": "run"})).unwrap_err().code, -32602);
+    assert_eq!(
+        c.call("capability_allow", json!({"capability": "run"}))
+            .unwrap_err()
+            .code,
+        -32602
+    );
     let listed = c.call("capability_list", json!({})).unwrap();
     assert_eq!(listed["structuredContent"]["accepted"], false, "{listed}");
 }
@@ -130,7 +158,10 @@ fn j476_a_no_flag_server_does_not_take_the_controller_slot() {
     let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
     let second = busfactory_control::Link::new(dir, None);
     let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "devq": false}));
-    assert!(got.is_ok(), "a second client could not take control: {got:?}");
+    assert!(
+        got.is_ok(),
+        "a second client could not take control: {got:?}"
+    );
 }
 
 #[test]
@@ -144,22 +175,47 @@ fn j476_an_accepted_client_changes_its_own_set_and_the_keyboard_reaches_its_tool
     std::fs::write(&token, TOKEN).unwrap();
     let mut c = client(home.path(), run.path(), Some(&token));
     let listed = names(&mut c);
-    assert!(listed.iter().any(|n| n == "capability_allow") && listed.iter().any(|n| n == "capability_deny"), "{listed:?}");
+    assert!(
+        listed.iter().any(|n| n == "capability_allow")
+            && listed.iter().any(|n| n == "capability_deny"),
+        "{listed:?}"
+    );
     assert!(!listed.iter().any(|n| n == "workflow_run"));
-    let r = c.call("capability_allow", json!({"capability": "run"})).unwrap();
+    let r = c
+        .call("capability_allow", json!({"capability": "run"}))
+        .unwrap();
     assert_ne!(r["isError"], true, "{r}");
-    assert!(names(&mut c).iter().any(|n| n == "workflow_run"), "listed without reconnecting");
+    assert!(
+        names(&mut c).iter().any(|n| n == "workflow_run"),
+        "listed without reconnecting"
+    );
     // The session's own state moved, not only the cache.
     assert!(policy.lock().unwrap().view("x", true)["rev"].as_u64() > Some(0));
     // The keyboard locks: the client is refused, and the session is the one saying so.
     policy.lock().unwrap().lock(true);
-    let r = c.call("capability_deny", json!({"capability": "run"})).unwrap();
+    let r = c
+        .call("capability_deny", json!({"capability": "run"}))
+        .unwrap();
     assert_eq!(r["isError"], true, "{r}");
     assert!(r.to_string().contains("locked"), "{r}");
     policy.lock().unwrap().lock(false);
     // A keyboard change shows up in tools/list on its own (the short tick or the next call).
-    policy.lock().unwrap().keyboard(true, "write", None).unwrap();
-    assert!(listed_soon(&mut c, "workflow_create", true), "the keyboard's allow reaches the client");
-    policy.lock().unwrap().keyboard(false, "write", None).unwrap();
-    assert!(listed_soon(&mut c, "workflow_create", false), "the keyboard's deny reaches the client");
+    policy
+        .lock()
+        .unwrap()
+        .keyboard(true, "write", None)
+        .unwrap();
+    assert!(
+        listed_soon(&mut c, "workflow_create", true),
+        "the keyboard's allow reaches the client"
+    );
+    policy
+        .lock()
+        .unwrap()
+        .keyboard(false, "write", None)
+        .unwrap();
+    assert!(
+        listed_soon(&mut c, "workflow_create", false),
+        "the keyboard's deny reaches the client"
+    );
 }

@@ -181,20 +181,30 @@ fn inside(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('-')
         && !path.contains('\0')
-        && Path::new(path).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 impl Server {
     /// One call of a command tool. The tool is on (`admit` checked) and `name` is in the table.
-    pub(crate) fn command_tool(&self, name: &str, args: &Value, now: Instant) -> Result<CallToolResult, ErrorData> {
+    pub(crate) fn command_tool(
+        &self,
+        name: &str,
+        args: &Value,
+        now: Instant,
+    ) -> Result<CallToolResult, ErrorData> {
         let spec = find(name).expect("admit only lets listed tools through");
         let required: Vec<&str> = spec.args.iter().filter(|a| a.2).map(|a| a.0).collect();
         let optional: Vec<&str> = spec.args.iter().filter(|a| !a.2).map(|a| a.0).collect();
         let map = arguments(name, args, &required, &optional)?;
-        let wrong = |key: &str, want: &str| ErrorData::invalid_params(format!("{name}: {key} must be {want}"), None);
+        let wrong = |key: &str, want: &str| {
+            ErrorData::invalid_params(format!("{name}: {key} must be {want}"), None)
+        };
 
         let (mut opts, mut pos): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-        let (mut texts, mut paths, mut stdin) = (Vec::<&str>::new(), Vec::<&str>::new(), None::<&str>);
+        let (mut texts, mut paths, mut stdin) =
+            (Vec::<&str>::new(), Vec::<&str>::new(), None::<&str>);
         for &(key, kind, _) in spec.args {
             let Some(value) = map.get(key) else { continue };
             if let Kind::Switch(flag) = kind {
@@ -242,21 +252,37 @@ impl Server {
             )));
         }
         let Some(program) = &self.commands else {
-            return Ok(self.fail("this server was started without a busfactory binary to run commands"));
+            return Ok(
+                self.fail("this server was started without a busfactory binary to run commands")
+            );
         };
-        let limited = self.write_limiter.lock().unwrap_or_else(|e| e.into_inner()).take(now);
+        let limited = self
+            .write_limiter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(now);
         if let Err(secs) = limited {
-            return Ok(self.fail(format!("rate limit: at most {WRITES_PER_MINUTE} writes a minute, try again in {secs} s")));
+            return Ok(self.fail(format!(
+                "rate limit: at most {WRITES_PER_MINUTE} writes a minute, try again in {secs} s"
+            )));
         }
 
         let mut child = Command::new(program);
-        child.arg("--cwd").arg(&self.project).args(spec.argv).args(&opts);
+        child
+            .arg("--cwd")
+            .arg(&self.project)
+            .args(spec.argv)
+            .args(&opts);
         if !pos.is_empty() {
             child.arg("--").args(&pos);
         }
         child
             .env_remove("BUSFACTORY_I_KNOW")
-            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = match child.spawn() {
@@ -299,15 +325,26 @@ impl Server {
             }
             text[from..].to_owned()
         };
-        let (stdout, stderr) = (tail(out.join().unwrap_or_default()), tail(err.join().unwrap_or_default()));
+        let (stdout, stderr) = (
+            tail(out.join().unwrap_or_default()),
+            tail(err.join().unwrap_or_default()),
+        );
         let command = spec.argv.join(" ");
         let Some(status) = status else {
-            return Ok(self.fail(format!("busfactory {command} did not finish in {} s and was stopped", TIMEOUT.as_secs())));
+            return Ok(self.fail(format!(
+                "busfactory {command} did not finish in {} s and was stopped",
+                TIMEOUT.as_secs()
+            )));
         };
         let code = status.code().unwrap_or(-1);
         if code != 0 {
-            return Ok(self.fail(format!("busfactory {command} failed, exit {code}: {}", stderr.trim())));
+            return Ok(self.fail(format!(
+                "busfactory {command} failed, exit {code}: {}",
+                stderr.trim()
+            )));
         }
-        Ok(self.done(json!({ "command": command, "exit_code": code, "stdout": stdout, "stderr": stderr })))
+        Ok(self.done(
+            json!({ "command": command, "exit_code": code, "stdout": stdout, "stderr": stderr }),
+        ))
     }
 }

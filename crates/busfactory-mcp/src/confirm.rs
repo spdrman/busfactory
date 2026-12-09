@@ -43,7 +43,12 @@ const GATED: [&str; 5] = [
 
 /// The live-session tools that change the session (#274): the same question, with the session's
 /// short id to retype in place of a workflow name.
-const SESSION_GATED: [&str; 4] = ["session_send", "session_command", "session_cancel", "session_permission"];
+const SESSION_GATED: [&str; 4] = [
+    "session_send",
+    "session_command",
+    "session_cancel",
+    "session_permission",
+];
 
 /// How much of a session id the form asks for, from its end.
 const SESSION_SHORT: usize = 8;
@@ -71,7 +76,11 @@ pub struct ConfirmConfig {
 
 impl Default for ConfirmConfig {
     fn default() -> Self {
-        Self { elicit: true, run_cap_usd: None, ttl: Duration::from_secs(600) }
+        Self {
+            elicit: true,
+            run_cap_usd: None,
+            ttl: Duration::from_secs(600),
+        }
     }
 }
 
@@ -88,8 +97,13 @@ impl Confirm {
     /// do not open.
     pub(crate) fn new(config: ConfirmConfig) -> Self {
         let key = rand::random::<[u8; RequestStateCodec::MIN_KEY_LENGTH]>();
-        let codec = RequestStateCodec::try_new(key.to_vec()).expect("32 bytes is the minimum key length");
-        Self { config, codec, used: Mutex::new(HashMap::new()) }
+        let codec =
+            RequestStateCodec::try_new(key.to_vec()).expect("32 bytes is the minimum key length");
+        Self {
+            config,
+            codec,
+            used: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -99,7 +113,8 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>) -> Vec<u8>
     fn sorted(v: &Value) -> Value {
         match v {
             Value::Object(m) => {
-                let sorted: BTreeMap<&String, Value> = m.iter().map(|(k, v)| (k, sorted(v))).collect();
+                let sorted: BTreeMap<&String, Value> =
+                    m.iter().map(|(k, v)| (k, sorted(v))).collect();
                 json!(sorted)
             }
             Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
@@ -107,7 +122,11 @@ fn binding(tool: &str, args: &Value, client: Option<&Implementation>) -> Vec<u8>
         }
     }
     let who = client.map_or(String::new(), |c| format!("{}\u{1}{}", c.name, c.version));
-    format!("busfactory-mcp-confirm\u{0}{tool}\u{0}{}\u{0}{who}", sorted(args)).into_bytes()
+    format!(
+        "busfactory-mcp-confirm\u{0}{tool}\u{0}{}\u{0}{who}",
+        sorted(args)
+    )
+    .into_bytes()
 }
 
 impl Server {
@@ -125,7 +144,11 @@ impl Server {
     /// keyword, so the exact text is enforced here on the answer; the length bounds only stop a
     /// form that cannot match.
     pub fn confirmation_form(&self, tool: &str, args: &Value) -> Option<ElicitRequestParams> {
-        if !self.confirm.config.elicit || !(GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool)) {
+        if !self.confirm.config.elicit
+            || !(GATED.contains(&tool)
+                || SESSION_GATED.contains(&tool)
+                || crate::cmd::changes(tool))
+        {
             return None;
         }
         let name = self.confirmation_target(tool, args)?;
@@ -133,13 +156,20 @@ impl Server {
         let len = name.chars().count();
         let session = SESSION_GATED.contains(&tool);
         let (title, description) = match session {
-            true => ("Session", "Type the session id shown above again to confirm."),
-            false if crate::cmd::changes(tool) => ("Name", "Type the name shown above again to confirm."),
-            false if tool == "agent_run" => (
-                "Agent name",
-                "Type the name of the agent again to confirm.",
+            true => (
+                "Session",
+                "Type the session id shown above again to confirm.",
             ),
-            false => ("Workflow name", "Type the name of the workflow again to confirm."),
+            false if crate::cmd::changes(tool) => {
+                ("Name", "Type the name shown above again to confirm.")
+            }
+            false if tool == "agent_run" => {
+                ("Agent name", "Type the name of the agent again to confirm.")
+            }
+            false => (
+                "Workflow name",
+                "Type the name of the workflow again to confirm.",
+            ),
         };
         let mut properties = json!({
             "name": {
@@ -169,10 +199,18 @@ impl Server {
         let schema = json!({ "type": "object", "properties": properties, "required": required });
         let schema = ElicitationSchema::from_json_schema(schema.as_object()?.clone()).ok()?;
         let message = match tool {
-            "session_send" => format!("Confirm: send a prompt to the live busfactory session {name}."),
-            "session_command" => format!("Confirm: run a command in the live busfactory session {name}."),
-            "session_cancel" => format!("Confirm: cancel a run in the live busfactory session {name}."),
-            "session_permission" => format!("Confirm: answer a permission prompt of the live busfactory session {name}."),
+            "session_send" => {
+                format!("Confirm: send a prompt to the live busfactory session {name}.")
+            }
+            "session_command" => {
+                format!("Confirm: run a command in the live busfactory session {name}.")
+            }
+            "session_cancel" => {
+                format!("Confirm: cancel a run in the live busfactory session {name}.")
+            }
+            "session_permission" => format!(
+                "Confirm: answer a permission prompt of the live busfactory session {name}."
+            ),
             "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
             "workflow_resume" => format!("Confirm: carry on a run of the workflow {name}."),
             "agent_run" => format!("Confirm: start a run of the agent {name}."),
@@ -195,16 +233,26 @@ impl Server {
             // The tail of a ulid is its random part; the head is a timestamp that sessions
             // started minutes apart share.
             let chars: Vec<char> = id.chars().collect();
-            return Some(chars[chars.len().saturating_sub(SESSION_SHORT)..].iter().collect());
+            return Some(
+                chars[chars.len().saturating_sub(SESSION_SHORT)..]
+                    .iter()
+                    .collect(),
+            );
         }
         if tool == "workflow_resume" {
             // The run names no workflow in its arguments: the one its journal was planned from.
             let id = args.get("run_id")?.as_str()?.parse().ok()?;
             let plan = self.runs.as_ref()?.plan_of(id)?;
-            return plan["workflow"]["name"].as_str().filter(|n| !n.is_empty()).map(str::to_owned);
+            return plan["workflow"]["name"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned);
         }
         // A command tool without a name of its own (init, config init) retypes the tool's name.
-        let own = args.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+        let own = args
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty());
         if crate::cmd::changes(tool) {
             return Some(own.unwrap_or(tool).to_owned());
         }
@@ -213,10 +261,17 @@ impl Server {
 
     /// Whether the user's answer lets the call go on. `Err` is the sentence for the `isError`
     /// result and names the user's choice.
-    pub fn confirmation_check(&self, tool: &str, args: &Value, answer: &ElicitResult) -> Result<(), String> {
+    pub fn confirmation_check(
+        &self,
+        tool: &str,
+        args: &Value,
+        answer: &ElicitResult,
+    ) -> Result<(), String> {
         match answer.action {
             ElicitationAction::Accept => {}
-            ElicitationAction::Decline => return Err("the user declined, so nothing was written or started".into()),
+            ElicitationAction::Decline => {
+                return Err("the user declined, so nothing was written or started".into())
+            }
             _ => return Err("the user cancelled, so nothing was written or started".into()),
         }
         let content = answer.content.as_ref().and_then(Value::as_object);
@@ -236,7 +291,9 @@ impl Server {
             .run_cap_usd
             .filter(|_| matches!(tool, "workflow_run" | "workflow_resume" | "agent_run"))
         {
-            let cost = content.and_then(|c| c.get("max_cost_usd")).and_then(Value::as_f64);
+            let cost = content
+                .and_then(|c| c.get("max_cost_usd"))
+                .and_then(Value::as_f64);
             if !cost.is_some_and(|c| c > 0.0 && c <= cap) {
                 return Err(format!(
                     "the confirmed cost cap is missing or not between 0 and {cap} USD, so nothing was started"
@@ -257,9 +314,14 @@ impl Server {
         let bound = binding(tool, args, client);
         let state = self.confirm.codec.seal_with(
             ulid::Ulid::new().to_string().as_bytes(),
-            &SealOptions::new().associated_data(&bound).ttl(self.confirm.config.ttl),
+            &SealOptions::new()
+                .associated_data(&bound)
+                .ttl(self.confirm.config.ttl),
         );
-        let asks = BTreeMap::from([("confirm".to_owned(), InputRequest::Elicitation(ElicitRequest::new(form)))]);
+        let asks = BTreeMap::from([(
+            "confirm".to_owned(),
+            InputRequest::Elicitation(ElicitRequest::new(form)),
+        )]);
         Some(InputRequiredResult::new(Some(asks), Some(state)))
     }
 
@@ -274,20 +336,28 @@ impl Server {
         state: &str,
         answers: Option<&InputResponses>,
     ) -> Result<(), String> {
-        let nonce = self.confirm.codec.open_with(state, &binding(tool, args, client)).map_err(|_| REFUSED.to_owned())?;
+        let nonce = self
+            .confirm
+            .codec
+            .open_with(state, &binding(tool, args, client))
+            .map_err(|_| REFUSED.to_owned())?;
         {
             let mut used = self.confirm.used.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();
             used.retain(|_, at| now.duration_since(*at) < self.confirm.config.ttl);
-            if used.insert(String::from_utf8_lossy(&nonce).into_owned(), now).is_some() {
+            if used
+                .insert(String::from_utf8_lossy(&nonce).into_owned(), now)
+                .is_some()
+            {
                 return Err(REFUSED.to_owned());
             }
         }
-        let answer = answers
-            .and_then(|a| a.get("confirm"))
-            .ok_or("the retry carried no answer to the confirmation, so nothing was written or started")?;
-        let answer: ElicitResult = serde_json::from_value(answer.clone())
-            .map_err(|_| "the answer to the confirmation is not an elicitation result".to_owned())?;
+        let answer = answers.and_then(|a| a.get("confirm")).ok_or(
+            "the retry carried no answer to the confirmation, so nothing was written or started",
+        )?;
+        let answer: ElicitResult = serde_json::from_value(answer.clone()).map_err(|_| {
+            "the answer to the confirmation is not an elicitation result".to_owned()
+        })?;
         self.confirmation_check(tool, args, &answer)
     }
 
@@ -304,8 +374,16 @@ impl Server {
         addr: Option<SocketAddr>,
     ) -> Option<CallToolResponse> {
         let tool = request.name.as_ref();
-        let gated = GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
-        if !self.confirm.config.elicit || !gated || !self.shared.tools_for(self.who(client)).iter().any(|t| t.name == tool) {
+        let gated =
+            GATED.contains(&tool) || SESSION_GATED.contains(&tool) || crate::cmd::changes(tool);
+        if !self.confirm.config.elicit
+            || !gated
+            || !self
+                .shared
+                .tools_for(self.who(client))
+                .iter()
+                .any(|t| t.name == tool)
+        {
             return None;
         }
         let declared = context.client_capabilities().and_then(|c| c.elicitation);
@@ -315,18 +393,34 @@ impl Server {
         let args = request.arguments.clone().map_or(Value::Null, Value::Object);
         let form = self.confirmation_form(tool, &args)?;
         let started = Instant::now();
-        let stateless = context.protocol_version().is_some_and(|v| !v.has_initialize());
+        let stateless = context
+            .protocol_version()
+            .is_some_and(|v| !v.has_initialize());
 
         let verdict = if stateless {
             match request.request_state.as_deref() {
                 None => {
                     let asked = self.confirmation_ask(tool, &args, client)?;
-                    self.audit.record(client, addr, "confirm/ask", Some(tool), None, None, &args, true, started.elapsed());
+                    self.audit.record(
+                        client,
+                        addr,
+                        "confirm/ask",
+                        Some(tool),
+                        None,
+                        None,
+                        &args,
+                        true,
+                        started.elapsed(),
+                    );
                     return Some(CallToolResponse::InputRequired(asked));
                 }
-                Some(state) => {
-                    self.confirmation_resume(tool, &args, client, state, request.input_responses.as_ref())
-                }
+                Some(state) => self.confirmation_resume(
+                    tool,
+                    &args,
+                    client,
+                    state,
+                    request.input_responses.as_ref(),
+                ),
             }
         } else {
             match context.peer.create_elicitation_with_timeout(form, Some(ASK_TIMEOUT)).await {
@@ -340,8 +434,20 @@ impl Server {
         match verdict {
             Ok(()) => None,
             Err(why) => {
-                self.audit.record(client, addr, "confirm/refused", Some(tool), None, None, &args, false, started.elapsed());
-                Some(CallToolResponse::from(CallToolResult::error(vec![ContentBlock::text(why)])))
+                self.audit.record(
+                    client,
+                    addr,
+                    "confirm/refused",
+                    Some(tool),
+                    None,
+                    None,
+                    &args,
+                    false,
+                    started.elapsed(),
+                );
+                Some(CallToolResponse::from(CallToolResult::error(vec![
+                    ContentBlock::text(why),
+                ])))
             }
         }
     }

@@ -1105,20 +1105,54 @@ pub fn presented(buf: &mut Buffer, area: Rect, p: &busfactory_core::attach::Pres
 
 /// The pop-up an MCP connect request opens over the screen (#474): who asks, what for, the code
 /// on screen and the field to type it in. It takes the keys while it is open.
-pub fn connect_request(buf: &mut Buffer, full: Rect, w: &busfactory_core::attach::Waiting, typed: &str, note: &str, th: &Theme) {
+pub fn connect_request(
+    buf: &mut Buffer,
+    full: Rect,
+    w: &busfactory_core::attach::Waiting,
+    typed: &str,
+    note: &str,
+    th: &Theme,
+) {
     let (width, height) = (full.width.min(64), full.height.min(9));
-    let area = Rect { x: full.x + (full.width - width) / 2, y: full.y + (full.height - height) / 2, width, height };
+    let area = Rect {
+        x: full.x + (full.width - width) / 2,
+        y: full.y + (full.height - height) / 2,
+        width,
+        height,
+    };
     Clear.render(area, buf);
     let inner = padded(buf, area, "[mcp] connect request", th.warn, th);
     let line = |buf: &mut Buffer, y: u16, text: &str, style: Style| {
-        put(buf, inner, 0, y, &clip(text, usize::from(inner.width)), style);
+        put(
+            buf,
+            inner,
+            0,
+            y,
+            &clip(text, usize::from(inner.width)),
+            style,
+        );
     };
     let plain = Style::new().fg(th.fg);
-    line(buf, 0, &format!("{} wants to {}", w.client, w.wants), plain.add_modifier(Modifier::BOLD));
-    line(buf, 1, &format!("the code on this screen: {}", w.code), plain);
+    line(
+        buf,
+        0,
+        &format!("{} wants to {}", w.client, w.wants),
+        plain.add_modifier(Modifier::BOLD),
+    );
+    line(
+        buf,
+        1,
+        &format!("the code on this screen: {}", w.code),
+        plain,
+    );
     line(buf, 2, &format!("type it here: {typed}_"), plain);
     line(buf, 3, note, Style::new().fg(th.warn));
-    line(buf, 5, "Enter accepts, Esc refuses", Style::new().fg(th.dim_text));
+    line(
+        buf,
+        5,
+        "Enter accepts, Esc refuses",
+        Style::new().fg(th.dim_text),
+    );
 }
 
 /// The status bar. Returns where each clickable segment went. `remote` is the client of the

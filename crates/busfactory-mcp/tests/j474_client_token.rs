@@ -31,7 +31,9 @@ impl SessionLink for Fake {
     fn call(&self, _client: &str, request: Value) -> Result<Value, String> {
         // The capability sync of every call (#476) is not what these tests are about.
         if request["op"] == "capabilities" {
-            return Ok(json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}));
+            return Ok(
+                json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
+            );
         }
         self.sent.lock().unwrap().push(request);
         Ok(match self.hand_back.lock().unwrap().clone() {
@@ -52,12 +54,20 @@ fn server() -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>) {
 
 fn ops(fake: &Fake) -> Vec<String> {
     let sent = std::mem::take(&mut *fake.sent.lock().unwrap());
-    sent.iter().map(|r| r["op"].as_str().unwrap().to_owned()).collect()
+    sent.iter()
+        .map(|r| r["op"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 fn go(s: &busfactory_mcp::Server, tool: &str) -> String {
-    let args = if tool == "session_present" { json!({"title": "t"}) } else { json!({}) };
-    let out = s.call(None, tool, args.as_object().cloned(), Instant::now()).unwrap();
+    let args = if tool == "session_present" {
+        json!({"title": "t"})
+    } else {
+        json!({})
+    };
+    let out = s
+        .call(None, tool, args.as_object().cloned(), Instant::now())
+        .unwrap();
     serde_json::to_string(&out).unwrap()
 }
 
@@ -66,7 +76,11 @@ fn go(s: &busfactory_mcp::Server, tool: &str) -> String {
 #[test]
 fn j474_the_stored_token_goes_down_as_a_resume_and_a_handed_back_one_is_stored_privately() {
     let (s, home, fake) = server();
-    let file = home.path().join("tokens").join("accept").join("client.token");
+    let file = home
+        .path()
+        .join("tokens")
+        .join("accept")
+        .join("client.token");
     std::env::set_var("BUSFACTORY_CLIENT_TOKEN_FILE", &file);
 
     // No file yet: nothing to resume with.
@@ -76,10 +90,26 @@ fn j474_the_stored_token_goes_down_as_a_resume_and_a_handed_back_one_is_stored_p
     // The session hands a token back: it is stored 0600 in a 0700 directory, and never shown.
     *fake.hand_back.lock().unwrap() = Some("cl-SECRET-0123".into());
     let shown = go(&s, "busfactory_attach");
-    assert!(!shown.contains("cl-SECRET-0123"), "the token is never shown: {shown}");
-    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "cl-SECRET-0123");
-    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-    assert_eq!(std::fs::metadata(file.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(
+        !shown.contains("cl-SECRET-0123"),
+        "the token is never shown: {shown}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap().trim(),
+        "cl-SECRET-0123"
+    );
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
     ops(&fake);
 
     // A later process reads it and says it first, for the attach and for the panel.
@@ -96,8 +126,16 @@ fn j474_the_stored_token_goes_down_as_a_resume_and_a_handed_back_one_is_stored_p
 #[test]
 fn j474_the_tools_take_no_token_argument() {
     let (s, _home, _fake) = server();
-    for t in s.tools().iter().filter(|t| ["busfactory_attach", "session_present"].contains(&&*t.name)) {
+    for t in s
+        .tools()
+        .iter()
+        .filter(|t| ["busfactory_attach", "session_present"].contains(&&*t.name))
+    {
         let props = serde_json::to_value(&*t.input_schema).unwrap()["properties"].clone();
-        assert!(props.get("client_token").is_none(), "an agent never handles it: {}", t.name);
+        assert!(
+            props.get("client_token").is_none(),
+            "an agent never handles it: {}",
+            t.name
+        );
     }
 }
