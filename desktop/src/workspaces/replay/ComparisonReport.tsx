@@ -1,4 +1,4 @@
-import type { ComparisonDto } from "../../../../crates/aibus-bridge/bindings/ComparisonDto";
+import type { ComparisonDto } from "../../../../crates/busfactory-bridge/bindings/ComparisonDto";
 import { Cell } from "./Cell";
 
 // Every word of the verdict, the claim and the caveats comes from Rust.

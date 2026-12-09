@@ -56,7 +56,7 @@ mkrepo() { # dir : a work repo with an origin, the gate files, version 0.1.0
   git -C "$d" config user.email t@example.com; git -C "$d" config user.name t
   cp -R "$src/.githooks" "$d/"; cp -R "$src/tools/release-gate" "$src/tools/release-attest" "$d/tools/"
   printf '[workspace.package]\nversion = "0.1.0"\nedition = "2021"\n\n[workspace.dependencies]\nserde = "1"\n' >"$d/Cargo.toml"
-  printf '[[package]]\nname = "aibus"\nversion = "0.1.0"\ndependencies = ["serde"]\n\n[[package]]\nname = "aibus-core"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "0.1.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >"$d/Cargo.lock"
+  printf '[[package]]\nname = "busfactory"\nversion = "0.1.0"\ndependencies = ["serde"]\n\n[[package]]\nname = "busfactory-core"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "0.1.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' >"$d/Cargo.lock"
   printf '# Changelog\n\n## [0.2.0] - unreleased\n\n## [0.1.0] - 2026-01-01\n' >"$d/CHANGELOG.md"
   cp "$t/key.pub" "$d/$PUBKEY_PATH"
   echo one >"$d/f.txt"

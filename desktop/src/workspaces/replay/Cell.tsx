@@ -1,4 +1,4 @@
-import type { CellDto } from "../../../../crates/aibus-bridge/bindings/CellDto";
+import type { CellDto } from "../../../../crates/busfactory-bridge/bindings/CellDto";
 
 // A value nobody recorded says "missing" and why, in words: never a blank and never a zero.
 export function Cell({ cell }: { cell: CellDto | null }) {

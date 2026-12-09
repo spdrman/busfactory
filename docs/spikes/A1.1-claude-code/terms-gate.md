@@ -28,7 +28,7 @@ Developers and credentials (S1): "Developers building products or services that 
 
 Usage limits (S1): "Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK."
 
-Agent SDK (S5): "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." The same page describes the integration aibus uses: "run the CLI as a subprocess with the `-p` flag and `--output-format json`", and S9 calls `claude -p` "using the Agent SDK via the CLI".
+Agent SDK (S5): "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." The same page describes the integration busfactory uses: "run the CLI as a subprocess with the `-p` flag and `--output-format json`", and S9 calls `claude -p` "using the Agent SDK via the CLI".
 
 Third-party tools (S6): "The preferred way to access Anthropic services using third-party software, tools, or services ("third-party tools"), including open-source projects, is through API key authentication through Claude Console or a supported cloud provider. Anthropic may at its discretion allow paid subscribers who have enabled usage credits to use certain third-party tools to access Anthropic services included in paid subscription plans, but reserves the right to draw use of such third-party tools from usage credits rather than subscription limits." And: "Use of third-party tools that misrepresent their identity to Anthropic's servers, attempt to route third-party traffic against subscription limits, or otherwise violate applicable terms or policies is prohibited".
 
@@ -42,16 +42,16 @@ Names (S1): "You can accurately say, in plain text, that your product has Claude
 
 | Use | Status on 2026-11-14 | Why |
 |---|---|---|
-| **Open-source, local, user's own unmodified `claude`, signed in with an API key / Console** | **Proceed: this is what the pool builds toward** | Matches S1/S5/S6's developer path exactly. aibus never sees the key; the CLI owns it |
-| **Same, signed in with a claude.ai subscription (Pro/Max/Ultra)** | **Ambiguous: owner decision before aibus documents or advertises it** | S1 allows an end user to sign the unmodified binary in with their own subscription, even on a hosting platform. But S5 says third-party developers may not "offer claude.ai login or rate limits for their products" unless approved, S6 prefers API keys for third-party tools "including open-source projects" and may charge such use to usage credits, and S2 bars scripted access unless "explicitly permit[ted]". Whether a local tool that launches the user's own install is "offering" claude.ai login is exactly what the documents don't say |
-| aibus downloads, bundles or preinstalls Claude Code | **Blocked** | S1 requires the Commercial Terms plus the conditions above; S7 grants no redistribution right ("All rights reserved") |
-| Hosted aibus running Claude Code for users | **Blocked** | S1 names "hosted sandboxes or other agent infrastructure" as needing the Commercial Terms plus conditions |
+| **Open-source, local, user's own unmodified `claude`, signed in with an API key / Console** | **Proceed: this is what the pool builds toward** | Matches S1/S5/S6's developer path exactly. busfactory never sees the key; the CLI owns it |
+| **Same, signed in with a claude.ai subscription (Pro/Max/Ultra)** | **Ambiguous: owner decision before busfactory documents or advertises it** | S1 allows an end user to sign the unmodified binary in with their own subscription, even on a hosting platform. But S5 says third-party developers may not "offer claude.ai login or rate limits for their products" unless approved, S6 prefers API keys for third-party tools "including open-source projects" and may charge such use to usage credits, and S2 bars scripted access unless "explicitly permit[ted]". Whether a local tool that launches the user's own install is "offering" claude.ai login is exactly what the documents don't say |
+| busfactory downloads, bundles or preinstalls Claude Code | **Blocked** | S1 requires the Commercial Terms plus the conditions above; S7 grants no redistribution right ("All rights reserved") |
+| Hosted busfactory running Claude Code for users | **Blocked** | S1 names "hosted sandboxes or other agent infrastructure" as needing the Commercial Terms plus conditions |
 | Commercial / paid release | **Blocked pending review** | #280 decision 6 and spec 10.1. Nothing here clears it |
 | Extension or package named with "Claude Code" | **Change needed: owner picks a name** | S1 and S5 rule out the name as part of a product or feature name; plain-text "runs Claude Code" is fine |
 
 I didn't find anything that rules out the technical approach itself: an unmodified binary, the user's own sign-in through Anthropic's flow, no token handling, documented flags only. Those are the conditions S1 sets for the products it does allow, and the spike kept to all of them.
 
-## What aibus has to keep doing for this gate to hold
+## What busfactory has to keep doing for this gate to hold
 
 - Launch only the user's own installed, unmodified binary. Never download, bundle, patch or wrap it.
 - Never read, copy, proxy or store a credential, and never run a login flow other than handing the terminal to `claude auth login` itself.
@@ -68,7 +68,7 @@ I didn't find anything that rules out the technical approach itself: an unmodifi
 
 ## Owner questions
 
-1. Subscription sign-in for local open-source use: ask Anthropic (S1 says to contact sales about authentication methods), accept the ambiguity, or tell users to sign Claude Code in with an API key when they use it through aibus?
+1. Subscription sign-in for local open-source use: ask Anthropic (S1 says to contact sales about authentication methods), accept the ambiguity, or tell users to sign Claude Code in with an API key when they use it through busfactory?
 2. A new extension id and package name without "Claude Code" in it.
 
 ## Re-read 2026-12-08, before 0.3.0 (#318)

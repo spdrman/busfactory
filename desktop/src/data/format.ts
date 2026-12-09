@@ -1,4 +1,4 @@
-// Time between two of aibus's clock readings, or what is missing.
+// Time between two of busfactory's clock readings, or what is missing.
 export function duration(start: string | null, end: string | null): string {
   if (start === null) return "duration unknown";
   if (end === null) return "not ended";

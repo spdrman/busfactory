@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/extension/fixture-expected-v1.json",
-  "title": "aibus extension fixture expectation v1",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/extension/fixture-expected-v1.json",
+  "title": "busfactory extension fixture expectation v1",
   "description": "fixtures/<name>.expected.json next to fixtures/<name>.jsonl: the ending the host reports, and the attempt status and event kinds in order that the engine has to produce for that recorded stream.",
   "type": "object",
   "additionalProperties": false,

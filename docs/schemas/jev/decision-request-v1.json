@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/jev/decision-request-v1.json",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/jev/decision-request-v1.json",
   "title": "Jev decision request v1",
   "description": "What Jev is asked for one step (spec section 5.2): structured metadata only, never a token or a prompt to execute.",
   "type": "object",
@@ -44,7 +44,7 @@
     },
     "requested_mode": {
       "enum": [
-        "aibus_managed",
+        "busfactory_managed",
         "native",
         "native_or_managed"
       ]
@@ -57,7 +57,7 @@
     },
     "account_provider": {
       "type": "string",
-      "description": "The provider of the account the step will run under, when the scheduler knows it. An aibus step on an openrouter account needs the same approval as the openrouter runtime. Omitted when unknown."
+      "description": "The provider of the account the step will run under, when the scheduler knows it. A busfactory step on an openrouter account needs the same approval as the openrouter runtime. Omitted when unknown."
     },
     "approved": {
       "type": "array",

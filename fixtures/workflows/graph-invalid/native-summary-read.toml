@@ -1,4 +1,4 @@
-# expect: step 3: `steps.search.summary` is a native subagent's; it reports to its parent, not to aibus
+# expect: step 3: `steps.search.summary` is a native subagent's; it reports to its parent, not to busfactory
 [[step]]
 id = "lead"
 agent = "general"

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ComparisonDto } from "../../../../crates/aibus-bridge/bindings/ComparisonDto";
-import type { DiagnosticsDto } from "../../../../crates/aibus-bridge/bindings/DiagnosticsDto";
-import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
-import { loadComparison, loadDiagnostics, type Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { ComparisonDto } from "../../../../crates/busfactory-bridge/bindings/ComparisonDto";
+import type { DiagnosticsDto } from "../../../../crates/busfactory-bridge/bindings/DiagnosticsDto";
+import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
+import { loadComparison, loadDiagnostics, type Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { StateNotice } from "../../shell/StateNotice";
 import { ComparisonReport } from "./ComparisonReport";
 

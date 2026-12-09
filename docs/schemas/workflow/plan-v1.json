@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/workflow/plan-v1.json",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/workflow/plan-v1.json",
   "title": "busfactory workflow plan v1",
   "description": "What `busfactory workflow plan --dry-run --json` prints and the MCP tool `workflow_plan` returns: the compiled plan of a workflow (#283). Every value comes from the workflow file and the agent definitions; nothing comes from the host, the clock or a run, so the same input compiles to the same bytes anywhere. plan_hash is the sha256 of the plan's canonical JSON (keys sorted, no whitespace) without the plan_hash key. Content hashes read CRLF as LF.",
   "type": "object",
@@ -27,7 +27,7 @@
   ],
   "properties": {
     "kind": {
-      "const": "aibus.workflow.plan"
+      "const": "busfactory.workflow.plan"
     },
     "manifest_version": {
       "const": 1
@@ -120,7 +120,7 @@
           },
           "runtime": {
             "enum": [
-              "aibus",
+              "busfactory",
               "cli.claude",
               "attached",
               "cli.codex",
@@ -130,13 +130,13 @@
           },
           "mode": {
             "enum": [
-              "aibus_managed",
+              "busfactory_managed",
               "native"
             ]
           },
           "mode_requested": {
             "enum": [
-              "aibus_managed",
+              "busfactory_managed",
               "native",
               "native_or_managed"
             ]
@@ -205,7 +205,7 @@
             }
           },
           "invocation": {
-            "description": "aibus_run (a run the lead starts), process (an official CLI started with an argv vector, no shell, and native subagents inline in --agents), native_subagent, attached_session (handed to the agent session attached to this one, which pulls it with next_step), cli_run (an extension's CLI runtime, codex or gemini, with the prompt on stdin), or openrouter_run (a run billed to the user's own OpenRouter account, after their approval).",
+            "description": "busfactory_run (a run the lead starts), process (an official CLI started with an argv vector, no shell, and native subagents inline in --agents), native_subagent, attached_session (handed to the agent session attached to this one, which pulls it with next_step), cli_run (an extension's CLI runtime, codex or gemini, with the prompt on stdin), or openrouter_run (a run billed to the user's own OpenRouter account, after their approval).",
             "type": "object",
             "required": [
               "kind"
@@ -213,7 +213,7 @@
             "properties": {
               "kind": {
                 "enum": [
-                  "aibus_run",
+                  "busfactory_run",
                   "process",
                   "native_subagent",
                   "attached_session",
@@ -279,7 +279,7 @@
           "lineage": {
             "enum": [
               "native",
-              "aibus_managed"
+              "busfactory_managed"
             ]
           }
         }

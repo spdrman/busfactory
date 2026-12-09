@@ -1,5 +1,5 @@
 # Stand-in CLI that mixes a recorded basic run with the damage a real pipe can carry: broken JSON,
-# invalid UTF-8, an event type aibus has never seen, one line printed twice, and a final
+# invalid UTF-8, an event type busfactory has never seen, one line printed twice, and a final
 # line cut off with no newline. Launched as `/bin/sh malformed.sh`.
 head -n 4 "$STREAM"
 sed -n 4p "$STREAM"

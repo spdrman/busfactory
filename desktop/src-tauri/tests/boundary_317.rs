@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use aibus_desktop_lib::allowed_navigation;
-use aibus_desktop_lib::controls::find_cli;
+use busfactory_desktop_lib::allowed_navigation;
+use busfactory_desktop_lib::controls::find_cli;
 use serde_json::Value;
 use tauri::Url;
 
@@ -169,7 +169,7 @@ fn the_plain_build_and_the_package_are_the_same_app() {
     let text = include_str!("../tauri.conf.json");
     let base = json(text);
     assert_eq!(base["productName"], "busfactory Desktop");
-    assert_eq!(base["identifier"], "org.devshell.aibus.desktop");
+    assert_eq!(base["identifier"], "org.devshell.busfactory.desktop");
     assert_eq!(base["mainBinaryName"], "busfactory-desktop");
     assert_eq!(base["app"]["windows"][0]["title"], "busfactory Desktop");
     assert!(include_str!("../../index.html").contains("<title>busfactory Desktop</title>"));

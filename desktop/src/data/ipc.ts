@@ -1,8 +1,8 @@
 // The only way out of the webview: the host's `artifact_open`, `bridge` and
 // `fixture_start` commands. The DTOs are
-// the ones aibus-bridge generates from its Rust types, so the two sides cannot drift.
+// the ones busfactory-bridge generates from its Rust types, so the two sides cannot drift.
 import { invoke } from "@tauri-apps/api/core";
-import type { Invoke } from "../../../crates/aibus-bridge/ts/bridge";
+import type { Invoke } from "../../../crates/busfactory-bridge/ts/bridge";
 
 export type Source = "runs" | "fixture";
 

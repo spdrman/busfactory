@@ -9,10 +9,10 @@
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/spdrman/busfactory/main/install.ps1))) -Uninstall
 
   Environment:
-    AIBUS_VERSION         release to install, for example 0.1.0 (default: latest release)
-    AIBUS_INSTALL_DIR     where busfactory.exe goes (default: %LOCALAPPDATA%\Programs\busfactory\bin)
-    AIBUS_NO_MODIFY_PATH  set to 1 to leave the user PATH alone
-    AIBUS_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/busfactory/releases)
+    BUSFACTORY_VERSION         release to install, for example 0.1.0 (default: latest release)
+    BUSFACTORY_INSTALL_DIR     where busfactory.exe goes (default: %LOCALAPPDATA%\Programs\busfactory\bin)
+    BUSFACTORY_NO_MODIFY_PATH  set to 1 to leave the user PATH alone
+    BUSFACTORY_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/busfactory/releases)
 
   The work is in a function called on the last line, so a truncated download runs nothing.
   This script never reads, writes or sends a credential, token or key.
@@ -30,13 +30,13 @@ function Invoke-BusfactoryInstall {
     # Windows PowerShell 5.1 may default to older TLS versions.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $base = if ($env:AIBUS_RELEASE_BASE) { $env:AIBUS_RELEASE_BASE } else { 'https://github.com/spdrman/busfactory/releases' }
-    $dir = $env:AIBUS_INSTALL_DIR
+    $base = if ($env:BUSFACTORY_RELEASE_BASE) { $env:BUSFACTORY_RELEASE_BASE } else { 'https://github.com/spdrman/busfactory/releases' }
+    $dir = $env:BUSFACTORY_INSTALL_DIR
     if (-not $dir) {
-        if (-not $env:LOCALAPPDATA) { throw 'busfactory-install: LOCALAPPDATA is not set, set AIBUS_INSTALL_DIR' }
+        if (-not $env:LOCALAPPDATA) { throw 'busfactory-install: LOCALAPPDATA is not set, set BUSFACTORY_INSTALL_DIR' }
         $dir = Join-Path $env:LOCALAPPDATA 'Programs\busfactory\bin'
     }
-    $touchPath = ($env:AIBUS_NO_MODIFY_PATH -ne '1') -and ([Environment]::OSVersion.Platform -eq 'Win32NT')
+    $touchPath = ($env:BUSFACTORY_NO_MODIFY_PATH -ne '1') -and ([Environment]::OSVersion.Platform -eq 'Win32NT')
     $exe = Join-Path $dir 'busfactory.exe'
 
     if ($Uninstall) {
@@ -63,7 +63,7 @@ function Invoke-BusfactoryInstall {
     if ($arch -eq 'Arm64') { Write-Host 'busfactory-install: no native arm64 build, installing the x86_64 build (runs under emulation)' }
     $target = 'x86_64-pc-windows-msvc'
 
-    $version = $env:AIBUS_VERSION
+    $version = $env:BUSFACTORY_VERSION
     if ($version) { $url = "$base/download/v$($version.TrimStart('v'))" } else { $url = "$base/latest/download" }
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('busfactory-install-' + [Guid]::NewGuid().ToString('N'))

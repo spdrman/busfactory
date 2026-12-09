@@ -24,7 +24,7 @@ if [ "$phase" != measure ]; then
 ( cd shared-ui && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null )
 ( cd desktop && npm ci --no-audit --no-fund >/dev/null && npx tauri build --no-bundle -- --locked )
 rm -rf "$data"
-BUSFACTORY_DATASETS=$data cargo +1.89 test -p aibus-bridge --locked --release --test deltas_310 -- --ignored write_measurement_datasets_310
+BUSFACTORY_DATASETS=$data cargo +1.89 test -p busfactory-bridge --locked --release --test deltas_310 -- --ignored write_measurement_datasets_310
 mkdir -p "$data/small" && cp fixtures/claude-code/traces-284/07-deleg/events.jsonl "$data/small/"
 fi
 [ "$phase" = build ] && exit 0
@@ -41,7 +41,7 @@ echo "commit: ${COMMIT:-unknown}, $(date -u +%FT%TZ)"
 port=4444
 for spec in ${SPECS:-small:3 medium-flat:50 medium-nested:50 large-flat:500 large-nested:500}; do
   name=${spec%:*} agents=${spec#*:}
-  runs=/tmp/state/$name/aibus/traces
+  runs=/tmp/state/$name/busfactory/traces
   for i in 1 2 3 4 5; do mkdir -p "$runs/run-$i" && cp "$data/$name/events.jsonl" "$runs/run-$i/"; done
   # A port pair of its own, so a driver that is slow to die can't be mistaken for the new one.
   port=$((port + 2))

@@ -2,33 +2,33 @@
 
 ## 1. Locations
 
-XDG on every platform. On macOS aibus still uses the XDG layout under `$HOME` (`~/.config/aibus`, not `~/Library/Application Support`), because the files are meant to be found, edited and version-controlled by hand. The `directories` crate is not used for that reason; `etcetera` with the XDG strategy is.
+XDG on every platform. On macOS busfactory still uses the XDG layout under `$HOME` (`~/.config/busfactory`, not `~/Library/Application Support`), because the files are meant to be found, edited and version-controlled by hand. The `directories` crate is not used for that reason; `etcetera` with the XDG strategy is.
 
 | Purpose | Path (default) | Env override |
 |---|---|---|
-| config, user agents, user workflows | `~/.config/aibus/` | `XDG_CONFIG_HOME` |
-| memory, learnings, index | `~/.local/share/aibus/` | `XDG_DATA_HOME` |
-| sessions, snapshots, transcripts, logs | `~/.local/state/aibus/` | `XDG_STATE_HOME` |
-| caches (model tables, tokenizer, worktrees) | `~/.cache/aibus/` | `XDG_CACHE_HOME` |
-| project scope | `<project>/.aibus/` | |
+| config, user agents, user workflows | `~/.config/busfactory/` | `XDG_CONFIG_HOME` |
+| memory, learnings, index | `~/.local/share/busfactory/` | `XDG_DATA_HOME` |
+| sessions, snapshots, transcripts, logs | `~/.local/state/busfactory/` | `XDG_STATE_HOME` |
+| caches (model tables, tokenizer, worktrees) | `~/.cache/busfactory/` | `XDG_CACHE_HOME` |
+| project scope | `<project>/.busfactory/` | |
 | continuity files | `<project>/thoughts/` | `continuity.dir` in config |
-| a live session's control socket, token and info (#274) | `$XDG_RUNTIME_DIR/aibus/sessions/`, else `$TMPDIR/aibus-<uid>/sessions/` | `XDG_RUNTIME_DIR` |
+| a live session's control socket, token and info (#274) | `$XDG_RUNTIME_DIR/busfactory/sessions/`, else `$TMPDIR/busfactory-<uid>/sessions/` | `XDG_RUNTIME_DIR` |
 
 Full tree:
 
 ```
-~/.config/aibus/
+~/.config/busfactory/
 ├── config.toml
 ├── agents/*.md
 ├── workflows/*.toml
 └── keys.toml                  # key map overrides only
 
-~/.local/share/aibus/
+~/.local/share/busfactory/
 ├── agent-memory/<agent>/MEMORY.md, *.md
 ├── agent-memory/lead/LEARNINGS.md
 └── index.sqlite               # sessions, runs, memory FTS5 (section 2.3)
 
-~/.local/state/aibus/
+~/.local/state/busfactory/
 ├── sessions/<session-ulid>/
 │   ├── session.json           # id, started, topic, cwd, lead agent, outcome
 │   ├── graph.snapshot.json.zst
@@ -40,14 +40,14 @@ Full tree:
 │       ├── result.md          # when the summary was capped
 │       └── artifacts/         # copies of files reported via report_artifact (opt-in)
 └── logs/
-    ├── aibus.log              # tracing, daily rotation, 7 files kept
+    ├── busfactory.log              # tracing, daily rotation, 7 files kept
     └── hooks/<session>/<event>-<ts>.log
 
-~/.cache/aibus/
+~/.cache/busfactory/
 ├── models/<provider>.json
 └── worktrees/<session>/<run>/  # isolation: worktree checkouts
 
-<project>/.aibus/
+<project>/.busfactory/
 ├── agents/*.md
 ├── workflows/*.toml
 ├── triggers.toml
@@ -61,13 +61,13 @@ Full tree:
 └── shared/handoffs/<topic>/<ts>_<slug>.yaml
 ```
 
-`busfactory init` creates `.aibus/` with a sample agent, `settings.toml`, and adds `.aibus/agent-memory-local/` to `.gitignore`.
+`busfactory init` creates `.busfactory/` with a sample agent, `settings.toml`, and adds `.busfactory/agent-memory-local/` to `.gitignore`.
 
 ## 2. Formats
 
 ### 2.1 Snapshot and commit log
 
-`graph.snapshot.json.zst`: the `aibus-graph` `Snapshot` (03 section 4) as JSON, zstd level 3. Written when `model:persist:due` is true (every 64 commits or 30 s, whichever first) and on shutdown. Written atomically: temp file in the same directory, fsync, rename.
+`graph.snapshot.json.zst`: the `busfactory-graph` `Snapshot` (03 section 4) as JSON, zstd level 3. Written when `model:persist:due` is true (every 64 commits or 30 s, whichever first) and on shutdown. Written atomically: temp file in the same directory, fsync, rename.
 
 `commits.jsonl.zst`: one `Commit` per line, appended through a zstd frame writer that flushes every 100 lines or 2 s. A session's full history is the last snapshot plus the commits after its `time`.
 
@@ -117,7 +117,7 @@ Markdown with YAML frontmatter (01 section 1), TOML (01 section 8.4), YAML (01 s
 
 ## 3. Config file
 
-TOML. User config at `~/.config/aibus/config.toml`, project overrides at `.aibus/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[schedule]]` and `tools.devq_local`, which are user-only, and `[hooks]` and `tools.devq_route`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
+TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[schedule]]` and `tools.devq_local`, which are user-only, and `[hooks]` and `tools.devq_route`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
 
 ```toml
 [defaults]
@@ -146,7 +146,7 @@ trusted_dirs = []
 reload_on_change = true
 roster_stats = false   # true adds "(last 18 runs: 15 completed)" to each roster line, from the index
 
-[skills]               # read after .aibus/skills and ~/.config/aibus/skills
+[skills]               # read after .busfactory/skills and ~/.config/busfactory/skills
 extra_dirs = []
 
 [limits]
@@ -189,8 +189,8 @@ bash_max_output_bytes = 262144
 read_max_lines = 2000
 
 [hooks]
-session_start = [{ command = ".aibus/hooks/load-context.sh", timeout = 10 }]
-pre_tool_use = [{ matcher = "bash", command = ".aibus/hooks/guard.sh" }]
+session_start = [{ command = ".busfactory/hooks/load-context.sh", timeout = 10 }]
+pre_tool_use = [{ matcher = "bash", command = ".busfactory/hooks/guard.sh" }]
 
 [[schedule]]            # a run an outside scheduler starts; `busfactory schedule print` renders it (#391)
 name = "morning-triage"
@@ -198,7 +198,7 @@ agent = "explore"
 prompt = "summarise what changed overnight"
 cron = "30 7 * * 1-5"   # minute hour day-of-month month day-of-week; numbers, *, a-b, a,b, */n
 project = "/home/me/proj"
-max_cost_usd = 2.5      # optional, becomes AIBUS_MAX_COST_USD for the run
+max_cost_usd = 2.5      # optional, becomes BUSFACTORY_MAX_COST_USD for the run
 
 [persist]
 snapshot_every_commits = 64
@@ -226,7 +226,7 @@ Unknown keys are warnings with the line number. Every field has a default; an em
 
 | Thing | Policy |
 |---|---|
-| `aibus.log` | `tracing-appender` daily rotation, `log_files_kept` (7) files, each capped at 64 MiB by a size guard that rotates early |
+| `busfactory.log` | `tracing-appender` daily rotation, `log_files_kept` (7) files, each capped at 64 MiB by a size guard that rotates early |
 | hook logs | deleted with their session |
 | sessions | `busfactory session prune` removes sessions older than `session_retention_days` (30) unless `session.json` has `"pinned": true`; also runs at startup if the last prune was over a day ago |
 | commit logs | rotated per 50k commits inside the session dir; pruned with the session |
@@ -234,6 +234,6 @@ Unknown keys are warnings with the line number. Every field has a default; an em
 | model cache | refreshed on `account test` and when older than 7 days |
 | memory | never pruned automatically |
 
-## 5. Concurrency between aibus processes
+## 5. Concurrency between busfactory processes
 
 Two `busfactory` processes in the same project at once is normal (two terminals). Each has its own session directory. Shared files use advisory locks: `index.sqlite` via SQLite's own locking (busy timeout 5 s), ledgers and handoffs via `fs4` file locks held for the duration of one write. Both see the latest handoff the way Continuous-Claude's status line does: the newest file by name wins, and both status bars update on the next `session_start`-style reload, which a file watcher on `thoughts/shared/handoffs/` triggers.

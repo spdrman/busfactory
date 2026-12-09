@@ -7,7 +7,7 @@
   "evidence_levels": {
     "observed": 7
   },
-  "extension": "org.devshell.aibus.codex-cli",
+  "extension": "org.devshell.busfactory.codex-cli",
   "kinds": {
     "attempt_completed": 1,
     "attempt_started": 1,

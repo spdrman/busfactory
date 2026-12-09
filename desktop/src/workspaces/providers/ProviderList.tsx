@@ -1,7 +1,7 @@
-import type { CapabilityDto } from "../../../../crates/aibus-bridge/bindings/CapabilityDto";
-import type { ProbeDto } from "../../../../crates/aibus-bridge/bindings/ProbeDto";
-import type { ProviderDto } from "../../../../crates/aibus-bridge/bindings/ProviderDto";
-import type { ProvidersDto } from "../../../../crates/aibus-bridge/bindings/ProvidersDto";
+import type { CapabilityDto } from "../../../../crates/busfactory-bridge/bindings/CapabilityDto";
+import type { ProbeDto } from "../../../../crates/busfactory-bridge/bindings/ProbeDto";
+import type { ProviderDto } from "../../../../crates/busfactory-bridge/bindings/ProviderDto";
+import type { ProvidersDto } from "../../../../crates/busfactory-bridge/bindings/ProvidersDto";
 import { ExternalLink } from "../../shell/ExternalLink";
 import { Control } from "./Control";
 

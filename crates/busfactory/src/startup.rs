@@ -1,0 +1,1461 @@
+//! The startup sequence (02 section 7) as ten ordered steps, and shutdown as the same steps
+//! stopped in reverse. A step that fails stops the ones already started before the error goes up,
+//! so a half-started session never leaves a runtime or a registered secret behind.
+//!
+//! Step 1 is where the command line, already parsed by clap in `main`, gets its prompt and its
+//! cross-flag checks. What the later tasks fill in is named at the step that will host it: the
+//! SQLite index (B2.4) at 3, hydrating a snapshot (B2.4) at 4, the hook runner and file watcher
+//! (B1.3) at 7 and 9, the TUI at 8.
+
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use busfactory_core::agent::discover::{discover, scope_dirs, Discovered};
+use busfactory_core::config::{self, Loaded};
+use busfactory_core::persist::fs::create_private_dir;
+use busfactory_core::persist::index::Index;
+use busfactory_core::persist::paths::{project_dir, Paths};
+use busfactory_core::persist::retention::prune_if_due;
+use busfactory_core::persist::session::{read_runs, SessionMeta, SessionWriter};
+use busfactory_core::permission::bypass_allowed;
+use busfactory_core::workflow::host::{Grants, Schedule};
+use busfactory_core::{
+    expand, parse_mentions, AccountName, AccountRegistry, AccountView, AgentName, BusfactoryError, App,
+    AutoHandoff, Bash, Budgets, Compactor, CreateHandoff, CredentialStore, Delegate, Effects, Fork,
+    Gate, HookEvent, HookInput, HookRunner, LedgerUpdate, Limits, MemoryAppend, MemoryRead,
+    MemoryWrite, Msg, ModelCompactor, ModelDefaults, ModelId, Orchestrator, PermissionMode, Recall,
+    Redactor, ResumeRun, Roster, RunConfig, RunDeps, RunHandle, RunResult, RunWorkflow, SelectHints,
+    Sandbox, SendMessage, SessionId, Start, ToolExecutor, ToolLimits, ToolPattern, ToolRegistry, Triggers,
+    WebFetch, MSG_CAPACITY,
+};
+use busfactory_core::assist::Seat;
+use busfactory_core::continuity::{handoff, Layout};
+use busfactory_graph::mini::MiniGraph;
+use busfactory_provider::fake::{FakeProvider, Script};
+use busfactory_provider::{
+    AuthMethodKind, ConfigError, ModelRef, Provider, ProviderConfig, ProviderFactory, ProviderId,
+    ProviderRegistry,
+};
+use notify::RecursiveMode;
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
+
+use crate::agent_watch::{self, AgentWatch};
+use crate::cli::{Global, RunArgs};
+use crate::control::{self, Line};
+use crate::continuity::{self, Continuity};
+use crate::events;
+use crate::keychain::OsKeychain;
+use crate::launch::ChildLauncher;
+use crate::net::Net;
+use crate::providers::{builtin_factories, provider_configs, refresh_stale_models};
+use crate::signals::Signals;
+use crate::trace::TraceGuard;
+
+pub struct Session {
+    pub id: SessionId,
+    pub dir: PathBuf,
+    meta: SessionMeta,
+}
+
+/// What step 6 settles: the accounts a session can pick from, and where their keys come from.
+pub struct Accounts {
+    pub registry: Arc<AccountRegistry>,
+    pub store: Arc<CredentialStore>,
+    pub script_text: String,
+    /// No account is configured, so the built-in fake stands in with its fixed key.
+    pub builtin: bool,
+}
+
+/// Everything the steps hand to each other. A field is `None` until its step has run.
+pub struct Ctx {
+    pub global: Global,
+    pub run: RunArgs,
+    /// The TUI (`busfactory` on a terminal): an empty prompt is fine and stdin is the keyboard.
+    pub interactive: bool,
+    pub redactor: Redactor,
+    pub prompt: String,
+    pub cwd: PathBuf,
+    pub paths: Option<Paths>,
+    pub loaded: Option<Loaded>,
+    pub session: Option<Session>,
+    pub app: Option<App<MiniGraph>>,
+    pub agents: Option<Discovered>,
+    pub accounts: Option<Accounts>,
+    pub rt: Option<Runtime>,
+    pub signals: Option<Signals>,
+    pub agent_watch: Option<AgentWatch>,
+    pub handoff_watch: Option<AgentWatch>,
+    /// Everything the session writes to its directory; `None` until the graph exists.
+    pub writer: Option<SessionWriter>,
+    pub plan: Option<(RunConfig, RunDeps)>,
+    /// Starts the lead's children, hands their results back and holds the limits.
+    pub orch: Option<Arc<Orchestrator>>,
+    pub launcher: Option<Arc<ChildLauncher>>,
+    /// The connection to this program's own `busfactory mcp`, which the workflow author uses; `None`
+    /// when the user has their own `[mcp.busfactory]` or it did not start.
+    pub author: Option<Arc<busfactory_core::mcp::Client>>,
+    /// What runs `[hooks]` and the definitions' hooks; runs nothing under `--no-hooks`.
+    pub hooks: Option<Arc<HookRunner>>,
+    pub rx: Option<mpsc::Receiver<Msg>>,
+    pub handle: Option<RunHandle>,
+    pub finished: Option<RunResult>,
+    pub interrupted: bool,
+    /// The control channel on stdin (`--json` with the prompt on the command line).
+    pub control: Option<mpsc::UnboundedReceiver<Line>>,
+    /// The other end of what the `workflow` tool sends the attached session (#353); only an
+    /// interactive session started with `--control-attach` has one.
+    pub attached_steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
+    /// The outcome for the handoff from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
+    pub outcome: Option<String>,
+    /// The ledger, handoffs, memory and learnings of the session (01 section 8).
+    pub continuity: Option<Continuity>,
+    /// Closes the `--trace` file when the session's context is dropped.
+    pub trace_guard: Option<TraceGuard>,
+    /// `start <name>` and `stop <name>`, in the order they happened.
+    pub trace: Vec<String>,
+}
+
+impl Ctx {
+    pub fn new(global: Global, run: RunArgs, redactor: Redactor) -> Self {
+        Self {
+            global,
+            run,
+            interactive: false,
+            redactor,
+            prompt: String::new(),
+            cwd: PathBuf::new(),
+            paths: None,
+            loaded: None,
+            session: None,
+            app: None,
+            agents: None,
+            accounts: None,
+            rt: None,
+            signals: None,
+            agent_watch: None,
+            handoff_watch: None,
+            writer: None,
+            plan: None,
+            orch: None,
+            launcher: None,
+            author: None,
+            hooks: None,
+            rx: None,
+            handle: None,
+            finished: None,
+            interrupted: false,
+            control: None,
+            attached_steps: None,
+            outcome: None,
+            continuity: None,
+            trace_guard: None,
+            trace: Vec::new(),
+        }
+    }
+}
+
+pub trait Step {
+    fn name(&self) -> &'static str;
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError>;
+    fn stop(&mut self, _ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        Ok(())
+    }
+}
+
+/// A step ran before one it depends on. A bug in the list below, not a user error.
+pub fn not_ready(what: &str) -> BusfactoryError {
+    std::io::Error::other(format!("startup order: {what} is not ready")).into()
+}
+
+/// The ten steps of 02 section 7, in order.
+pub fn steps() -> Vec<Box<dyn Step>> {
+    vec![
+        Box::new(ParseCli),
+        Box::new(LoadConfig),
+        Box::new(OpenSession),
+        Box::new(BuildGraph),
+        Box::new(DiscoverAgents),
+        Box::new(LoadAccounts),
+        Box::new(StartRuntime),
+        Box::new(EnterLoop),
+        Box::new(StartHooks::default()),
+        Box::new(SubmitPrompt),
+    ]
+}
+
+/// What the TUI needs before it can draw: steps 1 to 8. Step 8 wires the orchestrator and the
+/// launcher into the app's effects and builds no lead: the reducer queues the lead when the first
+/// prompt is sent, and the launcher starts it like any other run.
+pub fn interactive_steps() -> Vec<Box<dyn Step>> {
+    vec![
+        Box::new(ParseCli),
+        Box::new(LoadConfig),
+        Box::new(OpenSession),
+        Box::new(BuildGraph),
+        Box::new(DiscoverAgents),
+        Box::new(LoadAccounts),
+        Box::new(StartRuntime),
+        Box::new(EnterLoop),
+    ]
+}
+
+/// Starts the steps in order. On a failure the steps already started are stopped in reverse and
+/// the error is returned; on success the started steps come back for `stop`.
+pub fn start(
+    steps: Vec<Box<dyn Step>>,
+    ctx: &mut Ctx,
+) -> Result<Vec<Box<dyn Step>>, BusfactoryError> {
+    let mut started: Vec<Box<dyn Step>> = Vec::new();
+    for mut step in steps {
+        ctx.trace.push(format!("start {}", step.name()));
+        match step.start(ctx) {
+            Ok(()) => started.push(step),
+            Err(e) => {
+                // The failed step may have got part of the way, so it is stopped as well.
+                started.push(step);
+                let _ = stop(started, ctx);
+                return Err(e);
+            }
+        }
+    }
+    Ok(started)
+}
+
+/// Stops in reverse. Every step gets its turn even if an earlier one failed; the first error is
+/// the one returned.
+pub fn stop(mut started: Vec<Box<dyn Step>>, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+    let mut first = None;
+    while let Some(mut step) = started.pop() {
+        ctx.trace.push(format!("stop {}", step.name()));
+        if let Err(e) = step.stop(ctx) {
+            first.get_or_insert(e);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+// 1 ---------------------------------------------------------------------------------------
+
+struct ParseCli;
+
+impl Step for ParseCli {
+    fn name(&self) -> &'static str {
+        "parse-cli"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let usage = |m: &str| BusfactoryError::Usage(m.to_owned());
+        if ctx.global.permission_mode.as_deref() == Some("bypass")
+            && std::env::var("BUSFACTORY_I_KNOW").as_deref() != Ok("1")
+        {
+            return Err(usage("bypass also needs BUSFACTORY_I_KNOW=1 in the environment"));
+        }
+        ctx.outcome = crate::env::outcome(ctx.run.outcome.as_deref(), |v| std::env::var(v).ok())?;
+        ctx.cwd = ctx.global.project_dir()?;
+        if ctx.interactive {
+            // The prompt, if one was given, waits in the input line for the user to send.
+            ctx.prompt = ctx.run.prompt.clone().unwrap_or_default();
+            return Ok(());
+        }
+        // With `--json` and the prompt on the command line, what follows on stdin is the control
+        // channel (06 section 2). A prompt read from stdin uses all of it.
+        let stdin_is_input = matches!(ctx.run.prompt.as_deref(), None | Some("-"));
+        if ctx.global.json && !stdin_is_input && !std::io::stdin().is_terminal() {
+            let (tx, rx) = mpsc::unbounded_channel();
+            control::spawn(std::io::BufReader::new(std::io::stdin()), tx);
+            ctx.control = Some(rx);
+        }
+        ctx.prompt = match ctx.run.prompt.as_deref() {
+            Some(p) if p != "-" => p.to_owned(),
+            None if std::io::stdin().is_terminal() => String::new(),
+            _ => {
+                let mut text = String::new();
+                std::io::stdin().read_to_string(&mut text)?;
+                text.trim_end_matches(['\n', '\r']).to_owned()
+            }
+        };
+        // `--agent` may bring its own `initial_prompt`, which the loop step looks up.
+        if ctx.prompt.trim().is_empty() && ctx.global.agent.is_none() {
+            return Err(usage(
+                "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)",
+            ));
+        }
+        Ok(())
+    }
+}
+
+// 2 ---------------------------------------------------------------------------------------
+
+struct LoadConfig;
+
+impl Step for LoadConfig {
+    fn name(&self) -> &'static str {
+        "config"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let paths = ctx.global.paths()?;
+        let project = project_dir(&ctx.cwd).join("settings.toml");
+        let mut loaded = config::load(&paths.config_file(), Some(&project))?;
+        for w in &loaded.warnings {
+            eprintln!("busfactory: warning: {w}");
+        }
+        crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+
+        // The log file is private, rotated, and everything written to it passes the redactor.
+        // Never the terminal.
+        ctx.trace_guard = crate::logging::init(
+            &ctx.global,
+            &paths,
+            loaded.config.persist.log_files_kept,
+            &ctx.redactor,
+            std::env::var("BUSFACTORY_LOG").ok().as_deref(),
+        );
+        ctx.paths = Some(paths);
+        ctx.loaded = Some(loaded);
+        Ok(())
+    }
+}
+
+// 3 ---------------------------------------------------------------------------------------
+
+struct OpenSession;
+
+impl Step for OpenSession {
+    fn name(&self) -> &'static str {
+        "session"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
+        // Sessions past their retention go first, at most once a day (07 section 4).
+        let days = u64::from(cfg.persist.session_retention_days);
+        if let Err(e) = prune_if_due(paths, SystemTime::now(), Duration::from_secs(days * 86_400)) {
+            eprintln!("busfactory: warning: pruning old sessions: {e}");
+        }
+        let id = SessionId::new();
+        let dir = ctx
+            .run
+            .session_dir
+            .clone()
+            .unwrap_or_else(|| paths.state.join("sessions").join(id.to_string()));
+        create_private_dir(&dir.join("runs"))?;
+        // Resuming a run goes on in its own session: same id and start, the same meta file.
+        let old = ctx
+            .run
+            .resume
+            .and(ctx.run.session_dir.as_ref())
+            .and_then(|d| SessionMeta::read(d).ok());
+        let meta = match old {
+            Some(old) => old,
+            None => SessionMeta::new(
+                id,
+                events::rfc3339(SystemTime::now()),
+                ctx.global.topic.clone(),
+                ctx.cwd.clone(),
+                ctx.global.agent.as_deref().unwrap_or("lead"),
+            ),
+        };
+        let id = meta.id.parse().unwrap_or(id);
+        meta.write(&dir)?;
+        ctx.session = Some(Session { id, dir, meta });
+        Ok(())
+    }
+
+    /// The last snapshot, the outcome in `session.json`, and the index row. The index is a
+    /// cache, so a failure there is a warning.
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let (Some(session), Some(paths)) = (ctx.session.as_mut(), ctx.paths.as_ref()) else {
+            return Ok(());
+        };
+        if let (Some(w), Some(app)) = (ctx.writer.as_mut(), ctx.app.as_mut()) {
+            w.finish(app)?;
+        }
+        session.meta.outcome = Some(match (&ctx.finished, ctx.interrupted) {
+            (Some(r), _) => r.status.as_value(),
+            (None, true) => "interrupted".to_owned(),
+            (None, false) => "unknown".to_owned(),
+        });
+        session.meta.handoff_outcome = ctx.outcome.clone();
+        session.meta.ended = Some(events::rfc3339(SystemTime::now()));
+        session.meta.write(&session.dir)?;
+        let indexed = Index::open(&paths.data.join("index.sqlite"))
+            .and_then(|mut i| i.upsert(&session.meta, &read_runs(&session.dir)));
+        if let Err(e) = indexed {
+            eprintln!("busfactory: warning: {e}");
+        }
+        Ok(())
+    }
+}
+
+// 4 ---------------------------------------------------------------------------------------
+
+struct BuildGraph;
+
+impl Step for BuildGraph {
+    fn name(&self) -> &'static str {
+        "graph"
+    }
+
+    /// `App::new` registers every static node. The effects sink stays idle on purpose: the run
+    /// task executes its own tool calls and also sends `ToolCallRequested`, which the reducer
+    /// turns into an approved `Effect::Tool`; a sink that executed it would run every tool twice.
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let session = ctx.session.as_ref().ok_or_else(|| not_ready("session"))?;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
+        let mut app = App::new(MiniGraph::new(), now_ms);
+        app.record_commits();
+        ctx.writer = Some(SessionWriter::open(
+            &session.dir,
+            ctx.redactor.clone(),
+            &cfg.persist,
+            cfg.limits.transcript_result_max_bytes,
+        )?);
+        ctx.app = Some(app);
+        Ok(())
+    }
+}
+
+// 5 ---------------------------------------------------------------------------------------
+
+struct DiscoverAgents;
+
+impl Step for DiscoverAgents {
+    fn name(&self) -> &'static str {
+        "agents"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
+        let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| ctx.cwd.join(d)).collect() };
+        let found = discover(
+            ctx.global.agents.as_deref(),
+            &ctx.cwd,
+            Some(&paths.config.join("agents")),
+            &dirs(&cfg.agents.extra_dirs),
+            &dirs(&cfg.agents.trusted_dirs),
+        )
+        .map_err(|e| BusfactoryError::Usage(e.to_string()))?;
+        for w in &found.warnings {
+            eprintln!("busfactory: warning: {w}");
+        }
+        let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
+        app.step(Msg::AgentsReloaded {
+            defs: found.agents.values().cloned().collect(),
+            warnings: found.warnings.clone(),
+        })?;
+        ctx.agents = Some(found);
+        Ok(())
+    }
+}
+
+// 6 ---------------------------------------------------------------------------------------
+
+struct LoadAccounts;
+
+/// The accounts of the config files as they are now: a registry over freshly built providers, and
+/// what the graph may know about each. A login or a logout in the terminal calls this after the
+/// config changed, so the new account is selectable without a restart.
+pub(crate) fn reload_accounts(
+    paths: &Paths,
+    project_settings: &Path,
+    factories: &[Box<dyn ProviderFactory>],
+) -> Result<(Arc<AccountRegistry>, Vec<AccountView>, config::Defaults), BusfactoryError> {
+    let cfg = config::load(&paths.config_file(), Some(project_settings))?.config;
+    let configs = provider_configs(&cfg.accounts, &cfg.providers, paths)?;
+    let providers = Arc::new(ProviderRegistry::new(factories, &configs)?);
+    let registry = Arc::new(AccountRegistry::new(&cfg, providers));
+    let views = account_views(&cfg, &registry);
+    Ok((registry, views, cfg.defaults))
+}
+
+#[cfg(test)]
+mod model_rows;
+#[cfg(test)]
+mod reload;
+
+/// What the graph may know about each enabled account, with the models its provider's tables
+/// list. Used at startup and by a reload after an account was added or removed.
+pub(crate) fn account_views(cfg: &config::Config, registry: &AccountRegistry) -> Vec<AccountView> {
+    cfg.accounts
+        .iter()
+        .filter(|a| a.enabled)
+        .map(|a| AccountView {
+            name: a.account_name(),
+            provider: a.provider.as_str().into(),
+            label: a.label.clone().unwrap_or_else(|| a.name.clone()),
+            default_model: a.default_model.as_deref().map(|m| ModelId(m.into())),
+            key_ref: a.key_ref().map_or_else(|| "none".into(), |k| k.to_string()),
+            models: registry.model_views(&a.account_name()),
+        })
+        .collect()
+}
+
+/// Hands out the one scripted fake the session was started with, whatever its config.
+struct Scripted(Arc<dyn Provider>);
+
+impl ProviderFactory for Scripted {
+    fn id(&self) -> ProviderId {
+        ProviderId("fake")
+    }
+
+    fn build(&self, _: &ProviderConfig) -> Result<Arc<dyn Provider>, ConfigError> {
+        Ok(self.0.clone())
+    }
+
+    fn auth_methods(&self) -> &'static [AuthMethodKind] {
+        &[AuthMethodKind::ApiKey, AuthMethodKind::None]
+    }
+}
+
+impl Step for LoadAccounts {
+    fn name(&self) -> &'static str {
+        "accounts"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
+
+        let script_text = match &ctx.run.script {
+            Some(p) => std::fs::read_to_string(p)?,
+            None => include_str!("../../../fixtures/scripts/explore.ron").to_owned(),
+        };
+        let script = Script::from_ron(&script_text)
+            .map_err(|e| BusfactoryError::Usage(format!("script: {e}")))?;
+        let mut factories: Vec<Box<dyn ProviderFactory>> =
+            vec![Box::new(Scripted(Arc::new(FakeProvider::new(script))))];
+        let store = Arc::new(CredentialStore::new(
+            Arc::new(OsKeychain),
+            ctx.redactor.clone(),
+        ));
+        factories.extend(builtin_factories(store.clone()).into_iter().filter(|f| f.id().0 != "fake"));
+        let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
+        let configs = provider_configs(&cfg.accounts, &cfg.providers, paths)?;
+        let providers = Arc::new(ProviderRegistry::new(&factories, &configs)?);
+        let builtin = cfg.accounts.is_empty();
+        if !builtin {
+            refresh_stale_models(&cfg.accounts, providers.clone(), store.clone(), paths.cache.join("models"));
+        }
+
+        let mut effective = cfg.clone();
+        if builtin {
+            effective.accounts.push(config::Account {
+                name: "fake".into(),
+                provider: "fake".into(),
+                auth: config::Auth {
+                    none: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        }
+        let registry = Arc::new(AccountRegistry::new(&effective, providers));
+        let views = account_views(&effective, &registry);
+        ctx.accounts = Some(Accounts {
+            registry,
+            store,
+            script_text,
+            builtin,
+        });
+        let app = ctx.app.as_mut().ok_or_else(|| not_ready("graph"))?;
+        app.step(Msg::AccountsReloaded { accounts: views })
+    }
+
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        if ctx.accounts.as_ref().is_some_and(|a| a.builtin) {
+            ctx.redactor.unregister(&AccountName("fake".into()));
+        }
+        Ok(())
+    }
+}
+
+// 7 ---------------------------------------------------------------------------------------
+
+/// The tokio runtime and the signal handlers. The hook runner starts here once it exists (B1.3);
+/// the watcher on the agent directories starts with the loop, which owns the channel it feeds.
+struct StartRuntime;
+
+impl Step for StartRuntime {
+    fn name(&self) -> &'static str {
+        "runtime"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        // Registered now, so a signal during steps 8 to 10 is queued rather than killing us.
+        ctx.signals = Some(Signals::new()?);
+        ctx.rt = Some(rt);
+        Ok(())
+    }
+
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        ctx.signals = None;
+        if let Some(rt) = ctx.rt.take() {
+            rt.shutdown_timeout(Duration::from_secs(1));
+        }
+        Ok(())
+    }
+}
+
+// 8 ---------------------------------------------------------------------------------------
+
+/// Headless is the only loop so far (`busfactory run`); the TUI loop, with raw mode and the alternate
+/// screen, is entered here when it is wired to a terminal. This step settles the lead run.
+struct EnterLoop;
+
+impl Step for EnterLoop {
+    fn name(&self) -> &'static str {
+        "loop"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let cfg = &ctx.loaded.as_ref().ok_or_else(|| not_ready("config"))?.config;
+        let acc = ctx.accounts.as_ref().ok_or_else(|| not_ready("accounts"))?;
+        let agents = ctx.agents.as_ref().ok_or_else(|| not_ready("agents"))?;
+        let session = ctx.session.as_ref().ok_or_else(|| not_ready("session"))?;
+        let paths = ctx.paths.as_ref().ok_or_else(|| not_ready("paths"))?;
+
+        // `session resume --run`: the run's own definition, model and account, from its transcript.
+        let resume = match ctx.run.resume {
+            Some(run) => {
+                let file = session.dir.join("runs").join(run.to_string()).join("conversation.jsonl");
+                let loaded = busfactory_core::run::transcript::load(&file).map_err(BusfactoryError::Usage)?;
+                Some((run, loaded.meta))
+            }
+            None => None,
+        };
+        let name: AgentName = match &resume {
+            Some((_, meta)) => meta.agent.clone(),
+            None => ctx
+                .global
+                .agent
+                .as_deref()
+                .unwrap_or("lead")
+                .parse()
+                .map_err(|e: busfactory_core::InvalidAgentName| BusfactoryError::Usage(e.to_string()))?,
+        };
+        let mut def = agents
+            .agents
+            .get(&name)
+            .ok_or_else(|| BusfactoryError::UnknownAgent(name.to_string()))?
+            .clone();
+
+        // `--agent` submits the definition's `initial_prompt` first (01 section 4.2); a prompt
+        // on the command line follows it.
+        // The TUI starts no lead here: its prompt waits in the input line.
+        let mut prompt = if ctx.interactive { String::new() } else { ctx.prompt.clone() };
+        if let (false, Some(_), Some(initial), None) =
+            (ctx.interactive, &ctx.global.agent, &def.initial_prompt, &resume)
+        {
+            prompt = if prompt.trim().is_empty() {
+                initial.clone()
+            } else {
+                format!("{initial}\n\n{prompt}")
+            };
+        }
+        if prompt.trim().is_empty() && !ctx.interactive {
+            return Err(BusfactoryError::Usage(
+                "busfactory run [OPTIONS] <PROMPT>  (or pipe the prompt on stdin)".into(),
+            ));
+        }
+        // `@agent-<name> <rest>` opens the lead with a delegate to that agent (01 section 4.2).
+        // Each `@agent-<name>` in the prompt is one such delegate (#390).
+        let mut forced = Vec::new();
+        for (agent, rest) in parse_mentions(&prompt)
+            .into_iter()
+            .filter(|_| resume.is_none())
+        {
+            if !agents.agents.contains_key(&agent) {
+                return Err(BusfactoryError::UnknownAgent(agent.to_string()));
+            }
+            if rest.is_empty() {
+                return Err(BusfactoryError::Usage(format!(
+                    "@agent-{agent}: say what it should do"
+                )));
+            }
+            forced.push((
+                "delegate".to_owned(),
+                serde_json::json!({"agent": agent, "prompt": rest, "background": false}),
+            ));
+        }
+        // `--workflow <name>` takes the prompt as the workflow's input (01 section 8.4); the lead
+        // opens with a `workflow` call and then goes on with the report in hand.
+        let workflow_dirs = busfactory_core::workflow::dirs(&ctx.cwd, Some(&paths.config));
+        if let (Some(name), None) = (ctx.run.workflow.clone(), &resume) {
+            // The scheduler runs what the chain runner calls plan-only (#427); what neither can
+            // run is refused here, before anything starts.
+            let found = busfactory_core::workflow::list(&workflow_dirs)
+                .into_iter()
+                .find(|f| f.name == name)
+                .ok_or_else(|| {
+                    BusfactoryError::Usage(format!(
+                        "no workflow named {name} (busfactory workflow list)"
+                    ))
+                })?;
+            let wf = found.trusted().map_err(BusfactoryError::Usage)?;
+            if let Some(why) = busfactory_core::workflow::host::unhosted(wf) {
+                return Err(BusfactoryError::Usage(why));
+            }
+            // A headless run has no attached session to hand the step to, so nothing starts.
+            if wf.uses_attached() {
+                return Err(BusfactoryError::Usage(format!(
+                    "workflow {name} has an attached step, which runs from the interactive session started with --control-attach (/workflow run {name}); nothing was started"
+                )));
+            }
+            forced = vec![(
+                "workflow".to_owned(),
+                serde_json::json!({"name": name, "input": prompt}),
+            )];
+            prompt = format!("/workflow {name} {prompt}");
+        }
+        let limits = Limits::resolve(cfg, |k| std::env::var(k).ok())?;
+
+        // `--permission-mode` overrides the definition; `bypass` from either needs the variable.
+        if let Some(mode) = ctx.global.permission_mode.as_deref() {
+            def.permission_mode = parse_mode(mode)?;
+        }
+        let i_know = std::env::var("BUSFACTORY_I_KNOW").ok();
+        let bypass = bypass_allowed(def.permission_mode, i_know.as_deref())?;
+        let pattern = |flag: &str, text: &str| {
+            text.parse::<ToolPattern>()
+                .map_err(|()| BusfactoryError::Usage(format!("{flag} {text}: want tool or tool(specifier)")))
+        };
+        for text in &ctx.global.deny {
+            def.tools.deny.push(pattern("--deny", text)?);
+        }
+        let mut pre_approved = Vec::new();
+        for text in &cfg.tools.allow {
+            pre_approved.push(pattern("tools.allow", text)?);
+        }
+        for text in &ctx.global.allow {
+            pre_approved.push(pattern("--allow", text)?);
+        }
+
+        let session_default = acc.registry.model_ref(
+            ctx.global
+                .model
+                .as_deref()
+                .or(cfg.defaults.model.as_deref())
+                .unwrap_or("fake-small"),
+        );
+        let pick = |cli: &Option<String>, conf: &Option<String>| match cli.as_ref().or(conf.as_ref())
+        {
+            Some(s) if s == "off" => None,
+            Some(s) => Some(acc.registry.model_ref(s)),
+            None => Some(session_default.clone()),
+        };
+        let defaults = ModelDefaults {
+            default_model: Some(session_default.clone()),
+            advisor_model: pick(&ctx.global.advisor, &cfg.defaults.advisor_model),
+            router_model: pick(&ctx.global.router, &cfg.defaults.router_model),
+            swarm_model: pick(&None, &cfg.defaults.swarm_model),
+        };
+
+        let (tx, rx) = mpsc::channel(MSG_CAPACITY);
+        let orch = Orchestrator::new(limits.clone(), tx.clone());
+        let mut roster = Roster::of(agents.agents.values());
+        let index_file = paths.data.join("index.sqlite");
+        if cfg.agents.roster_stats && index_file.is_file() {
+            // Counts only (H1.5): the suffix never carries a word a past run wrote.
+            match Index::open(&index_file) {
+                Ok(idx) => {
+                    roster.text =
+                        busfactory_core::agent::roster::text_with(agents.agents.values(), |n| {
+                            let s = idx
+                                .agent_stats(n.as_str(), busfactory_core::agent::roster::RECENT_RUNS)
+                                .ok()?;
+                            Some((s.runs, s.completed))
+                        })
+                }
+                Err(e) => eprintln!("busfactory: warning: roster stats: {e}"),
+            }
+        }
+        orch.set_roster(roster);
+        let tool_limits = ToolLimits {
+            result_max_bytes: cfg.limits.result_max_bytes,
+            bash_max_output_bytes: cfg.tools.bash_max_output_bytes,
+        };
+        // Only the `--json` control channel can answer a prompt in `busfactory run`. Without it
+        // `default` mode refuses what would ask, with `PermissionNeeded` then
+        // `PermissionDecided { denied, "no tty" }`.
+        let bash = Arc::new(
+            Bash::new(
+                cfg.tools.bash_timeout_secs,
+                cfg.hooks.pass_env.clone(),
+                std::env::vars().collect(),
+                ctx.cwd.clone(),
+                session.id.to_string(),
+            )
+            .with_sandbox(Sandbox {
+                kind: cfg.tools.sandbox,
+                network: cfg.tools.sandbox_network,
+            })
+            // This same binary is the devq client. If it cannot name itself, `busfactory` on
+            // `PATH` is it.
+            .with_devq(
+                std::env::current_exe().unwrap_or_else(|_| "busfactory".into()),
+                &cfg.tools,
+            ),
+        );
+        let gate = Gate {
+            allow: pre_approved,
+            deny_patterns: cfg.tools.deny_patterns.clone(),
+            // A terminal session answers prompts itself, in the permission modal.
+            tty: ctx.control.is_some() || ctx.interactive,
+            redactor: Some(ctx.redactor.clone()),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+        };
+        // `--no-hooks` leaves the runner's default in place, which runs nothing; the trigger
+        // hints run nothing either, so they stay.
+        let (triggers, trigger_warnings) =
+            Triggers::load(&Triggers::files(&ctx.cwd, Some(&paths.config)));
+        for w in trigger_warnings {
+            eprintln!("busfactory: warning: {w}");
+        }
+        let hooks = Arc::new(
+            if ctx.global.no_hooks {
+                HookRunner::default()
+            } else {
+                HookRunner::new(
+                    &cfg.hooks,
+                    std::env::vars().collect(),
+                    ctx.cwd.clone(),
+                    session.id.to_string(),
+                    Some(paths.state.join("logs/hooks").join(session.id.to_string())),
+                    Some(ctx.redactor.clone()),
+                )
+            }
+            .with_triggers(triggers),
+        );
+        // `web_fetch` pages and `http` hooks are the sockets core does not own (09 section 8).
+        let net = Net::new();
+        hooks.set_transport(net.clone());
+        let mut registry = ToolRegistry::standard(bash);
+        if cfg.tools.web {
+            registry.register(Arc::new(WebFetch::new(net.clone())));
+        }
+        if !cfg.mcp.is_empty() {
+            let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+            let env: Vec<(String, String)> = std::env::vars().collect();
+            let (found, warnings) = rt.block_on(busfactory_core::mcp::connect_all(
+                &cfg.mcp,
+                &env,
+                &ctx.cwd,
+                &session.id.to_string(),
+            ));
+            for w in warnings {
+                eprintln!("busfactory: warning: {w}");
+            }
+            for tool in found {
+                registry.register(tool);
+            }
+        }
+        // The workflow author talks to `busfactory mcp` over stdio, read-only (no `--allow`): started
+        // here, at the first point the registry is built, because it is built once. A user's own
+        // `[mcp.busfactory]` is theirs and is left alone.
+        let wants_author = ctx.interactive || ctx.global.agent.as_deref() == Some("workflow-author");
+        let author = if wants_author && !cfg.mcp.contains_key("busfactory") {
+            let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+            let server = crate::author::server(false);
+            let env: Vec<(String, String)> = std::env::vars().collect();
+            let connected = match server {
+                Ok(server) => rt.block_on(busfactory_core::mcp::Client::connect("busfactory", &server, &env, &ctx.cwd, &session.id.to_string())),
+                Err(e) => Err(e),
+            };
+            match connected {
+                Ok((client, listed)) => {
+                    for tool in busfactory_core::mcp::tools_of("busfactory", &client, listed) {
+                        registry.register(tool);
+                    }
+                    Some(client)
+                }
+                Err(why) => {
+                    eprintln!("busfactory: warning: mcp.busfactory (the workflow author): {why}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut to_attached = None;
+        if ctx.interactive && ctx.global.control_attach {
+            let (to, from) = mpsc::channel(8);
+            ctx.attached_steps = Some(from);
+            to_attached = Some(to);
+        }
+        // Workflows run on the scheduler (#427). Approvals come only from the command line.
+        let scheduled_launcher = Arc::new(std::sync::OnceLock::new());
+        let schedule = Schedule {
+            root: paths.state.join("workflow-runs"),
+            grants: std::sync::Mutex::new(ctx.run.workflow.clone().map(|workflow| Grants {
+                workflow,
+                approve: ctx.run.approve.clone(),
+                reconcile: ctx.run.reconcile.clone(),
+                resume: ctx.run.carry_on,
+            })),
+            by: std::env::var("USER")
+                .ok()
+                .filter(|u| !u.trim().is_empty())
+                .unwrap_or_else(|| "local-user".into()),
+            redactor: ctx.redactor.clone(),
+            port: Arc::new(crate::workflow_host::Port {
+                launcher: scheduled_launcher.clone(),
+                cwd: ctx.cwd.clone(),
+                extensions: paths.data.join("extensions"),
+                policy: paths.config.join("extension-policy.toml"),
+                traces: paths.state.join("traces"),
+                redactor: ctx.redactor.clone(),
+            }),
+        };
+        registry.register(Arc::new(RunWorkflow::new(
+            orch.clone(),
+            hooks.clone(),
+            workflow_dirs.clone(),
+            to_attached,
+            Some(schedule),
+        )));
+        registry.register(Arc::new(Delegate::new(orch.clone())));
+        // Skills (EPIC H): the tool only exists when there is something to load.
+        let skill_user = paths.config.join("skills");
+        let skill_extra: Vec<PathBuf> = cfg
+            .skills
+            .extra_dirs
+            .iter()
+            .map(|d| ctx.cwd.join(d))
+            .collect();
+        let skills = busfactory_core::skill::discover(&ctx.cwd, Some(&skill_user), &skill_extra);
+        busfactory_core::skill::set_session_dirs(Some(skill_user), skill_extra);
+        if !skills.skills.is_empty() {
+            let tool = busfactory_core::tools::SkillTool::new(Arc::new(skills));
+            registry.register(Arc::new(tool));
+        }
+        registry.register(Arc::new(Fork::new(orch.clone())));
+        registry.register(Arc::new(ResumeRun::new(orch.clone())));
+        registry.register(Arc::new(SendMessage::new(orch.clone())));
+        // The ledger, the handoffs and the memory (01 section 8). The allow-list decides who
+        // gets which: the continuity tools are the lead's, `memory_*` need `memory:`.
+        let layout = Layout::new(&ctx.cwd, cfg, &paths.data, ctx.global.topic.as_deref())
+            .map_err(BusfactoryError::Usage)?;
+        registry.register(Arc::new(LedgerUpdate::new(layout.clone(), ctx.redactor.clone())));
+        registry.register(Arc::new(CreateHandoff::new(
+            layout.clone(),
+            ctx.redactor.clone(),
+            ctx.outcome.clone(),
+        )));
+        registry.register(Arc::new(Recall::new(layout.clone(), cfg.memory.recall_k as usize)));
+        registry.register(Arc::new(MemoryRead));
+        registry.register(Arc::new(MemoryWrite::new(ctx.redactor.clone())));
+        registry.register(Arc::new(MemoryAppend::new(ctx.redactor.clone())));
+        let tools = ToolExecutor::with_gate(registry, gate)
+            .map_err(|e| BusfactoryError::Usage(format!("tools.deny_patterns: {e}")))?;
+        let tools = Arc::new(tools);
+        let launcher = Arc::new(ChildLauncher {
+            agents: std::sync::RwLock::new(
+                agents
+                    .agents
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ),
+            live: std::sync::RwLock::new(crate::launch::Live {
+                registry: acc.registry.clone(),
+                builtin: acc.builtin,
+                defaults: defaults.clone(),
+                session_default: session_default.clone(),
+            }),
+            store: acc.store.clone(),
+            redactor: ctx.redactor.clone(),
+            tools: tools.clone(),
+            hooks: hooks.clone(),
+            deny: ctx.global.deny.iter().filter_map(|t| t.parse().ok()).collect(),
+            cwd: ctx.cwd.clone(),
+            runs_dir: session.dir.join("runs"),
+            limits: tool_limits,
+            budgets: Budgets::from(&cfg.limits),
+            data_home: Some(paths.data.clone()),
+            max_spawn_depth: limits.max_spawn_depth,
+            chosen: Default::default(),
+            defs: Default::default(),
+            worktrees: paths.cache.join("worktrees").join(session.id.to_string()),
+            assist: Default::default(),
+            workflow_dirs: workflow_dirs.clone(),
+            author_server: author.is_some(),
+            author_write: Default::default(),
+        });
+        let _ = scheduled_launcher.set(launcher.clone());
+        // A `prompt` hook asks the session's own model; the account is only touched when some hook
+        // wants it, so a session with none never reads a key for this.
+        let prompt_hooks = cfg.hooks.events.values().flatten().any(|h| h.kind == busfactory_core::HookKind::Prompt)
+            || agents
+                .agents
+                .values()
+                .any(|d| d.hooks.values().flatten().any(|h| h.kind == busfactory_core::HookKind::Prompt));
+        if prompt_hooks {
+            match launcher.pick(&session_default, &SelectHints::default()) {
+                Ok(p) => {
+                    let _ = net.seat.set(Seat {
+                        provider: p.provider,
+                        creds: p.creds,
+                        model: p.model,
+                        account: p.account,
+                        fallback: None,
+                    });
+                }
+                Err(e) => eprintln!("busfactory: warning: prompt hooks have no model to ask: {e}"),
+            }
+        }
+        // The advisor and the router get their own models and accounts, or a note on stderr
+        // saying why they are off.
+        let assist = launcher.set_assist(
+            ctx.global.advisor.as_deref(),
+            ctx.global.router.as_deref(),
+            cfg,
+        );
+
+        // What the panels call things: the flag that picked the lead's model, and the side seats.
+        let model_flag = ctx
+            .global
+            .model
+            .as_ref()
+            .map(|m| format!("--model {m}"))
+            .or_else(|| cfg.defaults.model.as_ref().map(|m| format!("defaults.model {m}")));
+        let advisor_seat = assist.as_ref().and_then(|a| a.advisor.as_ref()).map(|a| a.seat.model.0.to_string());
+        let router_seat = assist.as_ref().and_then(|a| a.router.as_ref()).map(|r| r.label.clone());
+
+        // The lead: `--account`, then the definition's `account`, then the chain (04 section 4.1).
+        // `inherit` has no parent here, so it means the session's model. The TUI has none yet.
+        let planned = if ctx.interactive { None } else {
+        let (target, hints) = match &resume {
+            Some((_, meta)) => (
+                ModelRef::Full(meta.model.clone()),
+                SelectHints {
+                    explicit: Some(meta.account.clone()),
+                    ..SelectHints::default()
+                },
+            ),
+            None => (
+                match expand(&def.model, &defaults) {
+                    ModelRef::Inherit => session_default.clone(),
+                    r => r,
+                },
+                SelectHints {
+                    explicit: ctx.global.account.as_deref().map(|a| AccountName(a.into())),
+                    agent: def.account.clone(),
+                    ..SelectHints::default()
+                },
+            ),
+        };
+        // A missing key fails here, with exit 4, rather than on the first request.
+        let picked = launcher.pick(&target, &hints)?;
+        let fallback = launcher.fallback_for(&picked.account, &target, def.fallback.as_deref());
+        let run = resume.as_ref().map_or_else(busfactory_core::RunId::new, |(run, _)| *run);
+        launcher.remember(run, &picked.account, &picked.model, &def);
+        // A resumed run that worked in a worktree goes back to the one it kept (09 section 7).
+        let (cwd, worktree) = match (&resume, def.isolation) {
+            (Some(_), busfactory_core::Isolation::Worktree) => {
+                let info = busfactory_core::worktree::create(&ctx.cwd, &launcher.worktrees.join(run.to_string()))
+                    .map_err(BusfactoryError::Usage)?;
+                (info.cwd.clone(), Some(info))
+            }
+            _ => (ctx.cwd.clone(), None),
+        };
+        // `/fix <text>` or `/workflow <name> <text>` as the prompt is the same as `--workflow`.
+        if forced.is_empty() {
+            forced.extend(launcher.slash_workflow(&prompt).filter(|_| resume.is_none()));
+        }
+        let run_cfg = RunConfig {
+            run,
+            def,
+            prompt,
+            parent: None,
+            depth: resume.as_ref().map_or(0, |(_, meta)| meta.depth),
+            model: picked.model,
+            account: picked.account,
+            cwd,
+            runs_dir: session.dir.join("runs"),
+            limits: tool_limits,
+            date: events::date(SystemTime::now()),
+            data_home: Some(paths.data.clone()),
+            budgets: Budgets::from(&cfg.limits),
+            context: Vec::new(),
+            background: false,
+            max_spawn_depth: limits.max_spawn_depth,
+            forced: forced.into_iter().map(|(tool, input)| (tool.into(), input)).collect(),
+            start: if resume.is_some() { Start::Resume } else { Start::New },
+            worktree,
+        };
+        // The lead writes an auto-handoff before every compaction (`auto_handoff_on_compact`);
+        // the same model is asked for learnings when the session ends.
+        let compactor = Arc::new(ModelCompactor {
+            provider: picked.provider.clone(),
+            creds: picked.creds.clone(),
+            model: run_cfg.model.clone(),
+            handoff: cfg.continuity.auto_handoff_on_compact.then(|| AutoHandoff {
+                layout: layout.clone(),
+                redactor: ctx.redactor.clone(),
+            }),
+        });
+        let extractor = compactor.clone();
+        let deps = RunDeps {
+            provider: picked.provider,
+            creds: picked.creds,
+            tools,
+            tx: tx.clone(),
+            hooks: hooks.clone(),
+            compactor: Some(compactor as Arc<dyn Compactor>),
+            assist,
+            fallback,
+        };
+        Some((run_cfg, deps, extractor))
+        };
+        let (plan, extractor) = match planned {
+            Some((cfg, deps, e)) => (Some((cfg, deps)), Some(e)),
+            None => (None, None),
+        };
+        let session_continuity = Continuity::new(layout, extractor);
+        if let Some(app) = ctx.app.as_mut() {
+            app.set_limits(&limits)?;
+            app.set_session_view(
+                model_flag.as_deref(),
+                (advisor_seat.as_deref(), advisor_seat.is_some()),
+                (router_seat.as_deref(), router_seat.is_some()),
+            )?;
+            app.effects =
+                Effects::orchestrated(orch.clone(), launcher.clone(), app.store.clone(), |_| {});
+        }
+        ctx.orch = Some(orch);
+        ctx.launcher = Some(launcher);
+        ctx.author = author;
+        ctx.hooks = Some(hooks);
+        ctx.plan = plan;
+        ctx.rx = Some(rx);
+        if bypass {
+            if let Some(app) = ctx.app.as_mut() {
+                app.enable_bypass()?;
+            }
+        }
+
+        if cfg.agents.reload_on_change {
+            let (cli_json, cwd) = (ctx.global.agents.clone(), ctx.cwd.clone());
+            let user_dir = paths.config.join("agents");
+            let dirs = |v: &[String]| -> Vec<PathBuf> { v.iter().map(|d| cwd.join(d)).collect() };
+            let (extra, trusted) = (dirs(&cfg.agents.extra_dirs), dirs(&cfg.agents.trusted_dirs));
+            let watched: Vec<PathBuf> = scope_dirs(&cwd, Some(&user_dir), &extra)
+                .into_iter()
+                .map(|(_, d)| d)
+                .collect();
+            let reload = move || {
+                let found = discover(cli_json.as_deref(), &cwd, Some(&user_dir), &extra, &trusted).ok()?;
+                Some(Msg::AgentsReloaded {
+                    defs: found.agents.values().cloned().collect(),
+                    warnings: found.warnings,
+                })
+            };
+            match agent_watch::start(&watched, RecursiveMode::NonRecursive, &tx, reload) {
+                Ok(w) => ctx.agent_watch = Some(w),
+                Err(e) => eprintln!("busfactory: warning: not watching agent directories: {e}"),
+            }
+        }
+
+        // At `session_start` the lead is shown the topic's newest handoff and the ledger, and
+        // `model:handoff:latest` and `model:ledger` are filled in. A resumed run has its
+        // conversation already.
+        if let Some(app) = ctx.app.as_mut() {
+            let shown = session_continuity.start(app);
+            if let (Some((run_cfg, _)), None) = (ctx.plan.as_mut(), ctx.run.resume) {
+                run_cfg.context.splice(0..0, shown);
+            }
+        }
+        // A second busfactory in the same project can write a handoff at any time, so the directory
+        // is watched too (07 section 5).
+        let handoffs = session_continuity.layout.handoffs();
+        let reload = {
+            let dir = handoffs.clone();
+            move || handoff::latest(&dir, None).map(|path| Msg::HandoffWritten { path })
+        };
+        ctx.continuity = Some(session_continuity);
+        match agent_watch::start(&[handoffs], RecursiveMode::Recursive, &tx, reload) {
+            Ok(w) => ctx.handoff_watch = Some(w),
+            Err(e) => eprintln!("busfactory: warning: not watching the handoff directory: {e}"),
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        ctx.agent_watch = None;
+        // Session end: a clean worktree a killed run left behind goes, a dirty one stays and
+        // `busfactory doctor` lists it (09 section 7).
+        if let Some(l) = &ctx.launcher {
+            for kept in busfactory_core::worktree::sweep(&l.worktrees) {
+                eprintln!(
+                    "busfactory: kept worktree with changes: {}",
+                    kept.path.display()
+                );
+            }
+        }
+        ctx.handoff_watch = None;
+        Ok(())
+    }
+}
+
+// 9 ---------------------------------------------------------------------------------------
+
+/// `session_start` hooks (what they print goes in front of the lead's task), and `session_end`
+/// when the steps stop, followed by the continuity work of the end of a session.
+#[derive(Default)]
+struct StartHooks {
+    /// The lead's name and role, kept for `session_end` once the plan has been taken.
+    lead: Option<(String, busfactory_core::Role)>,
+}
+
+impl StartHooks {
+    /// Fires `event` for the session, tells the user about hooks that failed to run, and
+    /// returns what they said.
+    fn fire(ctx: &mut Ctx, lead: &(String, busfactory_core::Role), event: HookEvent, trigger: &str) -> busfactory_core::Fired {
+        let (Some(rt), Some(hooks)) = (ctx.rt.as_ref(), ctx.hooks.clone()) else {
+            return busfactory_core::Fired::default();
+        };
+        let def_hooks = ctx
+            .plan
+            .as_ref()
+            .map(|(cfg, _)| cfg.def.hooks.clone())
+            .unwrap_or_default();
+        let input = HookInput {
+            event,
+            matcher: Some(trigger),
+            run: None,
+            agent: &lead.0,
+            role: lead.1,
+            cwd: &ctx.cwd,
+            transcript_path: None,
+            permission_mode: ctx
+                .plan
+                .as_ref()
+                .map_or(PermissionMode::Default, |(cfg, _)| cfg.def.permission_mode),
+            extra: serde_json::Map::new(),
+        };
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let fired = rt.block_on(hooks.fire(&input, &def_hooks, &cancel));
+        for ran in &fired.ran {
+            if let Some(m) = ran.outcome.message.as_deref().filter(|m| m.starts_with("hook error: ")) {
+                eprintln!("busfactory: warning: {m}");
+            }
+            if let Some(app) = ctx.app.as_mut() {
+                let _ = app.step(Msg::HookFired {
+                    run: None,
+                    event,
+                    outcome: ran.outcome.clone(),
+                });
+            }
+        }
+        fired
+    }
+}
+
+impl Step for StartHooks {
+    fn name(&self) -> &'static str {
+        "hooks"
+    }
+
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        if ctx.global.no_hooks {
+            eprintln!("busfactory: warning: --no-hooks: no hooks will run");
+            return Ok(());
+        }
+        let (cfg, _) = ctx.plan.as_ref().ok_or_else(|| not_ready("loop"))?;
+        let lead = (cfg.def.name.to_string(), cfg.def.role);
+        let fired = Self::fire(ctx, &lead, HookEvent::SessionStart, "startup");
+        if let Some((cfg, _)) = ctx.plan.as_mut() {
+            cfg.context.extend(fired.context);
+        }
+        self.lead = Some(lead);
+        Ok(())
+    }
+
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        if let Some(lead) = self.lead.take() {
+            let failed = ctx
+                .finished
+                .as_ref()
+                .is_none_or(|r| r.status == busfactory_core::RunStatus::Failed);
+            Self::fire(ctx, &lead, HookEvent::SessionEnd, if failed { "error" } else { "exit" });
+        }
+        // The handoff, the learnings and the index come after the hooks, so a `session_end`
+        // hook can still change the ledger. `--no-hooks` does not skip them.
+        continuity::end(ctx);
+        Ok(())
+    }
+}
+
+// 10 --------------------------------------------------------------------------------------
+
+struct SubmitPrompt;
+
+impl Step for SubmitPrompt {
+    fn name(&self) -> &'static str {
+        "prompt"
+    }
+
+    /// The lead run starts with the prompt already in its config.
+    fn start(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        let rt = ctx.rt.as_ref().ok_or_else(|| not_ready("runtime"))?;
+        let (cfg, deps) = ctx.plan.take().ok_or_else(|| not_ready("loop"))?;
+        let _in_runtime = rt.enter();
+        let handle = busfactory_core::spawn(cfg, deps);
+        // The lead is the parent of the runs it delegates: they report to its mailbox.
+        if let Some(orch) = &ctx.orch {
+            orch.adopt(handle.id, handle.mailbox.clone(), handle.cancel.clone());
+        }
+        ctx.handle = Some(handle);
+        Ok(())
+    }
+
+    /// Cancels the run, and the runs it started, if they are still going and waits a moment for
+    /// the lead to flush.
+    fn stop(&mut self, ctx: &mut Ctx) -> Result<(), BusfactoryError> {
+        if let Some(orch) = &ctx.orch {
+            orch.cancel_all();
+        }
+        if let (Some(h), Some(rt)) = (ctx.handle.take(), ctx.rt.as_ref()) {
+            h.cancel.cancel();
+            // `drive` may already have joined it; a finished handle must not be polled again.
+            if !h.join.is_finished() {
+                let _ = rt
+                    .block_on(async { tokio::time::timeout(Duration::from_secs(2), h.join).await });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The `--permission-mode` values, in the kebab case the flag documents or the snake case the
+/// definitions use.
+fn parse_mode(s: &str) -> Result<PermissionMode, BusfactoryError> {
+    Ok(match s.replace('-', "_").as_str() {
+        "default" => PermissionMode::Default,
+        "accept_edits" => PermissionMode::AcceptEdits,
+        "dont_ask" => PermissionMode::DontAsk,
+        "bypass" => PermissionMode::Bypass,
+        "plan" => PermissionMode::Plan,
+        _ => {
+            return Err(BusfactoryError::Usage(format!(
+                "--permission-mode {s}: want default, accept-edits, dont-ask, bypass or plan"
+            )))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn ctx() -> Ctx {
+        Ctx::new(
+            Global::default(),
+            RunArgs {
+                prompt: Some("hi".into()),
+                workflow: None,
+                outcome: None,
+                script: None,
+                record: None,
+                session_dir: None,
+                resume: None,
+                approve: Vec::new(),
+                reconcile: Vec::new(),
+                carry_on: None,
+            },
+            Redactor::new(),
+        )
+    }
+
+    struct Probe {
+        name: &'static str,
+        fail: bool,
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Step for Probe {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+        fn start(&mut self, _: &mut Ctx) -> Result<(), BusfactoryError> {
+            self.log.lock().unwrap().push(format!("up {}", self.name));
+            if self.fail {
+                Err(BusfactoryError::Usage("boom".into()))
+            } else {
+                Ok(())
+            }
+        }
+        fn stop(&mut self, _: &mut Ctx) -> Result<(), BusfactoryError> {
+            self.log.lock().unwrap().push(format!("down {}", self.name));
+            Ok(())
+        }
+    }
+
+    fn probes(fail_at: Option<usize>, log: &Arc<Mutex<Vec<String>>>) -> Vec<Box<dyn Step>> {
+        ["a", "b", "c", "d"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                Box::new(Probe {
+                    name,
+                    fail: fail_at == Some(i),
+                    log: log.clone(),
+                }) as Box<dyn Step>
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_real_steps_are_the_ten_of_the_spec_in_order() {
+        let names: Vec<_> = steps().iter().map(|s| s.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "parse-cli", "config", "session", "graph", "agents", "accounts", "runtime",
+                "loop", "hooks", "prompt"
+            ]
+        );
+    }
+
+    #[test]
+    fn steps_start_in_order_and_stop_in_reverse() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut c = ctx();
+        let started = start(probes(None, &log), &mut c).unwrap();
+        stop(started, &mut c).unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["up a", "up b", "up c", "up d", "down d", "down c", "down b", "down a"]
+        );
+        assert_eq!(c.trace.len(), 8);
+        assert_eq!(c.trace[0], "start a");
+        assert_eq!(c.trace[7], "stop a");
+    }
+
+    #[test]
+    fn a_failing_step_unwinds_the_ones_before_it_in_reverse() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut c = ctx();
+        let err = start(probes(Some(2), &log), &mut c).err().unwrap();
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["up a", "up b", "up c", "down c", "down b", "down a"]
+        );
+    }
+}

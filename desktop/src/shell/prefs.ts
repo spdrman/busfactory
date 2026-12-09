@@ -1,7 +1,7 @@
 // Persisted UI preferences. One versioned key per value, JSON inside, and every read tolerates a
 // missing, corrupt or blocked store: a bad value falls back to the default instead of breaking
 // start-up. Nothing in here is a credential or a run's content, only layout and theme choices.
-const PREFIX = "aibus.desktop.v1.";
+const PREFIX = "busfactory.desktop.v1.";
 
 export function loadPref<T>(key: string, fallback: T, valid: (v: unknown) => v is T = (_v: unknown): _v is T => true): T {
   try {

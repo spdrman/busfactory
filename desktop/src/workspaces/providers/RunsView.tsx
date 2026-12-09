@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { ControlsDto } from "../../../../crates/aibus-bridge/bindings/ControlsDto";
-import type { ScheduledRunDto } from "../../../../crates/aibus-bridge/bindings/ScheduledRunDto";
+import type { ControlsDto } from "../../../../crates/busfactory-bridge/bindings/ControlsDto";
+import type { ScheduledRunDto } from "../../../../crates/busfactory-bridge/bindings/ScheduledRunDto";
 import type { Answer } from "../../data/controls";
 import { Control } from "./Control";
 

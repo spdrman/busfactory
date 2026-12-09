@@ -1,14 +1,14 @@
-//! The body of the `commands_send` fuzz target (G9): `aibus_tui::commands::send` over a random
+//! The body of the `commands_send` fuzz target (G9): `busfactory_tui::commands::send` over a random
 //! line and a random session. It lives apart from `checks.rs` because the dashboard crate is not
-//! a dependency of `aibus-core`'s tests. `fuzz/fuzz_targets/commands_send.rs` calls it with the
-//! bytes libFuzzer made up, and `crates/aibus-tui/tests/security_commands.rs` calls it with every
+//! a dependency of `busfactory-core`'s tests. `fuzz/fuzz_targets/commands_send.rs` calls it with the
+//! bytes libFuzzer made up, and `crates/busfactory-tui/tests/security_commands.rs` calls it with every
 //! corpus file, every crash fixture and a few thousand generated lines, on every push.
 //!
 //! Input: the first byte picks the session (see `session`), the rest is the line, as UTF-8.
 
-use aibus_core::{Msg, RunId, RunStatus};
-use aibus_tui::commands::{help_lines, send, Env};
-use aibus_tui::prompt::Sent;
+use busfactory_core::{Msg, RunId, RunStatus};
+use busfactory_tui::commands::{help_lines, send, Env};
+use busfactory_tui::prompt::Sent;
 
 const RUNS: [(&str, &str); 3] = [
     ("01J00000000000000000000001", "lead"),

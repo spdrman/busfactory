@@ -1,13 +1,13 @@
 // The form half of the designer: everything the graph can do is here too, so the keyboard reaches
 // all of it. It offers only what the workflow format has (#283, #288).
-import type { AgentChoice } from "../../../../crates/aibus-bridge/bindings/AgentChoice";
-import type { Capability } from "../../../../crates/aibus-bridge/bindings/Capability";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
-import type { WorkflowLimits } from "../../../../crates/aibus-bridge/bindings/WorkflowLimits";
+import type { AgentChoice } from "../../../../crates/busfactory-bridge/bindings/AgentChoice";
+import type { Capability } from "../../../../crates/busfactory-bridge/bindings/Capability";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
+import type { WorkflowLimits } from "../../../../crates/busfactory-bridge/bindings/WorkflowLimits";
 import { connect, keys, setStep } from "./designer";
 
-const RUNTIMES = ["aibus", "cli.claude", "cli.codex", "cli.gemini", "openrouter", "attached"];
-const MODES = ["aibus_managed", "native", "native_or_managed"];
+const RUNTIMES = ["busfactory", "cli.claude", "cli.codex", "cli.gemini", "openrouter", "attached"];
+const MODES = ["busfactory_managed", "native", "native_or_managed"];
 const CAPABILITIES: Capability[] = ["repo_read", "repo_write", "shell", "network", "delegate", "network_write", "git_merge", "destructive_tool"];
 const LIMITS: [keyof WorkflowLimits, string][] = [
   ["max_agent_runs", "Most agent runs"],

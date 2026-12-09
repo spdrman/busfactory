@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
-use aibus_bridge::controls::{self, CapabilityDto, ControlsDto, Dirs, LaunchDto, ProbeDto};
-use aibus_core::workflow::host::saved;
-use aibus_extension::negotiate::Verdict;
-use aibus_extension::policy::Policy;
-use aibus_extension::sandbox::{prepare, Grant};
-use aibus_extension::store::Store;
-use aibus_supervisor::Limits;
+use busfactory_bridge::controls::{self, CapabilityDto, ControlsDto, Dirs, LaunchDto, ProbeDto};
+use busfactory_core::workflow::host::saved;
+use busfactory_extension::negotiate::Verdict;
+use busfactory_extension::policy::Policy;
+use busfactory_extension::sandbox::{prepare, Grant};
+use busfactory_extension::store::Store;
+use busfactory_supervisor::Limits;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -136,7 +136,7 @@ impl Controls {
                             .map(|l| self.dirs.scrub(l))
                     });
                 LaunchDto {
-                    workflow: aibus_trace::view::clean(&l.workflow, 160),
+                    workflow: busfactory_trace::view::clean(&l.workflow, 160),
                     run: run.map(|r| r.to_string()),
                     running: status.is_none(),
                     exit_code: status.and_then(|s| s.code()),
@@ -150,7 +150,7 @@ impl Controls {
         ControlsDto {
             project: self.dirs.project.file_name().map_or_else(
                 || "none".to_owned(),
-                |n| aibus_trace::view::clean(&n.to_string_lossy(), 160),
+                |n| busfactory_trace::view::clean(&n.to_string_lossy(), 160),
             ),
             workflows,
             runs,
@@ -177,7 +177,7 @@ impl Controls {
             ));
         }
         let failed = |e: std::io::Error| self.dirs.scrub(&format!("busfactory did not start: {e}"));
-        aibus_core::persist::fs::create_private_dir(&self.logs).map_err(failed)?;
+        busfactory_core::persist::fs::create_private_dir(&self.logs).map_err(failed)?;
         let log = self.logs.join(format!("{}.log", Uuid::now_v7()));
         let child = Command::new(cli)
             .arg("--cwd")

@@ -1,4 +1,4 @@
-attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false evidence=#1:observed/aibus_scheduler,#7:observed/aibus_scheduler
+attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false evidence=#1:observed/busfactory_scheduler,#7:observed/busfactory_scheduler
   usage input_tokens=2 tokens (reported, result.usage)
   usage output_tokens=4 tokens (reported, result.usage)
   usage cache_creation_input_tokens=6665 tokens (reported, result.usage)
@@ -7,12 +7,12 @@ attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false ev
   usage duration_ms=624 ms (reported, result.duration_ms)
   usage cost_usd=0.00144902 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd=unknown usd (unknown, not reported by the CLI)
-agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f role=lead status=process_exited evidence=#2:observed/cli_stream,#5:correlated/hook,#6:observed/aibus_scheduler
+agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f role=lead status=process_exited evidence=#2:observed/cli_stream,#5:correlated/hook,#6:observed/busfactory_scheduler
 timeline
-#1 2026-11-14T21:20:14.447Z - attempt_started observed aibus_scheduler agent=-
+#1 2026-11-14T21:20:14.447Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:20:14.646Z - agent_started observed cli_stream agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
 #3 2026-11-14T21:20:15.194Z 2026-11-14T21:20:15.193Z message_chunk observed cli_stream agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
 #4 2026-11-14T21:20:15.225Z - usage_reported observed cli_stream agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
 #5 2026-11-14T21:20:15.875Z - agent_started correlated hook agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f corroborates
-#6 2026-11-14T21:20:15.875Z - agent_stopped observed aibus_scheduler agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
-#7 2026-11-14T21:20:15.875Z - attempt_completed observed aibus_scheduler agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
+#6 2026-11-14T21:20:15.875Z - agent_stopped observed busfactory_scheduler agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f
+#7 2026-11-14T21:20:15.875Z - attempt_completed observed busfactory_scheduler agent=4e7753d6-e214-44ba-ad50-7b0747e5bf1f

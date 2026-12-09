@@ -12,7 +12,7 @@ max_cost_usd: 12.5
 skills: [rust, review, rust]
 memory: project
 background: false
-initial_prompt: Read AIBUS.md and tell me what is open.
+initial_prompt: Read BUSFACTORY.md and tell me what is open.
 auto_compact_at: 150000
 disallowed_tools:
   - bash(rm *)

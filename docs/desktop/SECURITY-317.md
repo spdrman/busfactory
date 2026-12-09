@@ -48,7 +48,7 @@ this. There is no native confirmation dialog.
 | Navigation | **Fixed here.** The window could navigate anywhere: a CSP does not cover that. It now stays on the app's own origin (plus Vite under `tauri dev`) | `boundary_317::the_window_only_navigates_to_the_app_itself` |
 | Which `busfactory` runs | Next to the app, else `PATH`; absolute directories, a file others can't write. **Fixed here:** a file in a world-writable directory is refused too | `boundary_317::the_command_is_not_taken_from_a_directory_others_can_write` |
 | External links | Extension manifests now bring links. `ExternalLink` accepts plain https only, without credentials, control or bidi characters. There is no host command to open one, so in the app a click may do nothing | `desktop/src/shell/ExternalLink.test.tsx`, manifest validation |
-| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, extension summaries and link labels, the waterfall's agent and tool ids, the designer's listing, findings, diff, gate commands and refusals, and the replay, compare and diagnostics replies. The cleaned ids still filter and expand. **One exception:** the designer's draft is the text being edited, so its fields arrive as written | `aibus-bridge/tests/clean_317.rs`; the rest read by hand |
+| Untrusted text | React renders it as text. No `dangerouslySetInnerHTML`, `innerHTML`, `eval` or markdown renderer in `desktop/src`. **Fixed here:** control, bidi and zero-width characters are written out in trace ids, times and gap reasons, workflow and project names, extension summaries and link labels, the waterfall's agent and tool ids, the designer's listing, findings, diff, gate commands and refusals, and the replay, compare and diagnostics replies. The cleaned ids still filter and expand. **One exception:** the designer's draft is the text being edited, so its fields arrive as written | `busfactory-bridge/tests/clean_317.rs`; the rest read by hand |
 | Paths | **Fixed here:** asking for an unknown run answered with the full trace directory. Control errors strip the app's own directories (`Dirs::scrub`), the designer's strip the project and config directories, and artifacts never cross as paths | `clean_317`, `designer_309` |
 | Stored state | `localStorage` holds theme, workspace and dock layout only | `desktop/src/shell/prefs.ts` |
 | Logs | The host prints its Tauri and webview versions. A launched run's stderr goes to a file in a private cache directory; its last line, redacted, is shown when it fails | `src-tauri/src/controls.rs` |
@@ -58,7 +58,7 @@ this. There is no native confirmation dialog.
 - No bridge DTO has a field named for a credential, payload or path
   (`commands_310::no_bridge_dto_has_a_field_for_a_credential_a_payload_or_a_path_310`), and no reply for
   the fixture carries one. The first is a check on field names, not on values.
-- The trace store redacts before it writes (`aibus-trace/src/store.rs`), and control messages go through
+- The trace store redacts before it writes (`busfactory-trace/src/store.rs`), and control messages go through
   the redactor again. Redaction is best effort for a secret nobody registered.
 - A kept payload crosses only a page at a time, redacted again, with private reasoning left out (#311).
 - The designer neither opens nor saves a workflow that looks like it holds a credential.
@@ -88,7 +88,7 @@ accepts `[a-z0-9_-]` names for them.)
 | D7 | The last line of a failed run's stderr can name a file outside the directories that are stripped | follow-up |
 | D8 | `provider_probe` has no limit on how many run at once | follow-up |
 | D9 | `artifact_open` finds `open`/`xdg-open` on `PATH` without the directory check `busfactory` gets, and checks the file before the other program opens it, so it can change in between | follow-up |
-| D10 | The designer refuses a workflow file that is a link, but by reading the code it follows a linked `.aibus/workflows` or `exports` directory, so a project could redirect a save. Not tested | follow-up |
+| D10 | The designer refuses a workflow file that is a link, but by reading the code it follows a linked `.busfactory/workflows` or `exports` directory, so a project could redirect a save. Not tested | follow-up |
 | D11 | Draft fields show hidden characters as they are in the editor. The diff and gate list a person reviews before saving write them out | accepted: escaping them would change the file |
 
 ## Dependencies fixed here
@@ -97,7 +97,7 @@ accepts `[a-z0-9_-]` names for them.)
 `serde_json` 1.0.154 (RUSTSEC-2026-0649, -0650), `cookie` 0.18.2 (RUSTSEC-2026-0594) and a yanked
 `pin-project-lite`. All are updated. The root `Cargo.lock` has the same `serde_json` and
 `pin-project-lite` fixes, and `wasmtime` moved from 36.0.21 to 36.0.24 (RUSTSEC-2026-0633 to -0648),
-with floors in `aibus-testkit/tests/workspace.rs`. `proc-macro-error` (unmaintained, build time, through
+with floors in `busfactory-testkit/tests/workspace.rs`. `proc-macro-error` (unmaintained, build time, through
 Tauri's GTK3 bindings) is ignored until 2027-03-08.
 
 ## Compliance checklist

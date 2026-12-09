@@ -1,5 +1,5 @@
-# schema: aibus://schema/workflow v1
-# written through aibus, 2023-11-14T22:13:20.000Z
+# schema: busfactory://schema/workflow v1
+# written through busfactory, 2023-11-14T22:13:20.000Z
 name = "review"
 description = "Find what changed, then review it"
 

@@ -2,11 +2,11 @@
 # Run the whole installer test suite in containers on the docker host (MARS by default) through
 # libviprs/tools/nas.sh. Nothing executes on this machine except ssh and the nas.sh wrapper.
 #
-#   tests/installers/run.sh [scratch-name]      default scratch name: aibus-r2
+#   tests/installers/run.sh [scratch-name]      default scratch name: busfactory-r2
 set -euo pipefail
 
 nas=${NAS_SH:-$HOME/workspace/libviprs/tools/nas.sh}
-name=${1:-aibus-r2}
+name=${1:-busfactory-r2}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 t=tests/installers
 status=0

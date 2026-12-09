@@ -1,12 +1,12 @@
-// The designer's calls and its edits to a draft. The DTOs come from Rust (aibus-bridge); reading,
+// The designer's calls and its edits to a draft. The DTOs come from Rust (busfactory-bridge); reading,
 // validating, diffing and writing the file are all Rust's (#309). Nothing here judges a workflow.
 import { invoke } from "@tauri-apps/api/core";
-import type { DesignerCommand } from "../../../../crates/aibus-bridge/bindings/DesignerCommand";
-import type { DesignerReply } from "../../../../crates/aibus-bridge/bindings/DesignerReply";
-import type { DesignerResponse } from "../../../../crates/aibus-bridge/bindings/DesignerResponse";
-import type { Draft } from "../../../../crates/aibus-bridge/bindings/Draft";
-import type { DraftStep } from "../../../../crates/aibus-bridge/bindings/DraftStep";
-import { BRIDGE_SCHEMA, type Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { DesignerCommand } from "../../../../crates/busfactory-bridge/bindings/DesignerCommand";
+import type { DesignerReply } from "../../../../crates/busfactory-bridge/bindings/DesignerReply";
+import type { DesignerResponse } from "../../../../crates/busfactory-bridge/bindings/DesignerResponse";
+import type { Draft } from "../../../../crates/busfactory-bridge/bindings/Draft";
+import type { DraftStep } from "../../../../crates/busfactory-bridge/bindings/DraftStep";
+import { BRIDGE_SCHEMA, type Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 
 export const tauriDesigner: Invoke = (request) => invoke<string>("designer", { request });
 
@@ -27,8 +27,8 @@ export const newStep = (agent: string): DraftStep => ({
   model: null,
   gate: null,
   retries: 0,
-  runtime: "aibus",
-  mode: "aibus_managed",
+  runtime: "busfactory",
+  mode: "busfactory_managed",
   parent: null,
   requires: [],
   isolation: "none",

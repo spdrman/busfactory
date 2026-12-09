@@ -54,7 +54,7 @@ run() {
   h=$t/$1; shift
   mkdir -p "$h"
   # shellcheck disable=SC2086 # $ARGS is zero or one option word
-  env HOME="$h" PATH="$t/shim:$PATH" AIBUS_RELEASE_BASE="$base/ok" "$@" sh "$repo/install.sh" $ARGS >"$h.out" 2>&1
+  env HOME="$h" PATH="$t/shim:$PATH" BUSFACTORY_RELEASE_BASE="$base/ok" "$@" sh "$repo/install.sh" $ARGS >"$h.out" 2>&1
 }
 ARGS=
 out() { cat "$t/$1.out"; }
@@ -64,7 +64,7 @@ if command -v curl >/dev/null 2>&1; then echo "# downloader: curl"; else echo "#
 # shellcheck disable=SC2016
 {
   # 1. good install, musl preferred on x86_64 Linux
-  run a AIBUS_VERSION=0.1.0
+  run a BUSFACTORY_VERSION=0.1.0
   expect "good install exits 0 and installs" test -x "$t/a/.local/bin/busfactory"
   expect "linux x86_64 gets the musl build" has "busfactory 0.1.0 x86_64-unknown-linux-musl" "$t/a.out"
   expect "sha256 reported" has "sha256 ok" "$t/a.out"
@@ -78,27 +78,27 @@ if command -v curl >/dev/null 2>&1; then echo "# downloader: curl"; else echo "#
   expect "latest resolves" has "busfactory 0.1.0 x86_64-unknown-linux-musl" "$t/b.out"
 
   # 3. glibc only when asked, and aarch64 / macOS targets
-  run c AIBUS_VERSION=0.1.0 AIBUS_LIBC=gnu
-  expect "AIBUS_LIBC=gnu picks glibc" has "busfactory 0.1.0 x86_64-unknown-linux-gnu" "$t/c.out"
-  ARGS=--gnu run c2 AIBUS_VERSION=0.1.0
+  run c BUSFACTORY_VERSION=0.1.0 BUSFACTORY_LIBC=gnu
+  expect "BUSFACTORY_LIBC=gnu picks glibc" has "busfactory 0.1.0 x86_64-unknown-linux-gnu" "$t/c.out"
+  ARGS=--gnu run c2 BUSFACTORY_VERSION=0.1.0
   expect "--gnu picks glibc" has "busfactory 0.1.0 x86_64-unknown-linux-gnu" "$t/c2.out"
-  run d AIBUS_VERSION=0.1.0 FAKE_M=aarch64
+  run d BUSFACTORY_VERSION=0.1.0 FAKE_M=aarch64
   expect "linux aarch64 gets glibc build" has "busfactory 0.1.0 aarch64-unknown-linux-gnu" "$t/d.out"
-  run e AIBUS_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64
+  run e BUSFACTORY_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=arm64
   expect "macOS arm64 target" has "busfactory 0.1.0 aarch64-apple-darwin" "$t/e.out"
-  run e2 AIBUS_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=x86_64
+  run e2 BUSFACTORY_VERSION=0.1.0 FAKE_S=Darwin FAKE_M=x86_64
   expect "macOS x86_64 target" has "busfactory 0.1.0 x86_64-apple-darwin" "$t/e2.out"
-  run e3 AIBUS_VERSION=v0.1.0
-  expect "leading v in AIBUS_VERSION is accepted" test -x "$t/e3/.local/bin/busfactory"
+  run e3 BUSFACTORY_VERSION=v0.1.0
+  expect "leading v in BUSFACTORY_VERSION is accepted" test -x "$t/e3/.local/bin/busfactory"
 
   # 4. wrong checksum is refused and nothing is installed
-  refuse "wrong checksum fails" run f AIBUS_VERSION=0.1.0 AIBUS_RELEASE_BASE="$base/bad"
+  refuse "wrong checksum fails" run f BUSFACTORY_VERSION=0.1.0 BUSFACTORY_RELEASE_BASE="$base/bad"
   expect "mismatch is reported" has "checksum mismatch" "$t/f.out"
   refuse "nothing installed after mismatch" test -e "$t/f/.local/bin/busfactory"
-  refuse "missing SHA256SUMS entry fails" run f2 AIBUS_VERSION=0.1.0 AIBUS_RELEASE_BASE="$base/nosum"
+  refuse "missing SHA256SUMS entry fails" run f2 BUSFACTORY_VERSION=0.1.0 BUSFACTORY_RELEASE_BASE="$base/nosum"
   expect "missing entry is reported" has "no entry" "$t/f2.out"
   refuse "nothing installed without an entry" test -e "$t/f2/.local/bin/busfactory"
-  refuse "unknown version fails" run f3 AIBUS_VERSION=9.9.9
+  refuse "unknown version fails" run f3 BUSFACTORY_VERSION=9.9.9
   refuse "nothing installed for unknown version" test -e "$t/f3/.local/bin/busfactory"
 
   # 5. unsupported platforms
@@ -109,28 +109,28 @@ if command -v curl >/dev/null 2>&1; then echo "# downloader: curl"; else echo "#
 
   # 6. upgrade: re-run with a newer release
   sh "$here/make-fake-release.sh" "$t/www/ok" 0.1.1
-  run a AIBUS_VERSION=0.1.1
+  run a BUSFACTORY_VERSION=0.1.1
   expect "upgrade replaces the binary" test "$("$t/a/.local/bin/busfactory")" = "busfactory 0.1.1 x86_64-unknown-linux-musl"
-  run a2 AIBUS_INSTALL_DIR="$t/a/.local/bin"
+  run a2 BUSFACTORY_INSTALL_DIR="$t/a/.local/bin"
   expect "latest after publishing 0.1.1 is 0.1.1" test "$("$t/a/.local/bin/busfactory")" = "busfactory 0.1.1 x86_64-unknown-linux-musl"
   refuse "no staging file left behind" test "$(ls -A "$t/a/.local/bin")" != "busfactory"
 
   # 7. uninstall (and uninstalling twice)
-  ARGS=--uninstall run a AIBUS_INSTALL_DIR="$t/a/.local/bin"
+  ARGS=--uninstall run a BUSFACTORY_INSTALL_DIR="$t/a/.local/bin"
   refuse "uninstall removes the binary" test -e "$t/a/.local/bin/busfactory"
-  ARGS=--uninstall run a AIBUS_INSTALL_DIR="$t/a/.local/bin"
+  ARGS=--uninstall run a BUSFACTORY_INSTALL_DIR="$t/a/.local/bin"
   expect "second uninstall is a no-op" has "nothing to remove" "$t/a.out"
 
-  # 8. AIBUS_INSTALL_DIR, creating directories
-  run h AIBUS_VERSION=0.1.0 AIBUS_INSTALL_DIR="$t/h/deep/er/bin"
+  # 8. BUSFACTORY_INSTALL_DIR, creating directories
+  run h BUSFACTORY_VERSION=0.1.0 BUSFACTORY_INSTALL_DIR="$t/h/deep/er/bin"
   expect "custom dir is created and used" test -x "$t/h/deep/er/bin/busfactory"
 
   # 9. PATH handling
-  ARGS=--modify-path run i AIBUS_VERSION=0.1.0
+  ARGS=--modify-path run i BUSFACTORY_VERSION=0.1.0
   expect "--modify-path writes ~/.profile" has "export PATH=\"$t/i/.local/bin:" "$t/i/.profile"
-  ARGS=--modify-path run i2 AIBUS_VERSION=0.1.0 AIBUS_NO_MODIFY_PATH=1
-  refuse "AIBUS_NO_MODIFY_PATH=1 wins over --modify-path" test -e "$t/i2/.profile"
-  run i3 AIBUS_VERSION=0.1.0 PATH="$t/shim:$t/i3/.local/bin:$PATH"
+  ARGS=--modify-path run i2 BUSFACTORY_VERSION=0.1.0 BUSFACTORY_NO_MODIFY_PATH=1
+  refuse "BUSFACTORY_NO_MODIFY_PATH=1 wins over --modify-path" test -e "$t/i2/.profile"
+  run i3 BUSFACTORY_VERSION=0.1.0 PATH="$t/shim:$t/i3/.local/bin:$PATH"
   refuse "no PATH hint when the dir is already on PATH" has "export PATH=" "$t/i3.out"
   refuse "unknown option rejected" env HOME="$t/j" sh "$repo/install.sh" --bogus
 
@@ -142,9 +142,9 @@ case " $* " in *" verify-blob --bundle "*) exit 0 ;; esac
 exit 2
 EOF
   chmod +x "$t/shim/cosign"
-  run k AIBUS_VERSION=0.1.0
+  run k BUSFACTORY_VERSION=0.1.0
   expect "cosign on PATH is used" has "cosign signature ok" "$t/k.out"
-  refuse "failing cosign aborts" run k2 AIBUS_VERSION=0.1.0 COSIGN_FAIL=1
+  refuse "failing cosign aborts" run k2 BUSFACTORY_VERSION=0.1.0 COSIGN_FAIL=1
   expect "cosign failure is reported" has "cosign signature check failed" "$t/k2.out"
   refuse "nothing installed after cosign failure" test -e "$t/k2/.local/bin/busfactory"
   rm "$t/shim/cosign"
@@ -152,14 +152,14 @@ EOF
   # 11. a truncated script runs nothing
   lines=$(wc -l <"$repo/install.sh")
   head -n $((lines - 1)) "$repo/install.sh" >"$t/trunc.sh"
-  env HOME="$t/l" PATH="$t/shim:$PATH" AIBUS_RELEASE_BASE="$base/ok" sh "$t/trunc.sh" >"$t/l.out" 2>&1
+  env HOME="$t/l" PATH="$t/shim:$PATH" BUSFACTORY_RELEASE_BASE="$base/ok" sh "$t/trunc.sh" >"$t/l.out" 2>&1
   expect "script without its last line does nothing" test ! -s "$t/l.out"
   refuse "script without its last line installs nothing" test -e "$t/l/.local/bin"
   size=$(wc -c <"$repo/install.sh")
   cut=100
   stray=0
   while [ "$cut" -lt $((size - 12)) ]; do
-    head -c "$cut" "$repo/install.sh" | env HOME="$t/m" PATH="$t/shim:$PATH" AIBUS_RELEASE_BASE="$base/ok" sh >/dev/null 2>&1
+    head -c "$cut" "$repo/install.sh" | env HOME="$t/m" PATH="$t/shim:$PATH" BUSFACTORY_RELEASE_BASE="$base/ok" sh >/dev/null 2>&1
     [ ! -e "$t/m/.local/bin" ] || stray=$((stray + 1))
     cut=$((cut + 97))
   done

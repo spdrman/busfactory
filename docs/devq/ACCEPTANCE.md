@@ -8,7 +8,7 @@ devq is a **preview**. Everything that needed a real Swarm ran on a two node lab
 
 | Kind | What | Result |
 |---|---|---|
-| tests, fake backend and mock Docker API | every devq test target of `aibus-devq-core`, `aibus-devq`, `aibus-devq-runner`, the devq tests of `aibus`, `aibus-mcp`, `aibus-tui` and `aibus-core`, and the lock floor test | 211 passed, 0 failed on x86_64 in a container, before the staging fix; its own test and the CLI, snapshot and MCP targets passed again after it |
+| tests, fake backend and mock Docker API | every devq test target of `busfactory-devq-core`, `busfactory-devq`, `busfactory-devq-runner`, the devq tests of `busfactory`, `busfactory-mcp`, `busfactory-tui` and `busfactory-core`, and the lock floor test | 211 passed, 0 failed on x86_64 in a container, before the staging fix; its own test and the CLI, snapshot and MCP targets passed again after it |
 | lab, `test-413` | the Swarm backend on a real Swarm | passed, 8 of 8 ([transcript](data/413-lab-20261208T162711Z.log)) |
 | lab, `demo-414` | two clients, queueing, restart, cancel | passed ([transcript](data/414-demo-20261208T164313Z.log)) |
 | lab, `reliability-419` | the Swarm's own behaviour under flood and partition | passed ([output](data/424-reliability-419.log)) |

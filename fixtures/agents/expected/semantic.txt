@@ -5,4 +5,4 @@ error: corpus/semantic/router_on_worker.md: router: router settings are only for
 error: corpus/semantic/twin_b.md: name: `twin` is already defined in corpus/semantic/twin_a.md
 error: corpus/semantic/unknown_account.md: account: account `nobody` does not exist
 error: corpus/semantic/unknown_model.md: model: model `nonexistent-9` does not resolve on any account
-warning: corpus/semantic/unknown_tool.md: tools: `tools` lists `teleport`, which aibus has no tool for, so it is ignored
+warning: corpus/semantic/unknown_tool.md: tools: `tools` lists `teleport`, which busfactory has no tool for, so it is ignored

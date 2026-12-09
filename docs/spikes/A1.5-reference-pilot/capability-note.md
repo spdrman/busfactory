@@ -1,6 +1,6 @@
 # Capability note: Claude Code as an external runtime (#285)
 
-Evidence date 2026-11-15. Every number carries its data quality (invariant 9): **reported** (the vendor said so), **derived** (aibus measured or counted it), **estimated** (a list-price or client-side estimate), **unknown**. Evidence levels on events are the spec's: observed, correlated, inferred, unavailable. The machine-readable version of most of this is `fixtures/claude-code/reference-285/scorecard.json` (version 1.0.0).
+Evidence date 2026-11-15. Every number carries its data quality (invariant 9): **reported** (the vendor said so), **derived** (busfactory measured or counted it), **estimated** (a list-price or client-side estimate), **unknown**. Evidence levels on events are the spec's: observed, correlated, inferred, unavailable. The machine-readable version of most of this is `fixtures/claude-code/reference-285/scorecard.json` (version 1.0.0).
 
 ## Demonstrated
 
@@ -14,9 +14,9 @@ Evidence date 2026-11-15. Every number carries its data quality (invariant 9): *
 | Overlapping children and a concurrent stderr stream | Case 06 | Recorded 07-deleg. The case where a backlog was dropped after exit (#324) is fixed by #326, and its test passes |
 | Malformed, truncated, invalid-UTF-8 and unknown events become labelled gaps and warnings, graph unchanged | Case 07 | Recorded 06-basic with damage inserted |
 | Missing usage stays `unknown` in the store, the projection and the fleet row; nothing is zero-filled | Case 08 | Recorded with usage removed |
-| Denied permission is an observed `tool_failed`; aibus never invents an approval; the argv never carries a bypass flag | Case 09 | Recorded real (09-denied) plus the compiled plan |
+| Denied permission is an observed `tool_failed`; busfactory never invents an approval; the argv never carries a bypass flag | Case 09 | Recorded real (09-denied) plus the compiled plan |
 | Offline replay of a stored trace: no provider, no process, empty `PATH`, byte for byte repeatable, `--events` equals the store; rerun refused | Case 10 | Recorded real, stored by the real store |
-| Credentials: never read, copied or stored | `aibus-supervisor/tests/credentials.rs` (#282) | Test |
+| Credentials: never read, copied or stored | `busfactory-supervisor/tests/credentials.rs` (#282) | Test |
 
 ## Unsupported or not shown
 
@@ -24,12 +24,12 @@ Evidence date 2026-11-15. Every number carries its data quality (invariant 9): *
 |---|---|
 | Deterministic re-execution | Not claimed. A rerun is a new attempt and may differ; `runs rerun` is refused |
 | Vendor-state or session resume | Not claimed. Native children run inside the lead process (one `claude` process in the spike's `ps` samples) and die with it; they cannot be signalled or resumed one at a time |
-| Interactive approval through aibus | Untested. Only `--permission-prompts none` (auto-deny) is used and recorded |
+| Interactive approval through busfactory | Untested. Only `--permission-prompts none` (auto-deny) is used and recorded |
 | Native agent teams under `-p` | Not available: a "team" request ran as two ordinary subagents (#281, runs 12 to 14) |
 | Hook delivery in a live run | Not shown. The recordings have hooks (written by a project settings file in the spike); the live run saw the stream only. Inline `--settings` is untried |
 | Foreground or background subagents as a host control | Not available. `run_in_background` is a model field; asking in the prompt worked once |
 | Per-child cost and model-level cost | Per-child usage comes from `task_notification` (reported); model-level cost is not exposed. `total_cost_usd` is a list-price **estimate**, billed cost **unknown** |
-| Timestamps on system and hook events | None from the CLI; `observed_at` is aibus's clock, `occurred_at` stays empty rather than copied |
+| Timestamps on system and hook events | None from the CLI; `observed_at` is busfactory's clock, `occurred_at` stays empty rather than copied |
 | Transcript reading (`transcript_path`) | Not attempted (it lives under the user's config dir) |
 | A full workflow run through the scheduler | Not possible until #288: `repo-review` plans (`runnable_now: false`) |
 | Other CLIs | codex 0.167.0 and kimi 2.5.2 present, gemini not on PATH; no extension until #287 |
@@ -37,7 +37,7 @@ Evidence date 2026-11-15. Every number carries its data quality (invariant 9): *
 
 ## Event-fidelity coverage
 
-From the ten spike recordings fed through the normaliser (with hooks where recorded), 12 of the spec's 21 event kinds are produced (counts here are derived: aibus counted them from the stored traces): `attempt_started`, `attempt_completed`, `attempt_failed`, `agent_started`, `agent_stopped`, `task_delegated`, `message_chunk`, `tool_started`, `tool_completed`, `tool_failed`, `usage_reported`, `gap_detected`. The cases add `trace_warning` (stderr, unknown event types, store repairs) for 13.
+From the ten spike recordings fed through the normaliser (with hooks where recorded), 12 of the spec's 21 event kinds are produced (counts here are derived: busfactory counted them from the stored traces): `attempt_started`, `attempt_completed`, `attempt_failed`, `agent_started`, `agent_stopped`, `task_delegated`, `message_chunk`, `tool_started`, `tool_completed`, `tool_failed`, `usage_reported`, `gap_detected`. The cases add `trace_warning` (stderr, unknown event types, store repairs) for 13.
 
 Not produced, and why:
 
@@ -49,7 +49,7 @@ Not produced, and why:
 | `artifact_created` | Worktrees and artifacts (#290) |
 | `auth_required` | The recordings were all signed in. It is covered by `host.rs` tests (a login prompt on stderr, an auth-error result), not by the corpus |
 
-Events by origin across the recordings (derived counts): `cli_stream` 149, `hook` 76, `aibus_scheduler` 30, `derived` 2. Child ends that the CLI does not report (children die with the process) are `inferred` and say so; a killed stream is a `gap_detected` at the `unavailable` level. Stream types counted but given no event of their own: `hook_started`, `hook_response`, `task_progress`, `task_updated`, `rate_limit_event`.
+Events by origin across the recordings (derived counts): `cli_stream` 149, `hook` 76, `busfactory_scheduler` 30, `derived` 2. Child ends that the CLI does not report (children die with the process) are `inferred` and say so; a killed stream is a `gap_detected` at the `unavailable` level. Stream types counted but given no event of their own: `hook_started`, `hook_response`, `task_progress`, `task_updated`, `rate_limit_event`.
 
 ## CLI version constraints
 

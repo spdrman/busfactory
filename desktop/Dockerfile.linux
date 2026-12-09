@@ -2,8 +2,8 @@
 # WebKitGTK 4.1 dev packages Tauri 2 links against, and a virtual X server for running the app
 # headless. Sources are bind-mounted, never copied in, so one image serves gates, builds and runs:
 #
-#   docker build --platform linux/amd64 -f desktop/Dockerfile.linux -t aibus-desktop-linux desktop
-#   docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src/desktop aibus-desktop-linux \
+#   docker build --platform linux/amd64 -f desktop/Dockerfile.linux -t busfactory-desktop-linux desktop
+#   docker run --rm --platform linux/amd64 -v "$PWD":/src -w /src/desktop busfactory-desktop-linux \
 #     sh linux.sh all
 #
 # See desktop/linux.sh for the steps and docs/desktop/B1.1-go-no-go.md for what they showed.

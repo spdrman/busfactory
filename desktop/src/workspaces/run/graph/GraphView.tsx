@@ -1,7 +1,7 @@
 import { Controls, ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Visibility } from "../../../../../crates/aibus-bridge/bindings/Visibility";
+import type { Visibility } from "../../../../../crates/busfactory-bridge/bindings/Visibility";
 import { useOnScreen } from "../../../shell/useOnScreen";
 import { useTrace } from "../../trace/context";
 import { layout, NODE_H, NODE_W } from "./layout";

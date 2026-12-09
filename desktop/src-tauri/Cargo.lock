@@ -18,148 +18,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aibus-bridge"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-extension",
- "aibus-trace",
- "serde",
- "serde_json",
- "ts-rs",
- "uuid",
-]
-
-[[package]]
-name = "aibus-core"
-version = "0.3.0"
-dependencies = [
- "aibus-graph",
- "aibus-provider",
- "async-trait",
- "base64 0.22.1",
- "bytes",
- "fs4",
- "globset",
- "grep-regex",
- "grep-searcher",
- "ignore",
- "indexmap 2.14.2",
- "regex",
- "rusqlite",
- "rustix 1.1.6",
- "serde",
- "serde_ignored",
- "serde_json",
- "sha2 0.10.9",
- "smol_str",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 0.8.2",
- "toml_edit 0.22.27",
- "tracing",
- "tracing-subscriber",
- "ts-rs",
- "ulid",
- "uuid",
- "yaml-rust2",
- "zstd",
-]
-
-[[package]]
-name = "aibus-desktop"
-version = "0.3.0"
-dependencies = [
- "aibus-bridge",
- "aibus-core",
- "aibus-extension",
- "aibus-supervisor",
- "aibus-trace",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "aibus-extension"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-supervisor",
- "aibus-trace",
- "regex",
- "ring",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "toml 0.8.2",
- "uuid",
-]
-
-[[package]]
-name = "aibus-graph"
-version = "0.3.0"
-dependencies = [
- "base64 0.22.1",
- "indexmap 2.14.2",
- "serde",
- "smol_str",
-]
-
-[[package]]
-name = "aibus-provider"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "bytes",
- "ron",
- "serde",
- "serde_json",
- "smol_str",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "ulid",
- "zeroize",
-]
-
-[[package]]
-name = "aibus-supervisor"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "aibus-trace",
- "regex",
- "rustix 1.1.6",
- "serde_json",
- "signal-hook",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "aibus-trace"
-version = "0.3.0"
-dependencies = [
- "aibus-core",
- "fs4",
- "rustix 1.1.6",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "uuid",
-]
-
-[[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -387,6 +245,148 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+
+[[package]]
+name = "busfactory-bridge"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-extension",
+ "busfactory-trace",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-core"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "busfactory-graph",
+ "busfactory-provider",
+ "bytes",
+ "fs4",
+ "globset",
+ "grep-regex",
+ "grep-searcher",
+ "ignore",
+ "indexmap 2.14.2",
+ "regex",
+ "rusqlite",
+ "rustix 1.1.6",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "sha2 0.10.9",
+ "smol_str",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "toml_edit 0.22.27",
+ "tracing",
+ "tracing-subscriber",
+ "ts-rs",
+ "ulid",
+ "uuid",
+ "yaml-rust2",
+ "zstd",
+]
+
+[[package]]
+name = "busfactory-desktop"
+version = "0.3.0"
+dependencies = [
+ "busfactory-bridge",
+ "busfactory-core",
+ "busfactory-extension",
+ "busfactory-supervisor",
+ "busfactory-trace",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-extension"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-supervisor",
+ "busfactory-trace",
+ "regex",
+ "ring",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "toml 0.8.2",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-graph"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "indexmap 2.14.2",
+ "serde",
+ "smol_str",
+]
+
+[[package]]
+name = "busfactory-provider"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "ron",
+ "serde",
+ "serde_json",
+ "smol_str",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ulid",
+ "zeroize",
+]
+
+[[package]]
+name = "busfactory-supervisor"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "busfactory-trace",
+ "regex",
+ "rustix 1.1.6",
+ "serde_json",
+ "signal-hook",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "busfactory-trace"
+version = "0.3.0"
+dependencies = [
+ "busfactory-core",
+ "fs4",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+]
 
 [[package]]
 name = "bytemuck"

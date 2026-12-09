@@ -1,9 +1,9 @@
 // The provider and runtime commands of the host (#312). The webview sends ids, the task text and
 // an answer; the host builds every argument and checks it again.
 import { invoke } from "@tauri-apps/api/core";
-import type { ControlsDto } from "../../../crates/aibus-bridge/bindings/ControlsDto";
-import type { ProbeDto } from "../../../crates/aibus-bridge/bindings/ProbeDto";
-import type { ProvidersDto } from "../../../crates/aibus-bridge/bindings/ProvidersDto";
+import type { ControlsDto } from "../../../crates/busfactory-bridge/bindings/ControlsDto";
+import type { ProbeDto } from "../../../crates/busfactory-bridge/bindings/ProbeDto";
+import type { ProvidersDto } from "../../../crates/busfactory-bridge/bindings/ProvidersDto";
 
 export type Answer =
   | { kind: "approve"; step: string; holds: string[] }

@@ -11,7 +11,7 @@ COPYFILE_DISABLE=1 tar -cf - --exclude=./.git --exclude=./target --exclude=./des
   | docker run --rm -i ${DEVQ_BUILD_DOCKER_ARGS:-} "${DEVQ_BUILD_IMAGE:-rust:1.89-bookworm}" sh -c '
       set -e
       mkdir /src && cd /src && tar -xf -
-      cargo build --release --locked -p aibus --target-dir /src/target >&2
+      cargo build --release --locked -p busfactory --target-dir /src/target >&2
       tar -C /src/target/release -cf - busfactory' \
   | tar -xf - -C "$out"
 echo "built $out/busfactory"

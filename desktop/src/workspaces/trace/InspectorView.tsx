@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { GraphNodeDto } from "../../../../crates/aibus-bridge/bindings/GraphNodeDto";
-import { loadAgentTools, loadEdge } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { GraphNodeDto } from "../../../../crates/busfactory-bridge/bindings/GraphNodeDto";
+import { loadAgentTools, loadEdge } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { duration } from "../../data/format";
 import { useLatest } from "../../data/useLatest";
 import { statusOf } from "../run/graph/model";

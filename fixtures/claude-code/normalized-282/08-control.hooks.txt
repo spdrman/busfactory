@@ -1,4 +1,4 @@
-attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false evidence=#1:observed/aibus_scheduler,#41:observed/aibus_scheduler
+attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false evidence=#1:observed/busfactory_scheduler,#41:observed/busfactory_scheduler
   usage input_tokens=2 tokens (reported, result.usage)
   usage output_tokens=18 tokens (reported, result.usage)
   usage cache_creation_input_tokens=1193 tokens (reported, result.usage)
@@ -7,7 +7,7 @@ attempt 00000000-0000-0000-0000-000002820002 status=completed reconcile=false ev
   usage duration_ms=540 ms (reported, result.duration_ms)
   usage cost_usd=0.00111874 usd (estimated, result.total_cost_usd (client-side list-price estimate))
   usage billed_cost_usd=unknown usd (unknown, not reported by the CLI)
-agent ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead status=process_exited evidence=#2:observed/cli_stream,#27:correlated/hook,#40:observed/aibus_scheduler
+agent ad2fb91a-964e-4b20-811b-f4dca1e293ba role=lead status=process_exited evidence=#2:observed/cli_stream,#27:correlated/hook,#40:observed/busfactory_scheduler
 agent afece359be7524b1b role=reader-a status=async_launched evidence=#4:observed/cli_stream,#5:observed/cli_stream,#20:observed/cli_stream,#21:observed/cli_stream,#29:correlated/hook,#30:correlated/hook,#39:correlated/hook
 agent a1c7aad2f3553f7f5 role=reader-b status=async_launched evidence=#7:observed/cli_stream,#8:observed/cli_stream,#17:observed/cli_stream,#18:observed/cli_stream,#32:correlated/hook,#33:correlated/hook,#38:correlated/hook
 edge ad2fb91a-964e-4b20-811b-f4dca1e293ba -> afece359be7524b1b via toolu_017fPcAfP8kKoivQYnotHvMM level=observed cross_checked=true sources=#3:observed/cli_stream,#4:observed/cli_stream,#28:correlated/hook,#29:correlated/hook
@@ -16,7 +16,7 @@ tool toolu_01CXuvcN6XnXCayi4PBE1tj1 agent=afece359be7524b1b name=Read outcome=co
 tool toolu_01JzDDYn8trZ3u2vARN28wvn agent=a1c7aad2f3553f7f5 name=Read outcome=completed evidence=#12:observed/cli_stream,#13:observed/cli_stream,#36:correlated/hook,#37:correlated/hook
 gap #15 reasoning_not_exposed
 timeline
-#1 2026-11-14T21:18:44.372Z - attempt_started observed aibus_scheduler agent=-
+#1 2026-11-14T21:18:44.372Z - attempt_started observed busfactory_scheduler agent=-
 #2 2026-11-14T21:18:44.577Z - agent_started observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba
 #3 2026-11-14T21:18:45.281Z 2026-11-14T21:18:45.281Z task_delegated observed cli_stream agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba
 #4 2026-11-14T21:18:45.297Z - agent_started observed cli_stream agent=afece359be7524b1b
@@ -55,5 +55,5 @@ timeline
 #37 2026-11-14T21:18:48.057Z - tool_completed correlated hook agent=a1c7aad2f3553f7f5 corroborates
 #38 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=a1c7aad2f3553f7f5 corroborates
 #39 2026-11-14T21:18:48.057Z - agent_stopped correlated hook agent=afece359be7524b1b corroborates
-#40 2026-11-14T21:18:48.057Z - agent_stopped observed aibus_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba
-#41 2026-11-14T21:18:48.057Z - attempt_completed observed aibus_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba
+#40 2026-11-14T21:18:48.057Z - agent_stopped observed busfactory_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba
+#41 2026-11-14T21:18:48.057Z - attempt_completed observed busfactory_scheduler agent=ad2fb91a-964e-4b20-811b-f4dca1e293ba

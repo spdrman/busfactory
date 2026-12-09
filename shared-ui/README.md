@@ -1,13 +1,13 @@
 # shared-ui
 
-Two small packages that aibus and the iAsBuilt webapp both consume, so a dialog or a text field is written once. Nothing in them knows about assets, facilities, GraphQL or a backend... (see "Keeping it neutral" below for how that is held).
+Two small packages that busfactory and the iAsBuilt webapp both consume, so a dialog or a text field is written once. Nothing in them knows about assets, facilities, GraphQL or a backend... (see "Keeping it neutral" below for how that is held).
 
 | Package | What it is |
 | --- | --- |
 | `@sharedui/design-tokens` | Colour, spacing, type and shadow tokens as typed data and as CSS variables (`--ui-*`), light and dark. Also the WCAG contrast helper the tests use. |
 | `@sharedui/react-primitives` | `Button`, `TextBox`, `Checkbox`, `FormRow` / `ReadOnlyRow`, `Dialog` / `DialogActions`, `Tabs`. React 18.3 or 19, peer dependency, no other runtime dependency. |
 
-Both are MIT, versioned with semver (`0.1.0` now), and published independently. `consumers/aibus-smoke` is the aibus consumer: it imports the packages by name, never by path, and doubles as the isolated showcase (`npm run dev -w @sharedui/aibus-smoke`, add `?theme=dark` to force a theme).
+Both are MIT, versioned with semver (`0.1.0` now), and published independently. `consumers/busfactory-smoke` is the busfactory consumer: it imports the packages by name, never by path, and doubles as the isolated showcase (`npm run dev -w @sharedui/busfactory-smoke`, add `?theme=dark` to force a theme).
 
 ## Using them
 
@@ -40,11 +40,11 @@ From `shared-ui/`:
 
 ```sh
 npm install --ignore-scripts
-npm run check                  # build, tests, aibus consumer build, licence gate
+npm run check                  # build, tests, busfactory consumer build, licence gate
 node scripts/webapp-consumer-check.mjs /path/to/iasbuilt/webapp   # the webapp consumer
 ```
 
-The webapp check packs both packages, installs them into a scratch project that uses the webapp's own React, `@types/react` and TypeScript versions and its `tsconfig` options, type-checks a probe that imports every primitive, and renders it on the server. It reads the webapp checkout and changes nothing in it. It runs on a developer machine, not in aibus CI, because the webapp is private.
+The webapp check packs both packages, installs them into a scratch project that uses the webapp's own React, `@types/react` and TypeScript versions and its `tsconfig` options, type-checks a probe that imports every primitive, and renders it on the server. It reads the webapp checkout and changes nothing in it. It runs on a developer machine, not in busfactory CI, because the webapp is private.
 
 ### Keeping it neutral
 

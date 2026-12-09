@@ -2,7 +2,7 @@
 
 use crate::host::{Host, Source};
 
-/// One `aibus_bridge::Request` as JSON in, one `Response` as JSON out. `source` picks between
+/// One `busfactory_bridge::Request` as JSON in, one `Response` as JSON out. `source` picks between
 /// the recorded runs and the fixture replay, so the webview never names a directory. Off the main
 /// thread: the first read of a long run takes a while.
 #[tauri::command(async)]

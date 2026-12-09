@@ -2,8 +2,8 @@
 // runs side by side, and what a recording suggests trying (#315). All reads of what was recorded;
 // nothing here starts a model or a tool, or changes a workflow.
 import { useState } from "react";
-import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { useTrace } from "../trace/context";
 import { CompareView } from "./CompareView";
 import { DiagnosticsView } from "./DiagnosticsView";

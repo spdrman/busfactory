@@ -42,15 +42,15 @@ describe("reopening the last run (#313)", () => {
     await waitFor(() => expect(view.result.current.replay).not.toBeNull());
     expect(view.result.current.source).toBe("runs");
     expect(view.result.current.run).toBe("kept");
-    expect(window.localStorage.getItem("aibus.desktop.v1.run")).toBe(JSON.stringify("kept"));
+    expect(window.localStorage.getItem("busfactory.desktop.v1.run")).toBe(JSON.stringify("kept"));
     // Asked for by hand, the fixture still takes over.
     await act(() => view.result.current.replayFixture());
     expect(view.result.current.source).toBe("fixture");
-    expect(window.localStorage.getItem("aibus.desktop.v1.run")).toBe("null");
+    expect(window.localStorage.getItem("busfactory.desktop.v1.run")).toBe("null");
   });
 
   it("falls back to the fixture when the saved run is gone", async () => {
-    window.localStorage.setItem("aibus.desktop.v1.run", JSON.stringify("deleted"));
+    window.localStorage.setItem("busfactory.desktop.v1.run", JSON.stringify("deleted"));
     const view = renderHook(() => useRunSource());
     await waitFor(() => expect(view.result.current.source).toBe("fixture"));
   });

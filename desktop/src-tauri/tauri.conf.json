@@ -3,7 +3,7 @@
   "productName": "busfactory Desktop",
   "mainBinaryName": "busfactory-desktop",
   "version": "0.3.0",
-  "identifier": "org.devshell.aibus.desktop",
+  "identifier": "org.devshell.busfactory.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",

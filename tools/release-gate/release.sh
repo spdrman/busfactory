@@ -2,7 +2,7 @@
 # shellcheck source=tools/release-gate/lib.sh
 # One release, end to end, stopping at the first failure. Never tags, publishes or merges.
 #
-#   tools/release-gate/release.sh <version> [--dry-run] [--yes] [--key ~/.ssh/aibus-release-attest]
+#   tools/release-gate/release.sh <version> [--dry-run] [--yes] [--key ~/.ssh/busfactory-release-attest]
 #                                 [--host h] [--closes N] [--rerun] [--allow-downgrade]
 #
 #   <version> is X.Y.Z or X.Y.Z-pre.1. It must be greater than the highest v* tag and not lower than the
@@ -164,9 +164,9 @@ else
   export V=$ver
   perl -0pi -e 's/(\[workspace\.package\](?:(?!\n\[).)*?\nversion\s*=\s*")[^"]*(")/$1$ENV{V}$2/s' Cargo.toml
   # path crates are the [[package]] blocks without a source line
-  perl -0pi -e 's/(\[\[package\]\]\nname = "aibus[^"]*"\nversion = ")[^"]*("\n(?!source))/$1$ENV{V}$2/g' Cargo.lock
+  perl -0pi -e 's/(\[\[package\]\]\nname = "busfactory[^"]*"\nversion = ")[^"]*("\n(?!source))/$1$ENV{V}$2/g' Cargo.lock
   [ "$(awk '/^\[/{w=($0=="[workspace.package]")} w&&/^version[ ]*=/{gsub(/^[^"]*"|".*$/,"");print;exit}' Cargo.toml)" = "$ver" ] || fail "could not set the version in Cargo.toml"
-  bad=$(perl -0ne 'while (/\[\[package\]\]\nname = "(aibus[^"]*)"\nversion = "([^"]*)"\n(?!source)/g) { print "$1 $2\n" if $2 ne $ENV{V} }' Cargo.lock)
+  bad=$(perl -0ne 'while (/\[\[package\]\]\nname = "(busfactory[^"]*)"\nversion = "([^"]*)"\n(?!source)/g) { print "$1 $2\n" if $2 ne $ENV{V} }' Cargo.lock)
   [ -z "$bad" ] || fail "Cargo.lock still has path crates at another version: $bad"
   git add Cargo.toml Cargo.lock
   git commit -q -m "Release $tag"

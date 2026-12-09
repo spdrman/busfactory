@@ -1,9 +1,9 @@
 // The numbers of a node and the kept text of an event, for the inspector (#311). Every label of a
 // missing number comes from Rust, so it reads as the TUI does.
 import { useEffect, useRef, useState } from "react";
-import type { MetricsDto } from "../../../../crates/aibus-bridge/bindings/MetricsDto";
-import type { TranscriptDto } from "../../../../crates/aibus-bridge/bindings/TranscriptDto";
-import { loadMetrics, loadTranscript } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { MetricsDto } from "../../../../crates/busfactory-bridge/bindings/MetricsDto";
+import type { TranscriptDto } from "../../../../crates/busfactory-bridge/bindings/TranscriptDto";
+import { loadMetrics, loadTranscript } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { useTrace } from "./context";
 
 /** Rust walks the run for these, so a busy run is asked at most this often. */

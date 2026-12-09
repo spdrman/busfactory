@@ -123,15 +123,15 @@ Every provider error maps to `ProviderError { kind, retryable, retry_after, requ
 
 | Crate | Provider ids | Notes |
 |---|---|---|
-| `aibus-provider` | `fake` | The trait, registry, credential store, and the deterministic fake (10 section 3). |
-| `aibus-provider-anthropic` | `anthropic` | Messages API, SSE streaming, cache breakpoints, thinking, effort. Also serves Bedrock/Vertex through `base_url` + `auth = sigv4|gcloud` in M6. |
-| `aibus-provider-openai` | `openai`, `kimi`, `openai-compatible` | Chat Completions and Responses API dialects. `kimi` is the OpenAI-compatible Moonshot endpoint with `base_url = https://api.moonshot.ai/v1` and its model table. `openai-compatible` is the generic dialect for local servers (Ollama, vLLM, LM Studio). |
+| `busfactory-provider` | `fake` | The trait, registry, credential store, and the deterministic fake (10 section 3). |
+| `busfactory-provider-anthropic` | `anthropic` | Messages API, SSE streaming, cache breakpoints, thinking, effort. Also serves Bedrock/Vertex through `base_url` + `auth = sigv4|gcloud` in M6. |
+| `busfactory-provider-openai` | `openai`, `kimi`, `openai-compatible` | Chat Completions and Responses API dialects. `kimi` is the OpenAI-compatible Moonshot endpoint with `base_url = https://api.moonshot.ai/v1` and its model table. `openai-compatible` is the generic dialect for local servers (Ollama, vLLM, LM Studio). |
 
 Kimi is a dialect, not a crate, because its wire format is OpenAI's. The `ProviderId` is still `kimi` so config, pricing and the model table are distinct.
 
 ### 3.1 Adding a provider without touching core
 
-1. New crate `aibus-provider-<name>` depending on `aibus-provider` only.
+1. New crate `busfactory-provider-<name>` depending on `busfactory-provider` only.
 2. Implement `Provider` and a `ProviderFactory`:
 
 ```rust
@@ -147,19 +147,19 @@ pub trait ProviderFactory: Send + Sync {
 ```rust
 pub fn builtin_factories() -> Vec<Box<dyn ProviderFactory>> {
     vec![
-        Box::new(aibus_provider::fake::Factory),
-        Box::new(aibus_provider_anthropic::Factory),
-        Box::new(aibus_provider_openai::Factory::openai()),
-        Box::new(aibus_provider_openai::Factory::kimi()),
-        Box::new(aibus_provider_openai::Factory::compatible()),
-        // Box::new(aibus_provider_gemini::Factory),   <- the one line a new provider adds
+        Box::new(busfactory_provider::fake::Factory),
+        Box::new(busfactory_provider_anthropic::Factory),
+        Box::new(busfactory_provider_openai::Factory::openai()),
+        Box::new(busfactory_provider_openai::Factory::kimi()),
+        Box::new(busfactory_provider_openai::Factory::compatible()),
+        // Box::new(busfactory_provider_gemini::Factory),   <- the one line a new provider adds
     ]
 }
 ```
 
 4. Add a `deny.toml` entry if the crate brings new licences, and a recorded-fixture test (10 section 3.1).
 
-`aibus-core` never names a provider. The binary's `providers.rs` is the only registration point, and it is a list, not logic. The panel considered `inventory`-style link-time registration and rejected it: an explicit list is greppable and cargo-deny can see it.
+`busfactory-core` never names a provider. The binary's `providers.rs` is the only registration point, and it is a list, not logic. The panel considered `inventory`-style link-time registration and rejected it: an explicit list is greppable and cargo-deny can see it.
 
 ## 4. Accounts and selection
 
@@ -203,11 +203,11 @@ Two Anthropic accounts are two `[[account]]` entries with different names and `k
 6. Every enabled account whose provider `resolve_model` returns `Some`. If exactly one, use it. If several, prefer the one tagged in `hints.prefer_tags`, then the first in config order, and log `info: model sonnet served by anthropic-work (also: anthropic-personal)`.
 7. Otherwise `SelectError::NoAccount { model }` (exit code 4 on the CLI, a banner in the TUI).
 
-The chosen pair is written to `model:run:<id>:meta` so the card and the log show it (`search · Haiku 5.5` in frames f01 to f37 is the model label; aibus adds the account name on hover/transcript header: `search · haiku · anthropic-work`).
+The chosen pair is written to `model:run:<id>:meta` so the card and the log show it (`search · Haiku 5.5` in frames f01 to f37 is the model label; busfactory adds the account name on hover/transcript header: `search · haiku · anthropic-work`).
 
 ### 4.2 Per-account concurrency and rate limits
 
-`RateLimits { max_concurrent: 4, requests_per_minute: Option<u32>, tokens_per_minute: Option<u32> }`. A token-bucket per account in `aibus-provider` gates `stream`; a run waiting on it shows `◌ waiting for anthropic-work slot` on its card. 429s with `retry_after` tighten the bucket for 60 s.
+`RateLimits { max_concurrent: 4, requests_per_minute: Option<u32>, tokens_per_minute: Option<u32> }`. A token-bucket per account in `busfactory-provider` gates `stream`; a run waiting on it shows `◌ waiting for anthropic-work slot` on its card. 429s with `retry_after` tighten the bucket for 60 s.
 
 ### 4.3 Account fallback
 
@@ -236,9 +236,9 @@ fallback = ["anthropic-personal", "bedrock"]    # in order
 
 Security expert's section.
 
-- **Primary**: the OS keychain through the `keyring` crate: macOS Keychain, Linux Secret Service (and `keyutils` fallback), Windows Credential Manager. Service name `aibus`, user `account:<name>`. `busfactory account add <name> --provider anthropic` prompts for the key with echo off (or reads `--key-stdin`), verifies it with `provider.verify`, and stores it. The config file gets `auth = { keyring = true }` and never the key.
+- **Primary**: the OS keychain through the `keyring` crate: macOS Keychain, Linux Secret Service (and `keyutils` fallback), Windows Credential Manager. Service name `busfactory`, user `account:<name>`. `busfactory account add <name> --provider anthropic` prompts for the key with echo off (or reads `--key-stdin`), verifies it with `provider.verify`, and stores it. The config file gets `auth = { keyring = true }` and never the key.
 - **Env**: `auth = { env = "ANTHROPIC_API_KEY_WORK" }` reads the variable at request time. Useful for CI. The value is never written anywhere.
-- **File**: `auth = { file = "/run/secrets/anthropic" }` for container secrets. aibus refuses the file unless its mode is `0600` or stricter and it is owned by the current user; it prints the fix (`chmod 600`) and exits 4 otherwise.
+- **File**: `auth = { file = "/run/secrets/anthropic" }` for container secrets. busfactory refuses the file unless its mode is `0600` or stricter and it is owned by the current user; it prints the fix (`chmod 600`) and exits 4 otherwise.
 - **Never**: a key literal in `config.toml`, in an agent definition, on the command line (`--key` does not exist; `--key-stdin` does), in logs, in transcripts, in the graph, in snapshots, in error messages.
 
 ```rust
@@ -261,7 +261,7 @@ Where no keychain exists (a headless Linux box without Secret Service), `busfact
 ## 6. Config
 
 ```toml
-# ~/.config/aibus/config.toml
+# ~/.config/busfactory/config.toml
 [defaults]
 account = "anthropic-work"
 model = "sonnet"

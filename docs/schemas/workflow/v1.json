@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/workflow/v1.json",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/workflow/v1.json",
   "title": "busfactory workflow v1",
-  "description": "A workflow file (.aibus/workflows/<name>.toml, or workflows/<name>.toml inside a .aibus bundle) read as JSON: a named chain of delegations, or with [[route]] a graph of them. Every field added for the compiler (#283) is optional, and a file that uses none of them is the chain it always was. This schema covers the shape only. It cannot express the template rules (a {{...}} must close, be one of input, prev.summary or steps.<key>.summary, and read a step that runs before this one), the graph rules (routes name steps, forward routes make a DAG from the first step that reaches every scheduled step, a route back needs max_iterations, a native subagent has a parent on its own runtime and is never routed to), or which agents exist and what their tools grant. `busfactory workflow validate` and `busfactory workflow plan --dry-run` check all of them.",
+  "description": "A workflow file (.busfactory/workflows/<name>.toml, or workflows/<name>.toml inside a .busfactory bundle) read as JSON: a named chain of delegations, or with [[route]] a graph of them. Every field added for the compiler (#283) is optional, and a file that uses none of them is the chain it always was. This schema covers the shape only. It cannot express the template rules (a {{...}} must close, be one of input, prev.summary or steps.<key>.summary, and read a step that runs before this one), the graph rules (routes name steps, forward routes make a DAG from the first step that reaches every scheduled step, a route back needs max_iterations, a native subagent has a parent on its own runtime and is never routed to), or which agents exist and what their tools grant. `busfactory workflow validate` and `busfactory workflow plan --dry-run` check all of them.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -70,9 +70,9 @@
             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
           },
           "runtime": {
-            "description": "Where the step runs: aibus (this binary, the default), cli.claude (the official Claude Code CLI, experimental: it plans and does not run yet) or attached (the agent session attached to this aibus session, experimental: it runs from a session started with --control-attach).",
+            "description": "Where the step runs: busfactory (this binary, the default), cli.claude (the official Claude Code CLI, experimental: it plans and does not run yet) or attached (the agent session attached to this busfactory session, experimental: it runs from a session started with --control-attach).",
             "enum": [
-              "aibus",
+              "busfactory",
               "cli.claude",
               "attached",
               "cli.codex",
@@ -81,9 +81,9 @@
             ]
           },
           "mode": {
-            "description": "aibus_managed (the default), native (a subagent inside its parent's vendor process) or native_or_managed (the routing policy picks).",
+            "description": "busfactory_managed (the default), native (a subagent inside its parent's vendor process) or native_or_managed (the routing policy picks).",
             "enum": [
-              "aibus_managed",
+              "busfactory_managed",
               "native",
               "native_or_managed"
             ]
@@ -111,7 +111,7 @@
             }
           },
           "isolation": {
-            "description": "git_worktree runs the step in its own worktree (aibus-managed steps only).",
+            "description": "git_worktree runs the step in its own worktree (busfactory-managed steps only).",
             "enum": [
               "none",
               "git_worktree"

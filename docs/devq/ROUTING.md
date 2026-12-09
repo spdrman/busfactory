@@ -4,7 +4,7 @@ busfactory's own agents can hand chosen shell commands to devq instead of runnin
 
 ## Turning it on
 
-In `~/.config/aibus/config.toml`, or a project's `.aibus/settings.toml`:
+In `~/.config/busfactory/config.toml`, or a project's `.busfactory/settings.toml`:
 
 ```toml
 [tools]
@@ -28,7 +28,7 @@ profile = "build"
 
 `match` is the same kind of glob as in `bash(cargo *)`, tried against one simple command with its leading variable assignments dropped. The first route that matches wins. `profile` is a built-in devq profile (`lint`, `unit-test`, `build`, `integration`, `e2e`, `release-build`) or one from your devq config. A bad glob, a bad profile name or a zero timeout stops busfactory at start, so a typo can't quietly leave a command running here. A misspelled table name is only an "unknown key" warning though, so read those, or check with `busfactory config show`.
 
-A project's `.aibus/settings.toml` can only send more to the pool. Its `devq_route` entries are added after yours (so yours win where both match), it can't remove one, and a `devq_local` in it is ignored with a warning. `devq_local` belongs in your own config.
+A project's `.busfactory/settings.toml` can only send more to the pool. Its `devq_route` entries are added after yours (so yours win where both match), it can't remove one, and a `devq_local` in it is ignored with a warning. `devq_local` belongs in your own config.
 
 You also need a working devq client: a config with the coordinator's address and your token (see [DEPLOY.md](DEPLOY.md)). `busfactory doctor --devq` tells you whether it works.
 

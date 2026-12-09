@@ -1,5 +1,5 @@
 //! The bodies of the four fuzz targets (10 section 1). `fuzz/fuzz_targets/*.rs` call these with
-//! the bytes libFuzzer made up, and `crates/aibus-core/tests/security/fuzz.rs` calls the same
+//! the bytes libFuzzer made up, and `crates/busfactory-core/tests/security/fuzz.rs` calls the same
 //! functions with every committed corpus file and every crash fixture, so a crash found by a
 //! nightly run is a plain test on the next push. A check panics when an invariant breaks; it
 //! returns for any input the code under test merely rejects.
@@ -8,10 +8,10 @@ use std::sync::OnceLock;
 
 use base64::Engine as _;
 
-use aibus_core::agent::def::parse;
-use aibus_core::continuity::handoff::Handoff;
-use aibus_core::tools::{normalise_command, spec_matches, split, ShellDeny};
-use aibus_core::{AccountName, AgentName, DefSource, Redactor, Scope, ToolPattern};
+use busfactory_core::agent::def::parse;
+use busfactory_core::continuity::handoff::Handoff;
+use busfactory_core::tools::{normalise_command, spec_matches, split, ShellDeny};
+use busfactory_core::{AccountName, AgentName, DefSource, Redactor, Scope, ToolPattern};
 
 fn utf8(data: &[u8]) -> Option<&str> {
     std::str::from_utf8(data).ok()

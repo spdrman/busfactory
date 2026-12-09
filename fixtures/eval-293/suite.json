@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "name": "aibus-small",
+  "name": "busfactory-small",
   "suite_version": 1,
   "model_judge": false,
   "cases": [

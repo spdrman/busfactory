@@ -62,7 +62,7 @@
       ]
     }
   },
-  "compiler": "aibus-workflow-compiler/1",
+  "compiler": "busfactory-workflow-compiler/1",
   "edges": [
     {
       "from": "lead",
@@ -91,7 +91,7 @@
     {
       "from": "lead",
       "kind": "delegation",
-      "lineage": "aibus_managed",
+      "lineage": "busfactory_managed",
       "to": "audit"
     }
   ],
@@ -110,7 +110,7 @@
       "from_runtime": "cli.claude",
       "needs_consent": true,
       "to": "audit",
-      "to_runtime": "aibus",
+      "to_runtime": "busfactory",
       "via": "steps.lead.summary"
     }
   ],
@@ -119,7 +119,7 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:side_effects",
             "status:cli.claude=experimental",
@@ -135,7 +135,7 @@
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -177,23 +177,23 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:read_only",
-            "status:aibus=available",
+            "status:busfactory=available",
             "mode:as_requested"
           ],
           "reason_code": "pinned_runtime",
-          "selected_runtime": "aibus"
+          "selected_runtime": "busfactory"
         },
         "request": {
           "budget_class": "bounded",
           "candidates": [
-            "aibus"
+            "busfactory"
           ],
           "parent_runtime": "cli.claude",
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -206,11 +206,11 @@
     ],
     "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
   },
-  "kind": "aibus.workflow.plan",
+  "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
   "plan_hash": "sha256:730ef130a6c31342ee2a838bb224fd8305022647aa6fc6a3e9b048ce9de33e20",
-  "plan_only_because": "workflow repo-review uses [[route]], [limits], [approvals], a runtime other than aibus, mode or parent, isolation, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan repo-review --dry-run shows the plan)",
+  "plan_only_because": "workflow repo-review uses [[route]], [limits], [approvals], a runtime other than busfactory, mode or parent, isolation, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan repo-review --dry-run shows the plan)",
   "prompts": {
     "sha256:2bc4a1ec34bfe242b4deef1a6dd6853bf5036f41971b96c02f1b8c64d3635a7a": "Lead the review of a pull request. Ask the search subagent for the code the change touches, wait for it in the foreground, and hand back what changed and where.\nPull request: {{input}}",
     "sha256:7114af13b91b532068a8cea939c8393a0e17c44ce4f22af9c420e8c2e0233f2b": "Find the code the change touches, its callers and its tests. Quote paths and lines.",
@@ -218,7 +218,7 @@
   },
   "runnable_now": false,
   "runtimes": {
-    "aibus": {
+    "busfactory": {
       "capabilities": [
         "cancel",
         "headless",
@@ -307,8 +307,8 @@
       },
       "isolation": "none",
       "key": "lead",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 1,
       "output": "summary",
       "parent": null,
@@ -363,13 +363,13 @@
         "agent": "plan",
         "foreground": true,
         "isolation": "git_worktree",
-        "kind": "aibus_run",
+        "kind": "busfactory_run",
         "parent": "lead"
       },
       "isolation": "git_worktree",
       "key": "audit",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 3,
       "output": "json",
       "parent": "lead",
@@ -385,7 +385,7 @@
         "repo_read"
       ],
       "retries": 0,
-      "runtime": "aibus"
+      "runtime": "busfactory"
     }
   ],
   "workflow": {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spdrman/aibus/blob/main/docs/schemas/extension/manifest-v2.json",
-  "title": "aibus extension manifest v2",
-  "description": "aibus-extension.toml read as JSON. Strict: no other key is accepted. Rules a schema cannot say (all 13 capabilities declared, a probe_required capability has a probe, an optional flag is listed by a probe, session_resume is unsupported when native_child_lineage is not, the id and name never contain the vendor product name Claude Code, the built-in engine takes no rules and the declarative one needs at least one) are in docs/spec/16-extensions.md and enforced by the host.",
+  "$id": "https://github.com/spdrman/busfactory/blob/main/docs/schemas/extension/manifest-v2.json",
+  "title": "busfactory extension manifest v2",
+  "description": "busfactory-extension.toml read as JSON. Strict: no other key is accepted. Rules a schema cannot say (all 13 capabilities declared, a probe_required capability has a probe, an optional flag is listed by a probe, session_resume is unsupported when native_child_lineage is not, the id and name never contain the vendor product name Claude Code, the built-in engine takes no rules and the declarative one needs at least one) are in docs/spec/16-extensions.md and enforced by the host.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,7 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,30}(\\.[a-z][a-z0-9-]{0,30}){2,7}$",
-      "description": "Reverse-DNS, lower case, three to eight labels. The reference extension is org.devshell.aibus.reference-cli."
+      "description": "Reverse-DNS, lower case, three to eight labels. The reference extension is org.devshell.busfactory.reference-cli."
     },
     "version": {
       "type": "string",
@@ -209,7 +209,7 @@
             "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
           },
           "maxItems": 16,
-          "description": "Never a credential-shaped name, an AIBUS_ name, a loader variable, PATH, CLAUDECODE or CLAUDE_CODE_*."
+          "description": "Never a credential-shaped name, a BUSFACTORY_ name, a loader variable, PATH, CLAUDECODE or CLAUDE_CODE_*."
         },
         "optional": {
           "type": "array",
@@ -317,12 +317,12 @@
             "declarative-jsonl",
             "wasm-module"
           ],
-          "description": "wasm-module names a guest in `module`. It is refused by a build of aibus without the `wasm` feature."
+          "description": "wasm-module names a guest in `module`. It is refused by a build of busfactory without the `wasm` feature."
         },
         "module": {
           "type": "string",
           "pattern": "^wasm/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\.wasm$",
-          "description": "Only with engine wasm-module: the guest, a .wasm file directly under wasm/. It is part of the package, so the content hash and the signature cover it. It may import only aibus.read_line, aibus.emit and aibus.next_seq."
+          "description": "Only with engine wasm-module: the guest, a .wasm file directly under wasm/. It is part of the package, so the content hash and the signature cover it. It may import only busfactory.read_line, busfactory.emit and busfactory.next_seq."
         },
         "rule": {
           "type": "array",

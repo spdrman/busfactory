@@ -83,7 +83,7 @@
       "recording": "fixtures/claude-code/spike-281/09-denied",
       "change": "none; also the compiled plan of fixtures/workflows/graph/repo-review.toml and the argv builder",
       "stand_in": null,
-      "proves": "Denial is vendor auto-deny, never an approval aibus invented; held steps are in the plan; interactive approval is unsupported"
+      "proves": "Denial is vendor auto-deny, never an approval busfactory invented; held steps are in the plan; interactive approval is unsupported"
     },
     {
       "id": "10-trace-replay",

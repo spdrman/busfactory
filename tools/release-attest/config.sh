@@ -1,28 +1,28 @@
 # Shared by attest.sh and verify.sh: the few facts that name this attestation.
 ATTEST_DIR=release-attest
 ATTEST_FILE=attestation.json
-NAMESPACE=aibus-release-attest
-IDENTITY=aibus-release-attest
-KIND=aibus-release-attestation
+NAMESPACE=busfactory-release-attest
+IDENTITY=busfactory-release-attest
+KIND=busfactory-release-attestation
 TREE_ALGO=mktree-top-level-sans-release-attest-v2
-KEY_HINT=${AIBUS_ATTEST_KEY:-$HOME/.ssh/aibus-release-attest}
+KEY_HINT=${BUSFACTORY_ATTEST_KEY:-$HOME/.ssh/busfactory-release-attest}
 # The committed public key the verifier checks against (docs/RELEASE.md).
 PUBKEY_PATH=packaging/release-attest.pub
 IMAGE=rust:1.89-bookworm
 
 # name|command. These are the "every push" rows of docs/TESTING.md 'Layers', and every one has to be
 # in the attestation or the verifier refuses it. Not here: benchmarks, fuzzing, the live provider
-# run, and the aibus-graph-causl backend (its crate is private, see docs/BUILD.md).
+# run, and the busfactory-graph-causl backend (its crate is private, see docs/BUILD.md).
 SUITES='unit|cargo test --workspace --locked --lib --bins
-graph|cargo test --locked -p aibus-graph
-integration|cargo test --locked -p aibus-core --test integration
-tui|cargo test --locked -p aibus-tui
-cli|cargo test --locked -p aibus --tests
-replay|cargo test --locked -p aibus-testkit --test replay --test session && cargo test --locked -p aibus-core --test replay
-capability-matrix|cargo test --locked -p aibus-testkit --test capability_matrix
-provider-contract|cargo test --locked -p aibus-provider-anthropic -p aibus-provider-openai -p aibus-provider-gemini
-trace|cargo test --locked -p aibus-trace -p aibus-supervisor
-security|cargo test --locked -p aibus-core --test security && cargo test --locked -p aibus-tui --test security_commands && cargo test --locked -p aibus --test mcp_security'
+graph|cargo test --locked -p busfactory-graph
+integration|cargo test --locked -p busfactory-core --test integration
+tui|cargo test --locked -p busfactory-tui
+cli|cargo test --locked -p busfactory --tests
+replay|cargo test --locked -p busfactory-testkit --test replay --test session && cargo test --locked -p busfactory-core --test replay
+capability-matrix|cargo test --locked -p busfactory-testkit --test capability_matrix
+provider-contract|cargo test --locked -p busfactory-provider-anthropic -p busfactory-provider-openai -p busfactory-provider-gemini
+trace|cargo test --locked -p busfactory-trace -p busfactory-supervisor
+security|cargo test --locked -p busfactory-core --test security && cargo test --locked -p busfactory-tui --test security_commands && cargo test --locked -p busfactory --test mcp_security'
 
 # Every git that reads the tree for the attestation goes through this: replace refs (refs/replace,
 # local to a clone) would swap an object's content without changing its id, so the export and the

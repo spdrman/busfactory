@@ -1,0 +1,30 @@
+[package]
+name = "busfactory-tap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Tap in (#348, phases 1 and 2, #355, #373): find the Claude Code sessions that are already open
+# in other terminals, watch them, and send guidance through the documented inbox socket after a
+# keyboard confirmation. The one process this crate may start is the documented
+# `claude agents --json`; it injects no keystroke and answers no permission prompt.
+# Hook events go through the supervisor's `Normalizer` into a tap run directory with `PayloadPolicy::MetadataOnly`. It never reads a `.key` file or a token.
+[dependencies]
+busfactory-core.workspace = true
+busfactory-supervisor = { path = "../busfactory-supervisor" }
+busfactory-trace = { path = "../busfactory-trace" }
+indexmap = { version = "2", features = ["serde"] }
+serde_json = { version = "1", features = ["raw_value"] }
+subtle = "2"
+# Only for the peer credential of the inbox socket (#429): std cannot read it yet.
+tokio = { version = "1", features = ["rt", "net"] }
+uuid = { version = "1", features = ["v4", "v7"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "process", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"

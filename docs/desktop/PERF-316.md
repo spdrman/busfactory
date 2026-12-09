@@ -22,10 +22,10 @@ The latency targets are the ones in [B1.5-phase1-gate.md](B1.5-phase1-gate.md) (
 
 Mercury (Apple silicon, Linux aarch64 container, 2 cpus, 4 GB, no swap), rustc 1.89 release build, 2026-12-08, through the bench queue. Other containers were on the host, so read these as before and after observations, not as clean benchmarks. No webview is involved.
 
-Datasets: `crates/aibus-bridge/tests/common_316` (a lead, a tree of subagents with fan-out 4, tool calls spread over them). medium is 10,060 events and 50 agents, large is 100,060 events and 500 agents. Method: `probe_316.rs`, wall time of one request through `handle_json`, median of 5 to 30 asks. Before is b3efaaa, after is this branch.
+Datasets: `crates/busfactory-bridge/tests/common_316` (a lead, a tree of subagents with fan-out 4, tool calls spread over them). medium is 10,060 events and 50 agents, large is 100,060 events and 500 agents. Method: `probe_316.rs`, wall time of one request through `handle_json`, median of 5 to 30 asks. Before is b3efaaa, after is this branch.
 
 ```
-cargo test -p aibus-bridge --release --locked --test probe_316 -- --ignored --nocapture
+cargo test -p busfactory-bridge --release --locked --test probe_316 -- --ignored --nocapture
 ```
 
 | ms | medium before | medium after | large before | large after |

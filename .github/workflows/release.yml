@@ -153,9 +153,9 @@ jobs:
         run: |
           # build.rs stamps these into `busfactory version` and `busfactory doctor`. A dry run is not a
           # release, so its binary carries the commit and no tag.
-          if [ "$PUBLISH" = true ]; then export AIBUS_TAG="$TAG"; fi
-          export AIBUS_COMMIT="${SHA:0:12}"
-          cargo build --release --locked --target "$TARGET" -p aibus
+          if [ "$PUBLISH" = true ]; then export BUSFACTORY_TAG="$TAG"; fi
+          export BUSFACTORY_COMMIT="${SHA:0:12}"
+          cargo build --release --locked --target "$TARGET" -p busfactory
       - name: Smoke run
         shell: bash
         env:
@@ -218,7 +218,7 @@ jobs:
       - name: SBOM
         run: |
           cargo cyclonedx --format json --override-filename busfactory.cdx
-          cp crates/aibus/busfactory.cdx.json dist/busfactory.cdx.json
+          cp crates/busfactory/busfactory.cdx.json dist/busfactory.cdx.json
       - name: Installers
         run: |
           # install.sh and install.ps1 live at the repo root and ship with every release.
@@ -363,9 +363,9 @@ jobs:
         run: |
           # The release just published is the latest one, so the installer needs no version pin.
           # If it is not, the tag check below fails.
-          export AIBUS_INSTALL_DIR="$RUNNER_TEMP/busfactory-bin" AIBUS_NO_MODIFY_PATH=1
+          export BUSFACTORY_INSTALL_DIR="$RUNNER_TEMP/busfactory-bin" BUSFACTORY_NO_MODIFY_PATH=1
           sh rel/install.sh
-          out=$("$AIBUS_INSTALL_DIR/busfactory" version)
+          out=$("$BUSFACTORY_INSTALL_DIR/busfactory" version)
           echo "$out"
           case "$out" in *"tag $TAG, commit ${SHA:0:12}"*) ;; *) echo "::error::unexpected version output"; exit 1 ;; esac
 

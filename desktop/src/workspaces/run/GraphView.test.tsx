@@ -5,7 +5,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import type { Graph } from "../../data/graph";
 import { TraceContext, type Selection } from "../trace/context";
 import { InspectorView } from "../trace/InspectorView";

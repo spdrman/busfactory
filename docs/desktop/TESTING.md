@@ -6,7 +6,7 @@ I test the desktop app in three layers (decided on #313). Everything below runs 
 |---|---|---|
 | Replayed specs | The real React app in WebKit. Tauri's IPC is answered from `desktop/e2e/recordings/session.json`. | `desktop/e2e/*-313.spec.ts`, Playwright image |
 | Real shell | The built app under `tauri-driver` and WebKitGTK: it starts, reads runs, and the webview reaches nothing but its granted commands. | `desktop/e2e/shell/`, Linux container |
-| Parity | One run read the way the TUI reads it and the way the desktop reads it. | `crates/aibus/tests/tui_desktop_parity_313.rs` |
+| Parity | One run read the way the TUI reads it and the way the desktop reads it. | `crates/busfactory/tests/tui_desktop_parity_313.rs` |
 
 The replayed specs are named `*-313.spec.ts`: `inspect`, `author`, `keyboard` and `reconnect`, plus
 `exit-gate` (author, launch, watch, approve, cancel and reopen), `replay` (the Replay and Compare
@@ -31,12 +31,12 @@ From the repository root, inside the matching container:
 npx tsc -p e2e --noEmit
 
 # real shell (image from desktop/Dockerfile.linux, then desktop/e2e/shell/Dockerfile on top of it)
-docker build -f desktop/Dockerfile.linux -t aibus-desktop-linux desktop
-docker build -t aibus-desktop-driver desktop/e2e/shell
-docker run --rm -v "$PWD":/src -w /src aibus-desktop-driver sh desktop/e2e/shell/run.sh
+docker build -f desktop/Dockerfile.linux -t busfactory-desktop-linux desktop
+docker build -t busfactory-desktop-driver desktop/e2e/shell
+docker run --rm -v "$PWD":/src -w /src busfactory-desktop-driver sh desktop/e2e/shell/run.sh
 
 # parity
-cargo test -p aibus --locked --test tui_desktop_parity_313
+cargo test -p busfactory --locked --test tui_desktop_parity_313
 ```
 
 On the Mac a Playwright run goes through the workspace lock, never bare. Only the specs a change touches are run.

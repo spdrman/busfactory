@@ -1,0 +1,40 @@
+                                              BUSFACTORY   ·   SONNET 5.5 LEADS
+──┌ 11-foreground.hooks ─────────────────────────────────────────────────────────────────────────────────────────────┐──
+  │ run 11-foreground.hooks                                                                                          │
+ ┌│   workflow run 00000000-0000-0000-0000-000002820001                                                              │
+ ││   provider org.devshell.busfactory.reference-cli                                                                      │
+ ││   recorded 40 events, observed 2026-11-14T21:19:41.292Z to 2026-11-14T21:19:45.168Z (busfactory clock)                │
+ ││   data quality: every line read                                                                                  │
+ ││   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, u… │
+ ││ plan (the definition graph: intent, not proof of execution)                                                      │
+ ││   not recorded: this run has no plan.json                                                                        │
+ ││ execution (what the trace shows)                                                                                 │
+ ││ attempt 00000000-0000-0000-0000-000002820002 completed  [observed 2]                                             │
+ ││   usage input_tokens 4 tokens (reported, result.usage)                                                           │
+ ││   usage output_tokens 316 tokens (reported, result.usage)                                                        │
+ ││   usage cache_creation_input_tokens 2223 tokens (reported, result.usage)                                         │
+ ││   usage cache_read_input_tokens 13036 tokens (reported, result.usage)                                            │
+ ││   usage num_turns 3 turns (reported, result.num_turns)                                                           │
+ ││   usage duration_ms 2908 ms (reported, result.duration_ms)                                                       │
+ ││   usage cost_usd 0.0010430450000000005 usd (estimated, result.total_cost_usd (client-side list-price estimate))  │
+ ││   usage billed_cost_usd unknown usd (unknown, not reported by the CLI)                                           │
+ ││   lineage: provider-native, as the CLI's stream and hooks show it                                                │
+ ││   agent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384 lead, process_exited  messages 1 observed  [observed 2, correlated… │
+ ││   | agent a51dc098ebaef1926 reader-a, completed  messages 2 observed  [observed 4, correlated 3]                 │
+ ││   |   edge observed cross-checked (cli_stream, hook) via toolu_01Mogri4cjssotDxPiAw6PWk sources #3 observed/cli… │
+ ││   | | tool toolu_01JeiGnoxNemZFWUdfSfJttH Read: completed  [observed 2, correlated 2]                            │
+ ││   | agent a8462ecb2e68a2980 reader-b, completed  messages 2 observed  [observed 4, correlated 3]                 │
+ ││   |   edge observed cross-checked (cli_stream, hook) via toolu_01AU2rDESJUnNTzAAvW2kqgT sources #6 observed/cli… │
+ ││   | | tool toolu_01W7MEo4jNqMwkNhgW9R3Gc4 Read: completed  [observed 2, correlated 2]                            │
+ ││ gaps (what the trace does not show)                                                                              │
+ ││   #18 reasoning_not_exposed (unavailable) attempt 00000000-0000-0000-0000-000002820002                           │
+ ││ timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)                              │
+ └│ #1 2026-11-14T21:19:41.292Z - attempt_started observed busfactory_scheduler agent=-                                   │
+┌ │ #2 2026-11-14T21:19:41.662Z - agent_started observed cli_stream agent=20d7adb0-33a7-4cb1-b8b8-661dcf32e384 role… │─┐
+│ │ #3 2026-11-14T21:19:42.528Z 2026-11-14T21:19:42.527Z task_delegated observed cli_stream agent=20d7adb0-33a7-4cb… │ │
+│ │ #4 2026-11-14T21:19:42.550Z - agent_started observed cli_stream agent=a51dc098ebaef1926 tool_use=toolu_01Mogri4… │ │
+│ │                                                                                                                  │ │
+│ │ lines 1-33 of 69   Up/Down, PgUp/PgDn, g/G to scroll                                                             │ │
+└─│  [Esc] Close                                                                                                     │─┘
+ ~└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+  swarm [idle]   subagents [0/0]   opus [on call]   jev [ 0 forks]

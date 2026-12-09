@@ -1,4 +1,4 @@
-# expect: route 1: `from` is a native subagent (search); aibus does not schedule those, its parent does
+# expect: route 1: `from` is a native subagent (search); busfactory does not schedule those, its parent does
 [[step]]
 id = "lead"
 agent = "general"

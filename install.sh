@@ -7,11 +7,11 @@
 # Options:  --uninstall  --gnu (glibc build on Linux)  --modify-path (append PATH to ~/.profile)
 #
 # Environment:
-#   AIBUS_VERSION         release to install, for example 0.1.0 (default: latest release)
-#   AIBUS_INSTALL_DIR     where the binary goes (default: $HOME/.local/bin)
-#   AIBUS_NO_MODIFY_PATH  set to 1 to never touch shell startup files, even with --modify-path
-#   AIBUS_LIBC            set to gnu to install the glibc build on Linux (same as --gnu)
-#   AIBUS_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/busfactory/releases)
+#   BUSFACTORY_VERSION         release to install, for example 0.1.0 (default: latest release)
+#   BUSFACTORY_INSTALL_DIR     where the binary goes (default: $HOME/.local/bin)
+#   BUSFACTORY_NO_MODIFY_PATH  set to 1 to never touch shell startup files, even with --modify-path
+#   BUSFACTORY_LIBC            set to gnu to install the glibc build on Linux (same as --gnu)
+#   BUSFACTORY_RELEASE_BASE    release URL prefix, only for tests (default: https://github.com/spdrman/busfactory/releases)
 #
 # Everything is inside main(), which runs on the last line, so a truncated download runs nothing.
 # This script never reads, writes or sends a credential, token or key.
@@ -19,10 +19,10 @@
 main() {
   set -eu
 
-  base=${AIBUS_RELEASE_BASE:-https://github.com/spdrman/busfactory/releases}
-  dir=${AIBUS_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
-  version=${AIBUS_VERSION:-}
-  libc=${AIBUS_LIBC:-musl}
+  base=${BUSFACTORY_RELEASE_BASE:-https://github.com/spdrman/busfactory/releases}
+  dir=${BUSFACTORY_INSTALL_DIR:-${HOME:?HOME is not set}/.local/bin}
+  version=${BUSFACTORY_VERSION:-}
+  libc=${BUSFACTORY_LIBC:-musl}
   action=install
   modify_path=0
 
@@ -132,7 +132,7 @@ main() {
   case ":$PATH:" in
     *":$dir:"*) ;;
     *)
-      if [ "$modify_path" = 1 ] && [ "${AIBUS_NO_MODIFY_PATH:-}" != 1 ]; then
+      if [ "$modify_path" = 1 ] && [ "${BUSFACTORY_NO_MODIFY_PATH:-}" != 1 ]; then
         # shellcheck disable=SC2016 # $PATH must stay literal in the profile line
         printf '\nexport PATH="%s:$PATH"\n' "$dir" >>"$HOME/.profile"
         say "added $dir to PATH in $HOME/.profile (open a new shell)"

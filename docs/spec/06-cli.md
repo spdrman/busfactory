@@ -14,10 +14,10 @@ busfactory session list | show <id> | resume <id> [--run <run-id>] [MESSAGE] | e
 busfactory handoff create [--topic T] [--outcome O] | list | show [PATH]
 busfactory ledger show | new <topic> | update <section> <text>
 busfactory memory recall <query> [-k N] | add <text> [--type T] [--scope S] | index
-busfactory workflow list | show <name> | validate [<name>|<path>|<file>.aibus] | run <name> <input> [--approve <step>]...
+busfactory workflow list | show <name> | validate [<name>|<path>|<file>.busfactory] | run <name> <input> [--approve <step>]...
                resume <run-id> [--approve <step>]... [--applied <step>]... [--not-applied <step>]...
-               pack <name>... -o <file>.aibus [--description T] [--with-agents] [--force]
-               install <file>.aibus [--user] [--force] [--allow gates]
+               pack <name>... -o <file>.busfactory [--description T] [--with-agents] [--force]
+               install <file>.busfactory [--user] [--force] [--allow gates]
                plan <target> --dry-run [--locked <plan.json>] | diff <a> <b> | manifest <target> [--input <text>|-] | export <target> [--dir <dir>] [--apply <hash>]
 busfactory runs list | inspect <run> [--node ID | --event N] | replay <run> [--offline] [--events] | rerun <run>   recorded runs (15-recorded-runs.md)
 busfactory sessions [list] | tap <session> [--follow] | hooks install|uninstall --client claude | allow-transcripts claude [--revoke]   Claude Code sessions open in other terminals, read-only (17-tap-in.md)
@@ -81,7 +81,7 @@ Event schema (one JSON object per line, `type` discriminated, same names as `Msg
 
 Without `--json`, `run` prints the lead's text to stdout as it streams and the final summary, with tool calls as one-line notices on stderr.
 
-Permissions in headless mode: `--permission-mode` decides. `default` with no TTY means `ask` becomes `deny` with a `PermissionNeeded` event followed by `PermissionDecided{decision:"denied",reason:"no tty"}`; use `accept-edits` or `dont-ask` deliberately, or `--allow bash(cargo *)` to pre-approve. `bypass` requires `AIBUS_I_KNOW=1` in the environment as well, so it cannot be enabled by a flag alone.
+Permissions in headless mode: `--permission-mode` decides. `default` with no TTY means `ask` becomes `deny` with a `PermissionNeeded` event followed by `PermissionDecided{decision:"denied",reason:"no tty"}`; use `accept-edits` or `dont-ask` deliberately, or `--allow bash(cargo *)` to pre-approve. `bypass` requires `BUSFACTORY_I_KNOW=1` in the environment as well, so it cannot be enabled by a flag alone.
 
 Stdin after the prompt is a control channel when `--json` is set: lines like `{"type":"Permission","id":"…","decision":"allow"}` or `{"type":"SendMessage","run":"…","text":"…"}` are accepted. That is how an outer orchestrator (or a test) drives a headless session.
 
@@ -90,7 +90,7 @@ Stdin after the prompt is a control channel when `--json` is set: lines like `{"
 | Code | Meaning | Source |
 |---|---|---|
 | 0 | success; for `run`, the lead finished `Completed` | |
-| 1 | unexpected error (IO, panic caught at the top) | `AibusError::Io` and unknowns |
+| 1 | unexpected error (IO, panic caught at the top) | `BusfactoryError::Io` and unknowns |
 | 2 | usage error (clap) or invalid arguments | `Usage` |
 | 3 | config or agent definition invalid | `Config` |
 | 4 | credential missing or rejected, no account for model | `Auth` |
@@ -144,23 +144,23 @@ Timestamps are RFC 3339 UTC. Ids are ULIDs as strings. Nothing in any `--json` o
 
 ## 6. Completions and help
 
-`busfactory completions zsh > ~/.zfunc/_busfactory`. Agent names, account names, session ids and workflow names complete dynamically (`busfactory agent list --names` is the hidden helper the completion scripts call). `aibus help <sub>` and `-h` are clap's; `--help` on the root also prints the key map summary.
+`busfactory completions zsh > ~/.zfunc/_busfactory`. Agent names, account names, session ids and workflow names complete dynamically (`busfactory agent list --names` is the hidden helper the completion scripts call). `busfactory help <sub>` and `-h` are clap's; `--help` on the root also prints the key map summary.
 
 ## 7. Environment variables
 
 | Variable | Effect |
 |---|---|
-| `AIBUS_CONFIG` | config path |
-| `AIBUS_ACCOUNT_<NAME>_KEY` | credential for account `<NAME>` (upper-cased, `-` to `_`), when its auth is `env` |
-| `AIBUS_MAX_SPAWN_DEPTH`, `AIBUS_MAX_CONCURRENT_RUNS` | limits (01 section 4.4) |
-| `AIBUS_OUTCOME` | answers the outcome prompt headlessly |
-| `AIBUS_I_KNOW` | required for `--permission-mode bypass` |
-| `AIBUS_LOG` | `tracing` filter for the log file, e.g. `aibus_core=debug` |
-| `AIBUS_PROJECT_DIR`, `AIBUS_SESSION_ID`, `AIBUS_RUN_ID` | set for hooks and tools, not read by aibus itself |
+| `BUSFACTORY_CONFIG` | config path |
+| `BUSFACTORY_ACCOUNT_<NAME>_KEY` | credential for account `<NAME>` (upper-cased, `-` to `_`), when its auth is `env` |
+| `BUSFACTORY_MAX_SPAWN_DEPTH`, `BUSFACTORY_MAX_CONCURRENT_RUNS` | limits (01 section 4.4) |
+| `BUSFACTORY_OUTCOME` | answers the outcome prompt headlessly |
+| `BUSFACTORY_I_KNOW` | required for `--permission-mode bypass` |
+| `BUSFACTORY_LOG` | `tracing` filter for the log file, e.g. `busfactory_core=debug` |
+| `BUSFACTORY_PROJECT_DIR`, `BUSFACTORY_SESSION_ID`, `BUSFACTORY_RUN_ID` | set for hooks and tools, not read by busfactory itself |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | 07 section 1 |
 | `NO_COLOR`, `COLORTERM`, `TERM`, `EDITOR` | standard meanings |
 
-No environment variable carries a credential except the explicit `env` auth method, and aibus never enumerates the environment into logs.
+No environment variable carries a credential except the explicit `env` auth method, and busfactory never enumerates the environment into logs.
 
 ## 8. `busfactory mcp`
 
@@ -178,21 +178,21 @@ An MCP server for other programs to read workflows through. It starts read-only,
 
 The tools, resources and prompts are in `docs/MCP.md`. Logging goes to stderr, and each call leaves a redacted line under `<state>/logs/mcp/`.
 
-A terminal session (`busfactory` with no subcommand) opens a control socket for the session tools unless `--no-control` is given: `$XDG_RUNTIME_DIR/aibus/sessions/<session>.sock`, or `$TMPDIR/aibus-<uid>/sessions/` without `XDG_RUNTIME_DIR`, with a token file and an info file next to it, all removed on exit. One JSON object per line each way, like the headless control channel in section 2. What a client sends is stepped as if typed and tagged `via: "mcp"` (05 section 2.7, 07 section 2.2). docs/MCP.md, Live sessions, has the checks and the limits.
+A terminal session (`busfactory` with no subcommand) opens a control socket for the session tools unless `--no-control` is given: `$XDG_RUNTIME_DIR/busfactory/sessions/<session>.sock`, or `$TMPDIR/busfactory-<uid>/sessions/` without `XDG_RUNTIME_DIR`, with a token file and an info file next to it, all removed on exit. One JSON object per line each way, like the headless control channel in section 2. What a client sends is stepped as if typed and tagged `via: "mcp"` (05 section 2.7, 07 section 2.2). docs/MCP.md, Live sessions, has the checks and the limits.
 
 ## 8a. How `workflow run` runs a file (#427)
 
-`workflow run`, `run --workflow`, `/workflow run` and the `workflow` tool compile the file to its plan and drive it with the scheduler, journaled under `<state>/workflow-runs/<run id>/`. Routes, loops, `[limits]`, `[approvals]`, `isolation` on aibus steps and the `cli.claude`, `cli.codex` and `cli.gemini` runtimes run. A chain with attached steps still runs on the chain runner. The `openrouter` runtime and isolation on a vendor step have no host yet and start nothing.
+`workflow run`, `run --workflow`, `/workflow run` and the `workflow` tool compile the file to its plan and drive it with the scheduler, journaled under `<state>/workflow-runs/<run id>/`. Routes, loops, `[limits]`, `[approvals]`, `isolation` on busfactory steps and the `cli.claude`, `cli.codex` and `cli.gemini` runtimes run. A chain with attached steps still runs on the chain runner. The `openrouter` runtime and isolation on a vendor step have no host yet and start nothing.
 
 A step that needs a yes (an `[approvals]` capability, data moving to another provider or account, a vendor session that has to start over) stops the run, and the report says what it waits for and the `workflow resume` command that answers it. Approvals come only from `--approve` on the command line, one per request. A vendor step needs its extension installed (`busfactory extensions install <id>`) and runs only in a session opened with `workflow run`, `run --workflow` or `workflow resume`. Its trace is under `<state>/traces/<run id>/`. Steps run one at a time, whatever `max_parallel` says. MCP `workflow_run` still refuses what the chain runner could not run.
 
-## 9. Where workflows come from, and `.aibus` bundles
+## 9. Where workflows come from, and `.busfactory` bundles
 
-aibus reads two directories, in this order: the project's `.aibus/workflows/` (the project is `--cwd`, or the directory the session starts in; aibus does not walk up from it) and the user's `workflows/` in the config directory (`~/.config/aibus/workflows/`). In each it reads the loose `*.toml` files and the `*.aibus` bundles. A name in the project hides the same name in the user's directory; inside one directory a loose file hides a bundled workflow of the same name, and an earlier bundle (by file name) a later one. The list is read again every time anything lists or runs, so a file copied in mid-session shows up on the next `/workflow list` without a restart.
+busfactory reads two directories, in this order: the project's `.busfactory/workflows/` (the project is `--cwd`, or the directory the session starts in; busfactory does not walk up from it) and the user's `workflows/` in the config directory (`~/.config/busfactory/workflows/`). In each it reads the loose `*.toml` files and the `*.busfactory` bundles. A name in the project hides the same name in the user's directory; inside one directory a loose file hides a bundled workflow of the same name, and an earlier bundle (by file name) a later one. The list is read again every time anything lists or runs, so a file copied in mid-session shows up on the next `/workflow list` without a restart.
 
-`workflow list` says where each one came from in its last column (`--json`: `scope`, `bundle`, `source`): `project`, `user`, or `project bundle kit.aibus`. A workflow written as a project workflow is only seen by sessions started in that same project directory; one that every session should see belongs in the user scope (`workflow install --user`, or `scope: "user"` through MCP).
+`workflow list` says where each one came from in its last column (`--json`: `scope`, `bundle`, `source`): `project`, `user`, or `project bundle kit.busfactory`. A workflow written as a project workflow is only seen by sessions started in that same project directory; one that every session should see belongs in the user scope (`workflow install --user`, or `scope: "user"` through MCP).
 
-A bundle is a plain, uncompressed tar with the extension `.aibus` (always `<name>.aibus`, never a bare `.aibus`, which is the project directory's name):
+A bundle is a plain, uncompressed tar with the extension `.busfactory` (always `<name>.busfactory`, never a bare `.busfactory`, which is the project directory's name):
 
 ```
 manifest.toml            format = 1, name, description, workflows = [...], agents = [...]
@@ -201,7 +201,7 @@ agents/<name>.md         optional: agent definitions the workflows name
 README or README.md      optional
 ```
 
-`busfactory workflow pack` writes one. By hand, list the files by name and keep to ustar: GNU `tar --format=ustar -cf kit.aibus manifest.toml workflows` (GNU's default format works too), or on macOS `COPYFILE_DISABLE=1 tar --format=ustar -cf kit.aibus manifest.toml workflows`, so no `._` or extended-attribute entries go in. A pax archive (`tar --format=posix`, or any tar that adds pax headers) is refused, and so is `tar -cf kit.aibus .`, whose entries start with `./`.
+`busfactory workflow pack` writes one. By hand, list the files by name and keep to ustar: GNU `tar --format=ustar -cf kit.busfactory manifest.toml workflows` (GNU's default format works too), or on macOS `COPYFILE_DISABLE=1 tar --format=ustar -cf kit.busfactory manifest.toml workflows`, so no `._` or extended-attribute entries go in. A pax archive (`tar --format=posix`, or any tar that adds pax headers) is refused, and so is `tar -cf kit.busfactory .`, whose entries start with `./`.
 
 Loose `.toml` files stay the editable source: `/workflow save` and the MCP write tools write loose files, `pack` builds a bundle from them, `install` unpacks one. A bundle is read in memory and never unpacked to disk just to be listed. It is refused whole, with nothing of it listed or run, when any of these holds: it is over 1 MiB or has more than 64 entries; an entry is over 64 KiB, a symlink, a hard link, a device, a fifo, a pax or GNU extension header, an absolute path, a path with `..`, a duplicate, or anything outside the layout above; a name does not match `^[a-z0-9][a-z0-9_-]{0,63}$`; a header is cut short, has a bad checksum or a size that is not plain octal; a file is not UTF-8, holds a control character (raw, or through a TOML or YAML escape, so no escape sequence can reach a terminal) or text the redactor would change; the manifest does not list exactly what is there; a workflow does not parse, has more than 32 steps or a `name` that is not its file name; an agent file does not parse or names another agent. A refused bundle shows in `workflow list` as one row named after its file, with the reason. At most 64 bundles are read in one directory; past that each further bundle is a row saying it was not read.
 
@@ -209,9 +209,9 @@ Every file is opened without blocking and has to be a regular file of a sane siz
 
 A bundled workflow with a `gate` is listed but does not run (`workflow run`, `run --workflow`, `/workflow`, the `workflow` tool and MCP `workflow_run` all refuse it, and `workflow validate` warns): a gate is a shell command from someone else that runs as you. You trust it by installing the bundle with `--allow gates`, which writes the workflow as a loose file of yours.
 
-- `workflow pack <name>... -o <file>.aibus` puts the named workflows (whichever source wins each name) into a bundle named after the file. `--with-agents` adds the project or user definition of each agent the steps name (built-ins need none). It never replaces a file without `--force`, and the bundle it writes is read back through every check first. The output is deterministic: the same files give the same bytes.
-- `workflow install <file>.aibus` writes the workflows (and agents) into the project's `.aibus/` or, with `--user`, the user's config directory, through the checks of `workflow_create`: the name rule, 64 KiB, 32 steps, `workflow validate` against the agents you have plus the bundle's own, the redactor, and the gate rule. `--allow gates` is also what an agent needs that has hooks, a permission mode, an `account`, a non-empty `fallback`, `memory: user` or an `initial_prompt` (`memory: project` and `local` stay in the project and are not gated); its `tools` are not gated, since every tool call still goes through the permission rules. An agent with a built-in's name (`lead`, `explore`, ...) replaces that built-in for every session, so it needs `--force` and install says which built-in it replaces. Every check runs before anything is written. A file that is already there is only replaced with `--force`. The workflows and agents directories, and the `.aibus` (or config) directory above them, have to be real directories: a symlink at any of them is refused (the user's config directory itself may be a link, which install resolves first). Install stages every file under a random name made with `O_CREAT|O_EXCL` (which never follows a symlink), mode 0600, then renames them into place, and a failure removes the files and directories it made, but a file replaced with `--force` before a later rename failed cannot be put back. The files are byte for byte as in the bundle, so pack then install gives identical files.
-- `workflow validate <file>.aibus` checks a bundle; `workflow validate` with no argument checks every loose file and bundle in both directories.
+- `workflow pack <name>... -o <file>.busfactory` puts the named workflows (whichever source wins each name) into a bundle named after the file. `--with-agents` adds the project or user definition of each agent the steps name (built-ins need none). It never replaces a file without `--force`, and the bundle it writes is read back through every check first. The output is deterministic: the same files give the same bytes.
+- `workflow install <file>.busfactory` writes the workflows (and agents) into the project's `.busfactory/` or, with `--user`, the user's config directory, through the checks of `workflow_create`: the name rule, 64 KiB, 32 steps, `workflow validate` against the agents you have plus the bundle's own, the redactor, and the gate rule. `--allow gates` is also what an agent needs that has hooks, a permission mode, an `account`, a non-empty `fallback`, `memory: user` or an `initial_prompt` (`memory: project` and `local` stay in the project and are not gated); its `tools` are not gated, since every tool call still goes through the permission rules. An agent with a built-in's name (`lead`, `explore`, ...) replaces that built-in for every session, so it needs `--force` and install says which built-in it replaces. Every check runs before anything is written. A file that is already there is only replaced with `--force`. The workflows and agents directories, and the `.busfactory` (or config) directory above them, have to be real directories: a symlink at any of them is refused (the user's config directory itself may be a link, which install resolves first). Install stages every file under a random name made with `O_CREAT|O_EXCL` (which never follows a symlink), mode 0600, then renames them into place, and a failure removes the files and directories it made, but a file replaced with `--force` before a later rename failed cannot be put back. The files are byte for byte as in the bundle, so pack then install gives identical files.
+- `workflow validate <file>.busfactory` checks a bundle; `workflow validate` with no argument checks every loose file and bundle in both directories.
 
 ## 10. Compiling a workflow (#283)
 
@@ -221,7 +221,7 @@ A bundled workflow with a `gate` is listed but does not run (`workflow run`, `ru
 
 `busfactory workflow diff <a> <b>` compares two workflows or saved plans (`.json`). Steps are matched by key and edges by their ends, so moving a step in the file is not a change. It always exits 0.
 
-`busfactory workflow manifest <target> [--input <text>|-]` prints the `run-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and agent hash, the task input as a hash and a length (`-` reads it from stdin), the aibus version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
+`busfactory workflow manifest <target> [--input <text>|-]` prints the `run-manifest.json` a run of the plan starts from (spec section 4.3): the plan hash and every prompt and agent hash, the task input as a hash and a length (`-` reads it from stdin), the busfactory version, OS and architecture, the runtimes, configured models, the routing decisions, the repository's commit and whether it is dirty (git runs with the repository's hooks and filesystem monitor off), and environment variable names, never values. What only a started run can know is `{"unknown": "<why>"}`; what does not apply is `{"not_applicable": "<why>"}`. Writing one per attempt lands with the attempt store (#282).
 
 `busfactory workflow export <target>` shows the Claude Code agent files (`.claude/agents/<key>.md`, or `--dir`) the workflow's native subagents would become, as a diff against what is there, and writes nothing. `--apply <hash>` writes them only when `<hash>` is the hash of the diff that preview printed and the files are still what it showed; a symlink or anything not a plain file is refused. A plan needs none of this: the invocation passes native subagents inline with `--agents`, which writes no file.
 

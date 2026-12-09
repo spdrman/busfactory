@@ -54,7 +54,7 @@ So each child edge has at least two independent sources (stream IDs, and the hoo
 | Background completion re-enters the lead as a new prompt | `07` H29/H35 `UserPromptSubmit` whose prompt starts `<task-notification>`; a fresh `system/init` and an extra `result` per wake-up | observed |
 | Prompt asked for foreground, so children ran in foreground | `11` `run_in_background=false` in the tool input and `is_backgrounded=false`. That the prompt caused it is my reading | inferred |
 | Lead's answer about why no team formed (`14` L57) | Model-written text; it agrees with the docs but it isn't telemetry | inferred |
-| Timestamps on system, hook, task and result events | None, apart from `task_updated.end_time` and `rate_limit_event.resetsAt` | **unavailable**; aibus stamps `observed_at` |
+| Timestamps on system, hook, task and result events | None, apart from `task_updated.end_time` and `rate_limit_event.resetsAt` | **unavailable**; busfactory stamps `observed_at` |
 | Hidden reasoning | `thinking` blocks arrive with an empty `thinking` string and an opaque `signature` (`11` L43) | **unavailable** |
 | Parent id in `SubagentStart` payload | Only `agent_id`/`agent_type`; the parent `tool_use_id` has to be correlated through the stream or `PostToolUse(Agent)` | **unavailable** natively |
 | Billed cost for subscription users | Only the list-price estimate | **unavailable** |
@@ -70,16 +70,16 @@ So each child edge has at least two independent sources (stream IDs, and the hoo
 - **Unknown or undocumented variants** turn up in normal runs: `rate_limit_event`, `system/thinking_tokens`, `system/status`, `background_tasks_changed`, `task_updated`. Spec 5.1 already says to keep unknown events; this confirms it happens on every run.
 - **Hook events in the stream interleave with the work they describe**, and `hook_started`/`hook_response` pairs overlap (`07` L11 to L14).
 - **`SessionStart` hook events show up even without `--include-hook-events`** (`08` L1, L2), which matches the CLI reference.
-- **Child text without `--forward-subagent-text`.** In `08` (background children, flag off) the children's tool calls and final text still appeared. The CLI reference says the flag matters for foreground children's text and thinking, so foreground runs need it if aibus wants the child's narrative.
+- **Child text without `--forward-subagent-text`.** In `08` (background children, flag off) the children's tool calls and final text still appeared. The CLI reference says the flag matters for foreground children's text and thinking, so foreground runs need it if busfactory wants the child's narrative.
 - **Truncation.** `10` ends after a `system/init` line with no final `result`, and `15` ends in the middle of a child's work with no `result` at all. Both have to become `interrupted` with `requires_reconciliation`, never `completed`.
 - **The `init` tool list uses `Task`, tool calls use `Agent`.** Normalise both to one name.
 - **`stderr` was empty in every run** (the `.stderr.txt` files are committed, all zero bytes). Errors and denials arrive as stream events.
 
 ## Privacy observations
 
-- No token, cookie or key appeared in any output. The stream has no email, org id or org name; `auth status --json` does, so aibus must redact those three fields before storing the status.
+- No token, cookie or key appeared in any output. The stream has no email, org id or org name; `auth status --json` does, so busfactory must redact those three fields before storing the status.
 - With `--permission-prompts none` nothing ever prompted, so no auth or permission terminal was involved.
 - Hook and stream payloads carry file contents (`ALPHA-7731` came back through `tool_response.file.content`), full prompts and absolute paths. Those are payloads, so they're opt-in under spec 10.3.
-- `system/init` lists the user's installed skills, slash commands and built-in plugins (including a `cc-plugin-telemetry@builtin` plugin) and `analytics_disabled: false`. The CLI has its own telemetry to Anthropic; aibus can't see or change that from the stream, and I didn't test the documented opt-outs.
-- The CLI writes its own state as it runs: `memory_paths.auto` and transcript paths point under the user's config dir, and background task output files land under `/private/tmp/claude-<uid>/<cwd-slug>/<session>/tasks/`. aibus should treat those as vendor-owned and never read them as a matter of course.
+- `system/init` lists the user's installed skills, slash commands and built-in plugins (including a `cc-plugin-telemetry@builtin` plugin) and `analytics_disabled: false`. The CLI has its own telemetry to Anthropic; busfactory can't see or change that from the stream, and I didn't test the documented opt-outs.
+- The CLI writes its own state as it runs: `memory_paths.auto` and transcript paths point under the user's config dir, and background task output files land under `/private/tmp/claude-<uid>/<cwd-slug>/<session>/tasks/`. busfactory should treat those as vendor-owned and never read them as a matter of course.
 - Under `-p`, project hooks and `.mcp.json` run even in a folder nobody trusted (the CLI help and headless docs both say so). Running Claude Code inside an untrusted repo means running that repo's hooks. #282 should pass `--setting-sources` explicitly, and #290 should treat a worktree's `.claude/` as untrusted input.

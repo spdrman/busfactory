@@ -1,6 +1,6 @@
 # Providers
 
-This is the page about how aibus reaches a model: what the pieces are, what each wire does differently, how a credential gets there, and where the model lists come from. The account fields are in 04 section 4 of the spec; this is the part that is specific to the code. `docs/CAPABILITIES.md` is the generated table of what every preset can do, and `docs/MIGRATION.md` is the page for a 0.1.0 config.
+This is the page about how busfactory reaches a model: what the pieces are, what each wire does differently, how a credential gets there, and where the model lists come from. The account fields are in 04 section 4 of the spec; this is the part that is specific to the code. `docs/CAPABILITIES.md` is the generated table of what every preset can do, and `docs/MIGRATION.md` is the page for a 0.1.0 config.
 
 ## The connection model
 
@@ -9,17 +9,17 @@ Four things are involved in one request, and they are separate on purpose:
 | Concept | What it is | Where it lives |
 |---|---|---|
 | Account | A name, a provider, an auth, optional aliases, tags, rate limits and a fallback list. What a run is bound to. | `[[account]]` in the user config |
-| Provider definition | An id, an api, a base URL, the env vars that usually hold the key, the default capabilities, the compat flags, a model table. | A preset (`crates/aibus-provider/src/presets.json`), or a `[[provider]]` in the user config, or both |
+| Provider definition | An id, an api, a base URL, the env vars that usually hold the key, the default capabilities, the compat flags, a model table. | A preset (`crates/busfactory-provider/src/presets.json`), or a `[[provider]]` in the user config, or both |
 | Api | The wire protocol, and the only part that is code: `anthropic-messages`, `anthropic-bedrock`, `anthropic-vertex`, `openai-chat`, `openai-responses`, `gemini-generate-content`. | One adapter crate each (see below) |
 | Auth | Where the credential comes from and how it reaches the request: `keyring`, `env`, `file`, `none`, `oauth`, `sigv4`, `gcloud`, `aws_env`, `aws_profile`. | `auth = { ... }` on the account |
 
-An account says `provider = "<id>"`, the id names a definition, the definition names an api, and the api picks the adapter. `aibus-core` never names a provider. A vendor that speaks one of the six wires is a few lines of data and no new crate. The registry builds one instance per provider id, so an id carries its URL: two Ollama servers are two ids, and nothing conflicts.
+An account says `provider = "<id>"`, the id names a definition, the definition names an api, and the api picks the adapter. `busfactory-core` never names a provider. A vendor that speaks one of the six wires is a few lines of data and no new crate. The registry builds one instance per provider id, so an id carries its URL: two Ollama servers are two ids, and nothing conflicts.
 
 | Adapter crate | Serves |
 |---|---|
-| `aibus-provider-anthropic` | `anthropic-messages`, `anthropic-bedrock`, `anthropic-vertex` |
-| `aibus-provider-openai` | `openai-chat`, `openai-responses` |
-| `aibus-provider-gemini` | `gemini-generate-content` |
+| `busfactory-provider-anthropic` | `anthropic-messages`, `anthropic-bedrock`, `anthropic-vertex` |
+| `busfactory-provider-openai` | `openai-chat`, `openai-responses` |
+| `busfactory-provider-gemini` | `gemini-generate-content` |
 
 There are three ways to connect: pick a preset (nothing to write beyond the account), write a `[[provider]]` for a server the presets do not know, or log in with OAuth where the vendor publishes a flow for third-party applications (see "Auth kinds").
 
@@ -128,17 +128,17 @@ compat = ["no_store", { max_tokens_field = "max_completion_tokens" }]
 | `no_system_role` | No system role: the prompt is folded into the first user message. |
 | `strip_images` | Pictures are replaced by a note. |
 
-Every flag has a fixture under `tests/fixtures/compat/` in the crate that honours it (`aibus-provider-openai` and `aibus-provider-anthropic`) recording the request with the flag and without. A preset that claims a flag is run against that fixture.
+Every flag has a fixture under `tests/fixtures/compat/` in the crate that honours it (`busfactory-provider-openai` and `busfactory-provider-anthropic`) recording the request with the flag and without. A preset that claims a flag is run against that fixture.
 
 ## The apis
 
 ### anthropic-messages
 
-`aibus-provider-anthropic`, the direct Messages API. `POST {base_url}/v1/messages` with the key in `x-api-key` and an `anthropic-version` header; leave `/v1` off the `base_url`. The system prompt is the `system` field, `cache_hint` becomes `cache_control: ephemeral` breakpoints, thinking blocks keep their signature and go back unchanged (a thinking block without one is dropped, since the API would refuse it), and `effort` travels in the beta header. Token counting uses `/v1/messages/count_tokens`, and the model list refreshes from `/v1/models`. Used by `anthropic`.
+`busfactory-provider-anthropic`, the direct Messages API. `POST {base_url}/v1/messages` with the key in `x-api-key` and an `anthropic-version` header; leave `/v1` off the `base_url`. The system prompt is the `system` field, `cache_hint` becomes `cache_control: ephemeral` breakpoints, thinking blocks keep their signature and go back unchanged (a thinking block without one is dropped, since the API would refuse it), and `effort` travels in the beta header. Token counting uses `/v1/messages/count_tokens`, and the model list refreshes from `/v1/models`. Used by `anthropic`.
 
 ### openai-chat
 
-`aibus-provider-openai`, Chat Completions. `POST {base_url}/chat/completions` with `Authorization: Bearer <key>` (or the definition's own header, `api-key` on Azure), `stream_options.include_usage` on every streaming call, and the output limit under the key `compat` names (`max_tokens` or `max_completion_tokens`). Every preset except `anthropic`, `gemini`, `bedrock` and `vertex` uses it, and most of what differs between them is a compat flag. There is no token counting endpoint, so the estimate is used. Used by `openai`, `kimi` and the OpenAI-shaped vendors.
+`busfactory-provider-openai`, Chat Completions. `POST {base_url}/chat/completions` with `Authorization: Bearer <key>` (or the definition's own header, `api-key` on Azure), `stream_options.include_usage` on every streaming call, and the output limit under the key `compat` names (`max_tokens` or `max_completion_tokens`). Every preset except `anthropic`, `gemini`, `bedrock` and `vertex` uses it, and most of what differs between them is a compat flag. There is no token counting endpoint, so the estimate is used. Used by `openai`, `kimi` and the OpenAI-shaped vendors.
 
 ### openai-responses
 
@@ -146,18 +146,18 @@ The Responses API on the same adapter: `api = "openai-responses"` on a `[[provid
 
 ### gemini-generate-content (native Gemini)
 
-`aibus-provider-gemini` serves `gemini-generate-content` (D-14). The request goes to `POST {base_url}/v1beta/models/<model>:streamGenerateContent?alt=sse`, the key travels only in the `x-goog-api-key` header (never in the URL), and the model list and `countTokens` use the same host.
+`busfactory-provider-gemini` serves `gemini-generate-content` (D-14). The request goes to `POST {base_url}/v1beta/models/<model>:streamGenerateContent?alt=sse`, the key travels only in the `x-goog-api-key` header (never in the URL), and the model list and `countTokens` use the same host.
 
 * **Request.** The system prompt is `systemInstruction`. Tools are `functionDeclarations`, with `$schema`, `additionalProperties` and `default` stripped from the schema at every depth (a parameter that is itself called `default` stays) and `parameters` left out for a tool that takes none, since Gemini refuses an object with no properties. `ToolChoice` becomes `functionCallingConfig` (`AUTO`, `NONE`, `ANY`, and `ANY` with `allowedFunctionNames` for a named tool). A thinking budget becomes `thinkingConfig { thinkingBudget, includeThoughts: true }` on every model except the 2.0 and 1.x families, which refuse it.
-* **Stream.** Text parts are text, `thought: true` parts are thinking, and a `functionCall` part is one whole call (start, one input fragment, end). Gemini says `STOP` for a reply that called tools; aibus reports `ToolUse` then. A `thoughtSignature` on a call is kept on the `ToolUse` block (`signature`) and sent back unchanged with the call in the next request, which Gemini 3 insists on.
+* **Stream.** Text parts are text, `thought: true` parts are thinking, and a `functionCall` part is one whole call (start, one input fragment, end). Gemini says `STOP` for a reply that called tools; busfactory reports `ToolUse` then. A `thoughtSignature` on a call is kept on the `ToolUse` block (`signature`) and sent back unchanged with the call in the next request, which Gemini 3 insists on.
 * **Usage.** Input is `promptTokenCount` minus `cachedContentTokenCount`, output is `candidatesTokenCount` plus `thoughtsTokenCount`, cache read is the cached count, `reasoning_tokens` is the thoughts count. Caching is implicit on Google's side, so `cache_hint` is dropped.
 * **Stops.** `MAX_TOKENS` is max tokens; `SAFETY`, `RECITATION`, `PROHIBITED_CONTENT`, `BLOCKLIST`, `SPII` and a blocked prompt are `ContentFilter`; `MALFORMED_FUNCTION_CALL` is an `InvalidRequest` that carries Google's raw text.
 * **Errors.** Google's `{ error: { code, status, message } }` maps by status: 429 `RESOURCE_EXHAUSTED` is `RateLimit` (the wait comes from `error.details[].retryDelay`, since there is no header), 401 and 403 are `Auth`, a 400 "API key not valid" is `Auth` too (Google does not send a 401 for it), 404 is `ModelNotFound`, and a 400 about the input token count is `ContextTooLong`.
-* **Models.** `catalog/gemini.json` has gemini-3-pro-preview, 2.5-pro, 2.5-flash, 2.5-flash-lite, 2.0-flash and 2.0-flash-lite with context window, max output and `reasoning`. Prices are Google's list prices for prompts up to 200k tokens, the tier aibus prices (long-context tiers are out of scope); the F8 sync is where they get re-checked. A dated snapshot id (`gemini-2.5-flash-20250617`) has the undated price, and any `gemini-` id resolves with no price until the table knows it. `refresh_models` reads `/v1beta/models`, keeps what can `generateContent`, and takes the sizes Google reports for models the table has not heard of.
+* **Models.** `catalog/gemini.json` has gemini-3-pro-preview, 2.5-pro, 2.5-flash, 2.5-flash-lite, 2.0-flash and 2.0-flash-lite with context window, max output and `reasoning`. Prices are Google's list prices for prompts up to 200k tokens, the tier busfactory prices (long-context tiers are out of scope); the F8 sync is where they get re-checked. A dated snapshot id (`gemini-2.5-flash-20250617`) has the undated price, and any `gemini-` id resolves with no price until the table knows it. `refresh_models` reads `/v1beta/models`, keeps what can `generateContent`, and takes the sizes Google reports for models the table has not heard of.
 
 ### anthropic-bedrock and anthropic-vertex (Claude on Bedrock and Vertex)
 
-Both are off by default: the plain `anthropic` provider never talks to either. They are two more `api` values of `aibus-provider-anthropic`, `anthropic-bedrock` and `anthropic-vertex`, behind the `bedrock` and `vertex` presets, so a config picks them like any other provider:
+Both are off by default: the plain `anthropic` provider never talks to either. They are two more `api` values of `busfactory-provider-anthropic`, `anthropic-bedrock` and `anthropic-vertex`, behind the `bedrock` and `vertex` presets, so a config picks them like any other provider:
 
 ```toml
 [[account]]
@@ -203,8 +203,8 @@ One source per account. The credential never goes in the config file: `auth` nam
 
 | Kind | Where the credential is | Notes |
 |---|---|---|
-| `keyring` | The OS keychain entry `aibus` / `account:NAME`, written by `busfactory account add` or `/login`. | The default for an interactive account. |
-| `env` | The environment variable the account names, read when a request is made and never stored. | `AIBUS_ACCOUNT_<NAME>_KEY` when the account names none. |
+| `keyring` | The OS keychain entry `busfactory` / `account:NAME`, written by `busfactory account add` or `/login`. | The default for an interactive account. |
+| `env` | The environment variable the account names, read when a request is made and never stored. | `BUSFACTORY_ACCOUNT_<NAME>_KEY` when the account names none. |
 | `file` | A `0600` file that holds the key. | A file readable by anyone else is refused. |
 | `none` | No credential. | Local servers. |
 | `oauth` | Access and refresh tokens, one JSON value in the keychain entry a key would use. | See "OAuth". |
@@ -217,19 +217,19 @@ The loader refuses a cloud form on an api it does not belong to, with the line, 
 
 ### OAuth
 
-Off by default: accounts use API keys unless the provider publishes a login for third-party applications (the rule is in `docs/SECURITY.md`, "Identity and logins"). Two generic flows exist in `crates/aibus/src/oauth/`, driven by a definition (kind, authorize and token URLs, optional client id, scopes, callback port, whether the server echoes `state`, and whether the result is tokens or a key): `pkce_loopback` (RFC 7636 with S256 and a one-request listener on 127.0.0.1, five minute timeout, the address is printed and, with a terminal, opened with the platform opener; pasting the redirect address also works) and `device_code` (RFC 8628, 5 s interval, `slow_down` adds 5 s).
+Off by default: accounts use API keys unless the provider publishes a login for third-party applications (the rule is in `docs/SECURITY.md`, "Identity and logins"). Two generic flows exist in `crates/busfactory/src/oauth/`, driven by a definition (kind, authorize and token URLs, optional client id, scopes, callback port, whether the server echoes `state`, and whether the result is tokens or a key): `pkce_loopback` (RFC 7636 with S256 and a one-request listener on 127.0.0.1, five minute timeout, the address is printed and, with a terminal, opened with the platform opener; pasting the redirect address also works) and `device_code` (RFC 8628, 5 s interval, `slow_down` adds 5 s).
 
-For an account that has it, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login (device code or loopback) sits behind the `OAuthFlow` trait in `aibus-core`; tests use `FakeOAuth`.
+For an account that has it, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`busfactory` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login (device code or loopback) sits behind the `OAuthFlow` trait in `busfactory-core`; tests use `FakeOAuth`.
 
 ### OpenRouter
 
 `busfactory account add NAME --provider openrouter --oauth` (the `openrouter` preset). It needs no client registration. The login returns a durable API key, which is stored like any key, so the account ends up as `auth = { keyring = true }` and there is nothing to refresh. The callback tries port 3000 first and falls back to a free one.
 
-**Revoking, and what is different about it (#359).** `busfactory account revoke NAME` takes the key out of the keychain and disables the account; the account stays, so `busfactory account add NAME --provider openrouter --oauth` signs in again. It only forgets the key, and only where aibus keeps it: a key in the keychain is removed; one in an environment variable or file is not (the output names it, you remove it there), and with no keychain the command fails and changes nothing. Either way the key is still valid at OpenRouter until you delete it at https://openrouter.ai/settings/keys, and the command says so. (Deleting a key through OpenRouter's API needs a management key, which aibus does not hold, so no remote call is made. This is unverified against a live account.) It refuses any other provider's account. `busfactory account show NAME --json` gives an OpenRouter account a `runtime` block: billing is separate OpenRouter credits (never a Claude, ChatGPT or Gemini subscription allowance), models are downstream and chosen per request, prompts go to OpenRouter and to the model provider it routes to, and it is a fallback only after you approve it for a run.
+**Revoking, and what is different about it (#359).** `busfactory account revoke NAME` takes the key out of the keychain and disables the account; the account stays, so `busfactory account add NAME --provider openrouter --oauth` signs in again. It only forgets the key, and only where busfactory keeps it: a key in the keychain is removed; one in an environment variable or file is not (the output names it, you remove it there), and with no keychain the command fails and changes nothing. Either way the key is still valid at OpenRouter until you delete it at https://openrouter.ai/settings/keys, and the command says so. (Deleting a key through OpenRouter's API needs a management key, which busfactory does not hold, so no remote call is made. This is unverified against a live account.) It refuses any other provider's account. `busfactory account show NAME --json` gives an OpenRouter account a `runtime` block: billing is separate OpenRouter credits (never a Claude, ChatGPT or Gemini subscription allowance), models are downstream and chosen per request, prompts go to OpenRouter and to the model provider it routes to, and it is a fallback only after you approve it for a run.
 
 ### Token logins
 
-For a provider whose login returns tokens, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`aibus` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login sits behind the async `OAuthFlow` trait in `aibus-core` (every call takes a cancel token); tests use `FakeOAuth` and `aibus_testkit::oauth::FakeAuthServer`. Two requests that find an expired token share one refresh: a lock per account, and the second reads what the first stored. No provider uses token logins yet, so only `account add` has a flow wired in.
+For a provider whose login returns tokens, the config line is `auth = { oauth = true }`. The access and refresh tokens are one JSON value in the keychain, in the entry a key would use (`busfactory` / `account:NAME`), never in the config file, the graph, logs, transcripts or snapshots. Before each request the credential store checks the expiry and, when the access token has 60 seconds or less left, trades the refresh token for new ones and writes them back. If that fails (no refresh token, no flow, the provider says no) the request stops with an auth error (exit 4) telling you to run `busfactory account add NAME --oauth` again. The token is sent as `Authorization: Bearer ...` like any bearer credential. The login sits behind the async `OAuthFlow` trait in `busfactory-core` (every call takes a cancel token); tests use `FakeOAuth` and `busfactory_testkit::oauth::FakeAuthServer`. Two requests that find an expired token share one refresh: a lock per account, and the second reads what the first stored. No provider uses token logins yet, so only `account add` has a flow wired in.
 
 ## Model tables and the catalog
 
@@ -237,8 +237,8 @@ For a provider whose login returns tokens, the config line is `auth = { oauth = 
 Each provider starts from a built-in table (`context_window`, `max_output`, `family`, `deprecated`, and a `price` where I know one). Three layers, later ones winning:
 
 1. the built-in table;
-2. `~/.cache/aibus/models/<provider>.json`, the list the API last returned, refreshed by `busfactory account test` and, in the background, when it is older than 7 days (the first frame never waits for it);
-3. `~/.config/aibus/providers/<provider>/models.json`, yours.
+2. `~/.cache/busfactory/models/<provider>.json`, the list the API last returned, refreshed by `busfactory account test` and, in the background, when it is older than 7 days (the first frame never waits for it);
+3. `~/.config/busfactory/providers/<provider>/models.json`, yours.
 
 The files share one shape:
 
@@ -257,19 +257,19 @@ The files share one shape:
 
 ### The catalog
 
-The built-in table is not inside a provider crate any more: it is `catalog/<name>.json` at the repo root, one file per table a preset names (`model_table` in `presets.json` is now always a name), and `aibus_provider::catalog::table` is the one place that `include_str!`s them, so there is exactly one copy. A preset that ships no models (a local server, Azure) names `empty` and has no file. A priced row always writes all four buckets (`cache_write_per_mtok: null` means the provider has no separate rate, which is different from a key that was forgotten). `crates/aibus-testkit/tests/catalog.rs` runs in the default test run and checks that every provider has a file, that every file parses, that no crate keeps a second copy, and that the files are in the layout the sync tool writes.
+The built-in table is not inside a provider crate any more: it is `catalog/<name>.json` at the repo root, one file per table a preset names (`model_table` in `presets.json` is now always a name), and `busfactory_provider::catalog::table` is the one place that `include_str!`s them, so there is exactly one copy. A preset that ships no models (a local server, Azure) names `empty` and has no file. A priced row always writes all four buckets (`cache_write_per_mtok: null` means the provider has no separate rate, which is different from a key that was forgotten). `crates/busfactory-testkit/tests/catalog.rs` runs in the default test run and checks that every provider has a file, that every file parses, that no crate keeps a second copy, and that the files are in the layout the sync tool writes.
 
-`catalog-sync` (`cargo run -p aibus-testkit --bin catalog-sync -- --snapshot api.json`) refreshes the files from a saved copy of the [models.dev](https://models.dev) data set. It never fetches anything, it is not part of the build, and the binary never runs it: I save the snapshot myself (the licence has to be confirmed before the first sync, see D-F8 in `docs/DECISIONS.md`), run the tool, read `git diff` and commit. It maps `limit.context` and `limit.output` to the sizes, `cost.input`, `output`, `cache_read` and `cache_write` to the four buckets, and onto aibus's own names: `tool_call` is `capabilities.tools`, an `image` among `modalities.input` is `capabilities.images`, and `reasoning` is the row's `reasoning`. A capability I set by hand (`max_tools`, `logprobs`) stays, and the keys an earlier version wrote under models.dev's names are dropped. By default it only updates models that are already in the catalog (`--add-new` adds the rest), it leaves rows with a `price_from` alone, it prints a note per change and writes nothing without `--write`, and it refuses to write when a model would lose a price bucket it has today unless you pass `--allow-price-removal`. Prices change only through a reviewed PR.
+`catalog-sync` (`cargo run -p busfactory-testkit --bin catalog-sync -- --snapshot api.json`) refreshes the files from a saved copy of the [models.dev](https://models.dev) data set. It never fetches anything, it is not part of the build, and the binary never runs it: I save the snapshot myself (the licence has to be confirmed before the first sync, see D-F8 in `docs/DECISIONS.md`), run the tool, read `git diff` and commit. It maps `limit.context` and `limit.output` to the sizes, `cost.input`, `output`, `cache_read` and `cache_write` to the four buckets, and onto busfactory's own names: `tool_call` is `capabilities.tools`, an `image` among `modalities.input` is `capabilities.images`, and `reasoning` is the row's `reasoning`. A capability I set by hand (`max_tools`, `logprobs`) stays, and the keys an earlier version wrote under models.dev's names are dropped. By default it only updates models that are already in the catalog (`--add-new` adds the rest), it leaves rows with a `price_from` alone, it prints a note per change and writes nothing without `--write`, and it refuses to write when a model would lose a price bucket it has today unless you pass `--allow-price-removal`. Prices change only through a reviewed PR.
 
 A row can carry `price_from` (epoch seconds). Put the announced price in a second row with the same `id` and the date it starts, and `price()` picks the row with the latest `price_from` that has started, by the wall clock of the request. Usage that is already in the graph keeps the `cost_usd` it was given, it is never repriced. Your own `models.json` still wins over both rows.
 
-For a gateway that reports what a request cost (the `openrouter` preset, or any definition whose `base_url` is on `openrouter.ai`), the request asks for it with `usage: {"include": true}`, `usage.cost` in the response replaces the table's estimate, and `Usage.cost_source` is `provider` instead of `table`, so a dashboard can mark it. A response without `usage.cost` falls back to the table. Nothing changes at run time otherwise: the API's model list still refreshes into `~/.cache/aibus/models/`, and aibus still fetches no third-party catalog.
+For a gateway that reports what a request cost (the `openrouter` preset, or any definition whose `base_url` is on `openrouter.ai`), the request asks for it with `usage: {"include": true}`, `usage.cost` in the response replaces the table's estimate, and `Usage.cost_source` is `provider` instead of `table`, so a dashboard can mark it. A response without `usage.cost` falls back to the table. Nothing changes at run time otherwise: the API's model list still refreshes into `~/.cache/busfactory/models/`, and busfactory still fetches no third-party catalog.
 
 The sizes for a model that only the API list knows (no table entry) are a guess (128k context, 8k output; 32k and 4k for `openai-compatible`). Put the real numbers in your `models.json`.
 
 ## Capability matrix
 
-`docs/CAPABILITIES.md` has one row per preset: its api, the auth forms it takes, whether its adapter reports tools, parallel tool calls, thinking, effort, images, prompt cache and logprobs by default, whether it can refresh its model list and count tokens, how many rows its catalog file has, and its compat flags. It is generated by `crates/aibus-testkit/tests/capability_matrix.rs` from the presets, the real adapters and the catalog, and the same test fails when the committed page is out of date, so it cannot drift. A catalog row can still override any capability for one model.
+`docs/CAPABILITIES.md` has one row per preset: its api, the auth forms it takes, whether its adapter reports tools, parallel tool calls, thinking, effort, images, prompt cache and logprobs by default, whether it can refresh its model list and count tokens, how many rows its catalog file has, and its compat flags. It is generated by `crates/busfactory-testkit/tests/capability_matrix.rs` from the presets, the real adapters and the catalog, and the same test fails when the committed page is out of date, so it cannot drift. A catalog row can still override any capability for one model.
 
 ## Account fallback
 
@@ -289,4 +289,4 @@ The run asks the next account the same thing, with the model resolved again ther
 
 ## Tests
 
-`cargo test` runs everything against a local mock server and the cassettes under each crate's `tests/cassettes/`. The nightly suite against a real account is `cargo test -p aibus-provider-anthropic --features live-tests` (and the same for `-openai`), with `AIBUS_LIVE_ACCOUNT=<name>` naming the account and its key in `AIBUS_LIVE_KEY_<NAME>` (name upper-cased, `-` turned into `_`). With `AIBUS_RECORD=1` the live tests also write what they saw to `tests/cassettes/live/<case>.http`, with the key and the account's ids stripped, ready to be reviewed and moved up a directory.
+`cargo test` runs everything against a local mock server and the cassettes under each crate's `tests/cassettes/`. The nightly suite against a real account is `cargo test -p busfactory-provider-anthropic --features live-tests` (and the same for `-openai`), with `BUSFACTORY_LIVE_ACCOUNT=<name>` naming the account and its key in `BUSFACTORY_LIVE_KEY_<NAME>` (name upper-cased, `-` turned into `_`). With `BUSFACTORY_RECORD=1` the live tests also write what they saw to `tests/cassettes/live/<case>.http`, with the key and the account's ids stripped, ready to be reviewed and moved up a directory.

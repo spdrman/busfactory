@@ -1,7 +1,7 @@
 # Kimi Code extension
 
-The official Kimi Code CLI as an aibus extension (#291). Local, opt-in use of your own installed CLI
-only: it signs in on its own, and aibus never reads or stores the token.
+The official Kimi Code CLI as a busfactory extension (#291). Local, opt-in use of your own installed CLI
+only: it signs in on its own, and busfactory never reads or stores the token.
 
 **Unverified.** The CLI was never installed or run where this was written, so no stream was recorded.
 The fixtures are synthetic, built from the vendor's public documentation as I read it.

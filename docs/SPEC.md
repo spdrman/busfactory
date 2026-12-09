@@ -1,10 +1,10 @@
-# aibus v1 specification
+# busfactory v1 specification
 
 This is the index. The spec is split into sections under `docs/spec/`; read them in order the first time.
 
 | # | Section | What it covers |
 |---|---|---|
-| 00 | [Overview](spec/00-overview.md) | What aibus is, the three sources it recreates, vocabulary, design stance |
+| 00 | [Overview](spec/00-overview.md) | What busfactory is, the three sources it recreates, vocabulary, design stance |
 | 01 | [Agents and continuity](spec/01-agents-and-continuity.md) | Agent definitions, scopes, roles, model selection, delegation, context isolation, results, resume, compaction, hooks, advisor checkpoints, the router, ledgers, handoffs, memory, workflows, tools |
 | 02 | [Architecture](spec/02-architecture.md) | Workspace, runtime, the Elm loop with actors, module tree, core types with signatures, error model, startup |
 | 03 | [State: the Causl graph](spec/03-state-causl.md) | The Causl contract, what I verified about the Rust engine, the trait and two backends, graph layout, effects boundary, streaming, bounds |
@@ -26,4 +26,4 @@ Contested decisions and why they went the way they did: [DECISIONS.md](DECISIONS
 
 ## The short version
 
-aibus is a Rust ratatui terminal app that runs a lead agent, delegates to sub-agents defined as Markdown files with YAML frontmatter, keeps an advisor reading the whole session and speaking only at checkpoints, routes small decisions through a cheap model (the fork layer), and carries state across sessions with ledgers, handoffs and memory. The whole application state is one Causl graph: every event is one atomic commit, every widget is a pure function of a derived node, the commit log is the audit trail, and a snapshot is the session save. Providers are compile-time crates behind one trait; accounts are logins, several per provider; credentials live in the OS keychain and nowhere else.
+busfactory is a Rust ratatui terminal app that runs a lead agent, delegates to sub-agents defined as Markdown files with YAML frontmatter, keeps an advisor reading the whole session and speaking only at checkpoints, routes small decisions through a cheap model (the fork layer), and carries state across sessions with ledgers, handoffs and memory. The whole application state is one Causl graph: every event is one atomic commit, every widget is a pure function of a derived node, the commit log is the audit trail, and a snapshot is the session save. Providers are compile-time crates behind one trait; accounts are logins, several per provider; credentials live in the OS keychain and nowhere else.

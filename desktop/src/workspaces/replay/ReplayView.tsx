@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ReplayDto } from "../../../../crates/aibus-bridge/bindings/ReplayDto";
-import { loadReplay, type Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { ReplayDto } from "../../../../crates/busfactory-bridge/bindings/ReplayDto";
+import { loadReplay, type Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { applyDelta } from "../../data/graph";
 import { StateNotice } from "../../shell/StateNotice";
 import { GraphView } from "../run/graph/GraphView";

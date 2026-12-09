@@ -9,10 +9,10 @@
 //! (`calibration_us`) took now against when the baseline was saved, and a small absolute floor
 //! (`NOISE_FLOOR_US`) is added to what counts as a 20 % regression.
 //!
-//! * `AIBUS_BENCH_GATE=1`: exit non-zero over budget or over 20 % regression. Without it a miss
+//! * `BUSFACTORY_BENCH_GATE=1`: exit non-zero over budget or over 20 % regression. Without it a miss
 //!   is only printed, so it is still recorded.
-//! * `AIBUS_BENCH_SAVE=1`: write the baseline for this runner class.
-//! * `AIBUS_RUNNER_CLASS`: the directory under `benches/baselines/` (default `local`).
+//! * `BUSFACTORY_BENCH_SAVE=1`: write the baseline for this runner class.
+//! * `BUSFACTORY_RUNNER_CLASS`: the directory under `benches/baselines/` (default `local`).
 #![allow(dead_code)]
 
 use std::hint::black_box;
@@ -43,7 +43,7 @@ pub struct Gate {
 impl Gate {
     pub fn new() -> Self {
         /// Time of a fixed workload (FNV over 256 KiB, eight times), the best of 15. It does not touch
-        /// aibus code, so it moves with the machine and not with the commit.
+        /// busfactory code, so it moves with the machine and not with the commit.
         fn calibrate() -> f64 {
             let buf: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
             (0..15)
@@ -60,13 +60,13 @@ impl Gate {
                 })
                 .fold(f64::MAX, f64::min)
         }
-        let class = std::env::var("AIBUS_RUNNER_CLASS").unwrap_or_else(|_| "local".into());
+        let class = std::env::var("BUSFACTORY_RUNNER_CLASS").unwrap_or_else(|_| "local".into());
         let gate = Self {
             dir: [env!("CARGO_MANIFEST_DIR"), "../../benches/baselines", &class]
                 .iter()
                 .collect(),
-            enforce: std::env::var("AIBUS_BENCH_GATE").as_deref() == Ok("1"),
-            save: std::env::var("AIBUS_BENCH_SAVE").as_deref() == Ok("1"),
+            enforce: std::env::var("BUSFACTORY_BENCH_GATE").as_deref() == Ok("1"),
+            save: std::env::var("BUSFACTORY_BENCH_SAVE").as_deref() == Ok("1"),
             calibration_us: calibrate(),
             failed: Vec::new(),
         };
@@ -129,7 +129,7 @@ impl Gate {
                     ));
                 }
             }
-            None => println!("  no baseline for this runner class (AIBUS_BENCH_SAVE=1 writes one)"),
+            None => println!("  no baseline for this runner class (BUSFACTORY_BENCH_SAVE=1 writes one)"),
         }
         if self.save {
             std::fs::create_dir_all(&self.dir).unwrap();

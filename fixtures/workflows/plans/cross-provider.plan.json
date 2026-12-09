@@ -18,7 +18,7 @@
     "required_for": [],
     "steps": {}
   },
-  "compiler": "aibus-workflow-compiler/1",
+  "compiler": "busfactory-workflow-compiler/1",
   "edges": [
     {
       "from": "draft",
@@ -62,7 +62,7 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:read_only",
             "status:cli.codex=experimental",
@@ -78,7 +78,7 @@
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -91,7 +91,7 @@
       {
         "decision": {
           "decision_source": "jev_deterministic",
-          "execution_mode": "aibus_managed",
+          "execution_mode": "busfactory_managed",
           "policy_evidence": [
             "risk:read_only",
             "status:cli.claude=experimental",
@@ -107,7 +107,7 @@
           ],
           "parent_runtime": null,
           "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
-          "requested_mode": "aibus_managed",
+          "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
             "one_shot"
@@ -120,11 +120,11 @@
     ],
     "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
   },
-  "kind": "aibus.workflow.plan",
+  "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
   "plan_hash": "sha256:9b4cd6b8a324337dd2ec087c1a89c27d0e8442d136baf01224e3810daad1c0a5",
-  "plan_only_because": "workflow cross-provider uses a runtime other than aibus, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan cross-provider --dry-run shows the plan)",
+  "plan_only_because": "workflow cross-provider uses a runtime other than busfactory, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan cross-provider --dry-run shows the plan)",
   "prompts": {
     "sha256:29481936eba613c559b20f31ef9513e70cd677ce6c7c7ac7da3563b86c0a5a8a": "Draft a short answer to this: {{input}}",
     "sha256:3e72e0cc0dcebd84e63f9c22fe16ac17b3acee7bd85faf3b77e47c1bd50f2e71": "Review this draft and say what is wrong with it: {{prev.summary}}"
@@ -164,15 +164,15 @@
       "gate": null,
       "invocation": {
         "agent": "explore",
-        "extension": "org.devshell.aibus.codex-cli",
+        "extension": "org.devshell.busfactory.codex-cli",
         "kind": "cli_run",
         "parent": null,
         "prompt_via": "stdin"
       },
       "isolation": "none",
       "key": "draft",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 1,
       "output": "summary",
       "parent": null,
@@ -226,8 +226,8 @@
       },
       "isolation": "none",
       "key": "review",
-      "mode": "aibus_managed",
-      "mode_requested": "aibus_managed",
+      "mode": "busfactory_managed",
+      "mode_requested": "busfactory_managed",
       "n": 2,
       "output": "summary",
       "parent": null,

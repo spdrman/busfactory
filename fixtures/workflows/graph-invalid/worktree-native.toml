@@ -1,4 +1,4 @@
-# expect: step 2: isolation = "git_worktree" needs an aibus-managed step
+# expect: step 2: isolation = "git_worktree" needs a busfactory-managed step
 [[step]]
 id = "lead"
 agent = "general"

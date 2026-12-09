@@ -1,16 +1,16 @@
 replay of 13-teams-control.hooks: 7 recorded events, offline (no provider, no process; the recorded run, not a new one)
-#1 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
+#1 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 started
 #2 observed cli_stream: agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f started as lead
 #3 observed cli_stream: agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f message chunk
 #4 observed cli_stream: usage reported (attempt)
 #5 correlated hook: agent_started confirms #2; no change
-#6 observed aibus_scheduler: agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f stopped: process_exited
-#7 observed aibus_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
+#6 observed busfactory_scheduler: agent 4e7753d6-e214-44ba-ad50-7b0747e5bf1f stopped: process_exited
+#7 observed busfactory_scheduler: attempt 00000000-0000-0000-0000-000002820002 ended completed
 final state
 run 13-teams-control.hooks
   workflow run 00000000-0000-0000-0000-000002820001
-  provider org.devshell.aibus.reference-cli
-  recorded 7 events, observed 2026-11-14T21:20:14.447Z to 2026-11-14T21:20:15.875Z (aibus clock)
+  provider org.devshell.busfactory.reference-cli
+  recorded 7 events, observed 2026-11-14T21:20:14.447Z to 2026-11-14T21:20:15.875Z (busfactory clock)
   data quality: every line read
   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, unavailable = a gap
 plan (the definition graph: intent, not proof of execution)

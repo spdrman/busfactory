@@ -4,9 +4,9 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { Command } from "../../../../crates/aibus-bridge/bindings/Command";
-import type { ReplayDto } from "../../../../crates/aibus-bridge/bindings/ReplayDto";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { Command } from "../../../../crates/busfactory-bridge/bindings/Command";
+import type { ReplayDto } from "../../../../crates/busfactory-bridge/bindings/ReplayDto";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { ReplayView } from "./ReplayView";
 
 beforeAll(() => {

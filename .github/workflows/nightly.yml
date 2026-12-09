@@ -17,12 +17,12 @@ env:
 
 jobs:
   # `cargo test --features live-tests` against a real account (docs/PROVIDERS.md). Skipped when
-  # no key is configured; AIBUS_RECORD stays off, so nothing is written back.
+  # no key is configured; BUSFACTORY_RECORD stays off, so nothing is written back.
   live:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      AIBUS_LIVE_ACCOUNT: nightly
+      BUSFACTORY_LIVE_ACCOUNT: nightly
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -31,12 +31,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Anthropic
         env:
-          AIBUS_LIVE_KEY_NIGHTLY: ${{ secrets.AIBUS_LIVE_KEY_NIGHTLY }}
-        run: cargo test --locked -p aibus-provider-anthropic --features live-tests --test live
+          BUSFACTORY_LIVE_KEY_NIGHTLY: ${{ secrets.BUSFACTORY_LIVE_KEY_NIGHTLY }}
+        run: cargo test --locked -p busfactory-provider-anthropic --features live-tests --test live
       - name: OpenAI
         env:
-          AIBUS_LIVE_KEY_NIGHTLY: ${{ secrets.AIBUS_LIVE_KEY_NIGHTLY }}
-        run: cargo test --locked -p aibus-provider-openai --features live-tests --test live
+          BUSFACTORY_LIVE_KEY_NIGHTLY: ${{ secrets.BUSFACTORY_LIVE_KEY_NIGHTLY }}
+        run: cargo test --locked -p busfactory-provider-openai --features live-tests --test live
 
   # cargo-fuzz on the targets under fuzz/ (frontmatter, handoff YAML, the redactor, the
   # tool-pattern matcher). The job does nothing until that directory exists.

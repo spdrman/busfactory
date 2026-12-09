@@ -5,10 +5,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use aibus_bridge::controls::{ControlsDto, Dirs};
-use aibus_core::workflow::durable::{Input, Run};
-use aibus_core::workflow::sched::Outcome;
-use aibus_desktop_lib::controls::{find_cli, Answer, Controls, MAX_TASK_BYTES};
+use busfactory_bridge::controls::{ControlsDto, Dirs};
+use busfactory_core::workflow::durable::{Input, Run};
+use busfactory_core::workflow::sched::Outcome;
+use busfactory_desktop_lib::controls::{find_cli, Answer, Controls, MAX_TASK_BYTES};
 use serde_json::{json, Value};
 
 fn here(p: &str) -> String {
@@ -24,7 +24,7 @@ fn dirs(root: &Path) -> Dirs {
         runs: root.join("state/workflow-runs"),
         worktrees: root.join("cache/worktrees"),
     };
-    let flows = d.project.join(".aibus/workflows");
+    let flows = d.project.join(".busfactory/workflows");
     fs::create_dir_all(&flows).unwrap();
     fs::write(flows.join("hand.toml"), SOURCE).unwrap();
     d
@@ -71,14 +71,18 @@ fn finished(c: &Controls) -> ControlsDto {
 
 /// A run of `hand` held for the handoff between its two steps, with no process on it.
 fn held(d: &Dirs) -> (String, String, Vec<String>) {
-    let wf = aibus_core::workflow::Workflow::parse("hand", SOURCE).unwrap();
+    let wf = busfactory_core::workflow::Workflow::parse("hand", SOURCE).unwrap();
     let empty = tempfile::tempdir().unwrap();
-    let agents = aibus_core::agent::discover::discover(None, empty.path(), None, &[], &[])
+    let agents = busfactory_core::agent::discover::discover(None, empty.path(), None, &[], &[])
         .unwrap()
         .agents;
-    let plan =
-        aibus_core::workflow::compile::compile(&wf, SOURCE, &agents, &aibus_core::Redactor::new())
-            .unwrap();
+    let plan = busfactory_core::workflow::compile::compile(
+        &wf,
+        SOURCE,
+        &agents,
+        &busfactory_core::Redactor::new(),
+    )
+    .unwrap();
     let mut run = Run::create(&d.runs, &plan).unwrap();
     let keys: Vec<String> = run.scheduler().steps().map(|(k, _)| k.to_owned()).collect();
     for (key, provider) in keys.iter().zip(["anthropic", "openai"]) {

@@ -4,10 +4,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { ComparisonDto } from "../../../../crates/aibus-bridge/bindings/ComparisonDto";
-import type { DiagnosticsDto } from "../../../../crates/aibus-bridge/bindings/DiagnosticsDto";
-import type { RunDto } from "../../../../crates/aibus-bridge/bindings/RunDto";
-import type { Invoke } from "../../../../crates/aibus-bridge/ts/bridge";
+import type { ComparisonDto } from "../../../../crates/busfactory-bridge/bindings/ComparisonDto";
+import type { DiagnosticsDto } from "../../../../crates/busfactory-bridge/bindings/DiagnosticsDto";
+import type { RunDto } from "../../../../crates/busfactory-bridge/bindings/RunDto";
+import type { Invoke } from "../../../../crates/busfactory-bridge/ts/bridge";
 import { DiagnosticsView } from "./DiagnosticsView";
 
 const run = (id: string): RunDto => ({ id, state: "completed", provider: null, last_seen: null, events: 1, attempts: 1, agents: 1, tools: 0, edges: [0, 0, 0, 0], gaps: 0, error: null });

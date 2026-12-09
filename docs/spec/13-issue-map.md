@@ -1,6 +1,6 @@
 # 13. Issue map
 
-This section says how the spec became work. The tracker is GitHub issues in `spdrman/aibus`; this file is the index into them and the record of the decisions the panel took when it cut the scope into pieces. If an issue and this file disagree, the issue is newer and wins, and I update this file.
+This section says how the spec became work. The tracker is GitHub issues in `spdrman/busfactory`; this file is the index into them and the record of the decisions the panel took when it cut the scope into pieces. If an issue and this file disagree, the issue is newer and wins, and I update this file.
 
 ## 1. The scheme
 
@@ -8,7 +8,7 @@ Three levels, two of them issues.
 
 - **EPIC**: one issue, titled `EPIC A: <name>`. The body names the spec sections it covers, the milestones it delivers, the EPICs it depends on, and holds one `### A1 <phase name>` section per phase, each with a GitHub task list of `- [ ] #<n>` links to the task issues. Labels `epic`, `epic:A`.
 - **Phase**: `A1`, `A2`. Not an issue; a section in the EPIC body. Phases are sequential within an EPIC. At most two per EPIC.
-- **Task**: one issue, titled `A1.1 <name>` (task 1 of phase 1 of EPIC A). Body: a goal paragraph, spec references with GitHub links into this branch, an acceptance checklist (tests that must exist and pass, benchmark gates with their numbers, `TestBackend` snapshot requirements for UI work, WCAG ratios where the spec states them), the crates touched, `Blocked by` and `Blocks` lines naming other task ids, and `Part of #<epic>` at the top. Labels `task`, `epic:A`, one or more `area:<crate>` (`area:aibus`, `area:aibus-core`, `area:aibus-graph`, `area:aibus-provider`, `area:aibus-provider-anthropic`, `area:aibus-provider-openai`, `area:aibus-tui`, `area:aibus-testkit`) or `area:ci`. At most five per phase. Tasks within a phase can run in parallel; where one needs another in the same phase to finish, `Blocked by` says so and the task starts against the earlier one's stubs.
+- **Task**: one issue, titled `A1.1 <name>` (task 1 of phase 1 of EPIC A). Body: a goal paragraph, spec references with GitHub links into this branch, an acceptance checklist (tests that must exist and pass, benchmark gates with their numbers, `TestBackend` snapshot requirements for UI work, WCAG ratios where the spec states them), the crates touched, `Blocked by` and `Blocks` lines naming other task ids, and `Part of #<epic>` at the top. Labels `task`, `epic:A`, one or more `area:<crate>` (`area:busfactory`, `area:busfactory-core`, `area:busfactory-graph`, `area:busfactory-provider`, `area:busfactory-provider-anthropic`, `area:busfactory-provider-openai`, `area:busfactory-tui`, `area:busfactory-testkit`) or `area:ci`. At most five per phase. Tasks within a phase can run in parallel; where one needs another in the same phase to finish, `Blocked by` says so and the task starts against the earlier one's stubs.
 
 Nothing is assigned at creation. An issue gets an assignee the moment someone picks it up, not before.
 
@@ -22,7 +22,7 @@ The panel (agentic AI, API design, Rust, architecture, performance, CLI, UI, sec
 2. **EPIC A is a spike.** Its job is to prove the four risky claims before anyone builds on them: the §12 contract fits in under 1,500 lines (A1.2), one commit per message with a side store stays under 4 ms p99 (A1.3), a run flows from a definition through the tool boundary into NDJSON and a rendered frame on the fake provider (A2.1 to A2.5), and `causl-engine-core` can be obtained and hosted (A1.5). Spike tasks are measured and documented under `docs/spikes/`, not hardened. The code stays and becomes the skeleton of EPIC B.
 3. **Milestones map across EPICs, not one to one.** M0 to M6 are cumulative and cross-cut the crates; one EPIC per milestone would have put the TUI shell in M3 and its widgets in M4 and its tests in M6. Instead each task names its milestone, and section 4 below gives the mapping. M0 is EPIC A; M1 and M2 are EPIC B; M3 to M6 are EPIC C with their engine halves in B.
 4. **The causl backend is two tasks and neither blocks `mini`.** A1.5 answers "can we get the crate and host it" during the spike; C2.4 finishes the backend, runs the differential gate and records the D-02 default decision. Both carry the dependency on the private Gitea or the public mirror (`sheetbaseproject/causl-engine-core`, empty until the owner publishes) in their `Blocked by` line. The default feature set never compiles the host layer, so an unobtainable crate costs two open issues and nothing else.
-5. **Tests land with their features; C2.2 consolidates.** Every task's acceptance list names the tests it must add. C2.2 then makes sure the fifteen integration cases of 10 section 4, the twenty replay fixtures and the CI matrix of 10 section 1 exist as one coherent suite, and owns `aibus-testkit`.
+5. **Tests land with their features; C2.2 consolidates.** Every task's acceptance list names the tests it must add. C2.2 then makes sure the fifteen integration cases of 10 section 4, the twenty replay fixtures and the CI matrix of 10 section 1 exist as one coherent suite, and owns `busfactory-testkit`.
 6. **Security is a boundary per feature plus one proof pass.** The allow-list, path rules, env scrubbing, permission modes and redaction are acceptance criteria of A2.2, A2.4, B1.2, B1.3 and B1.4. C2.1 is the pass that proves the 09 section 10 threat table row by row, adds the fuzz targets, and ships the optional sandbox off by default (D-05).
 7. **The TUI is three tasks.** Shell and theme and keys (C1.1), the recorded panels (C1.2), the screens beyond the recording with the frame snapshot suite (C1.3). The spike's A2.5 frame is what makes C1.2 a widget task rather than a plumbing task. WCAG AA for the `light` theme is measured in a test with the ratios written down, not eyeballed.
 8. **Providers are one task for both real crates.** Anthropic and the OpenAI dialects share the model, price and token plumbing, and the cassette discipline is identical; splitting them would have duplicated the acceptance list. Bedrock, Vertex and OAuth stay in the release task (C2.5) where M6 puts them.
@@ -73,14 +73,14 @@ In-app commands, cut after v1. Two phases of five tasks, plus G4b which G4 left 
 
 | Id | Issue | Title |
 |---|---|---|
-| **EPIC G** | #119 | In-app commands: /login and /model on connected accounts, per-agent commands, and a workflow author on the aibus MCP server |
+| **EPIC G** | #119 | In-app commands: /login and /model on connected accounts, per-agent commands, and a workflow author on the busfactory MCP server |
 | G1 | #120 | Command registry: one table for slash, palette, card menu, completion and help, with @target parsing |
 | G2 | #121 | `/model` and `/advisor` do nothing: `Command::SetModel` for the lead, the seats and one run |
 | G3 | #122 | `/model` picker: models of the connected accounts with prices and capabilities, session and per-run choice |
 | G4 | #123 | `/login`, `/logout`, `/accounts`: provider picker, key as `Secret`, verify off the UI thread, reload without restart |
 | G4b | #161 | OAuth modal and swappable session defaults for `/login` |
 | G5 | #124 | Per-agent commands: `/status`, `/cost`, `/log`, `/cancel`, `/retry`, `/message`, `/resume`, `/background`, and the card menu |
-| G6 | #125 | Built-in `workflow-author` agent on the aibus MCP server over stdio, and `/workflow new <goal>` |
+| G6 | #125 | Built-in `workflow-author` agent on the busfactory MCP server over stdio, and `/workflow new <goal>` |
 | G7 | #126 | `/workflow list`, `show`, `save` and `run`: owner-side save with validation and provenance, load by running |
 | G8 | #127 | Agent-driven save and edit behind `--write`: `workflow_create` and `workflow_update` through the permission modal |
 | G9 | #128 | Security tests for commands: dispatch only from input, no secret in any artefact, child flags, parser fuzz |
@@ -106,7 +106,7 @@ Every numbered section of every spec file, every ADR and every milestone deliver
 
 | Spec | Section | Tasks |
 |---|---|---|
-| 00 | What aibus is, Vocabulary, Design stance | A1.3 (types and vocabulary), A2.4 and B2.5 (engine without the terminal), C1.4 (compound, don't compact), A1.3 (everything bounded) |
+| 00 | What busfactory is, Vocabulary, Design stance | A1.3 (types and vocabulary), A2.4 and B2.5 (engine without the terminal), C1.4 (compound, don't compact), A1.3 (everything bounded) |
 | 01 | 1, 1.1, 1.2, 1.3 | A2.1, B1.1 |
 | 01 | 1.4, 1.5 | B1.1 |
 | 01 | 2 Roles | B2.1 (lead, worker), B2.3 (advisor, router) |

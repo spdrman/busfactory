@@ -1,0 +1,117 @@
+# The reference extension (#286): the official, unmodified Claude Code CLI as a busfactory extension,
+# built on the supervisor. Its id is the owner's reverse-DNS, and neither the id nor the name has the
+# vendor's product name in it (A1.5 amendment E6).
+#
+# Use is local and opt-in, with the user's own installed CLI. The user signs in with the CLI itself
+# (an API key, a Console sign-in or, for local use only, a subscription sign-in); busfactory never reads
+# or stores the token. Bundled, preinstalled, hosted and commercial use stay blocked (#280, #281).
+
+schema_version = "2"
+id = "org.devshell.busfactory.reference-cli"
+version = "0.1.0"
+name = "Reference CLI"
+kind = "official_cli"
+provider = "Anthropic"
+license = "MIT"
+source_url = "https://github.com/spdrman/busfactory/tree/main/examples/extensions/reference-cli"
+
+[publisher]
+name = "devshell"
+url = "https://devshell.org"
+
+[compat]
+# Schema 2 needs a host that speaks protocol 1.1.0; a host from before schema 2 refuses it (as an unknown field).
+protocol = ">=1.1.0, <2.0.0"
+os = ["macos", "linux"]
+# 2.1.0 is the oldest the probe accepts; 2.1.311 is the only version tested (#281, #285).
+cli_versions = ">=2.1.0"
+
+[cli]
+executable_candidates = ["claude"]
+vendor_urls = ["https://code.claude.com/docs/en/cli-reference", "https://code.claude.com/docs/en/legal-and-compliance"]
+
+[auth]
+owner = "vendor_cli"
+credential_access = "forbidden"
+login_argv = ["auth", "login"]
+status_argv = ["auth", "status", "--json"]
+
+[execution]
+# The prompt goes on stdin, never in argv (amendment E2). `user` keeps a repository's own hooks and
+# MCP servers from running under -p.
+argv = ["-p", "--output-format", "stream-json", "--verbose", "--permission-prompts", "none", "--setting-sources", "user"]
+prompt = "stdin"
+stdout = "jsonl"
+# The host's own allowlist already carries CLAUDE_CONFIG_DIR (amendment E3); the host strips
+# CLAUDECODE and CLAUDE_CODE_* whatever a manifest says.
+env_allow = []
+
+[[execution.optional]]
+flag = "--include-hook-events"
+capability = "hook_channel"
+
+# Flags whose value the host fills from the workflow plan (schema 2, #334). The manifest names the
+# flag and the kind of value, never a value: the host checks it and puts it in the launch as one
+# argument. The model and the agents are the plan's, not the extension's.
+[[execution.typed]]
+flag = "--model"
+kind = "model_id"
+
+[[execution.typed]]
+flag = "--agents"
+kind = "agent_list"
+
+[limits]
+wall_time_secs = 1800
+
+# Claude's normaliser is stateful (tool-use to agent maps, dedupe across channels, a finish step), so
+# the host's own engine reads it: amendment E1.
+[normalizer]
+engine = "builtin:claude-stream-json"
+
+[capabilities]
+login_status = "supported"
+one_shot = "supported"
+structured_events = "supported"
+native_child_lineage = "supported"
+tool_events = "supported"
+usage_report = "supported"
+# Native children live inside the lead process and die with it (#281, case 05): amendment C1/E5.
+session_resume = "unsupported"
+# Only --permission-prompts none is used and recorded; host approval is untested (#285).
+interactive_approval = "unsupported"
+cancel = "supported"
+workspace_control = "unsupported"
+headless = "supported"
+supported_os = "supported"
+hook_channel = "probe_required"
+
+[[probe]]
+capability = "hook_channel"
+flags = ["--include-hook-events"]
+
+[hooks]
+# Hook payloads cross-check the stream, but the host has no live way to receive them yet
+# (amendment E4), so a live run has stream evidence only.
+needs_delivery = true
+
+[runtime]
+# Tokens are reported by the CLI; the cost it prints is a list-price estimate, so billed cost
+# stays unknown.
+usage_quality = "reported"
+
+[permissions]
+spawn_only_declared_cli = true
+read_provider_credentials = false
+external_network_from_parser = false
+
+[policy]
+owner = "busfactory maintainers"
+review_date = "2026-11-15"
+
+[fixtures]
+files = ["fixtures/basic.jsonl", "fixtures/native-subagent.jsonl"]
+
+[notes]
+upgrade = "Install the new version from the registry. A version that asks for more executables, environment names, flags or capabilities has to be accepted by name."
+rollback = "busfactory extensions rollback org.devshell.busfactory.reference-cli returns to the previous installed version."

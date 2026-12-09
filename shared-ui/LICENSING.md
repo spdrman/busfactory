@@ -8,7 +8,7 @@ Policy: everything that ships in, or is pulled in by, these packages is MIT-comp
 | --- | --- | --- | --- |
 | `@sharedui/design-tokens` | 0.1.0 | MIT | tokens (see origin below), CSS, no fonts, no icons |
 | `@sharedui/react-primitives` | 0.1.0 | MIT | React components and CSS, one inline SVG (the dialog close cross, drawn for this package) |
-| `@sharedui/aibus-smoke` | 0.1.0 | MIT, private | not published |
+| `@sharedui/busfactory-smoke` | 0.1.0 | MIT, private | not published |
 
 Runtime dependencies of the shipped packages: none. React, react-dom and the tokens package are peer dependencies. No font files are shipped (the font stacks are the platform fonts), and no icon set.
 
@@ -18,7 +18,7 @@ The colour values come from `iasbuilt/tokens` (`@iasbuilt/tokens` 0.1.4, `global
 
 ### Merge gate (checked 2026-11-22)
 
-aibus is a public repository, so landing these values on `main` counts as publishing them. I checked `iasbuilt/tokens` again on 2026-11-22: the repo is private, `package.json` still says `"license": "UNLICENSED"` at 0.1.4, and GitHub reads its `LICENSE` as "Other". So the PR that adds `shared-ui/` merges only after the owner signs off, in one of these ways...
+busfactory is a public repository, so landing these values on `main` counts as publishing them. I checked `iasbuilt/tokens` again on 2026-11-22: the repo is private, `package.json` still says `"license": "UNLICENSED"` at 0.1.4, and GitHub reads its `LICENSE` as "Other". So the PR that adds `shared-ui/` merges only after the owner signs off, in one of these ways...
 
 1. Relicense, or add a written grant to, `iasbuilt/tokens` so the colour values may ship under MIT, then update the row above with a link to that commit.
 2. Or record the sign-off here (who, date, scope: "the `global.*`, `feedback.*`, `actions.link` and `actions.checkbox` colour values in `@sharedui/design-tokens` may be published under MIT").
@@ -43,4 +43,4 @@ Two things I kept out on purpose. `@vitejs/plugin-react` pulls in Babel and `can
 
 ## What the webapp ships that these packages do not (so it stays out)
 
-`@progress/kendo-*` (Kendo theme and SVG icons, Progress licence terms to be checked before any extraction), `@fortawesome/*` (icons CC-BY-4.0, fonts OFL-1.1, code MIT), `@mui/material` (MIT), TipTap (MIT, with paid Pro extensions we must not use), `@xldatagrid/*` (iAsBuilt). None of these is a dependency of the shared packages. Rust side: aibus's `cargo deny check` is unchanged, this change adds no crate.
+`@progress/kendo-*` (Kendo theme and SVG icons, Progress licence terms to be checked before any extraction), `@fortawesome/*` (icons CC-BY-4.0, fonts OFL-1.1, code MIT), `@mui/material` (MIT), TipTap (MIT, with paid Pro extensions we must not use), `@xldatagrid/*` (iAsBuilt). None of these is a dependency of the shared packages. Rust side: busfactory's `cargo deny check` is unchanged, this change adds no crate.

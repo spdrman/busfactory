@@ -2,15 +2,15 @@
 
 Status as of 2026-11-22. `unverified` means the CLI was never installed or run: the manifest and
 the fixtures come from the vendor's public documentation as I read it, and the fixtures are
-synthetic. The fixture checks run offline in `crates/aibus-extension/tests/extensions_a31.rs`.
+synthetic. The fixture checks run offline in `crates/busfactory-extension/tests/extensions_a31.rs`.
 
 | Extension id | CLI | Status | Fixture conformance | Tool ids | Crash and cancel | Login status | Usage report | Host policy |
 |---|---|---|---|---|---|---|---|---|
-| `org.devshell.aibus.kimi-cli` | `kimi` | unverified | pass | pass | pass | unsupported | unsupported | allowlisted |
-| `org.devshell.aibus.copilot-cli` | `copilot` | unverified | pass | pass | pass | unsupported | unsupported | needs `extra_official_clis`, denylist only |
-| `org.devshell.aibus.cursor-cli` | `cursor-agent` | unverified | pass | pass | pass | declared (`status`, unverified) | unsupported | needs `extra_official_clis`, denylist only |
-| `org.devshell.aibus.qwen-cli` | `qwen` | unverified | pass | pass | pass | unsupported | reported | needs `extra_official_clis`, denylist only |
-| `org.devshell.aibus.gemini-cli` | `gemini` | unverified | pass | pass | pass | unsupported | reported | allowlisted |
+| `org.devshell.busfactory.kimi-cli` | `kimi` | unverified | pass | pass | pass | unsupported | unsupported | allowlisted |
+| `org.devshell.busfactory.copilot-cli` | `copilot` | unverified | pass | pass | pass | unsupported | unsupported | needs `extra_official_clis`, denylist only |
+| `org.devshell.busfactory.cursor-cli` | `cursor-agent` | unverified | pass | pass | pass | declared (`status`, unverified) | unsupported | needs `extra_official_clis`, denylist only |
+| `org.devshell.busfactory.qwen-cli` | `qwen` | unverified | pass | pass | pass | unsupported | reported | needs `extra_official_clis`, denylist only |
+| `org.devshell.busfactory.gemini-cli` | `gemini` | unverified | pass | pass | pass | unsupported | reported | allowlisted |
 
 The xAI/Grok and DeepSeek rows are in `docs/PROVIDER-FEASIBILITY.md`, both `disabled` (a first-party CLI with a headless surface exists for each, terms and login unread).
 

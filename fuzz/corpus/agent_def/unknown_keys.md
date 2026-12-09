@@ -1,6 +1,6 @@
 ---
 name: extra-keys
-description: Has keys aibus does not know.
+description: Has keys busfactory does not know.
 flavour: vanilla
 tools: [read]
 ---
