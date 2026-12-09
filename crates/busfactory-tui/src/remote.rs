@@ -5,8 +5,8 @@
 //!
 //! What stays the keyboard's is decided by what a line would do (`effect`), never by the
 //! command's name, so an alias or a later command is covered: ending the session, any
-//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening any screen with
-//! live letter keys (`/accounts`, `/model`, `/agents`, `/workflow list`), and opening or closing an
+//! confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files, opening a screen with
+//! live letter keys that `remote_answer` has no answer for (those it has are answered as data, #471), and opening or closing an
 //! inert one (help, cost, status) while the user has a screen open or is typing (`busy`). A permission
 //! prompt is answered by a client only when the session was started with `--control-permission`,
 //! and `/login` opens a masked key entry, which is the keyboard's too.
@@ -140,6 +140,11 @@ fn effect(m: &Msg) -> Effect {
 /// What the user is in the middle of, if anything: a screen or a menu open, a field being edited,
 /// the log filter or the prompt line being typed. A client may not open a screen under that.
 pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
+    busy_screen(cx, ui).or_else(|| (!ui.prompt.is_empty()).then_some("the user is typing on the prompt line"))
+}
+
+/// `busy` without the prompt line: what a first request may not open its pop-up over.
+fn busy_screen(cx: &Context, ui: &Ui) -> Option<&'static str> {
     if cx.chrome.modal.is_some() {
         Some("the user has a screen open")
     } else if cx.chrome.menu_open {
@@ -148,8 +153,6 @@ pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
         Some("the user is editing a field")
     } else if ui.filter_edit {
         Some("the user is typing the log filter")
-    } else if !ui.prompt.is_empty() {
-        Some("the user is typing on the prompt line")
     } else {
         None
     }
@@ -159,24 +162,45 @@ pub fn busy(cx: &Context, ui: &Ui) -> Option<&'static str> {
 fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, String> {
     let word = line.split_whitespace().next().unwrap_or(line);
     let effects: Vec<Effect> = msgs.iter().map(effect).collect();
+    // The MCP tool that does the job, or the plain fact that none does yet.
+    let covered_by = || {
+        let has = |f: fn(&Command) -> bool| msgs.iter().any(|m| matches!(m.inner(), Msg::Command(c) if f(c)));
+        if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
+            "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
+        } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
+            "workflow_create and workflow_update (--allow write) cover it"
+        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
+            "devq_list, devq_status and devq_workers (--devq) cover it"
+        } else if has(|c| matches!(c, Command::Permission { .. }))
+            || msgs.iter().any(|m| matches!(m.inner(), Msg::Ui(UiIntent::ShowPermission)))
+        {
+            "session_status lists the prompts and session_permission answers one (--allow permission)"
+        } else {
+            "no MCP tool covers it yet"
+        }
+    };
     if effects.contains(&Effect::Quits) {
         return Err(format!(
-            "{word} would end the session, and only the keyboard can do that"
+            "{word} would end the session, and only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Confirms) {
         return Err(format!(
-            "{word} asks for a confirmation, and only the keyboard can give one"
+            "{word} asks for a confirmation, and only the keyboard can give one ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Writes) {
         return Err(format!(
-            "{word} writes files, which only the keyboard can do from a session"
+            "{word} writes files, which only the keyboard can do from a session ({})",
+            covered_by()
         ));
     }
     if effects.contains(&Effect::Keys) {
         return Err(format!(
-            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that"
+            "{word} would open a screen or menu the user's next key answers, so only the keyboard can do that ({})",
+            covered_by()
         ));
     }
     if let (true, Some(busy)) = (effects.contains(&Effect::Screen), busy) {
@@ -237,6 +261,7 @@ pub fn msgs(
         Ask::Status
         | Ask::Transcript { .. }
         | Ask::Attach { .. }
+        | Ask::Resume { .. }
         | Ask::NextStep
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
@@ -423,6 +448,8 @@ pub fn handle<G: Graph>(
     permission: bool,
     step: &mut StepFn<G>,
 ) -> Result<(), BusfactoryError> {
+    // What the keyboard set at runtime wins over what the session started with (#474).
+    let permission = ui.attach.permission().unwrap_or(permission);
     match event {
         Remote::Connected { client } => {
             let name = client_name(&client);
@@ -478,6 +505,11 @@ pub fn handle<G: Graph>(
             let looping = matches!(ask, Ask::Send { .. } | Ask::Command { .. })
                 .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
                 .flatten();
+            // A screen command is answered from the session's state, and nothing opens (#471).
+            let shown = match &ask {
+                Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
+                _ => None,
+            };
             let answer = match &ask {
                 _ if looping.is_some() => {
                     let why = format!(
@@ -494,6 +526,7 @@ pub fn handle<G: Graph>(
                     Err(why)
                 }
                 Ask::Attach { .. }
+                | Ask::Resume { .. }
                 | Ask::NextStep
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }
@@ -511,6 +544,26 @@ pub fn handle<G: Graph>(
                     }
                     answer
                 }
+                _ if shown.is_some() => match shown {
+                    Some(Ok(mut out)) => {
+                        mask_json(&mut out);
+                        let Ask::Command { line } = &ask else { unreachable!("only a command is answered") };
+                        let said = format!("answered {}", short(line, 80));
+                        note_row(app, step, &name, said)?;
+                        Ok(out)
+                    }
+                    Some(Err(why)) => {
+                        step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?;
+                        Err(why)
+                    }
+                    None => Err(String::new()),
+                },
                 Ask::Status => Ok(status(app, ui.remote.as_deref())),
                 Ask::Transcript { run } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
@@ -728,6 +781,14 @@ fn attached<G: Graph>(
             columns,
             rows,
         } => {
+            // A first request opens the pop-up, which does not wait for an empty prompt line
+            // and leaves what is on it as it was.
+            let cx = Context::read(&app.graph);
+            let busy = if ui.attach.presenting(client) || !ui.attach.waiting_allowed() {
+                busy
+            } else {
+                busy_screen(&cx, ui)
+            };
             if let Some(busy) = busy {
                 return Ok(Err(format!(
                     "busy, try later: {busy}, and a panel never opens over that"
@@ -745,7 +806,11 @@ fn attached<G: Graph>(
                         format!("showed a panel: {}", short(&panel.title, 60)),
                     )?;
                     ui.presented = Some(panel);
-                    Ok(json!({"status": "shown"}))
+                    let mut out = json!({"status": "shown"});
+                    if let Some(token) = ui.attach.take_token(client) {
+                        out["client_token"] = json!(token);
+                    }
+                    Ok(out)
                 }
                 Ok(Shown::Pending { code }) => {
                     if let Some(banner) = ui.attach.banner() {
@@ -756,6 +821,13 @@ fn attached<G: Graph>(
                 }
                 Err(why) => Err(why),
             }
+        }
+        Ask::Resume { token } => {
+            let out = ui.attach.resume(client, token, now);
+            if out.is_ok() {
+                note_row(app, step, client, format!("{client} is known again, not asked"))?;
+            }
+            out
         }
         _ => Err("not an attachment call".into()),
     })
@@ -836,7 +908,34 @@ pub fn keyboard<G: Graph>(
             let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
-        _ => Err("/attach: accept <code>, deny, step <text>, cancel or status".into()),
+        "control" => {
+            let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
+            match state {
+                "on" | "off" => ui.attach.set_flag(flag, state == "on").inspect(|said| {
+                    let _ = note_row(app, step, "keyboard", said.clone());
+                }),
+                _ => Err("/attach control <attach|present|permission> <on|off>".into()),
+            }
+        }
+        "popup" if matches!(arg, "on" | "off") => {
+            ui.attach.set_popup(arg == "on");
+            Ok(format!("accept pop-up {arg}"))
+        }
+        "popup" => Err("/attach popup <on|off>".into()),
+        "list" => Ok(ui.attach.list(ui.remote.as_deref().and_then(|r| r.split(' ').next()))),
+        "revoke" => ui.attach.revoke(arg).map(|notes| {
+            for note in notes {
+                let _ = note_row(app, step, arg, note);
+            }
+            if ui.remote.as_deref().and_then(|r| r.split(' ').next()) == Some(arg) {
+                ui.remote = None;
+            }
+            if ui.presented.as_ref().is_some_and(|p| p.client == arg) {
+                ui.presented = None;
+            }
+            format!("{arg} revoked")
+        }),
+        _ => Err("/attach: accept <code>, deny, step <text>, cancel, status, control <flag> <on|off>, popup <on|off>, list or revoke <client>".into()),
     };
     for note in ui.attach.settle(now) {
         let _ = row(app, step, who.as_deref(), note);
