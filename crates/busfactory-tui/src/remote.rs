@@ -635,12 +635,14 @@ fn attached<G: Graph>(
             lineage,
             pid,
             cwd,
+            requires,
         } => {
-            match ui.attach.request_attach(
+            match ui.attach.request_attach_requiring(
                 client,
                 label.as_deref(),
                 lineage,
                 (*pid, cwd.as_deref()),
+                requires,
                 now,
             ) {
                 Ok(mut out) => {

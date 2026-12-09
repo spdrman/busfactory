@@ -163,6 +163,8 @@ enum Wants {
         label: String,
         pid: Option<u32>,
         cwd: String,
+        /// What the session says its steps need, shown at the keyboard when it asks.
+        requires: Vec<String>,
     },
     Present(Presented),
 }
@@ -177,6 +179,7 @@ struct Pending {
 struct Attachment {
     id: String,
     client: String,
+    requires: Vec<String>,
 }
 
 /// A client the keyboard accepted (#474). Only a hash of its token is kept, bound to the client
@@ -521,7 +524,7 @@ impl Attachments {
         label: Option<&str>,
         lineage: &[String],
         who: (Option<u32>, Option<&str>),
-        _requires: &[String],
+        requires: &[String],
         now: Instant,
     ) -> Result<Value, String> {
         if !self.attach_on {
@@ -568,6 +571,7 @@ impl Attachments {
                 label: clean(label.unwrap_or(""), 40, false),
                 pid: who.0,
                 cwd: clean(who.1.unwrap_or(""), 120, false),
+                requires: requires.iter().take(10).map(|r| clean(r, 60, false)).collect(),
             },
         });
         Ok(json!({"status": "pending", "code": code, "expires_in": ACCEPT_WITHIN.as_secs()}))
@@ -578,7 +582,7 @@ impl Attachments {
         let p = self.pending.as_ref()?;
         Some(match &p.wants {
             // The code comes first: a long directory would push it off a log row otherwise.
-            Wants::Attach { label, pid, cwd } => {
+            Wants::Attach { label, pid, cwd, requires } => {
                 let mut who = Vec::new();
                 if !label.is_empty() {
                     who.push(format!("as {label}"));
@@ -586,6 +590,9 @@ impl Attachments {
                 if let Some(pid) = pid {
                     who.push(format!("pid {pid}"));
                     who.push(cwd.clone());
+                }
+                if !requires.is_empty() {
+                    who.push(format!("needs {}", requires.join(", ")));
                 }
                 let who = if who.is_empty() { String::new() } else { format!(" ({})", who.join(", ")) };
                 format!(
@@ -625,11 +632,12 @@ impl Attachments {
             handout: Some(token),
         });
         Ok(match p.wants {
-            Wants::Attach { .. } => {
+            Wants::Attach { requires, .. } => {
                 let id = format!("att-{}", Ulid::new());
                 self.attachment = Some(Attachment {
                     id: id.clone(),
                     client: p.client.clone(),
+                    requires,
                 });
                 Accepted::Attached {
                     id,
@@ -998,6 +1006,7 @@ impl Attachments {
         json!({
             "lineage": self.lineage,
             "attached": self.attached().map(|(id, client)| json!({"id": id, "client": client})),
+            "requires": self.attachment.as_ref().map(|a| &a.requires),
             "waiting": self.pending.as_ref().map(|p| p.client.as_str()),
             "steps": self.steps.iter().rev().take(5).map(Step::row).collect::<Vec<_>>(),
         })
