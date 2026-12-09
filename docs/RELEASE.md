@@ -107,10 +107,11 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
    prints the tag and commit.
    The `desktop` job (macOS arm64) builds the GUI archive, `package` renders `busfactory-gui.rb` from it, and the optional
    `tap` job and the `crates` job run beside `verify`'s successors; see the bullets below.
-6. `finalize` runs only if all of the above succeeded. It renders `Formula/busfactory.rb` from the
-   published `SHA256SUMS` (`packaging/homebrew/render-formula.sh <version> <SHA256SUMS>`), commits it
-   to `release`, and merges `release` into `main` with a merge commit. It refuses if `release` or
-   `main` moved during the run. If anything earlier failed it does not run, `main` is untouched,
+6. `finalize` runs only if all of the above succeeded (`tap` may be skipped, so its `if:` starts with `!cancelled()` and
+   checks each need's result, see `tools/release-gate/check-finalize.sh`). It renders `Formula/busfactory.rb` from the
+   published `SHA256SUMS` (`packaging/homebrew/render-formula.sh <version> <SHA256SUMS>`), merges `release` into
+   `main` with a merge commit, and commits the two formulae on `main` on top of the merge (`brew tap` reads the default
+   branch). It never pushes to `release`. It refuses if `release` or `main` moved during the run. If anything earlier failed it does not run, `main` is untouched,
    and the `summary` job writes each job's result to the run summary.
 
 The dry run (`gh workflow run release.yml --ref <branch>`) runs `prepare` (problems become
@@ -119,7 +120,7 @@ push-to-`release` condition on the job itself, so a dispatch skips them whatever
 never tags, signs, publishes or merges. A dry run reports a missing or invalid attestation as a
 warning too, so a branch without one still builds.
 
-Pushes made with `GITHUB_TOKEN` (the formula commit, the merge into main) do not start new runs, so
+Pushes made with `GITHUB_TOKEN` (the merge into main, the formula commit on top of it) do not start new runs, so
 there is no loop. If that ever changed, the second run would stop in `prepare` because the tag
 exists. Every action is pinned to a full commit SHA, and `persist-credentials` is on only in
 `finalize`. `main` has no branch protection, which `finalize` relies on for its push; if protection
@@ -373,10 +374,10 @@ got, and it has to be done before the next try, because `prepare` refuses an exi
 * Died in `publish` or `verify`: delete the release and the tag it created with
   `gh release delete vX.Y.Z --cleanup-tag --yes`, and check `gh release list` and the remote tags.
   Fix, and push to `release` again.
-* Died in `finalize` after the formula commit but before the merge: the release is good. Merge
-  `release` into `main` by hand (a merge commit), after checking `Formula/busfactory.rb` looks right.
-* Died in `finalize` before the formula commit: the release is good. Render the formula by hand
-  with the published `SHA256SUMS`, commit it to `release`, and merge `release` into `main`.
+* Died in `finalize` after the merge but before the formula commit (or before the push): the release is good. If `main`
+  has no merge commit yet, merge `release` into `main` by hand (a merge commit), then render the formulae by hand
+  with the published `SHA256SUMS` (`render-formula.sh`, and `busfactory-gui.rb` from the release assets) and commit
+  them to `main`.
 
 A release that was published and then found broken is not edited: delete it as above and cut the
 next patch version.
@@ -390,7 +391,7 @@ message too. A bump never rides in a patch release.
 ### Homebrew and crates.io
 
 * Homebrew: this repository is the tap. The committed `Formula/busfactory.rb` has all-zero placeholder
-  checksums (template `packaging/homebrew/busfactory.rb.in`); `finalize` overwrites it, rendered from the
+  checksums (template `packaging/homebrew/busfactory.rb.in`); `finalize` overwrites it on `main`, rendered from the
   release's `SHA256SUMS` with `packaging/homebrew/render-formula.sh`, so it carries real checksums
   after a release. Install with `brew tap spdrman/busfactory https://github.com/spdrman/busfactory && brew
   install spdrman/busfactory/busfactory`.
@@ -401,7 +402,7 @@ message too. A bump never rides in a patch release.
   --locked -p busfactory`. The archive `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the formula `busfactory-gui.rb`
   (rendered in `package` by `packaging/homebrew/render-gui-formula.sh` from `busfactory-gui.rb.in`) are release assets, so they
   are in `SHA256SUMS`, signed, and in the asset list `verify` enforces; `verify` also checks the formula's sha256 and version
-  against the archive. `finalize` commits the same file to `Formula/busfactory-gui.rb` on `release`, so this repository is the
+  against the archive. `finalize` commits the same file to `Formula/busfactory-gui.rb` on `main`, so this repository is the
   tap. If the repository variable `HOMEBREW_TAP_REPO` (owner/name) is set, the `tap` job also pushes it there, with
   `HOMEBREW_TAP_TOKEN` from the `release` environment; without the variable it is skipped. It conflicts with the `busfactory`
   formula. The launcher `busfactory-gui` makes the project directory and starts the app (docs/desktop/INSTALL.md). It has not
@@ -412,7 +413,12 @@ message too. A bump never rides in a patch release.
   `publish = ["busfactory"]` is set for the workspace; `busfactory-testkit` and `busfactory-graph-causl` stay
   `publish = false`. The `crates` job of release.yml runs `tools/release-gate/publish-crates.sh` (`--plan` prints the
   order) after `verify`, in the `release` environment, with the secret `BUSFACTORY_CARGO_TOKEN`. A version the
-  registry already has is skipped, so a rerun after a partial publish is safe.
+  registry already has is skipped, so a rerun after a partial publish is safe. A crate has to package on its own:
+  `cargo package` ships only the crate's folder, so no `include_str!` in a published crate's `src/` may point outside it
+  (the embedded catalog, workflows, schema, demo recording, shell deny list and default script live under their crates,
+  e.g. `crates/busfactory-provider/catalog/`), and every dependency on a workspace crate carries `version` and
+  `registry`. `tools/release-gate/check-include-paths.sh` and `publish-crates.sh --plan` check both, and the lint job of
+  `release-verify.yml` runs them.
   [ ] On a clean machine: `cargo install busfactory --locked --registry busfactory`, then `busfactory version`. A registry
       build has no git checkout, so it prints `commit unknown`, which is expected.
 * Resume caveat: the e2e runs from an exported copy of the tree, and a unit is carried over from an earlier run when none of its inputs changed. A test that builds paths itself (for example with `.join("docs")`) reads files the input patterns in `e2e-units.conf` may not list, so a change there will not rerun it; widen the shard's `inputs` line when I add such a test.
@@ -425,7 +431,10 @@ gate: fmt, clippy, build, then the full e2e of `tools/release-gate/e2e-units.con
 lab hosts and runs by hand with `DEVQ_LAB_PRIVILEGED_OK=1`). A failed test is retried on its own up to `E2E_RETRIES`
 (2) times; one that then passes is reported as flaky and does not fail the gate. Each shard's ledger lives in the Actions
 cache, so "Re-run failed jobs" and a later run after a fix on main only run what did not pass or what the fix touched.
-Require the `gate` check on `release`. One-time setup: the `release` environment with the secret
+Require the `gate` check on `release`; `finalize` never pushes to `release` (the formulae go on `main`), so the
+requirement cannot stop it. `finalize` does push to `main` with the workflow token, so `main` must stay without a rule
+that blocks that push (no protection, or the workflow's token allowed to bypass it); the push is the merge of `release`
+and one formula commit. One-time setup: the `release` environment with the secret
 `BUSFACTORY_CARGO_TOKEN` (a token for the `busfactory` namespace on git.opsite.ca), and the repository setting that lets
 Actions create pull requests.
 * Record the result of each clean-machine run (OS, date, outcome) in the release notes.
