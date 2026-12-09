@@ -980,6 +980,14 @@ I keep one rule set. The desktop sends a draft, and Rust applies it to the file 
 
 **Alternatives.** A TypeScript TOML writer and validator would have been quicker to wire and would drift from the Rust one. A sidecar file for positions would keep the workflow file clean but gets lost on copy. A native file dialog needs a Tauri plugin, which the host refuses on purpose.
 
+## D-313: The desktop is tested against recordings the host itself produces (#313, B2.5)
+
+The replayed specs answer Tauri's IPC from one JSON file that a host test writes and then compares on every run, so a changed reply fails there instead of leaving the specs testing a host that no longer exists. A request nobody recorded fails the spec. The real shell is covered separately with plain WebDriver calls to `tauri-driver`, which keeps the npm dependencies as they were. The last recorded run is remembered by its name only.
+
+**Alternatives.** A hand written mock would be quicker to edit and would drift silently. Running every spec through `tauri-driver` would need no recordings but is slow, Linux only and can't act out a host dropping out. A WebDriver client library would read nicer than `fetch` and add a dependency for nine tests.
+
+The `workflow` tool is not dropped on a cancel like other tools: it stops its own step and then records the cancel in the run's journal, and it gets 8 seconds to do that before it is dropped like the rest. Dropped, a run stopped from the app or with Ctrl-C kept reading as running.
+
 ## D-317: The desktop preview publishes a .deb and a macOS app, unsigned, and keeps the AppImage back (#317)
 
 **Context.** #317 asks for installable macOS and Linux builds with recorded provenance, no signing, and a licence rule that excludes LGPL linking. An AppImage copies WebKitGTK and GTK, both LGPL, into the file it ships.

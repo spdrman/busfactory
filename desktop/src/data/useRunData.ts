@@ -25,7 +25,12 @@ export function useRunData(invoke: Invoke | null, run: string | null): RunData {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let graph: Graph | null = null;
     let changedAt = Date.now();
-    const publish = (error: string | null = null) => setState({ run, data: { graph, error } });
+    // Set while an error is on screen, so the first answer after it takes it down.
+    let failed = false;
+    const publish = (error: string | null = null) => {
+      failed = error !== null;
+      setState({ run, data: { graph, error } });
+    };
     const tick = async () => {
       let wait = ENDED_MS;
       try {
@@ -35,6 +40,7 @@ export function useRunData(invoke: Invoke | null, run: string | null): RunData {
         const changed = next !== graph;
         graph = next;
         if (changed) publish();
+        if (failed) publish();
         const open = graph.attempts.length === 0 || graph.attempts.some((a) => a.status === null);
         if (changed) changedAt = Date.now();
         wait = delta.more ? 0 : open || Date.now() - changedAt < QUIET_MS ? OPEN_MS : ENDED_MS;

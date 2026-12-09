@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aibus_provider::ToolSpec;
 use serde_json::Value;
@@ -446,10 +447,26 @@ impl ToolExecutor {
         }
 
         let tool_cx = adm.cx.as_ref().unwrap_or(cx);
-        let out = tokio::select! {
-            biased;
-            () = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
-            r = tool.call(tool_cx, adm.input) => r?,
+        let out = if name == "workflow" {
+            // It stops its own step on a cancel and then journals it (#289, #313); dropping the
+            // call at once would leave the run reading as still going. The wait is bounded: past
+            // the 5 s a vendor CLI gets before its kill, and short of the 10 s a headless run
+            // gives a cancel before it gives up.
+            const GRACE: Duration = Duration::from_secs(8);
+            tokio::select! {
+                biased;
+                r = tool.call(tool_cx, adm.input) => r?,
+                () = async {
+                    cx.cancel.cancelled().await;
+                    tokio::time::sleep(GRACE).await;
+                } => return Err(ToolError::Cancelled),
+            }
+        } else {
+            tokio::select! {
+                biased;
+                () = cx.cancel.cancelled() => return Err(ToolError::Cancelled),
+                r = tool.call(tool_cx, adm.input) => r?,
+            }
         };
         Ok(cap_output(out, cx.limits.bash_max_output_bytes))
     }

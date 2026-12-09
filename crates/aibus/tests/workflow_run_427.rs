@@ -9,7 +9,8 @@ mod common;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use aibus_testkit::xdg_temp;
 use common::{aibus, command, ndjson, stderr};
@@ -230,4 +231,52 @@ fn a_vendor_step_without_its_extension_fails_and_says_what_to_install() {
         "{journal}"
     );
     assert!(!bin.join("prompt.txt").exists(), "the CLI was not started");
+}
+
+/// What the desktop's Cancel sends (#312, #313): one SIGTERM to the process running the workflow.
+#[test]
+fn a_sigterm_during_a_vendor_step_is_journaled_as_cancelled() {
+    let home = xdg_temp();
+    let h = home.path();
+    workflow(h, "vendor", VENDOR);
+    let bin = stand_in(h);
+    install_codex(h);
+    // The same stand-in, but it stays busy once it has the prompt.
+    let exe = bin.join("codex");
+    let slow = fs::read_to_string(&exe)
+        .unwrap()
+        .replace("cat \"$D/stream.jsonl\"", "exec sleep 60");
+    fs::write(&exe, slow).unwrap();
+    let script = h.join("s.ron");
+    fs::write(&script, "[Text(\"done\"), Stop(EndTurn)]").unwrap();
+    let mut c = command(h);
+    c.args(["workflow", "run", "vendor", "the diff", "--script"])
+        .arg(&script)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let child = c.spawn().unwrap();
+    let started = Instant::now();
+    while !bin.join("prompt.txt").exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the step never started"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let killed = Command::new("kill")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(7), "{}", stderr(&out));
+    let journals = named(h, "plan.json");
+    let dir = journals[0].parent().unwrap();
+    let journal: String = walk(dir)
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect();
+    assert!(journal.contains("\"op\":\"cancel\""), "{journal}");
 }

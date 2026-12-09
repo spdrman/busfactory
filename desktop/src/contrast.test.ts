@@ -46,9 +46,12 @@ const pairs: [ColorToken, ColorToken, number, string][] = [
   ["text-link", "surface-selected", 3, "tool bar on a selected row"],
   ["text-primary", "bg-app", 3, "handoff bar edge"],
   ["focus-ring", "surface-selected", 3, "selected row marker and bar outline"],
-
   ["text-danger", "bg-app", 4.5, "providers: error line"],
   ["text-warning", "surface-raised", 3, "providers: held step edge"],
+  ["text-primary", "surface-modal", 4.5, "command palette entries"],
+  ["text-secondary", "surface-modal", 4.5, "command palette, nothing matches"],
+  ["text-primary", "surface-selected", 4.5, "command palette, the picked entry"],
+  ["focus-ring", "surface-modal", 3, "command palette, outline of the picked entry"],
 ];
 
 describe.each(["light", "dark"] as Theme[])("%s theme", (theme) => {

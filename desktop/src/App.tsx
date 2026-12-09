@@ -30,7 +30,14 @@ export function App() {
   const artifact = source && run ? (eventId: string, action: "reveal" | "open") => openArtifact(source, run, eventId, action) : undefined;
   return (
     <TraceContext.Provider value={{ run, invoke: from.invoke, graph, selection, select, artifact }}>
-      <Shell workspaces={workspaces} header={<ProvenanceBanner from={from} />} />
+      <Shell
+        workspaces={workspaces}
+        header={<ProvenanceBanner from={from} />}
+        commands={[
+          { id: "replay-fixture", label: "Replay the fixture", run: () => void from.replayFixture() },
+          ...from.runs.map((r) => ({ id: `run:${r.id}`, label: `Open recorded run ${r.id} (${r.state})`, run: () => from.open(r.id) })),
+        ]}
+      />
     </TraceContext.Provider>
   );
 }

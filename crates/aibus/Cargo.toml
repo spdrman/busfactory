@@ -69,6 +69,8 @@ signal-hook = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
+# The desktop's read side, for the TUI and desktop parity test (#313).
+aibus-bridge = { path = "../aibus-bridge" }
 aibus-testkit.workspace = true
 serde = { version = "1", features = ["derive"] }
 zstd = "0.13"

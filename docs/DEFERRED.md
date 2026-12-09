@@ -317,6 +317,14 @@ I built the Providers workspace and the start, resume, approve and cancel comman
 - Import never replaces a file and never trusts gates; `busfactory workflow install --force --allow gates` does that.
 - The scheduler (#288) host doesn't read a step's `model` from the plan yet (the chain runner does).
 
+## B2.5 desktop usability and integration tests (#313)
+
+- **A real, signed-in provider run.** The Phase 2 exit gate runs through the installed Codex extension with a stand-in CLI that plays a recorded stream. No live vendor CLI was started.
+- **Approving right as a hold appears** can be refused with "this app is already working on that run" while the process that stopped on the hold is still winding down. The button should stay off until it has gone.
+- **The lead model in the exit gate** is the scripted one: a stand-in `busfactory` on `PATH` adds `--script` to the real one.
+- **macOS shell checks** are manual per release candidate, listed in `docs/desktop/TESTING.md`.
+- **Restored dock layouts** saved by an older build while the workspace was hidden keep their bad sizes until the panes are dragged.
+
 ## #317 desktop security and packaging
 
 The open findings are D2 to D11 in `docs/desktop/SECURITY-317.md`. Besides those...

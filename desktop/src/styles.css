@@ -28,6 +28,11 @@ a { color: var(--ui-text-link); }
 .shell__help dl { display: flex; flex-wrap: wrap; gap: var(--ui-space-2) var(--ui-space-5); margin: 0; }
 .shell__shortcut { display: flex; gap: var(--ui-space-2); }
 .shell__shortcut dd { margin: 0; color: var(--ui-text-secondary); }
+.palette__input { width: 100%; box-sizing: border-box; }
+.palette__list { list-style: none; margin: var(--ui-space-2) 0 0; padding: 0; max-height: 50vh; overflow: auto; }
+.palette__list li { padding: var(--ui-space-1) var(--ui-space-2); border-radius: var(--ui-radius-sm); cursor: pointer; }
+.palette__list li[aria-selected="true"] { background: var(--ui-surface-selected); outline: 2px solid var(--ui-focus-ring); outline-offset: -2px; }
+.palette__list li:hover { background: var(--ui-surface-selected); }
 kbd { padding: 0 var(--ui-space-1); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); background: var(--ui-surface); }
 
 .banner { background: var(--ui-surface-selected); color: var(--ui-text-primary); padding: var(--ui-space-2) var(--ui-space-4); border-bottom: 1px solid var(--ui-border-strong); display: flex; gap: var(--ui-space-4); align-items: center; flex-wrap: wrap; }
@@ -42,6 +47,8 @@ kbd { padding: 0 var(--ui-space-1); border: 1px solid var(--ui-border); border-r
 
 .dock { flex: 1; min-height: 0; min-width: 0; }
 .dock__view { height: 100%; }
+/* Dockview's default theme forces a dark colour scheme, which WebKit's native controls follow. */
+.dock .dv-shell.dockview-theme-abyss, .dock .dockview-theme-spike { color-scheme: inherit; }
 .panel { height: 100%; overflow: auto; background: var(--ui-bg-app); color: var(--ui-text-primary); padding: var(--ui-space-3); box-sizing: border-box; }
 .muted { color: var(--ui-text-secondary); }
 table { border-collapse: collapse; width: 100%; }

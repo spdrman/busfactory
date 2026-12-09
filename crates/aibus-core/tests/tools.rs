@@ -418,3 +418,31 @@ async fn cancelling_a_hanging_call_returns_within_100ms() {
     let r = tokio::time::timeout(Duration::from_millis(100), call).await.expect("returned in time");
     assert!(matches!(r, Err(ToolError::Cancelled)));
 }
+
+/// `workflow` is given time to stop its own step and journal the cancel (#313), longer than the 5 s a
+/// vendor CLI gets before it is killed. One that never answers is dropped before the 10 s a headless
+/// run waits, so a Ctrl-C cannot hang.
+#[tokio::test(start_paused = true)]
+async fn a_workflow_call_that_ignores_cancel_is_dropped_after_a_grace_period() {
+    let (ex, calls) = spy_executor("workflow", "", true);
+    let tmp = xdg_temp();
+    let c = cx(tmp.path());
+    let cancel = c.cancel.clone();
+    let e = eff(&["workflow"]);
+    let call = ex.call(&e, &c, "workflow", json!({"name": "x", "input": "y"}));
+    tokio::pin!(call);
+    tokio::select! {
+        r = &mut call => panic!("should hang: {r:?}"),
+        () = tokio::time::sleep(Duration::from_secs(60)) => {}
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    cancel.cancel();
+    tokio::select! {
+        r = &mut call => panic!("dropped before it could journal: {r:?}"),
+        () = tokio::time::sleep(Duration::from_secs(6)) => {}
+    }
+    let r = tokio::time::timeout(Duration::from_secs(3), call)
+        .await
+        .expect("returned before a headless run gives up");
+    assert!(matches!(r, Err(ToolError::Cancelled)));
+}

@@ -35,6 +35,7 @@ dependencies = [
 name = "aibus"
 version = "0.2.1"
 dependencies = [
+ "aibus-bridge",
  "aibus-control",
  "aibus-core",
  "aibus-devq",
