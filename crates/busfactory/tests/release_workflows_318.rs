@@ -12,11 +12,11 @@ use std::process::Output;
 use busfactory_testkit::xdg_temp;
 use common::{command, ndjson, stderr};
 
-/// `workflow run <name>` on the file under `examples/workflows`, with a model that answers
+/// `workflow run <name>` on the file under `crates/busfactory-core/assets/workflows`, with a model that answers
 /// `texts` in the order runs ask.
 fn run(home: &Path, name: &str, texts: &[&str]) -> Output {
     let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/workflows")
+        .join("../../crates/busfactory-core/assets/workflows")
         .join(format!("{name}.toml"));
     let dir = home.join("proj/.busfactory/workflows");
     fs::create_dir_all(&dir).unwrap();

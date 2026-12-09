@@ -27,18 +27,19 @@ fn root() -> PathBuf {
 }
 
 fn examples() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = std::fs::read_dir(root().join("examples/workflows"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-        // Written after #283 (cross-provider came with #360), so the code before it never saw it
-        // and before-283.json has nothing to pin for it. busfactory-core's copy of this check skips it too.
-        .filter(|p| p.file_stem().is_some_and(|s| s != "cross-provider"))
-        .map(|p| {
-            let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
-            (stem, std::fs::read_to_string(&p).unwrap())
-        })
-        .collect();
+    let mut out: Vec<(String, String)> =
+        std::fs::read_dir(root().join("crates/busfactory-core/assets/workflows"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            // Written after #283 (cross-provider came with #360), so the code before it never saw it
+            // and before-283.json has nothing to pin for it. busfactory-core's copy of this check skips it too.
+            .filter(|p| p.file_stem().is_some_and(|s| s != "cross-provider"))
+            .map(|p| {
+                let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+                (stem, std::fs::read_to_string(&p).unwrap())
+            })
+            .collect();
     out.sort();
     out
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuilds the README demo: docs/media/demo/msgs.jsonl and docs/media/busfactory-ui.gif.
+# Rebuilds the README demo: crates/busfactory-tui/assets/demo/msgs.jsonl and docs/media/busfactory-ui.gif.
 #
 #   tools/record-demo.sh msgs    run docs/media/demo/script.ron on the fake provider with the real
 #                                engine (`busfactory run --record`) and keep the message stream
@@ -17,6 +17,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=${CARGO_TARGET_DIR:-/tmp/target}
 BUSFACTORY=$TARGET/debug/busfactory
 DEMO=$ROOT/docs/media/demo
+MSGS=$ROOT/crates/busfactory-tui/assets/demo/msgs.jsonl
 OUT=$ROOT/docs/media/busfactory-ui.gif
 WORK=${WORK:-/tmp/busfactory-demo}
 
@@ -47,8 +48,8 @@ msgs() {
       --advisor fake-large --router fake-small "$PROMPT" >"$WORK/out.ndjson" 2>"$WORK/err.txt" \
       || { cat "$WORK/err.txt" >&2; exit 1; }
   )
-  cp "$WORK/rec/msgs.jsonl" "$DEMO/msgs.jsonl"
-  echo "recorded $(wc -l <"$DEMO/msgs.jsonl") messages"
+  cp "$WORK/rec/msgs.jsonl" "$MSGS"
+  echo "recorded $(wc -l <"$MSGS") messages"
 }
 
 gif() {

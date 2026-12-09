@@ -333,7 +333,7 @@ fn the_read_scenarios_match_their_golden_transcripts() {
             fs::create_dir_all(&dir).unwrap();
             fs::write(
                 dir.join("fix.toml"),
-                include_str!("../../../examples/workflows/fix.toml"),
+                include_str!("../../../crates/busfactory-core/assets/workflows/fix.toml"),
             )
             .unwrap();
             let mut c = client(home.path(), p, &[]);
@@ -354,7 +354,7 @@ fn the_resource_and_prompt_scenarios_match_their_golden_transcripts() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("fix.toml"),
-            include_str!("../../../examples/workflows/fix.toml"),
+            include_str!("../../../crates/busfactory-core/assets/workflows/fix.toml"),
         )
         .unwrap();
         let mut c = client(home.path(), p, &[]);

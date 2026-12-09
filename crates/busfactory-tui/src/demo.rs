@@ -3,7 +3,7 @@
 //! plays draw the same frames. `busfactory demo` (hidden) is the only caller; `tools/record-demo.sh`
 //! explains how the recording and the GIF are made.
 //!
-//! The messages come from `docs/media/demo/msgs.jsonl`, which `busfactory run --record` wrote when the
+//! The messages come from `crates/busfactory-tui/assets/demo/msgs.jsonl`, which `busfactory run --record` wrote when the
 //! real engine ran `script.ron` on the fake provider. This module adds only what a recording
 //! cannot hold: the pace (text arrives a few characters per tick), the typed prompt, and two
 //! mouse gestures. Everything goes through the same event layer, reducer and renderer as a live
@@ -35,7 +35,7 @@ pub const ROWS: u16 = 40;
 pub const LENGTH_MS: u64 = 10_000;
 pub const FRAME_MS: u64 = 100;
 /// The messages `busfactory run --record` wrote for `docs/media/demo/script.ron`.
-pub const RECORDING: &str = include_str!("../../../docs/media/demo/msgs.jsonl");
+pub const RECORDING: &str = include_str!("../assets/demo/msgs.jsonl");
 /// What the user types at the start; `tools/record-demo.sh` passes the same text to the lead.
 pub const PROMPT: &str = "harden the login flow and add tests";
 

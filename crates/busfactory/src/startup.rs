@@ -550,7 +550,7 @@ impl Step for LoadAccounts {
 
         let script_text = match &ctx.run.script {
             Some(p) => std::fs::read_to_string(p)?,
-            None => include_str!("../../../fixtures/scripts/explore.ron").to_owned(),
+            None => include_str!("../assets/explore.ron").to_owned(),
         };
         let script = Script::from_ron(&script_text)
             .map_err(|e| BusfactoryError::Usage(format!("script: {e}")))?;

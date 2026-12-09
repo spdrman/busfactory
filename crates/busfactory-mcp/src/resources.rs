@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::Server;
 
-const SCHEMA: &str = include_str!("../../../docs/schemas/workflow/v1.json");
+const SCHEMA: &str = include_str!("../schemas/workflow/v1.json");
 
 /// The static resources, in a fixed order.
 pub fn list() -> Vec<Resource> {

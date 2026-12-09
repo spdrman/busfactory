@@ -23,7 +23,9 @@ fn read(p: impl AsRef<Path>) -> String {
 
 fn catalog_files() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for e in std::fs::read_dir(root().join("catalog")).expect("catalog/ exists") {
+    for e in std::fs::read_dir(root().join("crates/busfactory-provider/catalog"))
+        .expect("catalog/ exists")
+    {
         let p = e.unwrap().path();
         if p.extension().is_some_and(|x| x == "json") {
             out.insert(
@@ -314,9 +316,18 @@ const BEFORE: [(
 #[test]
 fn the_move_to_catalog_changed_no_models_or_price_result() {
     let tables: BTreeMap<&str, ModelTable> = [
-        ("anthropic", include_str!("../../../catalog/anthropic.json")),
-        ("openai", include_str!("../../../catalog/openai.json")),
-        ("kimi", include_str!("../../../catalog/kimi.json")),
+        (
+            "anthropic",
+            include_str!("../../busfactory-provider/catalog/anthropic.json"),
+        ),
+        (
+            "openai",
+            include_str!("../../busfactory-provider/catalog/openai.json"),
+        ),
+        (
+            "kimi",
+            include_str!("../../busfactory-provider/catalog/kimi.json"),
+        ),
     ]
     .into_iter()
     .map(|(n, text)| {

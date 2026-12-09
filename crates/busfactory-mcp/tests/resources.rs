@@ -66,7 +66,7 @@ fn the_schema_resource_is_the_file_in_docs() {
     assert_eq!(mime, "application/schema+json");
     let file = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/schemas/workflow/v1.json"
+        "/schemas/workflow/v1.json"
     ))
     .unwrap();
     assert_eq!(body.as_bytes(), file.as_bytes());

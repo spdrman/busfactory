@@ -1,4 +1,4 @@
-//! E2: `docs/schemas/workflow/v1.json` against the examples and the fixtures. The schema is
+//! E2: `crates/busfactory-mcp/schemas/workflow/v1.json` against the examples and the fixtures. The schema is
 //! checked with the checker in `common/schema.rs`; its `KNOWN` list gained `$id` and nothing else.
 
 mod common;
@@ -49,7 +49,10 @@ fn roster() -> Vec<AgentName> {
 
 #[test]
 fn valid_fixtures_and_examples_pass_the_schema() {
-    let dirs = [repo("examples/workflows"), repo("fixtures/workflows/valid")];
+    let dirs = [
+        repo("crates/busfactory-core/assets/workflows"),
+        repo("fixtures/workflows/valid"),
+    ];
     for dir in dirs {
         for (file, text) in toml_files(&dir) {
             let errors = schema_errors(&text);

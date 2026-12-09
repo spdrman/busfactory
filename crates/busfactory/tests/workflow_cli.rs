@@ -71,8 +71,9 @@ fn init_installs_the_four_example_workflows_and_leaves_existing_files_alone() {
         fs::read_to_string(dir.join("fix.toml")).unwrap(),
         "# mine\n"
     );
-    // The examples match what ships in `examples/workflows/`.
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/workflows/build.toml");
+    // The examples match what ships in `crates/busfactory-core/assets/workflows/`.
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/busfactory-core/assets/workflows/build.toml");
     assert_eq!(
         fs::read_to_string(dir.join("build.toml")).unwrap(),
         fs::read_to_string(shipped).unwrap()

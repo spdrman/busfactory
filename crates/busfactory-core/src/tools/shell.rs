@@ -299,7 +299,7 @@ pub struct ShellDeny {
 }
 
 /// The list the spec names, shipped with the binary.
-const BUILTIN: &str = include_str!("../../../../tools/shell_deny.txt");
+const BUILTIN: &str = include_str!("shell_deny.txt");
 
 impl ShellDeny {
     /// The built-in list followed by `extra`. A line is `name: glob`; a bare glob in `extra`

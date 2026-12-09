@@ -18,21 +18,12 @@ use crate::run::RunStatus;
 
 pub mod bundle;
 
-/// The four chains shipped as examples (`examples/workflows/`), installed by `busfactory init`.
+/// The four chains shipped as examples (`assets/workflows/`), installed by `busfactory init`.
 pub const EXAMPLES: [(&str, &str); 4] = [
-    ("fix", include_str!("../../../examples/workflows/fix.toml")),
-    (
-        "build",
-        include_str!("../../../examples/workflows/build.toml"),
-    ),
-    (
-        "review",
-        include_str!("../../../examples/workflows/review.toml"),
-    ),
-    (
-        "explore",
-        include_str!("../../../examples/workflows/explore.toml"),
-    ),
+    ("fix", include_str!("../assets/workflows/fix.toml")),
+    ("build", include_str!("../assets/workflows/build.toml")),
+    ("review", include_str!("../assets/workflows/review.toml")),
+    ("explore", include_str!("../assets/workflows/explore.toml")),
 ];
 
 /// The most a step may be retried; a larger `retry:N` is a mistake in the file.

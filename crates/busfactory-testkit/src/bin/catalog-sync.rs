@@ -18,7 +18,7 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let (mut snapshot, mut dir) = (None, PathBuf::from("catalog"));
+    let (mut snapshot, mut dir) = (None, PathBuf::from("crates/busfactory-provider/catalog"));
     let (mut add_new, mut allow, mut write) = (false, false, false);
     while let Some(a) = args.next() {
         match a.as_str() {
