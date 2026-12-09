@@ -378,9 +378,9 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `runs rerun` | - | - | - | #473 |
 | `sessions list` | - | - | - | #472 |
 | `sessions tap` | - | - | a long-lived stream into the terminal, not a request and an answer | - |
-| `sessions send` | - | - | - | #478 |
-| `sessions hooks install` | - | - | - | #478 |
-| `sessions hooks uninstall` | - | - | - | #478 |
+| `sessions send` | - | - | types text into another session's prompt, and only a person confirms the exact text at the keyboard | - |
+| `sessions hooks install` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
+| `sessions hooks uninstall` | - | - | edits the person's Claude Code settings file, and only after they read the diff and say yes at the keyboard | - |
 | `sessions allow-transcripts` | - | - | a consent switch, so a person flips it at the keyboard | - |
 | `sessions fork` | - | - | - | #473 |
 | `extensions search` | - | - | - | #477 |
