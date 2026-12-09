@@ -27,6 +27,8 @@ pub struct RunFacts {
     pub env_names: Vec<String>,
     /// The per-run budgets in force (`max_turns`, ...).
     pub budgets: Value,
+    /// The recorded run this one executes again (#314). A rerun is a new run, never a replay.
+    pub rerun_of: Option<String>,
 }
 
 /// One difference between two plans: where, and the value on each side (`null` for absent).
@@ -95,6 +97,11 @@ pub fn run_manifest(plan: &Value, facts: &RunFacts) -> Value {
                         "capabilities": info["capabilities"],
                         "executable": executable,
                         "version": version,
+                        "extension_version": if id == "aibus" {
+                            not_applicable("built in, no provider extension")
+                        } else {
+                            unknown("the extension host reports it when a run launches it")
+                        },
                     })
                 })
                 .collect()
@@ -161,6 +168,10 @@ pub fn run_manifest(plan: &Value, facts: &RunFacts) -> Value {
         },
         "execution": {
             "runnable_now": plan["runnable_now"],
+            "rerun_of": match &facts.rerun_of {
+                Some(run) => known(run.clone()),
+                None => not_applicable("not a rerun"),
+            },
             "attempt_id": unknown("the trace store (#282) assigns it when the attempt starts"),
             "started_at": unknown("the run has not started"),
             "ended_at": unknown("the run has not ended"),

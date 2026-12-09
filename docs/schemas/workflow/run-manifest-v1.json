@@ -169,6 +169,9 @@
           },
           "version": {
             "$ref": "#/$defs/known"
+          },
+          "extension_version": {
+            "$ref": "#/$defs/known"
           }
         }
       }
@@ -295,6 +298,10 @@
           "$ref": "#/$defs/known"
         },
         "ended_at": {
+          "$ref": "#/$defs/known"
+        },
+        "rerun_of": {
+          "description": "The recorded run this one executes again. A rerun is a new run, never a replay (#314).",
           "$ref": "#/$defs/known"
         }
       }

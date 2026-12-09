@@ -1079,3 +1079,9 @@ I keep one rule set. The desktop sends a draft, and Rust applies it to the file 
 The host starts the installed `busfactory workflow run|resume` and builds every argument itself, with `--` in front of anything typed. The scheduled path's host lives in the binary (#427), so linking it into the app would have meant moving it into a library and giving the desktop crate the whole session setup. A child process gives the app the same approvals, journal and sandbox as a terminal, and cancel is a SIGTERM the command already handles. A run's process writes its pid into the run directory, which is how the app tells its own runs from others. An approval carries the holds the person was shown and is refused when they have changed.
 
 Extension UI metadata is a `[ui]` table in the manifest (schema 2): words and https links only.
+
+## D-314: replay reads, a rerun executes, and the comparison is worded in Rust (#314, B3.1)
+
+Replay is the projection of a run's first N events. `aibus-trace` keeps at most 16 snapshots of the projector and replays from the nearest one, so seeking never needs anything but the recorded events, and the crate has no provider, process or network to call. Playing follows the recorded gaps over the chosen speed, held between 100 ms and 2 s a frame. A fresh execution is a rerun: a new run, marked with `execution.rerun_of` in its `run-manifest.json` (`busfactory workflow manifest --rerun-of`). Provenance is that manifest and nothing else, with one added per-runtime field, `extension_version`. The comparison is #294's, handed to the UI as cells that are either a value or "missing" with the reason, so a zero and a hole never look alike.
+
+**Alternatives.** Snapshots written beside the trace would make the first seek cheap, but they are a second file format to version and to keep from going stale. Shipping `Comparison` to React and formatting it there would put the unknown-versus-zero rule in two languages.

@@ -481,11 +481,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// `workflow manifest <target> [--input <text>|-]`.
+/// `workflow manifest <target> [--input <text>|-] [--rerun-of <run>]`.
 pub fn manifest(
     g: &Global,
     target: &str,
     input: Option<&str>,
+    rerun_of: Option<String>,
     redactor: &Redactor,
 ) -> Result<u8, AibusError> {
     let input = match input {
@@ -507,6 +508,7 @@ pub fn manifest(
     let dir = g.project_dir()?;
     let limits = aibus_core::config::Limits::default();
     let facts = RunFacts {
+        rerun_of,
         input,
         aibus_version: env!("CARGO_PKG_VERSION").to_owned(),
         os: std::env::consts::OS.to_owned(),

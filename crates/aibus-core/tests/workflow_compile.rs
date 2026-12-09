@@ -488,8 +488,20 @@ fn the_run_manifest_pins_its_inputs_by_hash_and_says_what_is_unknown() {
         dirty: Err("not a git repository".into()),
         env_names: vec!["PATH".into(), "HOME".into()],
         budgets: json!({ "max_turns": 50 }),
+        rerun_of: None,
     };
     let m = run_manifest(&plan, &facts);
+    assert!(m["execution"]["rerun_of"].get("not_applicable").is_some());
+    assert_eq!(
+        run_manifest(
+            &plan,
+            &RunFacts {
+                rerun_of: Some("run-before".into()),
+                ..facts.clone()
+            }
+        )["execution"]["rerun_of"],
+        json!({ "value": "run-before" })
+    );
     assert_eq!(m["kind"], "aibus.run-manifest");
     assert_eq!(m["workflow"]["plan_hash"], plan["plan_hash"]);
     assert_eq!(m["workflow"]["revision"], json!({ "value": "1.0.0" }));

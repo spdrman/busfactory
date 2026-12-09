@@ -86,7 +86,7 @@ fn matches(e: &TraceEvent, f: &RowFilter, needle: &str) -> bool {
     ids
 }
 
-fn row(e: &TraceEvent) -> RowDto {
+pub(super) fn row(e: &TraceEvent) -> RowDto {
     RowDto {
         event: e.into(),
         note: redacted(&view::note(e)),
