@@ -1030,7 +1030,11 @@ pub fn load(dirs: &[PathBuf], name: &str) -> Result<Workflow, String> {
         None => Err(format!(
             "no workflow named {name} (busfactory workflow list)"
         )),
-        Some(found) => found.runnable().cloned(),
+        Some(found) => found.runnable().cloned().map_err(|why| match found.runner() {
+            // The scheduler can start it, only not from here (#499).
+            Ok(_) => format!("{why}; run it with busfactory workflow run {name} <input>"),
+            Err(_) => why,
+        }),
     }
 }
 
@@ -1062,8 +1066,10 @@ pub struct WorkflowRow {
     pub description: String,
     /// The agent of each step, in order. Empty for a file that does not parse.
     pub agents: Vec<String>,
-    /// Why the file does not parse, or why it does not run (a gate in a bundle).
+    /// Why the file does not parse, or why neither runner can start it (a gate in a bundle).
     pub error: Option<String>,
+    /// `chain` or `scheduler` (#499), the runner that starts it; `None` when there is an `error`.
+    pub runner: Option<String>,
     /// The bundle's file name when it came from one.
     pub bundle: Option<String>,
 }
@@ -1074,19 +1080,24 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
     list(dirs)
         .into_iter()
         .map(|found| {
-            let (description, agents, error) = match &found.parsed {
-                Ok(w) => (
-                    crate::text::strip_ansi(&w.description).into_owned(),
-                    w.steps.iter().map(|s| s.agent.to_string()).collect(),
-                    found
-                        .runnable()
-                        .err()
-                        .map(|e| crate::text::strip_ansi(&e).into_owned()),
-                ),
+            let (description, agents, error, runner) = match &found.parsed {
+                Ok(w) => {
+                    let (runner, error) = match found.runner() {
+                        Ok(r) => (Some(r.to_owned()), None),
+                        Err(e) => (None, Some(crate::text::strip_ansi(&e).into_owned())),
+                    };
+                    (
+                        crate::text::strip_ansi(&w.description).into_owned(),
+                        w.steps.iter().map(|s| s.agent.to_string()).collect(),
+                        error,
+                        runner,
+                    )
+                }
                 Err(e) => (
                     String::new(),
                     Vec::new(),
                     Some(crate::text::strip_ansi(&e.to_string()).into_owned()),
+                    None,
                 ),
             };
             WorkflowRow {
@@ -1095,6 +1106,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
                 description,
                 agents,
                 error,
+                runner,
                 bundle: found.bundle,
             }
         })

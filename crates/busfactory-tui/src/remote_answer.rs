@@ -54,13 +54,13 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
     };
     let out = match command {
         Command::WorkflowFile(WorkflowFile::List) => {
-            json!({"workflows": rows(app, WORKFLOWS, &["name", "scope", "description", "agents", "error", "bundle"])})
+            json!({"workflows": rows(app, WORKFLOWS, &["name", "scope", "description", "agents", "error", "runner", "bundle"])})
         }
         Command::WorkflowFile(WorkflowFile::Show(name)) => {
             let found = rows(
                 app,
                 WORKFLOWS,
-                &["name", "scope", "description", "agents", "error", "bundle"],
+                &["name", "scope", "description", "agents", "error", "runner", "bundle"],
             )
             .into_iter()
             .find(|w| w["name"] == name.as_str());

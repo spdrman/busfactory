@@ -1789,6 +1789,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     ("description", s(&w.description)),
                     ("agents", list(w.agents.iter().map(|a| s(a)).collect())),
                     ("error", w.error.as_deref().map_or(Value::Null, s)),
+                    ("runner", w.runner.as_deref().map_or(Value::Null, s)),
                     ("bundle", w.bundle.as_deref().map_or(Value::Null, s)),
                 ])
             };
