@@ -241,3 +241,37 @@ fn j496_a_native_step_may_say_none_but_not_json() {
     assert!(Workflow::parse("t", &native("none")).is_ok());
     assert!(Workflow::parse("t", &native("json")).is_err());
 }
+
+// #497: a workflow the CLI runs but `workflow_create` would refuse gets a warning that names the limit.
+const J497_STEP: &str = "[[step]]\nagent = \"general\"\nprompt = \"{{input}}\"\n\n";
+
+#[test]
+fn j497_validate_warns_over_32_steps_and_names_the_limit() {
+    let v = validate(&J497_STEP.repeat(33), "t", &roster());
+    assert!(v.ok, "{v:?}");
+    let w: Vec<_> = v.warnings.iter().filter(|w| w.message.contains("workflow_create")).collect();
+    assert_eq!(w.len(), 1, "{v:?}");
+    assert_eq!(w[0].step, None, "{v:?}");
+    assert!(w[0].message.contains("33 steps"), "{v:?}");
+    assert!(w[0].message.contains("32"), "{v:?}");
+    assert!(w[0].message.contains("--max-workflow-steps"), "{v:?}");
+}
+
+#[test]
+fn j497_validate_warns_over_64_kib_and_names_the_limit() {
+    let mut text = J497_STEP.to_owned();
+    while text.len() <= 64 * 1024 {
+        text.push_str("# padding padding padding padding padding padding padding padding\n");
+    }
+    let v = validate(&text, "t", &roster());
+    assert!(v.ok, "{v:?}");
+    let w: Vec<_> = v.warnings.iter().filter(|w| w.message.contains("workflow_create")).collect();
+    assert_eq!(w.len(), 1, "{v:?}");
+    assert!(w[0].message.contains("65536"), "{v:?}");
+}
+
+#[test]
+fn j497_validate_is_quiet_at_exactly_the_limits() {
+    let v = validate(&J497_STEP.repeat(32), "t", &roster());
+    assert!(v.ok && v.warnings.iter().all(|w| !w.message.contains("workflow_create")), "{v:?}");
+}
