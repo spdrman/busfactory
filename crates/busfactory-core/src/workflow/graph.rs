@@ -377,7 +377,7 @@ pub(super) fn check(wf: &Workflow) -> Result<(), WorkflowError> {
                     "isolation = \"git_worktree\" needs a busfactory-managed step; a native subagent shares its parent's process".into(),
                 ));
             }
-            if s.output != Output::Summary {
+            if s.output == Output::Json {
                 return Err(step(
                     i,
                     "output = \"json\" is for a step busfactory schedules; a native subagent reports to its parent".into(),

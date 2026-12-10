@@ -517,3 +517,36 @@ fn arguments_the_schema_forbids_are_a_protocol_error() {
         assert_eq!(e.code.0, -32602, "{tool}: {args}");
     }
 }
+
+fn j496_lanes(leaf: &str) -> String {
+    let mut text = String::from("description = \"lanes\"\n\n");
+    for i in 1..=26 {
+        text.push_str(&format!(
+            "[[step]]\nagent = \"general\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
+        ));
+    }
+    text.push_str("[[step]]\nagent = \"plan\"\nprompt = \"look at the PRs\"\n");
+    text
+}
+
+#[test]
+fn j496_create_and_update_answer_with_one_grouped_warning() {
+    let (server, _home) = setup(caps(false));
+    let made = create(&server, "lanes", "project", &j496_lanes(""));
+    assert!(!is_error(&made), "{made}");
+    let warnings = made["structuredContent"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{made}");
+    assert!(warnings[0]["message"].as_str().unwrap().contains("25, 26"), "{made}");
+
+    let rev = made["structuredContent"]["revision"].as_str().unwrap().to_owned();
+    let same = update(&server, "lanes", &j496_lanes("").replace("lanes", "lanes!"), &rev);
+    assert_eq!(same["structuredContent"]["warnings"].as_array().unwrap().len(), 1, "{same}");
+}
+
+#[test]
+fn j496_leaf_lanes_marked_none_give_an_empty_warning_list() {
+    let (server, _home) = setup(caps(false));
+    let made = create(&server, "lanes", "project", &j496_lanes("output = \"none\""));
+    assert!(!is_error(&made), "{made}");
+    assert_eq!(made["structuredContent"]["warnings"].as_array().unwrap().len(), 0, "{made}");
+}

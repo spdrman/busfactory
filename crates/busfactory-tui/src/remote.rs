@@ -15,8 +15,8 @@ use std::time::Instant;
 
 use busfactory_core::attach::{Accepted, Shown};
 use busfactory_core::remote::{client_name, Ask, Remote};
-use busfactory_core::state::value::{as_list, as_str, get};
-use busfactory_core::state::{run_key, PERMISSIONS_OPEN};
+use busfactory_core::state::value::{as_i64, as_list, as_str, get, value_to_json};
+use busfactory_core::state::{run_key, PERMISSIONS_OPEN, RUNS_ORDER};
 use busfactory_core::{
     App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId, RunId,
     Screen, UiIntent, WorkflowFile,
@@ -32,8 +32,8 @@ use crate::ui::Ui;
 
 /// The most of a transcript one read returns: its last 32 KiB.
 const TRANSCRIPT_MAX: usize = 32 * 1024;
-/// Session log rows one read returns, newest last.
-const LOG_ROWS: usize = 200;
+/// Session log rows one read returns without a `limit`, newest last.
+const LOG_ROWS: usize = 100;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -344,6 +344,27 @@ pub fn msgs(
     }
 }
 
+/// Every run id in order (the lead is first), and the lead's id while it is at work.
+fn lead<G: Graph>(app: &App<G>) -> (Vec<String>, Option<String>) {
+    let runs: Vec<String> = app
+        .graph
+        .read_key(RUNS_ORDER)
+        .map_or(&[][..], as_list)
+        .iter()
+        .filter_map(as_str)
+        .map(str::to_owned)
+        .collect();
+    let at_work = runs.first().filter(|r| {
+        let status = app.graph.read_key(&run_key(r, "status"));
+        !matches!(
+            status.and_then(as_str),
+            Some("completed" | "partial" | "failed" | "cancelled" | "denied")
+        )
+    });
+    let at_work = at_work.cloned();
+    (runs, at_work)
+}
+
 /// One run as `session_status` shows it.
 fn run_row<G: Graph>(g: &G, run: RunId) -> Json {
     let meta = g.read_key(&run_key(run, "meta"));
@@ -408,8 +429,14 @@ pub fn status<G: Graph>(
     })
 }
 
-/// A run's transcript as text (its last 32 KiB) and the session log's last rows.
-pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, String> {
+/// A run's transcript as text (its last 32 KiB) and the session log's last `limit` rows (100 by
+/// default, newest last) at or after `since`, as plain JSON (#495).
+pub fn transcript<G: Graph>(
+    app: &App<G>,
+    run: Option<&str>,
+    limit: Option<usize>,
+    since: Option<i64>,
+) -> Result<Json, String> {
     let cx = Context::read(&app.graph);
     let id = resolve(run, &cx)?;
     let mut text = String::new();
@@ -428,16 +455,18 @@ pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, Str
         }
         text = text[start..].to_owned();
     }
-    let log: Vec<Json> = app
+    let mut log: Vec<Json> = app
         .store
-        .log_rows(LOG_ROWS)
+        .log_rows(usize::MAX)
         .iter()
+        .filter(|r| since.is_none_or(|t| get(r, "at").and_then(as_i64).is_some_and(|at| at >= t)))
         .map(|r| {
-            let mut row = serde_json::to_value(r).unwrap_or(Json::Null);
+            let mut row = value_to_json(r);
             mask_json(&mut row);
             row
         })
         .collect();
+    log.drain(..log.len().saturating_sub(limit.unwrap_or(LOG_ROWS)));
     Ok(
         json!({"run": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
     )
@@ -445,12 +474,23 @@ pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, Str
 
 /// `text` with the four characters after `code ` and after `/attach accept ` hidden. The
 /// acceptance code is on the user's screen, and the log a client can read must not carry it (#322).
+/// The key counts only as a whole word: in `claude-code connected` or `decode connected` the
+/// `code ` is the end of a name and the words after it stay readable (#498).
 fn mask_codes(text: &str) -> String {
     let mut out = text.to_owned();
     for key in ["code ", "/attach accept "] {
         let mut from = 0;
         while let Some(at) = out[from..].find(key) {
-            let start = from + at + key.len();
+            let at = from + at;
+            let start = at + key.len();
+            let in_word = out[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
+            if in_word {
+                from = start;
+                continue;
+            }
             let end = out[start..]
                 .char_indices()
                 .nth(4)
@@ -679,11 +719,20 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
-                Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
-                Ask::Transcript { run } => transcript(app, run.as_deref()),
+                Ask::Status => {
+                    let mut out = status(app, ui.remote.as_deref(), &ui.attach);
+                    // A send waits only while the lead is at work (#494).
+                    if lead(app).1.is_none() {
+                        ui.queued.clear();
+                    }
+                    out["queued"] = Json::Array(ui.queued.clone());
+                    Ok(out)
+                }
+                Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
+                        let before = app.graph.read_key(RUNS_ORDER).map_or(0, |l| as_list(l).len());
                         for m in msgs {
                             step(
                                 app,
@@ -693,7 +742,28 @@ pub fn handle<G: Graph>(
                                 },
                             )?;
                         }
-                        Ok(json!({"accepted": true, "messages": n}))
+                        let mut out = json!({"accepted": true, "messages": n});
+                        if let Ask::Send { text } = &ask {
+                            // The run the prompt belongs to, and where it stands (#494): a run it
+                            // started is at once; one for a busy lead is the lead's, waiting its turn.
+                            ui.sends += 1;
+                            let (runs, busy_lead) = lead(app);
+                            let started = runs.get(before..).and_then(<[String]>::last);
+                            if busy_lead.is_none() {
+                                ui.queued.clear();
+                            }
+                            let waits = started.is_none() && busy_lead.is_some();
+                            let position = if waits { ui.queued.len() + 1 } else { 0 };
+                            let run = started.or(runs.first()).cloned();
+                            if waits {
+                                ui.queued.push(json!({"send": ui.sends, "position": position, "run": run, "client": name, "text": short(text, 80)}));
+                            }
+                            out["send"] = json!(ui.sends);
+                            out["run"] = json!(run);
+                            out["position"] = json!(position);
+                            out["lead_busy"] = json!(busy_lead.is_some());
+                        }
+                        Ok(out)
                     }
                     Err(why) => {
                         // The refusal is on screen too; the line itself is not repeated.

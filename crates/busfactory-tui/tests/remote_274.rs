@@ -695,7 +695,7 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(asks[0]["tool"], "bash");
     assert_eq!(status["client"], "editor");
 
-    let read = call(&mut r, Ask::Transcript { run: None }, false).unwrap();
+    let read = call(&mut r, Ask::Transcript { run: None, limit: None, since: None }, false).unwrap();
     assert_eq!(read["run"], lead.to_string());
     assert!(
         read["transcript"]
@@ -709,6 +709,8 @@ fn status_and_transcript_are_what_the_screen_holds() {
         &mut r,
         Ask::Transcript {
             run: Some("search".into()),
+            limit: None,
+            since: None,
         },
         false,
     )
@@ -717,7 +719,9 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert!(call(
         &mut r,
         Ask::Transcript {
-            run: Some("nobody".into())
+            run: Some("nobody".into()),
+            limit: None,
+            since: None,
         },
         false
     )

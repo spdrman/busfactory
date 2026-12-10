@@ -2,6 +2,7 @@
 //! the log goes to stderr, through the redactor, at the level `-v`, `BUSFACTORY_LOG` or `RUST_LOG`
 //! give (warnings by default).
 
+use std::io::IsTerminal;
 use std::sync::Arc;
 
 use busfactory_core::config;
@@ -82,16 +83,31 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         ));
     }
 
-    // A devq config that does not parse, or names no token, stops the start like any other usage
-    // error. Nothing connects until the first call.
-    let devq = args
-        .devq
-        .then(|| {
-            DevqConfig::load(devq_config::discover(g.config.as_deref()).as_deref())
-                .and_then(devq_pool)
-        })
-        .transpose()
-        .map_err(|e| BusfactoryError::Usage(e.message))?;
+    // A devq config that does not parse stops the start like any other usage error. One that
+    // cannot make a client (no `client.token_file`, a token file that cannot be read) does too on a
+    // terminal, where the person sees the message. Otherwise stderr goes unread, so the server starts
+    // without the devq tools and says why in `initialize` and in the refusal of a `devq_*` call
+    // (#493). Nothing connects until the first call.
+    let mut devq_off = None;
+    let devq = if args.devq {
+        let path = devq_config::discover(g.config.as_deref());
+        let config = DevqConfig::load(path.as_deref())
+            .map_err(|e| BusfactoryError::Usage(e.message))?;
+        match devq_pool(config) {
+            Ok(pool) => Some(pool),
+            Err(e) if !std::io::stdout().is_terminal() => {
+                devq_off = Some(format!(
+                    "the devq tools are off: {} (devq config: {})",
+                    e.message,
+                    path.as_deref().map_or("none found".into(), |p| p.display().to_string())
+                ));
+                None
+            }
+            Err(e) => return Err(BusfactoryError::Usage(e.message)),
+        }
+    } else {
+        None
+    };
 
     // The address and the token are settled before anything is created: a refused address leaves
     // no audit file and no socket behind.
@@ -191,6 +207,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     }
     if let Some(devq) = devq {
         server = server.with_devq(devq);
+    }
+    if let Some(why) = devq_off {
+        server = server.with_devq_off(why);
     }
     if commands {
         server = server.with_commands(std::env::current_exe()?);

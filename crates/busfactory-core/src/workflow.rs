@@ -178,14 +178,16 @@ pub enum StepIsolation {
     GitWorktree,
 }
 
-/// What a step hands on: its summary text, or a JSON artifact a route can check
-/// (`<step>.artifact_valid`).
+/// What a step hands on: its summary text, a JSON artifact a route can check
+/// (`<step>.artifact_valid`), or nothing (`none`, #496): the step is a leaf on purpose, so
+/// validation does not warn that no later step reads its summary.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Output {
     #[default]
     Summary,
     Json,
+    None,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, TS)]
@@ -643,6 +645,8 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
         return out;
     };
     let mut warn = Vec::new();
+    // Steps whose summary nothing reads (#496): reported once, after the loop.
+    let mut unread = Vec::new();
     for (i, raw) in file.steps.iter().enumerate() {
         let n = i + 1;
         let mut note = |field: Option<&str>, message: String| {
@@ -707,7 +711,8 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
             keys.iter()
                 .any(|k| (j == i + 1 && *k == "prev.summary") || (*k == named && !hidden))
         };
-        if n < file.steps.len() && !(i + 1..file.steps.len()).any(read) {
+        if n < file.steps.len() && raw.output != Output::None && !(i + 1..file.steps.len()).any(read) {
+            unread.push(n);
             note(
                 None,
                 format!(
@@ -739,6 +744,25 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                 );
             }
         }
+    }
+    // Several unread steps are one entry that lists them, so a fan-out does not bury the rest.
+    if unread.len() > 1 {
+        let is_unread = |p: &Problem| p.field.is_none() && p.step.is_some_and(|s| unread.contains(&s));
+        let at = warn.iter().position(is_unread).unwrap_or(0);
+        warn.retain(|p| !is_unread(p));
+        let list: Vec<String> = unread.iter().map(usize::to_string).collect();
+        warn.insert(
+            at,
+            Problem {
+                step: Some(unread[0]),
+                field: None,
+                message: format!(
+                    "nothing after steps {} reads their summary ({{{{prev.summary}}}} or {{{{steps.<agent>.summary}}}}); \
+                     set output = \"none\" on a step that ends a branch on purpose",
+                    list.join(", ")
+                ),
+            },
+        );
     }
     // What `workflow_create` and `workflow_update` take (#497): the CLI runs a bigger one, so say so.
     if file.steps.len() > MAX_STEPS {
