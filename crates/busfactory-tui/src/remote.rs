@@ -445,12 +445,23 @@ pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, Str
 
 /// `text` with the four characters after `code ` and after `/attach accept ` hidden. The
 /// acceptance code is on the user's screen, and the log a client can read must not carry it (#322).
+/// The key counts only as a whole word: in `claude-code connected` or `decode connected` the
+/// `code ` is the end of a name and the words after it stay readable (#498).
 fn mask_codes(text: &str) -> String {
     let mut out = text.to_owned();
     for key in ["code ", "/attach accept "] {
         let mut from = 0;
         while let Some(at) = out[from..].find(key) {
-            let start = from + at + key.len();
+            let at = from + at;
+            let start = at + key.len();
+            let in_word = out[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
+            if in_word {
+                from = start;
+                continue;
+            }
             let end = out[start..]
                 .char_indices()
                 .nth(4)
