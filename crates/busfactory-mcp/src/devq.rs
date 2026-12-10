@@ -515,6 +515,13 @@ async fn answer(
 
 impl Server {
     /// The pool the devq tools act on (`--devq`). Without it none of them is listed.
+    /// `--devq` was asked for and the pool could not be made (#493): nothing is listed, and this
+    /// sentence is in the instructions and in the refusal of a `devq_*` call.
+    pub fn with_devq_off(mut self, why: String) -> Self {
+        self.devq_off = Some(why);
+        self
+    }
+
     pub fn with_devq(mut self, devq: Devq) -> Self {
         self.devq = Some(devq);
         self.shared
