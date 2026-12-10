@@ -380,7 +380,7 @@ fn live_run(
             .unwrap();
         journal.apply(Input::Advance).unwrap();
     }
-    (server, home, link, run, rt, journal)
+    (server, home, run, rt, journal)
 }
 
 #[test]

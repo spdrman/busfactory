@@ -5,6 +5,7 @@
 use busfactory_core::Redactor;
 use busfactory_mcp::{Caps, Server};
 use busfactory_testkit::{xdg_temp, Xdg};
+use serde_json::Value;
 
 pub fn caps() -> Caps {
     Caps::default()
