@@ -680,7 +680,7 @@ pub fn handle<G: Graph>(
                     }
                 }
                 Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
-                Ask::Transcript { run } => transcript(app, run.as_deref()),
+                Ask::Transcript { run, .. } => transcript(app, run.as_deref()),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
