@@ -21,9 +21,10 @@ use ulid::Ulid;
 
 /// How long a request waits for the keyboard.
 pub const ACCEPT_WITHIN: Duration = Duration::from_secs(60);
-/// How long a request is kept after its client's connection closed (#492), so a client that makes
-/// one call per process can come back and be answered from the same request.
-pub const LEFT_GRACE: Duration = Duration::from_secs(120);
+/// How long what a client left behind is kept after its connection closed (#492), so a client that
+/// makes one call per process can come back: an unanswered request, and an accepted grant whose
+/// token nobody collected.
+const LEFT_GRACE: Duration = Duration::from_secs(120);
 /// A lineage this long (or longer) cannot attach: a busfactory session may be driven by an agent
 /// that is itself driven by none, so a chain has depth 1 at most.
 pub const MAX_LINEAGE: usize = 1;
@@ -193,6 +194,9 @@ struct Pending {
     since: Instant,
     /// When the client's connection closed with this request still waiting (#492).
     left: Option<Instant>,
+    /// The hash of the claim the first answer gave the client (#492). Another process that only
+    /// reuses the name does not have it, so it cannot take the request over once the client left.
+    claim: [u8; 32],
     wants: Wants,
 }
 
@@ -214,6 +218,11 @@ struct Grant {
     attach: bool,
     present: bool,
     handout: Option<String>,
+    /// The hash of the claim of the request this grant answers (#492): the token is only handed to
+    /// the process that holds it once the client's connection closed.
+    claim: [u8; 32],
+    /// When the connection closed with the token still uncollected; the grant expires from there.
+    away: Option<Instant>,
 }
 
 /// What the accept pop-up shows for the request that waits for the keyboard.
@@ -291,6 +300,27 @@ pub fn clean(text: &str, max: usize, lines: bool) -> String {
         })
         .take(max)
         .collect()
+}
+
+/// A fresh claim and the hash that is kept of it (#492).
+fn new_claim() -> (String, [u8; 32]) {
+    let claim = format!(
+        "clm-{}",
+        rand::random::<[u8; 32]>()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let hash = Sha256::digest(&claim).into();
+    (claim, hash)
+}
+
+/// Whether `given` is the claim `hash` was made from (#492), compared in constant time.
+fn claimed(hash: &[u8; 32], given: Option<&str>) -> bool {
+    given.is_some_and(|c| {
+        let got: [u8; 32] = Sha256::digest(c).into();
+        bool::from(got.ct_eq(hash))
+    })
 }
 
 fn code() -> String {
@@ -500,7 +530,7 @@ impl Attachments {
     pub fn take_token(&mut self, client: &str) -> Option<String> {
         self.grants
             .iter_mut()
-            .find(|g| g.client == client)?
+            .find(|g| g.client == client && g.away.is_none())?
             .handout
             .take()
     }
@@ -594,7 +624,7 @@ impl Attachments {
         // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
         // the claim the first "pending" answer gave this client (#492)
-        _claim: Option<&str>,
+        claim: Option<&str>,
         now: Instant,
     ) -> Result<Value, String> {
         if !self.attach_on {
@@ -617,13 +647,23 @@ impl Attachments {
             }
             return Ok(out);
         }
-        // Accepted while its connection was closed (#492): it attaches now, with the token.
-        if let Some(g) = self
+        // Accepted while its connection was closed (#492): it attaches now, with the token, if it is
+        // the process that asked. Another one that reuses the name is asked like a stranger.
+        if let Some((cwd, model)) = self
             .grants
-            .iter()
-            .find(|g| g.client == client && g.attach && g.handout.is_some())
+            .iter_mut()
+            .find(|g| {
+                g.client == client
+                    && g.attach
+                    && g.handout.is_some()
+                    && g.away.is_some()
+                    && claimed(&g.claim, claim)
+            })
+            .map(|g| {
+                g.away = None;
+                (g.cwd.clone(), g.model.clone())
+            })
         {
-            let (cwd, model) = (g.cwd.clone(), g.model.clone());
             self.pool.with(|p| p.register(client, &cwd, &model, None))?;
             let id = format!("att-{}", Ulid::new());
             self.attachments.push(Attachment {
@@ -642,7 +682,8 @@ impl Attachments {
             return Ok(out);
         }
         if let Some(p) = self.pending.as_mut() {
-            if p.client != client {
+            // A request its client left is only given back to the claim it was given (#492).
+            if p.client != client || (p.left.is_some() && !claimed(&p.claim, claim)) {
                 return Err(format!("busy: {} is waiting for the keyboard", p.client));
             }
             if matches!(p.wants, Wants::Attach { .. }) {
@@ -650,15 +691,21 @@ impl Attachments {
                 if p.left.take().is_some() {
                     p.since = now;
                 }
-                return Ok(json!({"status": "pending", "code": p.code}));
+                return Ok(json!({
+                    "status": "pending",
+                    "code": p.code,
+                    "expires_in": ACCEPT_WITHIN.as_secs()
+                }));
             }
         }
         let code = code();
+        let (claim, hash) = new_claim();
         self.pending = Some(Pending {
             code: code.clone(),
             client: client.to_owned(),
             since: now,
             left: None,
+            claim: hash,
             wants: Wants::Attach {
                 label: clean(label.unwrap_or(""), 40, false),
                 pid: who.0,
@@ -671,7 +718,12 @@ impl Attachments {
                 model: clean(who.2.unwrap_or(""), 40, false),
             },
         });
-        Ok(json!({"status": "pending", "code": code, "expires_in": ACCEPT_WITHIN.as_secs()}))
+        Ok(json!({
+            "status": "pending",
+            "code": code,
+            "claim": claim,
+            "expires_in": ACCEPT_WITHIN.as_secs()
+        }))
     }
 
     /// The line the screen shows for the request that waits for the keyboard, if one does.
@@ -749,11 +801,11 @@ impl Attachments {
             attach: attach || old.is_some_and(|o| o.0),
             present: present || old.is_some_and(|o| o.1),
             handout: Some(token),
+            claim: p.claim,
+            away: left.then_some(now),
         });
         if left {
-            if present {
-                self.presenter = Some(p.client.clone());
-            }
+            // The presenter is set when the claimant is back, not for a closed connection.
             return Ok(Accepted::Left { client: p.client });
         }
         Ok(match p.wants {
@@ -1055,6 +1107,19 @@ impl Attachments {
                 ));
             }
         }
+        // An accepted grant whose token nobody collected (#492): the client is asked again.
+        self.grants.retain(|g| {
+            let stale = g.handout.is_some()
+                && g.away
+                    .is_some_and(|away| now.saturating_duration_since(away) > LEFT_GRACE);
+            if stale {
+                notes.push(format!(
+                    "{} was accepted but nobody collected it within two minutes; it is asked again",
+                    g.client
+                ));
+            }
+            !stale
+        });
         for s in self
             .steps
             .iter_mut()
@@ -1067,11 +1132,19 @@ impl Attachments {
         notes
     }
 
-    /// The client's connection closed. A request of its that still waits is kept for [`LEFT_GRACE`]
-    /// (#492) and the pop-up says it left; [`Attachments::detach`] does not touch it.
+    /// The client's connection closed. A request of its that still waits, and a token of its that
+    /// nobody collected, are kept for [`LEFT_GRACE`] (#492), for the process that holds the claim;
+    /// the pop-up says it left. [`Attachments::detach`] does not touch either.
     pub fn client_left(&mut self, client: &str, now: Instant) {
         if let Some(p) = self.pending.as_mut().filter(|p| p.client == client) {
             p.left.get_or_insert(now);
+        }
+        for g in self
+            .grants
+            .iter_mut()
+            .filter(|g| g.client == client && g.handout.is_some())
+        {
+            g.away.get_or_insert(now);
         }
     }
 
@@ -1125,7 +1198,7 @@ impl Attachments {
         message: &str,
         columns: &[String],
         rows: &[Vec<String>],
-        _claim: Option<&str>,
+        claim: Option<&str>,
         now: Instant,
     ) -> Result<Shown, String> {
         if !self.present_on {
@@ -1157,8 +1230,25 @@ impl Attachments {
         if self.presenter.as_deref() == Some(client) {
             return Ok(Shown::Now(panel));
         }
+        // Accepted while its connection was closed (#492): the panel shows now, and the token is
+        // handed, to the process that asked.
+        if let Some(g) = self.grants.iter_mut().find(|g| {
+            g.client == client
+                && g.present
+                && g.handout.is_some()
+                && g.away.is_some()
+                && claimed(&g.claim, claim)
+        }) {
+            g.away = None;
+            self.presenter = Some(client.to_owned());
+            return Ok(Shown::Now(panel));
+        }
         if let Some(p) = self.pending.as_mut() {
-            if p.client != client || !matches!(p.wants, Wants::Present(_)) || p.left.is_none() {
+            if p.client != client
+                || !matches!(p.wants, Wants::Present(_))
+                || p.left.is_none()
+                || !claimed(&p.claim, claim)
+            {
                 return Err(format!("busy: {} is waiting for the keyboard", p.client));
             }
             // Back after a closed connection (#492): the same request and code, and a fresh minute.
@@ -1169,14 +1259,19 @@ impl Attachments {
             });
         }
         let code = code();
+        let (claim, hash) = new_claim();
         self.pending = Some(Pending {
             code: code.clone(),
             client: client.to_owned(),
             since: now,
             left: None,
+            claim: hash,
             wants: Wants::Present(panel),
         });
-        Ok(Shown::Pending { code, claim: None })
+        Ok(Shown::Pending {
+            code,
+            claim: Some(claim),
+        })
     }
 
     /// The attached steps of workflows, oldest first: where each stands and which session holds it.

@@ -263,6 +263,7 @@ impl Server {
                 ))
             }
         };
+        let mut request = request;
         *session = link.target().ok();
         // A client that was accepted before shows the token it was handed, so the session knows it
         // from a stranger that only reuses its name. A refused resume changes nothing: it is asked.
@@ -277,6 +278,24 @@ impl Server {
                 client,
                 json!({ "op": "resume", "client_token": token.trim() }),
             );
+        }
+        // The claim the session gave with the first "pending" answer (#492) is kept next to the token
+        // file and goes down with the next attach or panel request: it is what tells the session
+        // this is the process that asked, and not another one that only reuses the name.
+        let claim_file = file.as_deref().map(|f| {
+            let mut p = f.as_os_str().to_owned();
+            p.push(".claim");
+            std::path::PathBuf::from(p)
+        });
+        if let (true, Some(claim)) = (
+            resumes,
+            claim_file
+                .as_deref()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .map(|c| c.trim().to_owned())
+                .filter(|c| !c.is_empty()),
+        ) {
+            request["claim"] = json!(claim);
         }
         let change = !matches!(name, "next_step" | "step_ack" | "step_tool_call");
         if change {
@@ -314,6 +333,16 @@ impl Server {
                 if let Err(e) = store_token(f, t) {
                     return Ok(self.fail(format!(
                         "accepted, but the client token could not be stored: {e}"
+                    )));
+                }
+            }
+        }
+        // The claim goes to a private file too, and is never shown to the agent.
+        if let Some(claim) = answer.as_object_mut().and_then(|o| o.remove("claim")) {
+            if let (Some(f), Some(c)) = (claim_file.as_deref(), claim.as_str()) {
+                if let Err(e) = store_token(f, c) {
+                    return Ok(self.fail(format!(
+                        "asked, but the claim could not be stored: {e}"
                     )));
                 }
             }

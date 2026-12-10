@@ -1,6 +1,7 @@
-//! #492: a client that asks and goes away is reported to the session as call, then disconnect, in
-//! that order, and the same name connects again at once: the session can keep its request across
-//! the gap and answer it when the client is back.
+//! #492: a guard, not a reproduction (it passes without the fix): a client that asks and goes away is
+//! reported to the session as call, then disconnect, in that order, and the same name connects
+//! again at once, which is what the session's kept request relies on. The behaviour that was
+//! broken lives in the session (busfactory-core and busfactory-tui j492 tests).
 
 use super::*;
 
