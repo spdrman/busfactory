@@ -613,6 +613,7 @@ impl Attachments {
     }
 
     /// A client asks to attach. The answer carries the code the user has to type.
+    #[allow(clippy::too_many_arguments)]
     pub fn request_attach(
         &mut self,
         client: &str,
@@ -1191,6 +1192,7 @@ impl Attachments {
     }
 
     /// A client asks for a panel. The first one of a client waits for the keyboard.
+    #[allow(clippy::too_many_arguments)]
     pub fn present(
         &mut self,
         client: &str,
