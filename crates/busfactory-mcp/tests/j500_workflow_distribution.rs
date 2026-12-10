@@ -70,7 +70,11 @@ fn server(flags: &[&str], link: Arc<Fake>) -> (busfactory_mcp::Server, busfactor
     let dir = home.path().join("proj/.busfactory/workflows");
     fs::create_dir_all(&dir).unwrap();
     let pool = format!("{POOL}\n[limits]\nmax_parallel = 2\n");
-    for (name, text) in [("fan-out", FAN_OUT), ("lanes-32", LANES), ("pool-fanout", pool.as_str())] {
+    for (name, text) in [
+        ("fan-out", FAN_OUT),
+        ("lanes-32", LANES),
+        ("pool-fanout", pool.as_str()),
+    ] {
         fs::write(dir.join(format!("{name}.toml")), text).unwrap();
     }
     (s.with_session(link), home)
@@ -87,7 +91,13 @@ fn rows(panel: &Value) -> Vec<Vec<String>> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| r.as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_owned()).collect())
+        .map(|r| {
+            r.as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c.as_str().unwrap().to_owned())
+                .collect()
+        })
         .collect()
 }
 
@@ -97,10 +107,22 @@ fn j500_workflow_plan_pins_the_distribution_of_the_fan_out_fixture() {
     let plan = call(&s, "workflow_plan", json!({ "name": "fan-out" })).unwrap();
     let d = &plan["distribution"];
     assert_eq!(d["steps"], 4, "{d}");
-    assert_eq!(d["agents"], json!({ "explore": 1, "general": 1, "plan": 1, "search": 1 }), "{d}");
+    assert_eq!(
+        d["agents"],
+        json!({ "explore": 1, "general": 1, "plan": 1, "search": 1 }),
+        "{d}"
+    );
     assert_eq!(d["runtimes"], json!({ "busfactory": 4 }), "{d}");
-    let in_models: u64 = d["models"].as_object().unwrap().values().map(|n| n.as_u64().unwrap()).sum();
-    assert_eq!(in_models, 4, "every step has a model, or says it has none: {d}");
+    let in_models: u64 = d["models"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|n| n.as_u64().unwrap())
+        .sum();
+    assert_eq!(
+        in_models, 4,
+        "every step has a model, or says it has none: {d}"
+    );
     // code and tests are the widest level, and max_parallel = 2 lets both run at once.
     assert_eq!(
         d["widest_level"],
@@ -108,14 +130,23 @@ fn j500_workflow_plan_pins_the_distribution_of_the_fan_out_fixture() {
         "{d}"
     );
     // build loops back to plan, so every step is read by one that comes after it.
-    assert_eq!(d["leaves_unread"], json!({ "count": 0, "steps": [] }), "{d}");
+    assert_eq!(
+        d["leaves_unread"],
+        json!({ "count": 0, "steps": [] }),
+        "{d}"
+    );
     assert_eq!(d["critical_path"], json!(["plan", "code", "build"]), "{d}");
-    assert!(d["attached_sessions"].is_null(), "no attached step, nothing to count: {d}");
+    assert!(
+        d["attached_sessions"].is_null(),
+        "no attached step, nothing to count: {d}"
+    );
     // The numbers are read off the plan: they are not part of its hash.
     assert_eq!(plan["plan_hash"], plan_hash(&plan));
     let text = FAN_OUT;
     let wf = Workflow::parse("fan-out", text).unwrap();
-    let agents = discover(None, &_home.path().join("proj"), None, &[], &[]).unwrap().agents;
+    let agents = discover(None, &_home.path().join("proj"), None, &[], &[])
+        .unwrap()
+        .agents;
     let direct = compile(&wf, text, &agents, &Redactor::new()).unwrap();
     assert_eq!(plan["plan_hash"], direct["plan_hash"]);
 }
@@ -123,33 +154,50 @@ fn j500_workflow_plan_pins_the_distribution_of_the_fan_out_fixture() {
 #[test]
 fn j500_workflow_plan_counts_the_attached_sessions_it_needs_against_the_ones_attached() {
     let (s, _home) = server(&[], fake(1));
-    let d = call(&s, "workflow_plan", json!({ "name": "pool-fanout" })).unwrap()["distribution"].clone();
-    assert_eq!(d["runtimes"], json!({ "attached": 4, "busfactory": 1 }), "{d}");
+    let d = call(&s, "workflow_plan", json!({ "name": "pool-fanout" })).unwrap()["distribution"]
+        .clone();
+    assert_eq!(
+        d["runtimes"],
+        json!({ "attached": 4, "busfactory": 1 }),
+        "{d}"
+    );
     // four lanes at the widest level, two run at once under max_parallel = 2.
     assert_eq!(
         d["widest_level"],
         json!({ "level": 1, "steps": 4, "at_once": 2, "capped_by": "max_parallel" }),
         "{d}"
     );
-    assert_eq!(d["attached_sessions"], json!({ "needed": 2, "attached": 1, "short_by": 1 }), "{d}");
+    assert_eq!(
+        d["attached_sessions"],
+        json!({ "needed": 2, "attached": 1, "short_by": 1 }),
+        "{d}"
+    );
 }
 
 #[test]
 fn j500_a_32_step_workflow_shows_as_a_tree_with_the_lanes_collapsed_and_the_summary_matches() {
     let link = fake(0);
     let (s, _home) = server(&["present"], link.clone());
-    let answer = call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap();
+    let answer = call(
+        &s,
+        "workflow_show_in_session",
+        json!({ "name": "lanes-32" }),
+    )
+    .unwrap();
     let sent = link.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "{sent:?}");
     let panel = &sent[0];
-    assert_eq!(panel["op"], "present", "the same read-only panel as session_present: {panel}");
+    assert_eq!(
+        panel["op"], "present",
+        "the same read-only panel as session_present: {panel}"
+    );
     assert_eq!(panel["title"], "workflow lanes-32");
     let tree = rows(panel);
     let steps: Vec<&str> = tree.iter().map(|r| r[0].trim()).collect();
     assert_eq!(
         steps,
         [
-            "plan",
+            "start",
             "lane01h to lane13s: 26 steps, one runs per lane",
             "join",
             "review",
@@ -160,9 +208,16 @@ fn j500_a_32_step_workflow_shows_as_a_tree_with_the_lanes_collapsed_and_the_summ
         "32 steps in 7 rows: {tree:?}"
     );
     // The critical path runs through the first lane, and it is marked.
-    let marked: Vec<&str> = tree.iter().filter(|r| r[6] == "*").map(|r| r[0].trim()).collect();
-    assert_eq!(marked[0], "plan");
-    assert!(marked.contains(&"sign-off") && !marked.contains(&"notes"), "{marked:?}");
+    let marked: Vec<&str> = tree
+        .iter()
+        .filter(|r| r[6] == "*")
+        .map(|r| r[0].trim())
+        .collect();
+    assert_eq!(marked[0], "start");
+    assert!(
+        marked.contains(&"sign-off") && !marked.contains(&"notes"),
+        "{marked:?}"
+    );
     // The summary counts match the plan.
     let message = panel["message"].as_str().unwrap();
     for line in [
@@ -182,23 +237,47 @@ fn j500_a_32_step_workflow_shows_as_a_tree_with_the_lanes_collapsed_and_the_summ
 fn j500_the_call_is_refused_with_the_command_that_switches_panels_on_when_present_is_off() {
     let link = fake(0);
     let (s, _home) = server(&["session-status"], link.clone());
-    let e = call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap_err();
+    let e = call(
+        &s,
+        "workflow_show_in_session",
+        json!({ "name": "lanes-32" }),
+    )
+    .unwrap_err();
     assert_eq!(e.code.0, -32602);
     assert!(e.message.contains("/mcp allow present"), "{}", e.message);
-    assert!(link.sent.lock().unwrap().is_empty(), "nothing reached the screen");
+    assert!(
+        link.sent.lock().unwrap().is_empty(),
+        "nothing reached the screen"
+    );
     let names: Vec<String> = s.tools().iter().map(|t| t.name.to_string()).collect();
-    assert!(!names.contains(&"workflow_show_in_session".to_owned()), "{names:?}");
+    assert!(
+        !names.contains(&"workflow_show_in_session".to_owned()),
+        "{names:?}"
+    );
     // It is listed, and only listed, with present.
     let (on, _h) = server(&["present"], fake(0));
-    assert!(on.tools().iter().any(|t| t.name == "workflow_show_in_session"));
+    assert!(on
+        .tools()
+        .iter()
+        .any(|t| t.name == "workflow_show_in_session"));
 }
 
 #[test]
 fn j500_an_unknown_workflow_or_run_is_said_and_nothing_is_shown() {
     let link = fake(0);
     let (s, _home) = server(&["present", "run"], link.clone());
-    for args in [json!({ "name": "nope" }), json!({ "name": "fan-out", "run": "nope" })] {
-        let r = s.call(None, "workflow_show_in_session", args.as_object().cloned(), Instant::now()).unwrap();
+    for args in [
+        json!({ "name": "nope" }),
+        json!({ "name": "fan-out", "run": "nope" }),
+    ] {
+        let r = s
+            .call(
+                None,
+                "workflow_show_in_session",
+                args.as_object().cloned(),
+                Instant::now(),
+            )
+            .unwrap();
         assert_eq!(r.is_error, Some(true), "{r:?}");
     }
     assert!(link.sent.lock().unwrap().is_empty());
@@ -206,14 +285,30 @@ fn j500_an_unknown_workflow_or_run_is_said_and_nothing_is_shown() {
 
 /// A run handle the server gave out for a stand-in child, whose journal (of `text`, with the steps
 /// in `done` finished and the next ones started) the scheduler keeps in the run's directory.
-fn live_run(text: &str, done: &[&str]) -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>, String, tokio::runtime::Runtime, Run) {
+fn live_run(
+    text: &str,
+    done: &[&str],
+) -> (
+    busfactory_mcp::Server,
+    busfactory_testkit::Xdg,
+    Arc<Fake>,
+    String,
+    tokio::runtime::Runtime,
+    Run,
+) {
     let link = fake(2);
     let (server, home) = server(&["present", "run"], link.clone());
     let wf = Workflow::parse("x", text).unwrap();
-    let agents = discover(None, &home.path().join("proj"), None, &[], &[]).unwrap().agents;
+    let agents = discover(None, &home.path().join("proj"), None, &[], &[])
+        .unwrap()
+        .agents;
     let plan = compile(&wf, text, &agents, &Redactor::new()).unwrap();
     let mut journal = Run::create(&home.paths.state.join("workflow-runs"), &plan).unwrap();
-    let dir = home.paths.state.join("workflow-runs").join(journal.run_id().to_string());
+    let dir = home
+        .paths
+        .state
+        .join("workflow-runs")
+        .join(journal.run_id().to_string());
     let fake_dir = home.path().join("fake");
     fs::create_dir_all(&fake_dir).unwrap();
     let script = "#!/bin/sh\n[ \"$1\" = --busfactory-fake-probe ] && exit 0\ncat > /dev/null\necho $$ > \"PID\"\necho '{\"type\":\"RunStarted\",\"run\":\"L1\",\"agent\":\"lead\"}'\nwhile :; do sleep 0.1; done\n"
@@ -228,26 +323,45 @@ fn live_run(text: &str, done: &[&str]) -> (busfactory_mcp::Server, busfactory_te
     cfg.max_runs = 100;
     cfg.max_concurrent = 3;
     let server = server.with_runs(cfg);
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let started = rt
-        .block_on(server.call_async(
-            None,
-            None,
-            "workflow_run",
-            json!({ "name": "fan-out", "scope": "project", "input": "x" }).as_object().cloned(),
-            Instant::now(),
-        ))
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .unwrap();
-    let run = started.structured_content.unwrap()["run"].as_str().unwrap().to_owned();
+    let started = rt
+        .block_on(
+            server.call_async(
+                None,
+                None,
+                "workflow_run",
+                json!({ "name": "fan-out", "scope": "project", "input": "x" })
+                    .as_object()
+                    .cloned(),
+                Instant::now(),
+            ),
+        )
+        .unwrap();
+    let run = started.structured_content.unwrap()["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     for step in wf.steps.iter().enumerate().map(|(i, _)| wf.key(i)) {
         journal
-            .apply(Input::SetAccount { step: step.into(), provider: "anthropic".into(), account: "main".into() })
+            .apply(Input::SetAccount {
+                step: step.into(),
+                provider: "anthropic".into(),
+                account: "main".into(),
+            })
             .unwrap();
     }
     journal.apply(Input::Advance).unwrap();
     for key in done {
         journal
-            .apply(Input::Report { step: (*key).into(), outcome: Outcome::Completed { artifact_valid: true } })
+            .apply(Input::Report {
+                step: (*key).into(),
+                outcome: Outcome::Completed {
+                    artifact_valid: true,
+                },
+            })
             .unwrap();
         journal.apply(Input::Advance).unwrap();
     }
@@ -255,12 +369,20 @@ fn live_run(text: &str, done: &[&str]) -> (busfactory_mcp::Server, busfactory_te
 }
 
 #[test]
-fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_status_has_the_numbers() {
-    let (s, _home, link, run, rt, _journal) = live_run(&format!("{POOL}\n[limits]\nmax_parallel = 2\n"), &["split"]);
+fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_status_has_the_numbers()
+{
+    let (s, _home, link, run, rt, _journal) =
+        live_run(&format!("{POOL}\n[limits]\nmax_parallel = 2\n"), &["split"]);
     let until = Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
         let r = rt
-            .block_on(s.call_async(None, None, "run_status", json!({ "run": run, "wait_ms": 300 }).as_object().cloned(), Instant::now()))
+            .block_on(s.call_async(
+                None,
+                None,
+                "run_status",
+                json!({ "run": run, "wait_ms": 300 }).as_object().cloned(),
+                Instant::now(),
+            ))
             .unwrap();
         let body = r.structured_content.unwrap();
         if body["scheduler"]["steps"].is_array() || Instant::now() > until {
@@ -270,32 +392,64 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_statu
     let d = &status["distribution"];
     assert_eq!(d["steps"], 5, "{status}");
     assert_eq!(d["widest_level"]["at_once"], 2, "{status}");
-    assert_eq!(status["scheduler"]["running"], json!(["lane-a", "lane-b"]), "{status}");
+    assert_eq!(
+        status["scheduler"]["running"],
+        json!(["lane-a", "lane-b"]),
+        "{status}"
+    );
     let answer = rt
-        .block_on(s.call_async(
-            None,
-            None,
-            "workflow_show_in_session",
-            json!({ "name": "pool-fanout", "run": run }).as_object().cloned(),
-            Instant::now(),
-        ))
+        .block_on(
+            s.call_async(
+                None,
+                None,
+                "workflow_show_in_session",
+                json!({ "name": "pool-fanout", "run": run })
+                    .as_object()
+                    .cloned(),
+                Instant::now(),
+            ),
+        )
         .unwrap();
     assert_ne!(answer.is_error, Some(true), "{answer:?}");
     let sent = link.sent.lock().unwrap().clone();
     let tree = rows(&sent[0]);
-    let state = |key: &str| tree.iter().find(|r| r[0].trim() == key).unwrap_or_else(|| panic!("no {key} in {tree:?}"))[7].clone();
+    let state = |key: &str| {
+        tree.iter()
+            .find(|r| r[0].trim() == key)
+            .unwrap_or_else(|| panic!("no {key} in {tree:?}"))[7]
+            .clone()
+    };
     assert_eq!(state("split"), "done");
     assert_eq!(state("lane-a"), "running");
     assert_eq!(state("lane-b"), "running");
     assert_eq!(state("lane-c"), "queued");
     assert_eq!(state("lane-d"), "queued");
     let message = sent[0]["message"].as_str().unwrap();
-    assert!(message.contains("Attached sessions: needs 2, 2 attached."), "{message}");
-    assert!(message.contains("not reported by run_status"), "what it cannot say is said: {message}");
-    assert_eq!(answer.structured_content.unwrap()["distribution"], status["distribution"]);
+    assert!(
+        message.contains("Attached sessions: needs 2, 2 attached."),
+        "{message}"
+    );
+    assert!(
+        message.contains("not reported by run_status"),
+        "what it cannot say is said: {message}"
+    );
+    assert_eq!(
+        answer.structured_content.unwrap()["distribution"],
+        status["distribution"]
+    );
     // A run of another workflow is not shown as this one.
     let r = rt
-        .block_on(s.call_async(None, None, "workflow_show_in_session", json!({ "name": "fan-out", "run": run }).as_object().cloned(), Instant::now()))
+        .block_on(
+            s.call_async(
+                None,
+                None,
+                "workflow_show_in_session",
+                json!({ "name": "fan-out", "run": run })
+                    .as_object()
+                    .cloned(),
+                Instant::now(),
+            ),
+        )
         .unwrap();
     assert_eq!(r.is_error, Some(true), "{r:?}");
 }

@@ -16,13 +16,14 @@ use crate::limits::SESSION_TEXT_MAX;
 use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
 /// Name, the `--allow` value that lists it, and what it says it does.
-const TOOLS: [(&str, &str, &str); 6] = [
+const TOOLS: [(&str, &str, &str); 7] = [
     ("busfactory_attach", "attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached."),
     ("next_step", "attach", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
     ("step_result", "attach", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
     ("step_ack", "attach", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
     ("step_tool_call", "attach", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
     ("session_present", "present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
+    ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 fn input_schema(tool: &str) -> Value {
@@ -50,6 +51,7 @@ fn input_schema(tool: &str) -> Value {
             json!({ "title": string, "message": string, "columns": list, "rows": { "type": "array", "items": list } }),
             vec!["title"],
         ),
+        "workflow_show_in_session" => (json!({ "name": string, "run": string }), vec!["name"]),
         _ => (json!({}), vec![]),
     };
     json!({
@@ -186,6 +188,7 @@ impl Server {
                 None,
             ));
         };
+        let mut shown: Option<Value> = None;
         let request = match name {
             "busfactory_attach" => {
                 let m = arguments(name, args, &[], &["label", "lineage", "requires", "model"])?;
@@ -240,6 +243,51 @@ impl Server {
                     "name": self.redactor.redact(text(name, m, "name")?),
                 })
             }
+            "workflow_show_in_session" => {
+                let m = arguments(name, args, &["name"], &["run"])?;
+                use busfactory_core::workflow::distribution::{distribution, panel};
+                // With `run` the plan is the one the run was pinned to and the panel carries each
+                // step's state; the run has to be a scheduled run of this server and of that workflow.
+                let (view, numbers) = match m.get("run").and_then(Value::as_str) {
+                    None => match self.compiled(name, m)? {
+                        Ok(plan) => (panel(&plan, None), plan["distribution"].clone()),
+                        Err(refused) => return Ok(refused),
+                    },
+                    Some(id) => {
+                        let body = self
+                            .runs
+                            .as_ref()
+                            .and_then(|runs| runs.body(id, &self.redactor));
+                        let Some(body) = body else {
+                            return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
+                        };
+                        let Some(plan) = self.pinned_plan(&body, name) else {
+                            return Ok(self.fail("that run has no step view: only a run on the scheduler does, see run_status"));
+                        };
+                        if plan["workflow"]["name"] != m["name"] {
+                            return Ok(self.fail(format!(
+                                "run {id} is a run of {}, not of {}",
+                                plan["workflow"]["name"]
+                                    .as_str()
+                                    .unwrap_or("another workflow"),
+                                m["name"].as_str().unwrap_or("that workflow")
+                            )));
+                        }
+                        (panel(&plan, Some(&body["scheduler"])), distribution(&plan))
+                    }
+                };
+                shown = Some(numbers);
+                let cell = |v: &Value| self.redactor.redact(v.as_str().unwrap_or("")).into_owned();
+                json!({
+                    "op": "present",
+                    "title": cell(&view["title"]),
+                    "message": cell(&view["message"]),
+                    "columns": list(self, view.get("columns")),
+                    "rows": view["rows"].as_array().map_or_else(Vec::new, |r| {
+                        r.iter().map(|row| list(self, Some(row))).collect::<Vec<_>>()
+                    }),
+                })
+            }
             "session_present" => {
                 let m = arguments(name, args, &["title"], &["message", "columns", "rows"])?;
                 let rows: Vec<Vec<String>> = m
@@ -266,7 +314,10 @@ impl Server {
         *session = link.target().ok();
         // A client that was accepted before shows the token it was handed, so the session knows it
         // from a stranger that only reuses its name. A refused resume changes nothing: it is asked.
-        let resumes = matches!(name, "busfactory_attach" | "session_present");
+        let resumes = matches!(
+            name,
+            "busfactory_attach" | "session_present" | "workflow_show_in_session"
+        );
         let file = token_file(client);
         if let (true, Some(token)) = (
             resumes,
@@ -342,6 +393,11 @@ impl Server {
                         std::time::Instant::now() + std::time::Duration::from_secs(secs),
                     ));
                 }
+                Ok(self.done(answer))
+            }
+            "workflow_show_in_session" => {
+                let mut answer = answer;
+                answer["distribution"] = shown.unwrap_or(Value::Null);
                 Ok(self.done(answer))
             }
             _ => Ok(self.done(answer)),

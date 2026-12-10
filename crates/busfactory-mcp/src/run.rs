@@ -1368,6 +1368,15 @@ impl Server {
         }
     }
 
+    /// The plan a scheduled run was pinned to (named by the `scheduler` of its `run_status` `body`), with
+    /// how many sessions are attached now. `None` for a run that is not on the scheduler.
+    pub(crate) fn pinned_plan(&self, body: &Value, tool: &str) -> Option<Value> {
+        let id = body["scheduler"]["run_id"].as_str()?.parse().ok()?;
+        let mut plan = self.runs.as_ref()?.plan_of(id)?;
+        self.attached_now(tool, &mut plan);
+        Some(plan)
+    }
+
     /// `run_status` and `run_cancel` (this synchronous half answers at once; `call_async` does
     /// the waiting).
     pub(crate) fn run_tool(
@@ -1398,7 +1407,14 @@ impl Server {
                 .fail("no run with that handle (it is unknown, or from another server process)"));
         }
         match runs.body(id, &self.redactor) {
-            Some(body) => Ok(self.done(body)),
+            Some(mut body) => {
+                // The numbers of the plan the run was pinned to (#500), as `workflow_plan` has them.
+                if let Some(plan) = self.pinned_plan(&body, "run_status") {
+                    body["distribution"] =
+                        busfactory_core::workflow::distribution::distribution(&plan);
+                }
+                Ok(self.done(body))
+            }
             None => Ok(self
                 .fail("no run with that handle (it is unknown, or from another server process)")),
         }

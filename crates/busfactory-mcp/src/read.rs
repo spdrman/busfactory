@@ -46,6 +46,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                 "entry": text,
                 "runnable_now": { "type": "boolean" },
                 "plan_only_because": maybe_text,
+                "distribution": object,
                 "steps": {
                     "type": "array",
                     "items": {
@@ -332,7 +333,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         .with_annotations(read_only()),
         Tool::new(
             "workflow_plan",
-            "Compile a workflow, an existing one by name or a draft as `toml` text, into its plan: steps with prompt and agent hashes, typed edges, fan-out, envelope, approvals, the invocation each step would get, routing decisions and a plan_hash. Nothing runs and nothing is saved.",
+            "Compile a workflow, an existing one by name or a draft as `toml` text, into its plan: steps with prompt and agent hashes, typed edges, fan-out, envelope, approvals, the invocation each step would get, routing decisions and a plan_hash, and a distribution (steps per agent, model and runtime, the widest level and how many steps run at once, leaves nobody reads, critical path, attached sessions needed against attached). Nothing runs and nothing is saved.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -718,19 +719,51 @@ impl Server {
         ))
     }
 
-    /// `workflow_plan`: the compiled plan, or why there is none.
+    /// `workflow_plan`: the compiled plan with its `distribution`, or why there is none.
     fn plan_tool(&self, args: &Value) -> Result<CallToolResult, ErrorData> {
         let map = take(args, "workflow_plan", &["name", "scope", "toml"])?;
-        let (path, stem, text) = match self.named_or_draft("workflow_plan", &map)? {
+        Ok(match self.compiled("workflow_plan", &map)? {
+            Ok(plan) => self.data_result("the compiled plan of a workflow", plan),
+            Err(refused) => refused,
+        })
+    }
+
+    /// Puts how many sessions are attached to the live session (it says so to a status read) into
+    /// `attached_sessions.available` of a plan that has attached steps.
+    pub(crate) fn attached_now(&self, tool: &str, plan: &mut Value) {
+        if !plan["attached_sessions"].is_object() {
+            return;
+        }
+        let asked = self
+            .session
+            .as_ref()
+            .and_then(|link| link.call_quick(tool, json!({ "op": "status" })).ok());
+        if let Some(n) = asked.and_then(|a| a["attached_sessions"].as_u64()) {
+            plan["attached_sessions"]["available"] = n.into();
+        }
+    }
+
+    /// The compiled plan of the workflow `map` names (or drafts), with the `distribution` of #500
+    /// added; how many sessions are attached comes from the live session when there is one.
+    pub(crate) fn compiled(
+        &self,
+        tool: &str,
+        map: &Map<String, Value>,
+    ) -> Result<Result<Value, CallToolResult>, ErrorData> {
+        let (path, stem, text) = match self.named_or_draft(tool, map)? {
             Ok(found) => found,
-            Err(refused) => return Ok(refused),
+            Err(refused) => return Ok(Err(refused)),
         };
         let found = self.discovered();
         let roster: Vec<_> = found.agents.keys().cloned().collect();
         let checked = workflow::validate(&text, &stem, &roster);
         let problems = match Workflow::parse(&stem, &text) {
             Ok(wf) if checked.ok => match compile(&wf, &text, &found.agents, &self.redactor) {
-                Ok(plan) => return Ok(self.data_result("the compiled plan of a workflow", plan)),
+                Ok(mut plan) => {
+                    self.attached_now(tool, &mut plan);
+                    plan["distribution"] = workflow::distribution::distribution(&plan);
+                    return Ok(Ok(plan));
+                }
                 Err(problems) => problems,
             },
             _ => checked.errors,
@@ -745,10 +778,10 @@ impl Server {
                 )
             })
             .collect();
-        Ok(failed(
+        Ok(Err(failed(
             self,
             &format!("{path} gets no plan: {}", why.join("; ")),
-        ))
+        )))
     }
 
     fn dry_run(&self, wf: &Workflow, input: &str) -> Value {
