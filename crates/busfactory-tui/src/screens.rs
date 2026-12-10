@@ -1272,14 +1272,25 @@ pub fn workflows(buf: &mut Buffer, full: Rect, v: &Value, th: &Theme, pointer: &
                     Style::new().fg(th.error),
                 );
             }
-            None => column(
-                buf,
-                r,
-                28,
-                rest,
-                &format!("{from}{}  {}", agents.join(" > "), text(row, "description")),
-                fg,
-            ),
+            None => {
+                // #499: a chain is the usual case and says nothing; the scheduler's workflows say so.
+                let runner = match get(row, "runner").and_then(|r| r.as_text()) {
+                    Some("scheduler") => "(scheduler) ",
+                    _ => "",
+                };
+                column(
+                    buf,
+                    r,
+                    28,
+                    rest,
+                    &format!(
+                        "{from}{runner}{}  {}",
+                        agents.join(" > "),
+                        text(row, "description")
+                    ),
+                    fg,
+                )
+            }
         }
         hits.push((hit, r));
     }

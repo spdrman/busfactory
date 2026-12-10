@@ -80,13 +80,36 @@ pub fn apply<G: Graph>(
             let (_, mut line) = workflow::summarise(&raw, name, &roster);
             if found.bundle.is_some() {
                 line = format!("{line}, from {}", found.source());
-                if let Err(why) = found.runnable() {
-                    line = format!("{line}; not runnable: {why}");
-                }
+            }
+            // The same answer the CLI and MCP give (#499): the runner, or why neither can start it.
+            match found.runner() {
+                Ok("scheduler") => line = format!("{line}, runs on the scheduler"),
+                Ok(_) => {}
+                Err(why) => line = format!("{line}; not runnable: {why}"),
             }
             // A file can hold escape sequences; the modal draws none of them.
             let mut text =
                 busfactory_core::text::strip_ansi(&files.redactor.redact(&raw)).into_owned();
+            // The same view `workflow_show_in_session` gives (#500), above the file.
+            if let Some(view) =
+                workflow::distribution::panel_with_roster(&raw, name, &roster)
+            {
+                let tree: Vec<String> = view["rows"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .map(|r| {
+                        let cell = |i: usize| r[i].as_str().unwrap_or("");
+                        format!("{:<40} {:<10} {:<10} {} {}", cell(0), cell(1), cell(3), cell(5), cell(6))
+                            .trim_end()
+                            .to_owned()
+                    })
+                    .collect();
+                let message = view["message"].as_str().unwrap_or("");
+                let block = format!("# how the work is spread\n{message}\n\n{}\n", tree.join("\n"));
+                let block = busfactory_core::text::strip_ansi(&files.redactor.redact(&block)).into_owned();
+                text = format!("{block}\n{text}");
+            }
             let line = busfactory_core::text::strip_ansi(&line).into_owned();
             if text.len() > files.cap {
                 let mut cut = files.cap;

@@ -1,0 +1,387 @@
+//! #500: how the work of a compiled plan is spread over its steps and agents, and the tree it is
+//! shown as. Everything here reads the plan (and, for a live run, the `scheduler` object of
+//! `run_status`), so the MCP tools, the session panel and the screen all print the same numbers.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use serde_json::{json, Value};
+
+/// The step graph of a plan: keys in plan order, the steps each one hands over to (sequence and
+/// route edges, never a loop or retry back edge), and how many earlier steps each one waits for.
+fn shape(plan: &Value) -> (Vec<&str>, Vec<Vec<usize>>, Vec<usize>) {
+    let keys: Vec<&str> = plan["steps"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|s| s["key"].as_str())
+        .collect();
+    let at = |k: &str| keys.iter().position(|x| *x == k);
+    let mut next = vec![Vec::new(); keys.len()];
+    let mut waits = vec![0; keys.len()];
+    for e in plan["edges"].as_array().map_or(&[][..], Vec::as_slice) {
+        if !matches!(e["kind"].as_str(), Some("sequence" | "route")) {
+            continue;
+        }
+        if let (Some(f), Some(t)) = (
+            e["from"].as_str().and_then(at),
+            e["to"].as_str().and_then(at),
+        ) {
+            if !next[f].contains(&t) {
+                next[f].push(t);
+                waits[t] += 1;
+            }
+        }
+    }
+    (keys, next, waits)
+}
+
+/// Longest-path depth of every step (a source is 0), and the longest path itself. A native
+/// subagent runs inside its parent's step, so it is on neither.
+fn levels(plan: &Value) -> (Vec<usize>, Vec<usize>) {
+    let (keys, next, mut waits) = shape(plan);
+    let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let native = |i: usize| steps[i]["invocation"]["kind"] == "native_subagent";
+    let (mut depth, mut best, mut via) = (
+        vec![0; keys.len()],
+        vec![1; keys.len()],
+        vec![None; keys.len()],
+    );
+    let mut ready: Vec<usize> = (0..keys.len()).filter(|&i| waits[i] == 0).collect();
+    while let Some(i) = ready.pop() {
+        for &t in &next[i] {
+            depth[t] = depth[t].max(depth[i] + 1);
+            if best[i] + 1 > best[t] || (best[i] + 1 == best[t] && via[t].is_some_and(|v| i < v)) {
+                best[t] = best[i] + 1;
+                via[t] = Some(i);
+            }
+            waits[t] -= 1;
+            if waits[t] == 0 {
+                ready.push(t);
+            }
+        }
+    }
+    let end = (0..keys.len())
+        .filter(|&i| !native(i))
+        .fold(None, |m: Option<usize>, i| match m {
+            Some(b) if best[b] >= best[i] => Some(b),
+            _ => Some(i),
+        });
+    let mut path: Vec<usize> = std::iter::successors(end, |&i| via[i]).collect();
+    path.reverse();
+    let depth = (0..keys.len())
+        .map(|i| if native(i) { usize::MAX } else { depth[i] })
+        .collect();
+    (depth, path)
+}
+
+/// The numbers of a plan: steps per agent, model and runtime, the widest level and how many of its
+/// steps can run at once, the leaves nobody reads, the critical path and the attached sessions it
+/// needs against the ones attached (`attached_sessions.available`, when the plan carries it).
+pub fn distribution(plan: &Value) -> Value {
+    let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut by = [BTreeMap::new(), BTreeMap::new(), BTreeMap::new()];
+    for s in steps {
+        let agent = s["agent"].as_str().unwrap_or("?");
+        let model = s["model"]
+            .as_str()
+            .or_else(|| plan["agents"][agent]["model"].as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or("unset");
+        let runtime = s["runtime"].as_str().unwrap_or("?");
+        for (map, key) in by.iter_mut().zip([agent, model, runtime]) {
+            *map.entry(key.to_owned()).or_insert(0usize) += 1;
+        }
+    }
+    let (keys, ..) = shape(plan);
+    let (depth, path) = levels(plan);
+    let mut per_level: BTreeMap<usize, usize> = BTreeMap::new();
+    for &d in depth.iter().filter(|&&d| d != usize::MAX) {
+        *per_level.entry(d).or_insert(0) += 1;
+    }
+    let (level, widest) = per_level
+        .iter()
+        .fold((0, 0), |m, (&l, &n)| if n > m.1 { (l, n) } else { m });
+    // The run takes `max_parallel` steps at a time (one when the workflow names none), and never
+    // more than the runs it may start in all.
+    let parallel = plan["envelope"]["max_parallel"]
+        .as_u64()
+        .map_or(1, |n| n.max(1) as usize);
+    let runs = plan["envelope"]["max_agent_runs"]
+        .as_u64()
+        .map(|n| n as usize);
+    let at_once = widest.min(parallel).min(runs.unwrap_or(usize::MAX));
+    let capped_by = if at_once == widest {
+        Value::Null
+    } else if at_once == parallel {
+        json!("max_parallel")
+    } else {
+        json!("max_agent_runs")
+    };
+    // A leaf is a step no other step follows, reads or delegates to.
+    let handed = |k: &str| {
+        plan["edges"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .any(|e| {
+                e["from"] == k
+                    && e["to"] != k
+                    && matches!(
+                        e["kind"].as_str(),
+                        Some("sequence" | "route" | "loop" | "data" | "delegation")
+                    )
+            })
+    };
+    let leaves: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|k| !handed(k))
+        // `output = "none"` says the step ends a branch on purpose.
+        .filter(|k| {
+            !steps
+                .iter()
+                .any(|s| s["key"] == *k && s["output"] == "none")
+        })
+        .collect();
+    let attached = plan["attached_sessions"].as_object().map(|a| {
+        let needed = a.get("needed").and_then(Value::as_u64).unwrap_or(0);
+        let there = a.get("available").and_then(Value::as_u64);
+        json!({ "needed": needed, "attached": there, "short_by": there.map(|n| needed.saturating_sub(n)) })
+    });
+    json!({
+        "steps": steps.len(),
+        "agents": by[0],
+        "models": by[1],
+        "runtimes": by[2],
+        "widest_level": { "level": level, "steps": widest, "at_once": at_once, "capped_by": capped_by },
+        "leaves_unread": { "count": leaves.len(), "steps": leaves },
+        "critical_path": path.iter().map(|&i| keys[i]).collect::<Vec<_>>(),
+        "attached_sessions": attached,
+    })
+}
+
+/// The panel of a workflow text when only the names of the agents are known, as on the session's
+/// screen: the plan is compiled against stand-ins that carry the name (so model and tool grants are
+/// the defaults), and `None` says the text has no plan.
+pub fn panel_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) -> Option<Value> {
+    use crate::agent::{def, DefSource, Scope};
+    let wf = crate::workflow::Workflow::parse(stem, text).ok()?;
+    let agents = roster
+        .iter()
+        .filter_map(|n| {
+            let source = DefSource { path: None, scope: Scope::Builtin };
+            let (stand_in, _) =
+                def::parse(&format!("---\nname: {n}\ndescription: {n}\n---\n"), source).ok()?;
+            Some((n.clone(), stand_in))
+        })
+        .collect();
+    let plan = crate::workflow::compile::compile(&wf, text, &agents, &crate::Redactor::new()).ok()?;
+    Some(panel(&plan, None))
+}
+
+/// The panel a client or the screen shows: `{title, message, columns, rows}`. The rows are the tree
+/// by `parent`, a fan-out of three lanes or more collapsed to one row, the critical path marked
+/// with `*`. `run` is the `scheduler` object of `run_status` for a live run: it adds each step's
+/// state. `message` is the summary of the numbers.
+pub fn panel(plan: &Value, run: Option<&Value>) -> Value {
+    let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let (keys, ..) = shape(plan);
+    let (_, path) = levels(plan);
+    // The lanes a fan-out splits into: each head with the steps that follow it one by one (a step
+    // with one successor, which has no other predecessor). Three heads or more make a group. A live
+    // run shows every step, since its state is what is asked for.
+    let groups: Vec<Vec<Vec<usize>>> = if run.is_some() {
+        Vec::new()
+    } else {
+        let (_, next, waits) = shape(plan);
+        let mut taken = BTreeSet::new();
+        let mut groups = Vec::new();
+        for f in plan["fan_out"].as_array().map_or(&[][..], Vec::as_slice) {
+            let heads: Vec<usize> = f["to"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|k| keys.iter().position(|x| Some(*x) == k.as_str()))
+                .collect();
+            if heads.len() < 3 {
+                continue;
+            }
+            let group: Vec<Vec<usize>> = heads
+                .iter()
+                .map(|&h| {
+                    let mut lane = vec![h];
+                    while let [only] = next[*lane.last().unwrap_or(&h)][..] {
+                        if waits[only] != 1 || lane.contains(&only) {
+                            break;
+                        }
+                        lane.push(only);
+                    }
+                    lane
+                })
+                .collect();
+            if group.iter().flatten().all(|i| taken.insert(*i)) {
+                groups.push(group);
+            }
+        }
+        groups
+    };
+    let member: HashMap<usize, usize> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, lanes)| lanes.iter().flatten().map(move |&i| (i, g)))
+        .collect();
+    let state_of = |k: &str| {
+        run.and_then(|r| r["steps"].as_array())
+            .and_then(|all| all.iter().find(|s| s["step"] == k))
+            .and_then(|s| s["status"].as_str())
+            .unwrap_or("-")
+            .to_owned()
+    };
+    let text = |s: &Value, k: &str| s[k].as_str().unwrap_or("-").to_owned();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut shown = BTreeSet::new();
+    // Depth-first over the parent tree, siblings in plan order.
+    fn walk<'a>(
+        parent: Option<&'a str>,
+        depth: usize,
+        steps: &'a [Value],
+        visit: &mut dyn FnMut(usize, usize),
+    ) {
+        for (i, s) in steps.iter().enumerate() {
+            if s["parent"].as_str() == parent {
+                visit(i, depth);
+                walk(s["key"].as_str(), depth + 1, steps, visit);
+            }
+        }
+    }
+    let mut order = Vec::new();
+    walk(None, 0, steps, &mut |i, d| order.push((i, d)));
+    for (i, depth) in order {
+        let pad = "  ".repeat(depth);
+        if let Some(&g) = member.get(&i) {
+            if !shown.insert(g) {
+                continue;
+            }
+            let lanes = &groups[g];
+            let all: Vec<usize> = lanes.iter().flatten().copied().collect();
+            let uniq = |k: &str| {
+                let mut v: Vec<String> = all.iter().map(|&j| text(&steps[j], k)).collect();
+                v.sort();
+                v.dedup();
+                v.join(", ")
+            };
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for &j in &all {
+                *counts.entry(state_of(keys[j])).or_insert(0) += 1;
+            }
+            let state = if run.is_some() {
+                counts
+                    .iter()
+                    .map(|(s, n)| format!("{s} {n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                String::new()
+            };
+            let first = keys[lanes[0][0]];
+            let last = keys[*lanes[lanes.len() - 1].last().unwrap_or(&lanes[0][0])];
+            rows.push(vec![
+                format!(
+                    "{pad}{first} to {last}: {} steps, one runs per lane",
+                    all.len()
+                ),
+                uniq("agent"),
+                uniq("model"),
+                uniq("runtime"),
+                String::new(),
+                String::new(),
+                if all.iter().any(|j| path.contains(j)) {
+                    "*"
+                } else {
+                    ""
+                }
+                .to_owned(),
+                state,
+            ]);
+            continue;
+        }
+        let s = &steps[i];
+        rows.push(vec![
+            format!("{pad}{}", keys[i]),
+            text(s, "agent"),
+            s["model"]
+                .as_str()
+                .or_else(|| plan["agents"][text(s, "agent")]["model"].as_str())
+                .unwrap_or("-")
+                .to_owned(),
+            text(s, "runtime"),
+            text(s, "isolation"),
+            s["attach_to"].as_str().unwrap_or("").to_owned(),
+            if path.contains(&i) { "*" } else { "" }.to_owned(),
+            if run.is_some() {
+                // A running attached step says which session it is on (`run_status` has it).
+                let on = run
+                    .and_then(|r| r["steps"].as_array())
+                    .and_then(|all| all.iter().find(|s| s["step"] == keys[i]))
+                    .and_then(|s| s["session"].as_str());
+                match on {
+                    Some(name) => format!("{} on {name}", state_of(keys[i])),
+                    None => state_of(keys[i]),
+                }
+            } else {
+                String::new()
+            },
+        ]);
+    }
+    let d = distribution(plan);
+    let pairs = |v: &Value| {
+        v.as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, n)| format!("{k} {n}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let w = &d["widest_level"];
+    let mut message = vec![
+        format!("{} steps. Per agent: {}.", d["steps"], pairs(&d["agents"])),
+        format!(
+            "Per model: {}. Per runtime: {}.",
+            pairs(&d["models"]),
+            pairs(&d["runtimes"])
+        ),
+        format!(
+            "Widest level: {} steps, {} run at once{}.",
+            w["steps"],
+            w["at_once"],
+            w["capped_by"]
+                .as_str()
+                .map_or(String::new(), |c| format!(" (capped by {c})"))
+        ),
+        format!("Leaves nobody reads: {}.", d["leaves_unread"]["count"]),
+    ];
+    if let Some(a) = d["attached_sessions"].as_object() {
+        message.push(match a["attached"].as_u64() {
+            Some(n) => format!("Attached sessions: needs {}, {n} attached.", a["needed"]),
+            None => format!(
+                "Attached sessions: needs {}, how many are attached is not known here.",
+                a["needed"]
+            ),
+        });
+    }
+    message.push("Critical path marked with *.".to_owned());
+    if let Some(r) = run {
+        message.push(format!(
+            "Run state: {}. A running attached step shows its session; the host a gate runs on is not reported by run_status.",
+            r["state"].as_str().unwrap_or("unknown")
+        ));
+    }
+    json!({
+        "title": format!("workflow {}", plan["workflow"]["name"].as_str().unwrap_or("?")),
+        "message": message.join("\n"),
+        "columns": ["step", "agent", "model", "runtime", "isolation", "attach_to", "path", "state"],
+        "rows": rows,
+    })
+}

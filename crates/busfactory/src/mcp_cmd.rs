@@ -40,6 +40,17 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         caps.allow(cap).map_err(BusfactoryError::Usage)?;
     }
     caps.no_provenance = args.no_provenance;
+    if args.max_workflow_steps.is_some() && !caps.write {
+        return Err(BusfactoryError::Usage(
+            "--max-workflow-steps needs --allow write".into(),
+        ));
+    }
+    if args.max_workflow_steps == Some(0) {
+        return Err(BusfactoryError::Usage(
+            "--max-workflow-steps is at least 1".into(),
+        ));
+    }
+    caps.max_workflow_steps = args.max_workflow_steps;
     if args.session.is_some() && !caps.session() {
         return Err(BusfactoryError::Usage(
             "--session needs a session tool: --allow session-status, session-send, ... (docs/MCP.md)".into(),

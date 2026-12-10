@@ -53,6 +53,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked
+      - name: Claude Code plugin, with the built binary so the --allow cross-check runs
+        run: BUSFACTORY_BIN=target/debug/busfactory tools/release-gate/check-claude-plugin.sh
 
   e2e:
     name: e2e ${{ matrix.shard }}
