@@ -332,3 +332,52 @@ fn the_confirmation_asks_to_retype_the_random_tail_of_the_session_id() {
         .confirmation_check("session_send", &a, &answer(&SESSION[..8]))
         .is_err());
 }
+
+#[test]
+fn j495_session_transcript_takes_limit_and_since_and_sends_them() {
+    let (s, _home, fake) = server(&["session-transcript"], Redactor::new());
+    let listed = s.tools();
+    let tool = listed.iter().find(|t| t.name == "session_transcript").unwrap();
+    let props = serde_json::to_value(&*tool.input_schema).unwrap()["properties"].clone();
+    assert_eq!(props["limit"]["type"], "integer", "{props}");
+    assert_eq!(props["since"]["type"], "integer", "{props}");
+    let got = s
+        .call(
+            None,
+            "session_transcript",
+            args(json!({"limit": 5, "since": 1796863100042_i64})),
+            Instant::now(),
+        )
+        .unwrap();
+    assert_ne!(got.is_error, Some(true), "{got:?}");
+    let sent = fake.sent.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(
+        sent,
+        json!({"op": "transcript", "limit": 5, "since": 1796863100042_i64})
+    );
+    let sent_run = s
+        .call(None, "session_transcript", args(json!({"run": "x", "limit": 1})), Instant::now())
+        .unwrap();
+    assert_ne!(sent_run.is_error, Some(true));
+    assert_eq!(
+        fake.sent.lock().unwrap().last().unwrap().1,
+        json!({"op": "transcript", "run": "x", "limit": 1})
+    );
+}
+
+#[test]
+fn j495_limit_and_since_must_be_integers_and_reach_nothing_when_wrong() {
+    let (s, _home, fake) = server(&["session-transcript"], Redactor::new());
+    for bad in [
+        json!({"limit": "5"}),
+        json!({"limit": -1}),
+        json!({"limit": 1.5}),
+        json!({"since": "yesterday"}),
+    ] {
+        let e = s
+            .call(None, "session_transcript", args(bad.clone()), Instant::now())
+            .unwrap_err();
+        assert_eq!(e.code.0, -32602, "{bad}");
+    }
+    assert!(fake.sent.lock().unwrap().is_empty());
+}

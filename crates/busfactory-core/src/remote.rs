@@ -21,7 +21,13 @@ pub enum Ask {
     /// session was started with `--control-permission`.
     Permission { id: String, decision: String },
     /// A run's transcript (the lead's without `run`) and the session log rows.
-    Transcript { run: Option<String> },
+    Transcript {
+        run: Option<String>,
+        /// The last rows of the session log to return (100 without it).
+        limit: Option<usize>,
+        /// Only the log rows at or after this time, in ms since the epoch.
+        since: Option<i64>,
+    },
     /// An agent session asks to attach (#322). The keyboard accepts it with the code it is given.
     Attach {
         label: Option<String>,
