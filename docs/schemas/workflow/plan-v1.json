@@ -162,7 +162,8 @@
           "output": {
             "enum": [
               "summary",
-              "json"
+              "json",
+              "none"
             ]
           },
           "gate": {

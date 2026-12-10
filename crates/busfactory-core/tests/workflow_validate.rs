@@ -183,3 +183,61 @@ fn save_writes_the_golden_file_byte_for_byte_on_a_fixed_clock() {
         Workflow::parse("review", EXAMPLES[2].1)
     );
 }
+
+/// #496: `lanes` steps of `agent` that nothing reads, then a last step that reads no summary
+/// either. `leaf` is the extra line each lane carries.
+fn j496_lanes(lanes: usize, agent: &str, leaf: &str) -> String {
+    let mut text = String::new();
+    for i in 1..=lanes {
+        text.push_str(&format!(
+            "[[step]]\nagent = \"{agent}\"\nprompt = \"lane {i} {{{{input}}}}\"\n{leaf}\n"
+        ));
+    }
+    text.push_str("[[step]]\nagent = \"audit\"\nprompt = \"look at the PRs\"\n");
+    text
+}
+
+#[test]
+fn j496_twenty_six_identical_leaf_lanes_give_one_warning_naming_all_of_them() {
+    let v = validate(&j496_lanes(26, "general", ""), "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    let list = (1..=26).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    assert!(v.warnings[0].message.contains(&list), "{v:?}");
+    assert!(v.warnings[0].message.contains("output = \"none\""), "{v:?}");
+    assert_eq!(v.warnings[0].step, Some(1), "{v:?}");
+}
+
+#[test]
+fn j496_lanes_of_different_agents_are_still_one_warning() {
+    let text = "[[step]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c\"\n";
+    let v = validate(text, "t", &roster());
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert!(v.warnings[0].message.contains("1, 2"), "{v:?}");
+}
+
+#[test]
+fn j496_a_step_marked_as_a_leaf_gives_no_warning() {
+    let v = validate(&j496_lanes(26, "general", "output = \"none\""), "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert!(v.warnings.is_empty(), "{v:?}");
+    let wf = Workflow::parse("t", &j496_lanes(2, "general", "output = \"none\"")).unwrap();
+    assert_eq!(serde_json::to_value(wf.steps[0].output).unwrap(), "none");
+}
+
+#[test]
+fn j496_the_one_step_not_marked_is_still_named_alone() {
+    let mut text = j496_lanes(3, "general", "output = \"none\"");
+    text.insert_str(0, "[[step]]\nagent = \"explore\"\nprompt = \"x\"\n\n");
+    let v = validate(&text, "t", &roster());
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert_eq!(v.warnings[0].step, Some(1), "{v:?}");
+    assert!(v.warnings[0].message.starts_with("nothing after this step reads its summary"), "{v:?}");
+}
+
+#[test]
+fn j496_a_native_step_may_say_none_but_not_json() {
+    let native = |out: &str| format!("[[step]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n");
+    assert!(Workflow::parse("t", &native("none")).is_ok());
+    assert!(Workflow::parse("t", &native("json")).is_err());
+}

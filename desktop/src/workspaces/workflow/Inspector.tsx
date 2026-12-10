@@ -71,7 +71,7 @@ export function StepInspector({ draft, index, agents, onChange }: { draft: Draft
       {select("Mode", step.mode, MODES, (v) => set({ mode: v as typeof step.mode }))}
       {select("Launched by", step.parent ?? "", ["", ...names.filter((n) => n !== me)], (v) => set({ parent: optional(v) }))}
       {select("Isolation", step.isolation, ["none", "git_worktree"], (v) => set({ isolation: v as typeof step.isolation }))}
-      {select("Hands on", step.output, ["summary", "json"], (v) => set({ output: v as typeof step.output }))}
+      {select("Hands on", step.output, ["summary", "json", "none"], (v) => set({ output: v as typeof step.output }))}
       <label>
         Gate (shell command that runs as you)
         <input readOnly value={step.gate ?? ""} placeholder="none" aria-describedby="designer-gate-hint" />

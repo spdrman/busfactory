@@ -188,3 +188,13 @@ fn plans_manifests_and_jev_records_fit_their_schemas() {
         );
     }
 }
+
+/// #496: `output = "none"` marks a step as a leaf on purpose, and the schema accepts it.
+#[test]
+fn j496_the_schema_accepts_output_none_and_still_refuses_other_words() {
+    let step = |out: &str| format!("[[step]]\nagent = \"explore\"\nprompt = \"p\"\noutput = \"{out}\"\n");
+    assert!(schema_errors(&step("none")).is_empty());
+    assert!(!schema_errors(&step("nothing")).is_empty());
+    let v = validate(&step("none"), "t", &roster());
+    assert!(v.ok, "{v:?}");
+}
