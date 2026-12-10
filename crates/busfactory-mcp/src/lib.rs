@@ -596,8 +596,13 @@ impl Server {
             }
         }
         match name {
-            "busfactory_attach" | "next_step" | "step_result" | "step_ack" | "step_tool_call"
-            | "session_present" => self.attach_tool(name, args, client, session),
+            "busfactory_attach"
+            | "next_step"
+            | "step_result"
+            | "step_ack"
+            | "step_tool_call"
+            | "session_present"
+            | "workflow_show_in_session" => self.attach_tool(name, args, client, session),
             "workflow_list" => {
                 if args.as_object().is_some_and(|a| !a.is_empty()) {
                     return Err(ErrorData::invalid_params(

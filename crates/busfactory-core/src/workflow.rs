@@ -33,6 +33,7 @@ const MAX_RETRIES: u32 = 5;
 const REASON_BYTES: usize = 2048;
 
 pub mod compile;
+pub mod distribution;
 pub mod durable;
 pub mod edit;
 pub mod graph;

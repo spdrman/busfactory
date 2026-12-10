@@ -5,6 +5,7 @@
 use busfactory_core::Redactor;
 use busfactory_mcp::{Caps, Server};
 use busfactory_testkit::{xdg_temp, Xdg};
+use serde_json::Value;
 
 pub fn caps() -> Caps {
     Caps::default()
@@ -240,4 +241,26 @@ esac
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     path
+}
+
+/// The keys of `value` that `schema` (the output schema of a tool) does not declare, as paths.
+pub fn undeclared(schema: &Value, value: &Value, at: &str, out: &mut Vec<String>) {
+    match value {
+        // An object the schema leaves open on purpose (`{"type": "object"}`, no properties) holds
+        // whatever it likes; a schema that is not an object type still flags every key.
+        Value::Object(_) if schema["type"] == "object" && schema.get("properties").is_none() => {}
+        Value::Object(m) => {
+            let props = schema.get("properties").and_then(Value::as_object);
+            for (k, v) in m {
+                match props.and_then(|p| p.get(k)) {
+                    Some(s) => undeclared(s, v, &format!("{at}.{k}"), out),
+                    None => out.push(format!("{at}.{k}")),
+                }
+            }
+        }
+        Value::Array(a) => a
+            .iter()
+            .for_each(|v| undeclared(&schema["items"], v, at, out)),
+        _ => {}
+    }
 }

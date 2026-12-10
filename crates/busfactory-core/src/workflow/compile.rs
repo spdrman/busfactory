@@ -69,6 +69,8 @@ pub fn plan_hash(plan: &Value) -> String {
     let mut body = plan.clone();
     if let Some(m) = body.as_object_mut() {
         m.remove("plan_hash");
+        // The numbers of #500 are read off the plan, so they are not part of it.
+        m.remove("distribution");
         // How many sessions are attached right now is a fact about the machine, not the plan (#479).
         if let Some(a) = m
             .get_mut("attached_sessions")

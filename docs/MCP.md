@@ -45,7 +45,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow session-transcript` | `session_transcript`: a run's transcript and the session log, redacted | yes |
 | `--allow permission` | `session_permission`: answer a permission prompt, only in a session started with `--control-permission` | yes |
 | `--allow attach` | `busfactory_attach`, `next_step`, `step_result`: attach an open agent session to a live session and run steps on it, only in a session started with `--control-attach` (see Attached sessions) | yes |
-| `--allow present` | `session_present`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
+| `--allow present` | `session_present` and `workflow_show_in_session`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
@@ -377,6 +377,38 @@ pop-up for a first request does not wait for an empty prompt). Nothing in #274's
 `workflow_validate` and `workflow_create` (`--allow write`), then `session_present` to show it; getting it into the live
 session still means the user opening it (`/workflow list` stays the keyboard's).
 
+**How a workflow's work is spread (#500).** `workflow_plan` and `run_status` carry a `distribution` object, read off the plan (for a
+run, the plan it was pinned to; only a run on the scheduler has one). It is not part of `plan_hash`:
+
+```json
+{ "steps": 32,
+  "agents": { "explore": 13, "general": 2, "plan": 3, "search": 14 },
+  "models": { "unset": 32 },
+  "runtimes": { "busfactory": 32 },
+  "widest_level": { "level": 1, "steps": 13, "at_once": 6, "capped_by": "max_parallel" },
+  "leaves_unread": { "count": 1, "steps": ["sign-off"] },
+  "critical_path": ["start", "lane01h", "lane01s", "join", "review", "report", "sign-off"],
+  "attached_sessions": { "needed": 2, "attached": 1, "short_by": 1 } }
+```
+
+`models` counts the step's own model, or its agent's, or `unset`. `widest_level` is the level (longest path from the entry over
+sequence and route edges, never a loop or retry) with the most steps, and `at_once` how many of them run together: the smaller of its
+width, `max_parallel` (one when the workflow names none) and `max_agent_runs`; `capped_by` names the cap that bit, or is null. Native
+subagents run inside their parent's step and are on no level. A leaf nobody reads is a step no other step follows, reads or delegates
+to. `attached_sessions` is null for a workflow with no attached step; otherwise `needed` is the plan's (#479), `attached` how many
+sessions the live session says are attached (null when this server has no session to ask) and `short_by` what is missing. The run caps of
+this server (`max_concurrent_runs` and the like) are not in it: they limit runs, not steps.
+
+`workflow_show_in_session {name, run?}` (`--allow present`, and a session started with `--control-present`) puts the workflow on the
+same read-only panel `session_present` uses, with the same redaction, accept and busy rules, and returns `{accepted, distribution}` so a client has the numbers as data. The
+panel is a tree by `parent` with the columns step, agent, model, runtime, isolation, `attach_to`, path (`*` marks the critical path)
+and state. A fan-out of three lanes or more is collapsed to one row (`lane01h to lane13s: 26 steps, one runs per lane`: the heads, and
+each step that follows one alone). Under it a message gives the summary: steps per agent, model and runtime, the widest level, the leaves nobody reads and the
+attached sessions needed against attached. With `run` (the id `run_status` took, of a run on the scheduler and of that workflow) the panel is
+of the plan the run was pinned to, the lanes are not collapsed and the state column is `queued`, `held`, `running`, `done`, `failed` and the
+rest, as `run_status`'s `scheduler` object has them. A running step on an attached session carries `session` in its row of `run_status`'s `scheduler` (the session the pool placed it on, null when the pool does not list it), and the state column
+reads `running on <session>`. The host a gate runs on is not reported by `run_status`, so the panel says so. The Workflows screen of the session (`/workflow show <name>`) puts the same summary and tree above the file. With `present` off the call is refused (`-32602`) and the refusal names the command that switches it on: `/mcp allow present`, typed at the keyboard (a client cannot switch panels on for itself).
+
 **Control session at runtime (#474).** The flags can change in the running session: `/attach control <attach|present|permission> <on|off>` (logged as `control <flag> <on|off> at the keyboard`, and what it sets wins over `--control-*`). A connect request (an attach or a first panel) opens a pop-up over the screen by default: the client, what it wants, the code, a field for it. Enter accepts, Esc refuses, and the pop-up takes the keys without touching the prompt line, so half a prompt stays as it was and gets the keys back. `/attach popup off` goes back to the typed `/attach accept <code>` (and a first panel then waits for an empty prompt line again). An accepted client stays accepted until busfactory exits. On accept busfactory mints 32 random bytes and keeps only a hash of them in memory, bound to the client name and the boot nonce of this process; the stdio process stores the token in `~/.local/state/busfactory/accept/<client>.token` (0600 in a 0700 directory, `BUSFACTORY_CLIENT_TOKEN_FILE` overrides) and shows it first, as a `resume`, whenever it reconnects. The token is compared in constant time and never printed or given to the agent. Another process that only reuses the name has no token and is asked. A restart changes the boot nonce, so everyone is asked again. `/attach list` shows the controller, who is connected and who is accepted; `/attach revoke <client>` drops the grant, the attachment and the panels, kills the token and closes the connection at once. The refusal for a second client names it: `refused: another client (probe) controls this session, one at a time; the user releases it at the busfactory keyboard with /attach revoke probe`. Session control calls (`session_send` and the like) are not behind the pop-up: they are gated by the socket token and the `--allow` flags as before.
 
 **A panel lives as long as the connection of the client that put it up.** When the client disconnects, its panel goes and an attachment ends; an accepted client that comes back with its token gets its attachment and its panel rights back without being asked.
@@ -546,6 +578,7 @@ These are listed by the server and no single `busfactory` command stands behind 
 | `session_transcript` | `--allow session-transcript` | a run's transcript |
 | `session_permission` | `--allow permission` | answers the session's permission prompt |
 | `session_present` | `--allow present` | a read-only panel on the session's screen |
+| `workflow_show_in_session` | `--allow present` | a workflow, or a live run of one, as a tree with its distribution on a read-only panel |
 | `busfactory_attach` | `--allow attach` | asks to attach an agent session to the live one |
 | `tool_add` | `--allow tools` | adds a CLI tool to the live session, held at ask until `/tool allow` at the keyboard |
 | `tool_list` | `--allow tools` | the tools of the live session and whether the keyboard allowed each |

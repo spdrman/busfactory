@@ -525,6 +525,10 @@
     "plan_hash": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "distribution": {
+      "description": "Only the MCP tool `workflow_plan` adds it (#500), and it is not part of plan_hash: steps per agent, model and runtime, the widest level and how many of its steps run at once, the leaves nobody reads, the critical path and the attached sessions needed against attached.",
+      "type": "object"
     }
   },
   "$defs": {
