@@ -209,6 +209,7 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "parent": { "type": ["string", "null"] },
                     "status": { "type": "string" },
                     "held_for": { "type": "array", "items": { "type": "string" } },
+                    "session": { "type": ["string", "null"] },
                 },
                 "required": ["step", "agent", "parent", "status"],
                 "additionalProperties": false,
@@ -232,6 +233,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "tail": { "type": "string" },
             "verified": { "type": "boolean" },
             "scheduler": scheduler,
+            "distribution": { "type": "object" },
         },
         "required": ["run", "status", "step", "attempts", "usage", "exit_code", "session", "tail", "verified"],
         "additionalProperties": false,
@@ -1377,6 +1379,45 @@ impl Server {
         Some(plan)
     }
 
+    /// Names the attached session each running attached step of a scheduled run is on, as the
+    /// session's pool says (`attached_queue` of its status), into the `session` of the step's row in
+    /// `scheduler`. The pool keys a step by its agent, so the running rows of an agent go to the
+    /// running steps of that agent in plan order. A running step the pool does not list gets null.
+    pub(crate) fn place_steps(&self, tool: &str, scheduler: &mut Value, plan: &Value) {
+        let attached = |row: &Value| {
+            plan["steps"]
+                .as_array()
+                .and_then(|all| all.iter().find(|p| p["key"] == row["step"]))
+                .is_some_and(|p| p["runtime"] == "attached")
+        };
+        if !scheduler["steps"].as_array().is_some_and(|rows| {
+            rows.iter().any(|r| r["status"] == "running" && attached(r))
+        }) {
+            return;
+        }
+        let mut held: Vec<Value> = self
+            .session
+            .as_ref()
+            .and_then(|link| link.call_quick(tool, json!({ "op": "status" })).ok())
+            .and_then(|a| a["attached_queue"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|q| q["state"] == "running")
+            .collect();
+        let Some(rows) = scheduler["steps"].as_array_mut() else {
+            return;
+        };
+        for row in rows.iter_mut().filter(|r| r["status"] == "running") {
+            if !attached(row) {
+                continue;
+            }
+            let at = held.iter().position(|q| q["step"] == row["agent"]);
+            row["session"] = at
+                .and_then(|i| held.remove(i)["session"].as_str().map(|n| self.redactor.redact(n).into_owned()))
+                .map_or(Value::Null, Value::from);
+        }
+    }
+
     /// `run_status` and `run_cancel` (this synchronous half answers at once; `call_async` does
     /// the waiting).
     pub(crate) fn run_tool(
@@ -1412,6 +1453,7 @@ impl Server {
                 if let Some(plan) = self.pinned_plan(&body, "run_status") {
                     body["distribution"] =
                         busfactory_core::workflow::distribution::distribution(&plan);
+                    self.place_steps("run_status", &mut body["scheduler"], &plan);
                 }
                 Ok(self.done(body))
             }

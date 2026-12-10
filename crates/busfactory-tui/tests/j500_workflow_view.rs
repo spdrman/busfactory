@@ -1,5 +1,5 @@
 //! #500: `/workflow show` on the Workflows screen puts the same view as `workflow_show_in_session`
-//! under the file: the distribution numbers and the tree with its critical path.
+//! above the file: the distribution numbers and the tree with its critical path.
 
 mod common;
 
@@ -42,7 +42,7 @@ fn j500_show_adds_the_distribution_and_the_tree_to_the_file() {
     }
     r.settle();
     let text = r.text();
-    for want in ["3 steps.", "Widest level: 2 steps, 2 run at once", "Leaves nobody reads:", "Critical path marked with *."] {
+    for want in ["3 steps.", "Per agent: explore 2, plan 1.", "Leaves nobody reads: 1.", "Critical path marked with *."] {
         assert!(text.contains(want), "{want} is not on the screen:\n{text}");
     }
     assert!(text.contains("left") && text.contains("right"), "{text}");

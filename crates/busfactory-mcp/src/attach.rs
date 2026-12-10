@@ -258,7 +258,7 @@ impl Server {
                             .runs
                             .as_ref()
                             .and_then(|runs| runs.body(id, &self.redactor));
-                        let Some(body) = body else {
+                        let Some(mut body) = body else {
                             return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
                         };
                         let Some(plan) = self.pinned_plan(&body, name) else {
@@ -273,6 +273,7 @@ impl Server {
                                 m["name"].as_str().unwrap_or("that workflow")
                             )));
                         }
+                        self.place_steps(name, &mut body["scheduler"], &plan);
                         (panel(&plan, Some(&body["scheduler"])), distribution(&plan))
                     }
                 };

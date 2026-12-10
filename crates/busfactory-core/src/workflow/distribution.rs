@@ -132,7 +132,17 @@ pub fn distribution(plan: &Value) -> Value {
                     )
             })
     };
-    let leaves: Vec<&str> = keys.iter().copied().filter(|k| !handed(k)).collect();
+    let leaves: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|k| !handed(k))
+        // `output = "none"` says the step ends a branch on purpose.
+        .filter(|k| {
+            !steps
+                .iter()
+                .any(|s| s["key"] == *k && s["output"] == "none")
+        })
+        .collect();
     let attached = plan["attached_sessions"].as_object().map(|a| {
         let needed = a.get("needed").and_then(Value::as_u64).unwrap_or(0);
         let there = a.get("available").and_then(Value::as_u64);
@@ -148,6 +158,25 @@ pub fn distribution(plan: &Value) -> Value {
         "critical_path": path.iter().map(|&i| keys[i]).collect::<Vec<_>>(),
         "attached_sessions": attached,
     })
+}
+
+/// The panel of a workflow text when only the names of the agents are known, as on the session's
+/// screen: the plan is compiled against stand-ins that carry the name (so model and tool grants are
+/// the defaults), and `None` says the text has no plan.
+pub fn panel_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) -> Option<Value> {
+    use crate::agent::{def, DefSource, Scope};
+    let wf = crate::workflow::Workflow::parse(stem, text).ok()?;
+    let agents = roster
+        .iter()
+        .filter_map(|n| {
+            let source = DefSource { path: None, scope: Scope::Builtin };
+            let (stand_in, _) =
+                def::parse(&format!("---\nname: {n}\ndescription: {n}\n---\n"), source).ok()?;
+            Some((n.clone(), stand_in))
+        })
+        .collect();
+    let plan = crate::workflow::compile::compile(&wf, text, &agents, &crate::Redactor::new()).ok()?;
+    Some(panel(&plan, None))
 }
 
 /// The panel a client or the screen shows: `{title, message, columns, rows}`. The rows are the tree
@@ -290,7 +319,15 @@ pub fn panel(plan: &Value, run: Option<&Value>) -> Value {
             s["attach_to"].as_str().unwrap_or("").to_owned(),
             if path.contains(&i) { "*" } else { "" }.to_owned(),
             if run.is_some() {
-                state_of(keys[i])
+                // A running attached step says which session it is on (`run_status` has it).
+                let on = run
+                    .and_then(|r| r["steps"].as_array())
+                    .and_then(|all| all.iter().find(|s| s["step"] == keys[i]))
+                    .and_then(|s| s["session"].as_str());
+                match on {
+                    Some(name) => format!("{} on {name}", state_of(keys[i])),
+                    None => state_of(keys[i]),
+                }
             } else {
                 String::new()
             },
@@ -337,7 +374,7 @@ pub fn panel(plan: &Value, run: Option<&Value>) -> Value {
     message.push("Critical path marked with *.".to_owned());
     if let Some(r) = run {
         message.push(format!(
-            "Run state: {}. Where a step runs is not reported by run_status, only its runtime is shown.",
+            "Run state: {}. A running attached step shows its session; the host a gate runs on is not reported by run_status.",
             r["state"].as_str().unwrap_or("unknown")
         ));
     }
