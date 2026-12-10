@@ -21,10 +21,6 @@ use ulid::Ulid;
 
 /// How long a request waits for the keyboard.
 pub const ACCEPT_WITHIN: Duration = Duration::from_secs(60);
-/// How long what a client left behind is kept after its connection closed (#492), so a client that
-/// makes one call per process can come back: an unanswered request, and an accepted grant whose
-/// token nobody collected.
-const LEFT_GRACE: Duration = Duration::from_secs(120);
 /// A lineage this long (or longer) cannot attach: a busfactory session may be driven by an agent
 /// that is itself driven by none, so a chain has depth 1 at most.
 pub const MAX_LINEAGE: usize = 1;
@@ -682,20 +678,36 @@ impl Attachments {
             }
             return Ok(out);
         }
+        let wants = Wants::Attach {
+            label: clean(label.unwrap_or(""), 40, false),
+            pid: who.0,
+            cwd: clean(who.1.unwrap_or(""), 120, false),
+            requires: requires
+                .iter()
+                .take(10)
+                .map(|r| clean(r, 60, false))
+                .collect(),
+            model: clean(who.2.unwrap_or(""), 40, false),
+        };
         if let Some(p) = self.pending.as_mut() {
             // A request its client left is only given back to the claim it was given (#492).
             if p.client != client || (p.left.is_some() && !claimed(&p.claim, claim)) {
                 return Err(format!("busy: {} is waiting for the keyboard", p.client));
             }
             if matches!(p.wants, Wants::Attach { .. }) {
-                // Back after a closed connection: the same request and code, and a fresh minute.
+                // Back after a closed connection: the same request and code, and a fresh minute. The
+                // claim can come back from another process under the name, so the pop-up shows the
+                // one that asked last, which is the one an accept attaches.
                 if p.left.take().is_some() {
                     p.since = now;
+                    p.wants = wants;
                 }
                 return Ok(json!({
                     "status": "pending",
                     "code": p.code,
-                    "expires_in": ACCEPT_WITHIN.as_secs()
+                    "expires_in": ACCEPT_WITHIN
+                        .saturating_sub(now.saturating_duration_since(p.since))
+                        .as_secs()
                 }));
             }
         }
@@ -707,17 +719,7 @@ impl Attachments {
             since: now,
             left: None,
             claim: hash,
-            wants: Wants::Attach {
-                label: clean(label.unwrap_or(""), 40, false),
-                pid: who.0,
-                cwd: clean(who.1.unwrap_or(""), 120, false),
-                requires: requires
-                    .iter()
-                    .take(10)
-                    .map(|r| clean(r, 60, false))
-                    .collect(),
-                model: clean(who.2.unwrap_or(""), 40, false),
-            },
+            wants,
         });
         Ok(json!({
             "status": "pending",
@@ -1096,6 +1098,10 @@ impl Attachments {
 
     /// Ends what ran out of time. The notes are rows for the log.
     pub fn expire(&mut self, now: Instant) -> Vec<String> {
+        // How long what a client left behind is kept after its connection closed (#492), so a client
+        // that makes one call per process can come back: an unanswered request, and an accepted grant
+        // whose token nobody collected.
+        const LEFT_GRACE: Duration = Duration::from_secs(120);
         let mut notes = Vec::new();
         if self.pending.as_ref().is_some_and(|p| match p.left {
             Some(left) => now.saturating_duration_since(left) > LEFT_GRACE,
@@ -1134,7 +1140,7 @@ impl Attachments {
     }
 
     /// The client's connection closed. A request of its that still waits, and a token of its that
-    /// nobody collected, are kept for [`LEFT_GRACE`] (#492), for the process that holds the claim;
+    /// nobody collected, are kept for two minutes (#492), for the process that holds the claim;
     /// the pop-up says it left. [`Attachments::detach`] does not touch either.
     pub fn client_left(&mut self, client: &str, now: Instant) {
         if let Some(p) = self.pending.as_mut().filter(|p| p.client == client) {
