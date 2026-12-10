@@ -57,6 +57,7 @@ fn keys(r: &mut Rig, codes: &[K]) {
 
 fn attach_ask() -> Ask {
     Ask::Attach {
+        claim: None,
         label: None,
         lineage: vec![],
         pid: Some(4123),

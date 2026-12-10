@@ -105,6 +105,7 @@ fn typed(code: &str) -> Vec<K> {
 
 fn attach_ask() -> Ask {
     Ask::Attach {
+        claim: None,
         label: None,
         lineage: vec![],
         pid: Some(4123),
@@ -116,6 +117,7 @@ fn attach_ask() -> Ask {
 
 fn present_ask(title: &str) -> Ask {
     Ask::Present {
+        claim: None,
         title: title.into(),
         message: "three steps".into(),
         columns: vec![],

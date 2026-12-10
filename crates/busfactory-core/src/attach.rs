@@ -155,6 +155,8 @@ pub enum Shown {
     /// The first panel of a client waits for the keyboard.
     Pending {
         code: String,
+        /// Given with the first answer only (#492); `None` when the request was already there.
+        claim: Option<String>,
     },
 }
 
@@ -591,6 +593,8 @@ impl Attachments {
         who: (Option<u32>, Option<&str>, Option<&str>),
         // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
+        // the claim the first "pending" answer gave this client (#492)
+        _claim: Option<&str>,
         now: Instant,
     ) -> Result<Value, String> {
         if !self.attach_on {
@@ -1121,6 +1125,7 @@ impl Attachments {
         message: &str,
         columns: &[String],
         rows: &[Vec<String>],
+        _claim: Option<&str>,
         now: Instant,
     ) -> Result<Shown, String> {
         if !self.present_on {
@@ -1160,6 +1165,7 @@ impl Attachments {
             (p.left, p.since) = (None, now);
             return Ok(Shown::Pending {
                 code: p.code.clone(),
+                claim: None,
             });
         }
         let code = code();
@@ -1170,7 +1176,7 @@ impl Attachments {
             left: None,
             wants: Wants::Present(panel),
         });
-        Ok(Shown::Pending { code })
+        Ok(Shown::Pending { code, claim: None })
     }
 
     /// The attached steps of workflows, oldest first: where each stands and which session holds it.

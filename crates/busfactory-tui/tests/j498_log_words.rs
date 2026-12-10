@@ -83,6 +83,7 @@ fn j498_a_panel_request_masks_only_the_code() {
         Remote::Call {
             client: CLIENT.into(),
             ask: Ask::Present {
+                claim: None,
                 title: "t".into(),
                 message: "three steps".into(),
                 columns: vec![],

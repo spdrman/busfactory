@@ -39,6 +39,9 @@ pub enum Ask {
         /// The model the session says it runs on. It only routes steps (`attach_to = "model:..."`),
         /// it never grants anything (#479).
         model: Option<String>,
+        /// The claim the first "pending" answer gave this client (#492): it proves the process
+        /// that comes back after its connection closed is the one that asked.
+        claim: Option<String>,
     },
     /// A client that was accepted before shows the token it was handed (#474).
     Resume { token: String },
@@ -79,6 +82,8 @@ pub enum Ask {
         message: String,
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
+        /// As for `Attach`: the claim of the request this client left (#492).
+        claim: Option<String>,
     },
 }
 

@@ -15,6 +15,7 @@ fn pending_code(a: &mut Attachments, client: &str, now: Instant) -> String {
             &[],
             (Some(4123), Some("~/work/app"), None),
             &[],
+            None,
             now,
         )
         .unwrap();
@@ -34,7 +35,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     let now = Instant::now();
     let mut off = Attachments::new(false, false);
     let why = off
-        .request_attach("claude-code", None, &[], (None, None, None), &[], now)
+        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("--control-attach"), "{why}");
 
@@ -86,7 +87,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     let mut a = attached(now);
     // The pool (#479) holds several sessions: a second client asks and the keyboard accepts it.
     let asked = a
-        .request_attach("codex", None, &[], (None, None, None), &[], now)
+        .request_attach("codex", None, &[], (None, None, None), &[], None, now)
         .unwrap();
     assert_eq!(asked["status"], "pending");
     a.accept(asked["code"].as_str().unwrap(), now).unwrap();
@@ -98,7 +99,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     );
     // The same client asking again just hears it is attached.
     let again = a
-        .request_attach("claude-code", None, &[], (None, None, None), &[], now)
+        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
         .unwrap();
     assert_eq!(again["status"], "attached");
 }
@@ -311,17 +312,17 @@ fn a_session_that_descends_from_this_one_cannot_attach_back() {
     let mut a = Attachments::new(true, false);
     let me = a.lineage().to_owned();
     let why = a
-        .request_attach("claude-code", None, &[me], (None, None, None), &[], now)
+        .request_attach("claude-code", None, &[me], (None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop"), "{why}");
     // Any lineage at the bound is refused as well, whoever's it is: the depth is bounded.
     let deep: Vec<String> = (0..MAX_LINEAGE).map(|i| format!("lin-other{i}")).collect();
     let why = a
-        .request_attach("claude-code", None, &deep, (None, None, None), &[], now)
+        .request_attach("claude-code", None, &deep, (None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop") && why.contains("depth"), "{why}");
     assert!(a
-        .request_attach("claude-code", None, &[], (None, None, None), &[], now)
+        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
         .is_ok());
 }
 
@@ -330,13 +331,13 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
     let now = Instant::now();
     let mut off = Attachments::new(true, false);
     assert!(off
-        .present("claude-code", "t", "m", &[], &[], now)
+        .present("claude-code", "t", "m", &[], &[], None, now)
         .unwrap_err()
         .contains("--control-present"));
 
     let mut a = Attachments::new(false, true);
-    let Shown::Pending { code } = a
-        .present("claude-code", "plan", "three steps", &[], &[], now)
+    let Shown::Pending { code, .. } = a
+        .present("claude-code", "plan", "three steps", &[], &[], None, now)
         .unwrap()
     else {
         panic!("the first use is confirmed first")
@@ -349,14 +350,14 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
         ("claude-code", "plan", "three steps")
     );
     assert!(matches!(
-        a.present("claude-code", "again", "m", &[], &[], now)
+        a.present("claude-code", "again", "m", &[], &[], None, now)
             .unwrap(),
         Shown::Now(_)
     ));
     // A client that reconnects is asked again.
     a.detach("claude-code");
     assert!(matches!(
-        a.present("claude-code", "x", "m", &[], &[], now).unwrap(),
+        a.present("claude-code", "x", "m", &[], &[], None, now).unwrap(),
         Shown::Pending { .. }
     ));
 }
@@ -365,7 +366,7 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
 fn a_panel_is_plain_capped_text_with_no_control_characters() {
     let now = Instant::now();
     let mut a = Attachments::new(false, true);
-    let Shown::Pending { code } = a.present("c", "t", "m", &[], &[], now).unwrap() else {
+    let Shown::Pending { code, .. } = a.present("c", "t", "m", &[], &[], None, now).unwrap() else {
         panic!()
     };
     a.accept(&code, now).unwrap();
@@ -379,6 +380,7 @@ fn a_panel_is_plain_capped_text_with_no_control_characters() {
             &"m".repeat(10_000),
             &cols,
             &rows,
+            None,
             now,
         )
         .unwrap()

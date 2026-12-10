@@ -98,6 +98,7 @@ fn accepted(r: &mut Rig, client: &str) -> String {
         },
     );
     let ask = Ask::Attach {
+        claim: None,
         label: None,
         lineage: vec![],
         pid: Some(4123),

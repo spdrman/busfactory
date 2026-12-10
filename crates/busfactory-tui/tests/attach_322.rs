@@ -71,6 +71,7 @@ fn type_line(r: &mut Rig, line: &str) -> Result<String, String> {
 
 fn attach_ask() -> Ask {
     Ask::Attach {
+        claim: None,
         label: None,
         lineage: vec![],
         pid: Some(4123),
@@ -110,6 +111,7 @@ fn attached(r: &mut Rig) {
 
 fn present_ask(title: &str) -> Ask {
     Ask::Present {
+        claim: None,
         title: title.into(),
         message: "three steps".into(),
         columns: vec!["step".into()],
