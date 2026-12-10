@@ -269,6 +269,19 @@ What bounds it is what the session was allowed to do in its own settings. To kee
 its steps need with `busfactory_attach {requires: [...]}` (ten entries at most), and the accept prompt shows it
 (`needs Read, Bash(git diff:*)`). It is information for the person at the keyboard, not a grant.
 
+## Claude Code plugin
+
+The repo carries a Claude Code plugin that loads `busfactory mcp` in any Claude Code session, so the tools show up as native tools without a per-project `claude mcp add`. Install it from a checkout (or the repo URL):
+
+```
+claude plugin marketplace add <path to this repo>
+claude plugin install busfactory@busfactory
+```
+
+The plugin lives in `integrations/claude-code/busfactory/`. Its `.mcp.json` starts `bin/bf-mcp.sh`, which runs `busfactory mcp --client-name claude-<pid>`, so every Claude process gets its own client name and two sessions never collide on it (the session takes one connection per name). The wrapper uses the `busfactory` on your PATH, or `BUSFACTORY_BIN`.
+
+By default it grants `session-list`, `session-status`, `session-send`, `session-command`, `session-cancel`, `session-transcript`, `permission`, `attach` and `present`; `BUSFACTORY_MCP_CAPS` (comma separated) replaces that list. Reads need no accept. What acts on the session waits for you at the busfactory keyboard: type `/attach control present on` for panels, `/attach control attach on` for attached steps and `/attach control permission on` if you want a client to answer permission prompts, then accept the first request from `claude-<pid>` in the pop-up. One controller at a time: `session_send`, `session_command`, cancel and permission take the slot, reads and attach never do. The plugin also ships a skill that tells Claude all of this. `tools/release-gate/check-claude-plugin.sh` checks the manifests, the wrapper and that every capability it grants is one `--allow` accepts.
+
 ## Attached sessions (Phase 1 spike, #322)
 
 An agent session that is already open (Claude Code, say) can attach to a live busfactory session. It is still

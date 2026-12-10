@@ -1,0 +1,8 @@
+{
+  "name": "busfactory",
+  "version": "0.1.0",
+  "description": "Talk to a running busfactory over MCP from Claude Code.",
+  "author": {
+    "name": "spdrman"
+  }
+}

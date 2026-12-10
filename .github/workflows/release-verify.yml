@@ -50,6 +50,7 @@ jobs:
           tools/release-gate/publish-crates.sh --plan
           tools/release-gate/check-build-stamp.sh
           tools/release-gate/check-finalize.sh
+          tools/release-gate/check-claude-plugin.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo build --workspace --locked
