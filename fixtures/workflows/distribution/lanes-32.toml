@@ -1,0 +1,372 @@
+name = "lanes-32"
+revision = "1"
+description = "Plan, run thirteen lanes of two steps each, then join and review"
+
+[[step]]
+id = "plan"
+agent = "plan"
+prompt = "Plan the change: {{input}}"
+
+[[step]]
+id = "lane01h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 01, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane01s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 01, find the tests: {{steps.lane01h.summary}}"
+
+[[step]]
+id = "lane02h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 02, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane02s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 02, find the tests: {{steps.lane02h.summary}}"
+
+[[step]]
+id = "lane03h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 03, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane03s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 03, find the tests: {{steps.lane03h.summary}}"
+
+[[step]]
+id = "lane04h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 04, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane04s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 04, find the tests: {{steps.lane04h.summary}}"
+
+[[step]]
+id = "lane05h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 05, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane05s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 05, find the tests: {{steps.lane05h.summary}}"
+
+[[step]]
+id = "lane06h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 06, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane06s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 06, find the tests: {{steps.lane06h.summary}}"
+
+[[step]]
+id = "lane07h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 07, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane07s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 07, find the tests: {{steps.lane07h.summary}}"
+
+[[step]]
+id = "lane08h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 08, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane08s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 08, find the tests: {{steps.lane08h.summary}}"
+
+[[step]]
+id = "lane09h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 09, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane09s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 09, find the tests: {{steps.lane09h.summary}}"
+
+[[step]]
+id = "lane10h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 10, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane10s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 10, find the tests: {{steps.lane10h.summary}}"
+
+[[step]]
+id = "lane11h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 11, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane11s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 11, find the tests: {{steps.lane11h.summary}}"
+
+[[step]]
+id = "lane12h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 12, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane12s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 12, find the tests: {{steps.lane12h.summary}}"
+
+[[step]]
+id = "lane13h"
+agent = "explore"
+requires = ["repo_read"]
+prompt = "Lane 13, find the code: {{steps.plan.summary}}"
+
+[[step]]
+id = "lane13s"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Lane 13, find the tests: {{steps.lane13h.summary}}"
+
+[[step]]
+id = "join"
+agent = "general"
+requires = ["repo_read"]
+prompt = "Join the lanes: {{steps.lane01s.summary}} and {{steps.lane13s.summary}}"
+
+[[step]]
+id = "review"
+agent = "plan"
+prompt = "Review: {{steps.join.summary}}"
+
+[[step]]
+id = "notes"
+agent = "search"
+requires = ["repo_read"]
+prompt = "Write notes on the joined lanes: {{steps.join.summary}}"
+
+[[step]]
+id = "report"
+agent = "general"
+requires = ["repo_read"]
+prompt = "Report: {{steps.review.summary}} {{steps.notes.summary}}"
+
+[[step]]
+id = "sign-off"
+agent = "plan"
+prompt = "Sign off: {{steps.report.summary}}"
+
+[[route]]
+from = "plan"
+to = "lane01h"
+
+[[route]]
+from = "lane01h"
+to = "lane01s"
+
+[[route]]
+from = "lane01s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane02h"
+
+[[route]]
+from = "lane02h"
+to = "lane02s"
+
+[[route]]
+from = "lane02s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane03h"
+
+[[route]]
+from = "lane03h"
+to = "lane03s"
+
+[[route]]
+from = "lane03s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane04h"
+
+[[route]]
+from = "lane04h"
+to = "lane04s"
+
+[[route]]
+from = "lane04s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane05h"
+
+[[route]]
+from = "lane05h"
+to = "lane05s"
+
+[[route]]
+from = "lane05s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane06h"
+
+[[route]]
+from = "lane06h"
+to = "lane06s"
+
+[[route]]
+from = "lane06s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane07h"
+
+[[route]]
+from = "lane07h"
+to = "lane07s"
+
+[[route]]
+from = "lane07s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane08h"
+
+[[route]]
+from = "lane08h"
+to = "lane08s"
+
+[[route]]
+from = "lane08s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane09h"
+
+[[route]]
+from = "lane09h"
+to = "lane09s"
+
+[[route]]
+from = "lane09s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane10h"
+
+[[route]]
+from = "lane10h"
+to = "lane10s"
+
+[[route]]
+from = "lane10s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane11h"
+
+[[route]]
+from = "lane11h"
+to = "lane11s"
+
+[[route]]
+from = "lane11s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane12h"
+
+[[route]]
+from = "lane12h"
+to = "lane12s"
+
+[[route]]
+from = "lane12s"
+to = "join"
+
+[[route]]
+from = "plan"
+to = "lane13h"
+
+[[route]]
+from = "lane13h"
+to = "lane13s"
+
+[[route]]
+from = "lane13s"
+to = "join"
+
+[[route]]
+from = "join"
+to = "notes"
+
+[[route]]
+from = "join"
+to = "review"
+
+[[route]]
+from = "review"
+to = "report"
+
+[[route]]
+from = "notes"
+to = "report"
+
+[[route]]
+from = "report"
+to = "sign-off"
+
+[limits]
+max_agent_runs = 40
+max_parallel = 6
