@@ -367,24 +367,6 @@ fn j477_an_extension_install_takes_no_secret_and_keeps_the_cli_checks() {
 }
 
 /// Every key in `value` is one `schema` declares, all the way down.
-fn undeclared(schema: &Value, value: &Value, at: &str, out: &mut Vec<String>) {
-    match value {
-        Value::Object(m) => {
-            let props = schema.get("properties").and_then(Value::as_object);
-            for (k, v) in m {
-                match props.and_then(|p| p.get(k)) {
-                    Some(s) => undeclared(s, v, &format!("{at}.{k}"), out),
-                    None => out.push(format!("{at}.{k}")),
-                }
-            }
-        }
-        Value::Array(a) => a
-            .iter()
-            .for_each(|v| undeclared(&schema["items"], v, at, out)),
-        _ => {}
-    }
-}
-
 #[test]
 fn j490_every_output_schema_closes_and_declares_what_the_tool_returns() {
     let (s, home, _sess) = server(true);
@@ -423,7 +405,7 @@ fn j490_every_output_schema_closes_and_declares_what_the_tool_returns() {
         let got = ok(&s, name, args);
         let schema = &listed.iter().find(|t| t["name"] == name).unwrap()["outputSchema"];
         let mut out = Vec::new();
-        undeclared(schema, &got, "", &mut out);
+        common::undeclared(schema, &got, "", &mut out);
         assert!(
             out.is_empty(),
             "{name} returns {got} but does not declare {out:?}"

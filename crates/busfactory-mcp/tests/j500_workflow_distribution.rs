@@ -29,6 +29,8 @@ const POOL: &str = include_str!("../../../fixtures/workflows/attached/pool-fanou
 /// every other request, which it keeps.
 struct Fake {
     attached: u64,
+    /// The `attached_queue` the session's status carries: which session holds each attached step.
+    queue: Vec<Value>,
     sent: Mutex<Vec<Value>>,
 }
 
@@ -44,7 +46,9 @@ impl SessionLink for Fake {
             Some("capabilities") => Ok(
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
-            Some("status") => Ok(json!({"attached_sessions": self.attached})),
+            Some("status") => {
+                Ok(json!({"attached_sessions": self.attached, "attached_queue": self.queue}))
+            }
             _ => {
                 self.sent.lock().unwrap().push(request);
                 Ok(json!({"accepted": true}))
@@ -56,6 +60,7 @@ impl SessionLink for Fake {
 fn fake(attached: u64) -> Arc<Fake> {
     Arc::new(Fake {
         attached,
+        queue: Vec::new(),
         sent: Mutex::default(),
     })
 }
@@ -84,6 +89,17 @@ fn call(s: &busfactory_mcp::Server, tool: &str, args: Value) -> Result<Value, rm
     let r = s.call(None, tool, args.as_object().cloned(), Instant::now())?;
     assert_ne!(r.is_error, Some(true), "{tool}: {r:?}");
     Ok(r.structured_content.expect("structured content"))
+}
+
+/// Fails when `answer` has a key the tool's output schema does not declare: a client that validates
+/// structured content against the schema rejects such an answer.
+fn undeclared_in_schema(s: &busfactory_mcp::Server, tool: &str, answer: &Value) {
+    let tools = s.tools();
+    let listed = tools.iter().find(|t| t.name == tool).expect("the tool is listed");
+    let schema = serde_json::to_value(listed).unwrap()["outputSchema"].clone();
+    let mut out = Vec::new();
+    common::undeclared(&schema, answer, "", &mut out);
+    assert!(out.is_empty(), "{tool} returns {answer} but does not declare {out:?}");
 }
 
 fn rows(panel: &Value) -> Vec<Vec<String>> {
@@ -288,16 +304,15 @@ fn j500_an_unknown_workflow_or_run_is_said_and_nothing_is_shown() {
 fn live_run(
     text: &str,
     done: &[&str],
+    link: Arc<Fake>,
 ) -> (
     busfactory_mcp::Server,
     busfactory_testkit::Xdg,
-    Arc<Fake>,
     String,
     tokio::runtime::Runtime,
     Run,
 ) {
-    let link = fake(2);
-    let (server, home) = server(&["present", "run"], link.clone());
+    let (server, home) = server(&["present", "run"], link);
     let wf = Workflow::parse("x", text).unwrap();
     let agents = discover(None, &home.path().join("proj"), None, &[], &[])
         .unwrap()
@@ -371,8 +386,12 @@ fn live_run(
 #[test]
 fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_status_has_the_numbers()
 {
-    let (s, _home, link, run, rt, _journal) =
-        live_run(&format!("{POOL}\n[limits]\nmax_parallel = 2\n"), &["split"]);
+    let link = fake(2);
+    let (s, _home, run, rt, _journal) = live_run(
+        &format!("{POOL}\n[limits]\nmax_parallel = 2\n"),
+        &["split"],
+        link.clone(),
+    );
     let until = Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
         let r = rt
@@ -389,6 +408,7 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_statu
             break body;
         }
     };
+    undeclared_in_schema(&s, "run_status", &status);
     let d = &status["distribution"];
     assert_eq!(d["steps"], 5, "{status}");
     assert_eq!(d["widest_level"]["at_once"], 2, "{status}");
@@ -452,4 +472,57 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_statu
         )
         .unwrap();
     assert_eq!(r.is_error, Some(true), "{r:?}");
+}
+
+#[test]
+fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_the_panel() {
+    let link = Arc::new(Fake {
+        attached: 2,
+        queue: vec![
+            json!({"step": "explore", "state": "running", "session": "workspace-a", "attempts": 1}),
+            json!({"step": "explore", "state": "running", "session": "workspace-b", "attempts": 1}),
+            json!({"step": "explore", "state": "queued", "session": null, "attempts": 0}),
+        ],
+        sent: Mutex::default(),
+    });
+    let (s, _home, run, rt, _journal) = live_run(
+        &format!("{POOL}\n[limits]\nmax_parallel = 2\n"),
+        &["split"],
+        link.clone(),
+    );
+    let ask = |tool: &str, args: Value| {
+        rt.block_on(s.call_async(None, None, tool, args.as_object().cloned(), Instant::now()))
+            .unwrap()
+    };
+    let until = Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        let body = ask("run_status", json!({ "run": run, "wait_ms": 300 }))
+            .structured_content
+            .unwrap();
+        if body["scheduler"]["steps"].is_array() || Instant::now() > until {
+            break body;
+        }
+    };
+    undeclared_in_schema(&s, "run_status", &status);
+    let steps = status["scheduler"]["steps"].as_array().unwrap();
+    let session = |key: &str| {
+        steps.iter().find(|r| r["step"] == key).unwrap_or_else(|| panic!("no {key}: {status}"))
+            ["session"]
+            .clone()
+    };
+    assert_eq!(session("lane-a"), "workspace-a", "{status}");
+    assert_eq!(session("lane-b"), "workspace-b", "{status}");
+    // A step that is not running has no session yet, and a step that is not attached never has one.
+    assert!(session("lane-c").is_null(), "{status}");
+    assert!(session("split").is_null(), "{status}");
+    let shown = ask("workflow_show_in_session", json!({ "name": "pool-fanout", "run": run }));
+    assert_ne!(shown.is_error, Some(true), "{shown:?}");
+    let sent = link.sent.lock().unwrap().clone();
+    let tree = rows(&sent[0]);
+    let state = |key: &str| tree.iter().find(|r| r[0].trim() == key).unwrap()[7].clone();
+    assert_eq!(state("lane-a"), "running on workspace-a");
+    assert_eq!(state("lane-b"), "running on workspace-b");
+    assert_eq!(state("lane-c"), "queued");
+    let message = sent[0]["message"].as_str().unwrap();
+    assert!(message.contains("not reported by run_status"), "the host is still said to be unknown: {message}");
 }
