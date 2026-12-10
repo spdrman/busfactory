@@ -740,6 +740,27 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
             }
         }
     }
+    // What `workflow_create` and `workflow_update` take (#497): the CLI runs a bigger one, so say so.
+    if file.steps.len() > MAX_STEPS {
+        warn.push(Problem {
+            step: None,
+            field: None,
+            message: format!(
+                "{} steps: workflow_create and workflow_update accept at most {MAX_STEPS} unless busfactory mcp was started with a higher --max-workflow-steps (busfactory runs it either way)",
+                file.steps.len()
+            ),
+        });
+    }
+    if text.len() > MAX_BYTES {
+        warn.push(Problem {
+            step: None,
+            field: None,
+            message: format!(
+                "{} bytes: workflow_create and workflow_update accept at most {MAX_BYTES} bytes (64 KiB), whatever --max-workflow-steps says",
+                text.len()
+            ),
+        });
+    }
     out.ok = out.errors.is_empty();
     out.errors.sort_by_key(|p| p.step);
     out.warnings = warn;

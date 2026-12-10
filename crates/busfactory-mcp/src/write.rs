@@ -14,7 +14,7 @@ use std::time::Instant;
 use busfactory_core::persist::fs::{create_private_dir, write_atomic};
 use busfactory_core::persist::paths::project_dir;
 use busfactory_core::persist::time::rfc3339;
-use busfactory_core::workflow::{self, Workflow};
+use busfactory_core::workflow::{self, Workflow, MAX_BYTES, MAX_STEPS};
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
@@ -22,12 +22,6 @@ use sha2::{Digest, Sha256};
 
 use crate::limits::WRITES_PER_MINUTE;
 use crate::{arguments, schema, text, Server, DRAFT_2020_12};
-
-/// Largest workflow file a remote author may write.
-const MAX_BYTES: usize = 64 * 1024;
-
-/// Most steps in a written workflow.
-const MAX_STEPS: usize = 32;
 
 /// The first line of a file written through the server.
 const PROVENANCE: &str = "# written through busfactory mcp, ";
@@ -66,7 +60,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     }));
     let create = Tool::new(
         "workflow_create",
-        "Write a new workflow file. The text is validated first; an existing name is an error (use workflow_update). A step with a gate (a shell command) needs the server to have been started with --allow gates.",
+        "Write a new workflow file, at most 64 KiB and 32 steps (the server's --max-workflow-steps can raise the step cap). The text is validated first; an existing name is an error (use workflow_update). A step with a gate (a shell command) needs the server to have been started with --allow gates.",
         schema(json!({
             "$schema": DRAFT_2020_12,
             "type": "object",
@@ -79,7 +73,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     .with_annotations(ToolAnnotations::new().read_only(false).destructive(false).idempotent(true).open_world(false));
     let update = Tool::new(
         "workflow_update",
-        "Replace a workflow file. expected_revision is the revision you read; if the file changed since, nothing is written and the error carries the current revision.",
+        "Replace a workflow file, at most 64 KiB and 32 steps (the server's --max-workflow-steps can raise the step cap). expected_revision is the revision you read; if the file changed since, nothing is written and the error carries the current revision.",
         schema(json!({
             "$schema": DRAFT_2020_12,
             "type": "object",
@@ -175,9 +169,10 @@ impl Server {
             )));
         }
         let parsed = Workflow::parse(name, body).expect("validate said ok, so parse does too");
-        if parsed.steps.len() > MAX_STEPS {
+        let max_steps = self.caps().max_workflow_steps.unwrap_or(MAX_STEPS);
+        if parsed.steps.len() > max_steps {
             return Ok(self.fail(format!(
-                "the workflow has {} steps, the most is {MAX_STEPS}",
+                "the workflow has {} steps, the most is {max_steps} (busfactory mcp --max-workflow-steps changes it)",
                 parsed.steps.len()
             )));
         }

@@ -297,6 +297,9 @@ pub struct McpArgs {
     /// What the runs of this process may cost in total (default limits.max_cost_usd; needs --allow run)
     #[arg(long, value_name = "USD")]
     pub max_cost_usd: Option<f64>,
+    /// Most steps workflow_create and workflow_update accept (default 32; needs --allow write)
+    #[arg(long, value_name = "N")]
+    pub max_workflow_steps: Option<usize>,
     /// Do not put the "written through busfactory mcp" line at the top of written workflows
     #[arg(long)]
     pub no_provenance: bool,

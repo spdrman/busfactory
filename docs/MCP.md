@@ -34,6 +34,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow run` | `workflow_run`, `agent_run`, `run_status`, `run_cancel` and `workflow_resume` | yes |
 | `--allow-tool <pattern>` | pre-approves a tool for runs (the only pre-approvals a run gets) | yes |
 | `--max-runs N`, `--max-concurrent-runs N`, `--max-cost-usd X` | the run caps below (10, 1 and `limits.max_cost_usd`); need `--allow run` | yes |
+| `--max-workflow-steps N` | the most steps `workflow_create` and `workflow_update` accept (default 32, at least 1); needs `--allow write`. The 64 KiB size cap does not move | yes |
 | `--no-provenance` | leave the `# written through busfactory mcp` line out of written files | yes |
 | `--confirm elicit\|never` | whether a write or a run asks you first when the client can be asked; `elicit` is the default, see Confirmation | yes |
 | `--allow session-list` | `session_list`: the live terminal sessions you can reach | yes |
@@ -104,7 +105,7 @@ Left out on purpose: `sessions list` (it asks the `claude` binary for its sessio
 `create` is idempotent and not destructive; `update` is destructive. What a write has to pass, in this order, with nothing on the disk until the last step:
 
 * The name matches `^[a-z0-9][a-z0-9_-]{0,63}$`. It is a name, never a path: `../x`, `/etc/x`, `~x`, `X` and 65 characters are refused.
-* The text is at most 64 KiB and 32 steps, and `workflow_validate`'s checks pass with no errors (warnings come back in the result). Text a redactor would change, a credential, is refused and never echoed.
+* The text is at most 64 KiB (65536 bytes) and 32 steps (`--max-workflow-steps N` at startup changes the step cap, nothing a client sends does; the size cap is fixed), and `workflow_validate`'s checks pass with no errors (warnings come back in the result). `busfactory workflow validate` and `workflow_validate` warn when a workflow is over either number and name it, so a file the CLI runs but `workflow_create` would refuse is not a surprise. Text a redactor would change, a credential, is refused and never echoed.
 * A step with a `gate` is refused unless the server was started with `--allow gates`. A gate is a shell command busfactory runs as you when the chain reaches that step, so a remote author writing one is writing code that runs later. `workflow_validate` and `workflow_dry_run` always show the command text.
 * The directory is the scope's `workflows` directory, resolved through symlinks, and it has to land exactly where it should: a symlink out of it is refused, and so is a workflow file that is itself a link. The user directory is created when missing; the project scope needs `.busfactory/` to exist already.
 * The file is written with the atomic write (a temp file under a random name made with `O_CREAT|O_EXCL`, so a symlink planted in the directory is never written through; fsync; rename; then a check that the result is a plain file), mode 0600, and starts with `# written through busfactory mcp, <time>`. An update keeps the line the file already had instead of adding another.
