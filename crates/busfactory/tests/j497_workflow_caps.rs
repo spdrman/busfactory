@@ -26,6 +26,8 @@ fn j497_zero_steps_is_a_usage_error() {
     let home = xdg_temp();
     let out = common::busfactory(home.path(), &["mcp", "--allow", "write", "--max-workflow-steps", "0"]);
     assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
+    // an unknown flag exits 2 too, so the message has to be the one about the number
+    assert!(common::stderr(&out).contains("at least 1"), "{}", common::stderr(&out));
 }
 
 #[test]
