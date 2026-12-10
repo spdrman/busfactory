@@ -8,7 +8,8 @@ description: Use when the user wants to see or drive a running busfactory termin
 The `busfactory` MCP server of this plugin connects to the busfactory TUI that is already running on this machine.
 Its tools show up as `mcp__plugin_busfactory_busfactory__*`.
 
-Reading the list and the status is free: `session_list` and `session_status` work without anyone accepting anything and never take the controller slot. `session_transcript` is a read too, but it takes the slot (see below).
+Reading is free for `session_list` and `session_status`: they work without anyone accepting anything and never take the controller slot.
+The transcript is a read that does take the slot (see below).
 
 What acts on the session needs the person at the busfactory keyboard:
 1. In busfactory, type `/attach control present on` (panels), `/attach control attach on` (attached workflow steps) and,
