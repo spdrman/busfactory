@@ -37,7 +37,7 @@ pub(crate) const TOOLS: [(&str, &str, bool, &str); 7] = [
     ("session_send", "session-send", true, "Send a prompt to the live session's lead, as if typed on its prompt line. It shows on the user's screen tagged as sent through MCP. A slash line is refused: use session_command."),
     ("session_command", "session-command", true, "Run a slash command line in the live session (/model haiku, /workflow run x ...), through the same parser as typing, with the same refusals."),
     ("session_cancel", "session-cancel", true, "Cancel a run of the live session, named by id, id prefix, agent or lead. On the lead the user is asked first, at the keyboard."),
-    ("session_transcript", "session-transcript", false, "A run's transcript (the lead's by default) and the session log rows, redacted and wrapped as data."),
+    ("session_transcript", "session-transcript", false, "A run's transcript (the lead's by default) and the session log rows, redacted and wrapped as data. The log is the last `limit` rows (default 100, newest last), only those at or after `since` (ms since the epoch), as plain JSON {at, actor, text, ...}."),
     ("session_permission", "permission", true, "Answer the permission prompt the live session shows (allow, allow_session or deny). Works only when the session was started with --control-permission."),
 ];
 
@@ -47,7 +47,10 @@ fn input_schema(tool: &str) -> Value {
         "session_send" => (json!({ "text": string }), vec!["text"]),
         "session_command" => (json!({ "line": string }), vec!["line"]),
         "session_cancel" => (json!({ "run": string }), vec!["run"]),
-        "session_transcript" => (json!({ "run": string }), vec![]),
+        "session_transcript" => (
+            json!({ "run": string, "limit": { "type": "integer", "minimum": 0 }, "since": { "type": "integer" } }),
+            vec![],
+        ),
         "session_permission" => (
             json!({ "id": string, "decision": { "type": "string", "enum": ["allow", "allow_session", "deny"] } }),
             vec!["id", "decision"],
@@ -125,11 +128,30 @@ impl Server {
                 json!({ "op": "cancel", "run": text(name, m, "run")? })
             }
             "session_transcript" => {
-                let m = arguments(name, args, &[], &["run"])?;
-                match m.get("run") {
-                    Some(_) => json!({ "op": "transcript", "run": text(name, m, "run")? }),
-                    None => json!({ "op": "transcript" }),
+                let m = arguments(name, args, &[], &["run", "limit", "since"])?;
+                let mut request = json!({ "op": "transcript" });
+                if m.contains_key("run") {
+                    request["run"] = json!(text(name, m, "run")?);
                 }
+                if let Some(v) = m.get("limit") {
+                    let Some(n) = v.as_u64() else {
+                        return Err(ErrorData::invalid_params(
+                            format!("{name}: limit must be a non-negative integer"),
+                            None,
+                        ));
+                    };
+                    request["limit"] = json!(n);
+                }
+                if let Some(v) = m.get("since") {
+                    let Some(n) = v.as_i64() else {
+                        return Err(ErrorData::invalid_params(
+                            format!("{name}: since must be an integer (ms since the epoch)"),
+                            None,
+                        ));
+                    };
+                    request["since"] = json!(n);
+                }
+                request
             }
             "session_permission" => {
                 let m = arguments(name, args, &["id", "decision"], &[])?;

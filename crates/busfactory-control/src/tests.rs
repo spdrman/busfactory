@@ -452,6 +452,21 @@ fn the_link_round_trips_and_every_answer_is_redacted() {
 }
 
 #[test]
+fn j495_the_transcript_request_carries_limit_and_since_to_the_ask() {
+    let (l, _ep) = live("01JCLINK00000000000000000B");
+    let link = Link::new(l.dir.clone(), None);
+    let got = link
+        .call(
+            "editor",
+            json!({"op": "transcript", "limit": 5, "since": 1796863100042_i64}),
+        )
+        .unwrap();
+    let ask = got["ask"].as_str().unwrap();
+    assert!(ask.contains("limit: Some(5)"), "{ask}");
+    assert!(ask.contains("since: Some(1796863100042)"), "{ask}");
+}
+
+#[test]
 fn without_an_id_the_link_takes_the_only_live_session_and_refuses_when_there_are_several() {
     let (_run, dir) = sessions();
     let rt = runtime();
