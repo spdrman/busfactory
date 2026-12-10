@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use busfactory_core::attach::{Accepted, Shown};
 use busfactory_core::remote::{client_name, Ask, Remote};
-use busfactory_core::state::value::{as_list, as_str, get};
+use busfactory_core::state::value::{as_i64, as_list, as_str, get, value_to_json};
 use busfactory_core::state::{run_key, PERMISSIONS_OPEN};
 use busfactory_core::{
     App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId, RunId,
@@ -32,8 +32,8 @@ use crate::ui::Ui;
 
 /// The most of a transcript one read returns: its last 32 KiB.
 const TRANSCRIPT_MAX: usize = 32 * 1024;
-/// Session log rows one read returns, newest last.
-const LOG_ROWS: usize = 200;
+/// Session log rows one read returns without a `limit`, newest last.
+const LOG_ROWS: usize = 100;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -408,8 +408,14 @@ pub fn status<G: Graph>(
     })
 }
 
-/// A run's transcript as text (its last 32 KiB) and the session log's last rows.
-pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, String> {
+/// A run's transcript as text (its last 32 KiB) and the session log's last `limit` rows (100 by
+/// default, newest last) at or after `since`, as plain JSON (#495).
+pub fn transcript<G: Graph>(
+    app: &App<G>,
+    run: Option<&str>,
+    limit: Option<usize>,
+    since: Option<i64>,
+) -> Result<Json, String> {
     let cx = Context::read(&app.graph);
     let id = resolve(run, &cx)?;
     let mut text = String::new();
@@ -428,16 +434,18 @@ pub fn transcript<G: Graph>(app: &App<G>, run: Option<&str>) -> Result<Json, Str
         }
         text = text[start..].to_owned();
     }
-    let log: Vec<Json> = app
+    let mut log: Vec<Json> = app
         .store
-        .log_rows(LOG_ROWS)
+        .log_rows(usize::MAX)
         .iter()
+        .filter(|r| since.is_none_or(|t| get(r, "at").and_then(as_i64).is_some_and(|at| at >= t)))
         .map(|r| {
-            let mut row = serde_json::to_value(r).unwrap_or(Json::Null);
+            let mut row = value_to_json(r);
             mask_json(&mut row);
             row
         })
         .collect();
+    log.drain(..log.len().saturating_sub(limit.unwrap_or(LOG_ROWS)));
     Ok(
         json!({"run": id.to_string(), "transcript": text, "bytes": total, "cut": total > TRANSCRIPT_MAX, "log": log}),
     )
@@ -680,7 +688,7 @@ pub fn handle<G: Graph>(
                     }
                 }
                 Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
-                Ask::Transcript { run } => transcript(app, run.as_deref()),
+                Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
