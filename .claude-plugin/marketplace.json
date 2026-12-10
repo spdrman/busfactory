@@ -1,0 +1,14 @@
+{
+  "name": "busfactory",
+  "description": "Claude Code plugins for busfactory.",
+  "owner": {
+    "name": "spdrman"
+  },
+  "plugins": [
+    {
+      "name": "busfactory",
+      "source": "./integrations/claude-code/busfactory",
+      "description": "Talk to a running busfactory over MCP: session list, status, send, command, cancel, transcript, panels and attach."
+    }
+  ]
+}
