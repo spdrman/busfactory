@@ -572,7 +572,7 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 {"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
 ```
 
-The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server does not start. A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
+The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server cannot make its client. On a terminal it exits with the message. Anywhere else (a client that started it) it starts without the devq tools, puts the reason (the config path and what is missing, such as `client.token_file`) in the `instructions` of the `initialize` answer, and refuses each `devq_*` call with the same sentence (#493). A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
 
 | Tool | Takes | Gives |
 |---|---|---|
