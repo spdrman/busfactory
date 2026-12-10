@@ -34,6 +34,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow run` | `workflow_run`, `agent_run`, `run_status`, `run_cancel` and `workflow_resume` | yes |
 | `--allow-tool <pattern>` | pre-approves a tool for runs (the only pre-approvals a run gets) | yes |
 | `--max-runs N`, `--max-concurrent-runs N`, `--max-cost-usd X` | the run caps below (10, 1 and `limits.max_cost_usd`); need `--allow run` | yes |
+| `--max-workflow-steps N` | the most steps `workflow_create` and `workflow_update` accept (default 32, at least 1); needs `--allow write`. The 64 KiB size cap does not move | yes |
 | `--no-provenance` | leave the `# written through busfactory mcp` line out of written files | yes |
 | `--confirm elicit\|never` | whether a write or a run asks you first when the client can be asked; `elicit` is the default, see Confirmation | yes |
 | `--allow session-list` | `session_list`: the live terminal sessions you can reach | yes |
@@ -104,7 +105,7 @@ Left out on purpose: `sessions list` (it asks the `claude` binary for its sessio
 `create` is idempotent and not destructive; `update` is destructive. What a write has to pass, in this order, with nothing on the disk until the last step:
 
 * The name matches `^[a-z0-9][a-z0-9_-]{0,63}$`. It is a name, never a path: `../x`, `/etc/x`, `~x`, `X` and 65 characters are refused.
-* The text is at most 64 KiB and 32 steps, and `workflow_validate`'s checks pass with no errors (warnings come back in the result). Text a redactor would change, a credential, is refused and never echoed.
+* The text is at most 64 KiB (65536 bytes) and 32 steps (`--max-workflow-steps N` at startup changes the step cap, nothing a client sends does; the size cap is fixed), and `workflow_validate`'s checks pass with no errors (warnings come back in the result). `busfactory workflow validate` and `workflow_validate` warn when a workflow is over either number and name it, so a file the CLI runs but `workflow_create` would refuse is not a surprise. Steps whose summary nothing reads come back as one warning that lists their step numbers (the first one is its `step`), not one per step; a step that ends a branch on purpose says `output = "none"` and is left out of it. Text a redactor would change, a credential, is refused and never echoed.
 * A step with a `gate` is refused unless the server was started with `--allow gates`. A gate is a shell command busfactory runs as you when the chain reaches that step, so a remote author writing one is writing code that runs later. `workflow_validate` and `workflow_dry_run` always show the command text.
 * The directory is the scope's `workflows` directory, resolved through symlinks, and it has to land exactly where it should: a symlink out of it is refused, and so is a workflow file that is itself a link. The user directory is created when missing; the project scope needs `.busfactory/` to exist already.
 * The file is written with the atomic write (a temp file under a random name made with `O_CREAT|O_EXCL`, so a symlink planted in the directory is never written through; fsync; rename; then a check that the result is a plain file), mode 0600, and starts with `# written through busfactory mcp, <time>`. An update keeps the line the file already had instead of adding another.
@@ -226,11 +227,11 @@ The session tools act on a terminal session that is already open (`busfactory` o
 | Tool | What it does |
 |---|---|
 | `session_list` | `{sessions:[{id, cwd, lead, model, started}]}`, oldest first |
-| `session_status` | `{lead, cards:[{run, agent, model, status, via?, client?}], permissions:[{id, run, agent, tool, summary}], client}` |
-| `session_send {text}` | the text as a prompt on my prompt line: a message to the running lead, or the lead's first prompt. A slash line is refused (use `session_command`) |
+| `session_status` | `{lead, cards:[{run, agent, model, status, via?, client?}], permissions:[{id, run, agent, tool, summary}], client, queued:[{send, position, run, client, text}]}`; `queued` lists the prompts sent while the lead is at work, until it is done |
+| `session_send {text}` | the text as a prompt on my prompt line: a message to the running lead, or the lead's first prompt. The answer is `{accepted, messages, send, run, position, lead_busy}`: `send` counts the sends of this session, `run` is the run the prompt belongs to (a run it started, else the lead's), and `position` is 0 when it started or the lead is idle, else its place in `session_status`'s `queued` list. A slash line is refused (use `session_command`) |
 | `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), a screen or menu with live letter keys: `/workflow list`, `/workflow show <name>`, `/agents`, `/accounts`, `/model` and `/log` are answered with structured content read from the session and nothing opens on my screen, and the ones that have no answer yet (`/runs`, `/sessions`, `/tap`, `/devq`, `/login`) or that move the focus are refused even when I am idle because my next keystroke would drive them; every refusal names the MCP tool that covers the command, or says that none does yet, and an answered line is tagged `mcp` in the session log, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
 | `session_cancel {run}` | `/cancel @<run>` as typed: an id, a prefix of one, an agent or `lead`. A worker is cancelled at once; the lead asks first, so a client cannot cancel it (only the keyboard answers a confirmation) |
-| `session_transcript {run?}` | the run's transcript (the lead's without `run`), its last 32 KiB, wrapped as data with busfactory's markers escaped, and the last 200 session log rows |
+| `session_transcript {run?, limit?, since?}` | the run's transcript (the lead's without `run`), its last 32 KiB, wrapped as data with busfactory's markers escaped, and the session log as plain JSON rows (`{"at", "actor", "text", ...}`, no graph tags): the last `limit` rows (100 without it, newest last) at or after `since` (ms since the epoch) |
 | `session_permission {id, decision}` | answers the permission prompt my screen shows (`allow`, `allow_session`, `deny`). Only with `--allow permission` here **and** a session started with `busfactory --control-permission`; without the second, the session refuses and the prompt stays mine |
 
 **Which session.** `--session <id>` names one. Without it the server uses the only live session, and when there are several it refuses each call and lists them (id, directory, start time), so a client never lands in the wrong one by accident. No session is looked up or connected to until the first session call.
@@ -268,6 +269,19 @@ not the agent's tool list of a workflow step: the `tools`, `requires` and `[appr
 What bounds it is what the session was allowed to do in its own settings. To keep that visible, the session declares what
 its steps need with `busfactory_attach {requires: [...]}` (ten entries at most), and the accept prompt shows it
 (`needs Read, Bash(git diff:*)`). It is information for the person at the keyboard, not a grant.
+
+## Claude Code plugin
+
+The repo carries a Claude Code plugin that loads `busfactory mcp` in any Claude Code session, so the tools show up as native tools without a per-project `claude mcp add`. Install it from a checkout (or the repo URL):
+
+```
+claude plugin marketplace add <path to this repo>
+claude plugin install busfactory@busfactory
+```
+
+The plugin lives in `integrations/claude-code/busfactory/`. Its `.mcp.json` starts `bin/bf-mcp.sh`, which runs `busfactory mcp --client-name claude-<pid>`, so every Claude process gets its own client name and two sessions never collide on it (the session takes one connection per name). The wrapper uses the `busfactory` on your PATH, or `BUSFACTORY_BIN`.
+
+By default it grants `session-list`, `session-status`, `session-send`, `session-command`, `session-cancel`, `session-transcript`, `permission`, `attach` and `present`; `BUSFACTORY_MCP_CAPS` (comma separated) replaces that list. `session_list` and `session_status` need no accept. What acts on the session waits for you at the busfactory keyboard: type `/attach control present on` for panels, `/attach control attach on` for attached steps and `/attach control permission on` if you want a client to answer permission prompts, then accept the first request from `claude-<pid>` in the pop-up. One controller at a time: `session_send`, `session_command`, cancel, permission, `session_transcript` and panels (`session_present`) take the slot, and `session_list`, `session_status` and attach never do. The plugin also ships a skill that tells Claude all of this. `tools/release-gate/check-claude-plugin.sh` checks the manifests, the wrapper and that every capability it grants is one `--allow` accepts.
 
 ## Attached sessions (Phase 1 spike, #322)
 
@@ -605,7 +619,7 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 {"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
 ```
 
-The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server does not start. A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
+The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server cannot make its client. On a terminal it exits with the message. Anywhere else (a client that started it) it starts without the devq tools, puts the reason (the config path and what is missing, such as `client.token_file`) in the `instructions` of the `initialize` answer, and refuses each `devq_*` call with the same sentence (#493). A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
 
 | Tool | Takes | Gives |
 |---|---|---|

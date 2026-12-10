@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "busfactory": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/bf-mcp.sh",
+      "args": []
+    }
+  }
+}

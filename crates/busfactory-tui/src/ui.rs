@@ -922,6 +922,10 @@ pub struct Ui {
     pub connected: Vec<String>,
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
+    /// How many prompts clients have sent through `session_send`, and those still waiting on a
+    /// busy lead, for `session_status` (#494).
+    pub sends: u64,
+    pub queued: Vec<serde_json::Value>,
     /// The panel an attached agent put up, until Esc.
     pub presented: Option<busfactory_core::attach::Presented>,
     /// What is typed in the connect request's pop-up, and what its last try said (#474).
@@ -979,6 +983,8 @@ impl Ui {
             remote: None,
             connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
+            sends: 0,
+            queued: Vec::new(),
             presented: None,
             popup_typed: String::new(),
             popup_note: String::new(),

@@ -91,7 +91,7 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "default_model", "models"])})
         }
         Command::OpenTranscript(run) => {
-            return Some(crate::remote::transcript(app, Some(&run.to_string())))
+            return Some(crate::remote::transcript(app, Some(&run.to_string()), None, None))
         }
         _ => return None,
     };
