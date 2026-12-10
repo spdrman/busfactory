@@ -21,6 +21,9 @@ use ulid::Ulid;
 
 /// How long a request waits for the keyboard.
 pub const ACCEPT_WITHIN: Duration = Duration::from_secs(60);
+/// How long a request is kept after its client's connection closed (#492), so a client that makes
+/// one call per process can come back and be answered from the same request.
+pub const LEFT_GRACE: Duration = Duration::from_secs(120);
 /// A lineage this long (or longer) cannot attach: a busfactory session may be driven by an agent
 /// that is itself driven by none, so a chain has depth 1 at most.
 pub const MAX_LINEAGE: usize = 1;
@@ -157,8 +160,16 @@ pub enum Shown {
 
 #[derive(Debug)]
 pub enum Accepted {
-    Attached { id: String, client: String },
+    Attached {
+        id: String,
+        client: String,
+    },
     Present(Presented),
+    /// The client's connection had closed before the keyboard answered (#492): it is accepted,
+    /// and it is attached or shown when it asks again.
+    Left {
+        client: String,
+    },
 }
 
 enum Wants {
@@ -178,6 +189,8 @@ struct Pending {
     code: String,
     client: String,
     since: Instant,
+    /// When the client's connection closed with this request still waiting (#492).
+    left: Option<Instant>,
     wants: Wants,
 }
 
@@ -207,6 +220,8 @@ pub struct Waiting {
     pub client: String,
     pub wants: &'static str,
     pub code: String,
+    /// The client's connection closed before anyone answered (#492).
+    pub left: bool,
 }
 
 /// The hash a token is kept as: the boot nonce and the client name go in with it, so a token is
@@ -445,6 +460,7 @@ impl Attachments {
                 Wants::Present(_) => "show panels",
             },
             code: p.code.clone(),
+            left: p.left.is_some(),
         })
     }
 
@@ -532,6 +548,7 @@ impl Attachments {
             return Err("/attach revoke <client>".into());
         }
         self.grants.retain(|g| g.client != client);
+        self.pending.take_if(|p| p.client == client);
         let mut notes = self.detach(client);
         if let Some(k) = &self.kick {
             let _ = k.send(client.to_owned());
@@ -596,11 +613,39 @@ impl Attachments {
             }
             return Ok(out);
         }
-        if let Some(p) = &self.pending {
+        // Accepted while its connection was closed (#492): it attaches now, with the token.
+        if let Some(g) = self
+            .grants
+            .iter()
+            .find(|g| g.client == client && g.attach && g.handout.is_some())
+        {
+            let (cwd, model) = (g.cwd.clone(), g.model.clone());
+            self.pool.with(|p| p.register(client, &cwd, &model, None))?;
+            let id = format!("att-{}", Ulid::new());
+            self.attachments.push(Attachment {
+                id: id.clone(),
+                client: client.to_owned(),
+                requires: requires
+                    .iter()
+                    .take(10)
+                    .map(|r| clean(r, 60, false))
+                    .collect(),
+            });
+            let mut out = json!({"status": "attached", "attachment": id});
+            if let Some(token) = self.take_token(client) {
+                out["client_token"] = json!(token);
+            }
+            return Ok(out);
+        }
+        if let Some(p) = self.pending.as_mut() {
             if p.client != client {
                 return Err(format!("busy: {} is waiting for the keyboard", p.client));
             }
             if matches!(p.wants, Wants::Attach { .. }) {
+                // Back after a closed connection: the same request and code, and a fresh minute.
+                if p.left.take().is_some() {
+                    p.since = now;
+                }
                 return Ok(json!({"status": "pending", "code": p.code}));
             }
         }
@@ -609,6 +654,7 @@ impl Attachments {
             code: code.clone(),
             client: client.to_owned(),
             since: now,
+            left: None,
             wants: Wants::Attach {
                 label: clean(label.unwrap_or(""), 40, false),
                 pid: who.0,
@@ -677,6 +723,7 @@ impl Attachments {
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         );
+        let left = p.left.is_some();
         let (attach, present) = (
             matches!(p.wants, Wants::Attach { .. }),
             matches!(p.wants, Wants::Present(_)),
@@ -699,6 +746,12 @@ impl Attachments {
             present: present || old.is_some_and(|o| o.1),
             handout: Some(token),
         });
+        if left {
+            if present {
+                self.presenter = Some(p.client.clone());
+            }
+            return Ok(Accepted::Left { client: p.client });
+        }
         Ok(match p.wants {
             Wants::Attach { requires, .. } => {
                 let id = format!("att-{}", Ulid::new());
@@ -987,11 +1040,10 @@ impl Attachments {
     /// Ends what ran out of time. The notes are rows for the log.
     pub fn expire(&mut self, now: Instant) -> Vec<String> {
         let mut notes = Vec::new();
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| now.saturating_duration_since(p.since) > ACCEPT_WITHIN)
-        {
+        if self.pending.as_ref().is_some_and(|p| match p.left {
+            Some(left) => now.saturating_duration_since(left) > LEFT_GRACE,
+            None => now.saturating_duration_since(p.since) > ACCEPT_WITHIN,
+        }) {
             if let Some(p) = self.pending.take() {
                 notes.push(format!(
                     "{} request timed out waiting for the keyboard; nothing changed",
@@ -1011,12 +1063,17 @@ impl Attachments {
         notes
     }
 
+    /// The client's connection closed. A request of its that still waits is kept for [`LEFT_GRACE`]
+    /// (#492) and the pop-up says it left; [`Attachments::detach`] does not touch it.
+    pub fn client_left(&mut self, client: &str, now: Instant) {
+        if let Some(p) = self.pending.as_mut().filter(|p| p.client == client) {
+            p.left.get_or_insert(now);
+        }
+    }
+
     /// The client is gone: the attachment ends and its open steps are unavailable.
     pub fn detach(&mut self, client: &str) -> Vec<String> {
         let mut notes = Vec::new();
-        if self.pending.as_ref().is_some_and(|p| p.client == client) {
-            self.pending = None;
-        }
         if self.presenter.as_deref() == Some(client) {
             self.presenter = None;
         }
@@ -1095,14 +1152,22 @@ impl Attachments {
         if self.presenter.as_deref() == Some(client) {
             return Ok(Shown::Now(panel));
         }
-        if let Some(p) = &self.pending {
-            return Err(format!("busy: {} is waiting for the keyboard", p.client));
+        if let Some(p) = self.pending.as_mut() {
+            if p.client != client || !matches!(p.wants, Wants::Present(_)) || p.left.is_none() {
+                return Err(format!("busy: {} is waiting for the keyboard", p.client));
+            }
+            // Back after a closed connection (#492): the same request and code, and a fresh minute.
+            (p.left, p.since) = (None, now);
+            return Ok(Shown::Pending {
+                code: p.code.clone(),
+            });
         }
         let code = code();
         self.pending = Some(Pending {
             code: code.clone(),
             client: client.to_owned(),
             since: now,
+            left: None,
             wants: Wants::Present(panel),
         });
         Ok(Shown::Pending { code })

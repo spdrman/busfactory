@@ -506,6 +506,7 @@ pub fn handle<G: Graph>(
             if ui.remote.as_deref() == Some(name.as_str()) {
                 ui.remote = None;
             }
+            ui.attach.client_left(&name, Instant::now());
             for note in ui.attach.detach(&name) {
                 note_row(app, step, &name, note)?;
             }
@@ -1030,6 +1031,16 @@ pub fn keyboard<G: Graph>(
                     "panels allowed at the keyboard, showing the first one".into(),
                 );
                 Ok(format!("showing a panel from {client}; Esc closes it"))
+            }
+            Ok(Accepted::Left { client }) => {
+                let _ = note_row(
+                    app,
+                    step,
+                    &client,
+                    "accepted at the keyboard after it left, it attaches or shows when it asks again"
+                        .into(),
+                );
+                Ok(format!("{client} is accepted, it left and is answered when it asks again"))
             }
             Err(why) => Err(why),
         },
