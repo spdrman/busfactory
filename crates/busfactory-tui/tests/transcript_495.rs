@@ -10,6 +10,8 @@ use serde_json::Value as Json;
 
 fn rig(rows: u64) -> Rig {
     let mut app = session();
+    // The session starts with a row or two of its own; these tests count only theirs.
+    app.store.log_clear();
     for i in 0..rows {
         log_row(&mut app, 1000 + i, "mcp", &format!("row {i}"), vec![]);
     }
