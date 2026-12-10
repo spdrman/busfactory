@@ -237,7 +237,7 @@ fn j496_the_one_step_not_marked_is_still_named_alone() {
 
 #[test]
 fn j496_a_native_step_may_say_none_but_not_json() {
-    let native = |out: &str| format!("[[step]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nagent = \"general\"\nprompt = \"b\"\nmode = \"native\"\nparent = \"explore\"\noutput = \"{out}\"\n");
+    let native = |out: &str| format!("[[step]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n");
     assert!(Workflow::parse("t", &native("none")).is_ok());
     assert!(Workflow::parse("t", &native("json")).is_err());
 }

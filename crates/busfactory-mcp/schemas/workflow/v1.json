@@ -118,10 +118,11 @@
             ]
           },
           "output": {
-            "description": "summary (the default) or json, which a route can check with <step>.artifact_valid.",
+            "description": "summary (the default), json, which a route can check with <step>.artifact_valid, or none, which marks a step as a leaf on purpose so validation does not warn that nothing reads its summary.",
             "enum": [
               "summary",
-              "json"
+              "json",
+              "none"
             ]
           }
         }

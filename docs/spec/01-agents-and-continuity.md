@@ -528,7 +528,7 @@ The format is still v1. Every field below is optional, and a file that uses none
 | `parent` | step | the key of an earlier step that launches this one; the plan records the lineage as native or busfactory-managed |
 | `requires` | step | capabilities the agent must have tools for: `repo_read`, `repo_write`, `shell`, `network`, `delegate`, `network_write`, `git_merge`, `destructive_tool` |
 | `isolation` | step | `git_worktree` for a busfactory-managed step that gets its own worktree |
-| `output` | step | `summary` (default) or `json`, which a route can test with `<step>.artifact_valid` |
+| `output` | step | `summary` (default), `json` (a route can test it with `<step>.artifact_valid`) or `none` (the step is a leaf on purpose, so `workflow validate` does not warn that nothing reads its summary) |
 | `[[route]] from, to, when, max_iterations` | top | explicit edges; `when` is `<step>.completed|failed|artifact_valid` with `!`, `&&`, `||` (default `<from>.completed`); `max_iterations` (1 to 10) makes a route back to an earlier step a bounded loop, counted every time it is taken in a run |
 | `[limits] max_agent_runs, max_parallel, max_wall_seconds` | top | the envelope; a workflow whose worst case can start more runs than `max_agent_runs` is refused |
 | `[approvals] required_for` | top | capabilities held for a person's yes; the plan lists which steps can reach each |
