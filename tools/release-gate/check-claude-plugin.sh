@@ -5,7 +5,7 @@
 # accepts, and when the marketplace points at a plugin folder that does not exist. Runs from anywhere in the
 # checkout, needs only POSIX sh and jq (no cargo). The capability sub-check reads the accepted values from
 # `busfactory mcp --help` of BUSFACTORY_BIN or the busfactory on PATH, and is skipped with a message when
-# there is none. Run by the lint job of release-verify.yml.
+# there is none, except when CI is set (then a missing binary fails). Run by the lint job of release-verify.yml after the build.
 #
 #   tools/release-gate/check-claude-plugin.sh
 set -u
@@ -69,7 +69,11 @@ else
   if [ -z "$caps" ]; then
     fail "$wrapper: no default CAPS line found"
   elif [ -z "$bin" ] || [ ! -x "$bin" ]; then
-    echo "SKIP: no busfactory binary on PATH or in BUSFACTORY_BIN, so the capabilities the wrapper grants are not checked against --allow"
+    if [ -n "${CI:-}" ]; then
+      fail "no busfactory binary on PATH or in BUSFACTORY_BIN, and CI is set, so the --allow cross-check cannot be skipped"
+    else
+      echo "SKIP: no busfactory binary on PATH or in BUSFACTORY_BIN, so the capabilities the wrapper grants are not checked against --allow"
+    fi
   else
     accepted=$("$bin" mcp --help 2>/dev/null | awk '
       /^ +--allow </ { on = 1; next }
