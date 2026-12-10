@@ -714,6 +714,7 @@ pub fn cases() -> Vec<Case> {
                     description: t.clone(),
                     agents: vec!["explore".into()],
                     error: None,
+                    runner: Some("chain".into()),
                     bundle: None,
                 }],
                 shown: Some(WorkflowShown {

@@ -80,9 +80,12 @@ pub fn apply<G: Graph>(
             let (_, mut line) = workflow::summarise(&raw, name, &roster);
             if found.bundle.is_some() {
                 line = format!("{line}, from {}", found.source());
-                if let Err(why) = found.runnable() {
-                    line = format!("{line}; not runnable: {why}");
-                }
+            }
+            // The same answer the CLI and MCP give (#499): the runner, or why neither can start it.
+            match found.runner() {
+                Ok("scheduler") => line = format!("{line}, runs on the scheduler"),
+                Ok(_) => {}
+                Err(why) => line = format!("{line}; not runnable: {why}"),
             }
             // A file can hold escape sequences; the modal draws none of them.
             let mut text =
