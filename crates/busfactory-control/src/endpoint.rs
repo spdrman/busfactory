@@ -329,8 +329,8 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         "transcript" => (
             Ask::Transcript {
                 run: v.get("run").and_then(Value::as_str).map(str::to_owned),
-                limit: None,
-                since: None,
+                limit: v.get("limit").and_then(Value::as_u64).map(|n| n as usize),
+                since: v.get("since").and_then(Value::as_i64),
             },
             false,
             true,
