@@ -1147,6 +1147,14 @@ pub fn connect_request(
     );
     line(buf, 2, &format!("type it here: {typed}_"), plain);
     line(buf, 3, note, Style::new().fg(th.warn));
+    if w.left {
+        line(
+            buf,
+            4,
+            "the client left before you answered; Enter still accepts it for when it asks again",
+            Style::new().fg(th.warn),
+        );
+    }
     line(
         buf,
         5,

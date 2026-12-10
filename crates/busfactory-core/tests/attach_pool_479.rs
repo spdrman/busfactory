@@ -292,7 +292,7 @@ fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_reque
     att.set_pool(pool.clone());
     for c in ["a", "b"] {
         let asked = att
-            .request_attach(c, None, &[], (None, Some("/w"), None), &[], now)
+            .request_attach(c, None, &[], (None, Some("/w"), None), &[], None, now)
             .unwrap();
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }

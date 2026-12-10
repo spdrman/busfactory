@@ -546,6 +546,7 @@ pub fn handle<G: Graph>(
             if ui.remote.as_deref() == Some(name.as_str()) {
                 ui.remote = None;
             }
+            ui.attach.client_left(&name, Instant::now());
             for note in ui.attach.detach(&name) {
                 note_row(app, step, &name, note)?;
             }
@@ -862,6 +863,7 @@ fn attached<G: Graph>(
     let now = Instant::now();
     Ok(match ask {
         Ask::Attach {
+            claim,
             label,
             lineage,
             pid,
@@ -875,6 +877,7 @@ fn attached<G: Graph>(
                 lineage,
                 (*pid, cwd.as_deref(), model.as_deref()),
                 requires,
+                claim.as_deref(),
                 now,
             ) {
                 Ok(mut out) => {
@@ -964,6 +967,7 @@ fn attached<G: Graph>(
             Err(why) => Err(why),
         },
         Ask::Present {
+            claim,
             title,
             message,
             columns,
@@ -984,7 +988,7 @@ fn attached<G: Graph>(
             }
             match ui
                 .attach
-                .present(client, title, message, columns, rows, now)
+                .present(client, title, message, columns, rows, claim.as_deref(), now)
             {
                 Ok(Shown::Now(panel)) => {
                     note_row(
@@ -1000,12 +1004,15 @@ fn attached<G: Graph>(
                     }
                     Ok(out)
                 }
-                Ok(Shown::Pending { code }) => {
+                Ok(Shown::Pending { claim, .. }) => {
                     if let Some(banner) = ui.attach.banner() {
                         note_row(app, step, client, banner)?;
                     }
-                    let _ = code;
-                    Ok(json!({"status": "pending"}))
+                    let mut out = json!({"status": "pending"});
+                    if let Some(claim) = claim {
+                        out["claim"] = json!(claim);
+                    }
+                    Ok(out)
                 }
                 Err(why) => Err(why),
             }
@@ -1100,6 +1107,16 @@ pub fn keyboard<G: Graph>(
                     "panels allowed at the keyboard, showing the first one".into(),
                 );
                 Ok(format!("showing a panel from {client}; Esc closes it"))
+            }
+            Ok(Accepted::Left { client }) => {
+                let _ = note_row(
+                    app,
+                    step,
+                    &client,
+                    "accepted at the keyboard after it left, it attaches or shows when it asks again"
+                        .into(),
+                );
+                Ok(format!("{client} is accepted, it left and is answered when it asks again"))
             }
             Err(why) => Err(why),
         },

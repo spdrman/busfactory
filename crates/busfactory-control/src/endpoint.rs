@@ -360,6 +360,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         "attach" => (
             Ask::Attach {
+                claim: v.get("claim").and_then(Value::as_str).map(str::to_owned),
                 label: v.get("label").and_then(Value::as_str).map(str::to_owned),
                 lineage: strings(v.get("lineage")),
                 pid: v.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()),
@@ -420,6 +421,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         }
         "present" => (
             Ask::Present {
+                claim: v.get("claim").and_then(Value::as_str).map(str::to_owned),
                 title: field("title")?,
                 message: v.get("message").and_then(Value::as_str).unwrap_or("").to_owned(),
                 columns: strings(v.get("columns")),

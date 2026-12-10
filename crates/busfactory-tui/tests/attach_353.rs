@@ -60,6 +60,7 @@ fn attached(r: &mut Rig) {
     call(
         r,
         Ask::Attach {
+            claim: None,
             label: None,
             lineage: vec![],
             pid: Some(4123),

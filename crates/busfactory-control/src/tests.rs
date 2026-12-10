@@ -263,6 +263,7 @@ fn a_peer_that_is_another_user_is_refused() {
 mod j474;
 mod j476;
 mod j479;
+mod j492;
 
 #[test]
 fn one_client_controls_the_session_at_a_time() {

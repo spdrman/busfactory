@@ -170,7 +170,7 @@ impl SchedulePort for Port {
 fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     let now = Instant::now();
     let asked = att
-        .request_attach(client, None, &[], (Some(4242), Some(cwd), None), &[], now)
+        .request_attach(client, None, &[], (Some(4242), Some(cwd), None), &[], None, now)
         .unwrap();
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
