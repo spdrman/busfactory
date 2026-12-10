@@ -332,23 +332,19 @@ fn without_the_flag_there_is_no_devq_tool() {
 fn the_config_flag_names_the_devq_config_and_a_bad_one_stops_the_start() {
     let home = xdg_temp();
     let config = home.path().join("devq.toml");
-    for (text, said) in [
-        ("[client]\nnope = 1\n", "nope"),
-        ("[client]\n", "token_file"),
-    ] {
-        std::fs::write(&config, text).unwrap();
-        let out = common::busfactory(
-            home.path(),
-            &["mcp", "--devq", "--config", config.to_str().unwrap()],
-        );
-        assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
-        assert!(out.stdout.is_empty());
-        assert!(
-            common::stderr(&out).contains(said),
-            "{}",
-            common::stderr(&out)
-        );
-    }
+    // A config with no token is #493: the server starts without the devq tools.
+    std::fs::write(&config, "[client]\nnope = 1\n").unwrap();
+    let out = common::busfactory(
+        home.path(),
+        &["mcp", "--devq", "--config", config.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", common::stderr(&out));
+    assert!(out.stdout.is_empty());
+    assert!(
+        common::stderr(&out).contains("nope"),
+        "{}",
+        common::stderr(&out)
+    );
 }
 
 #[test]
