@@ -16,7 +16,7 @@ use std::time::Instant;
 use busfactory_core::attach::{Accepted, Shown};
 use busfactory_core::remote::{client_name, Ask, Remote};
 use busfactory_core::state::value::{as_i64, as_list, as_str, get, value_to_json};
-use busfactory_core::state::{run_key, PERMISSIONS_OPEN};
+use busfactory_core::state::{run_key, PERMISSIONS_OPEN, RUNS_ORDER};
 use busfactory_core::{
     App, BusfactoryError, ClientEvent, Command, Decision, ModelTarget, Msg, PermissionId, RunId,
     Screen, UiIntent, WorkflowFile,
@@ -342,6 +342,27 @@ pub fn msgs(
             })])
         }
     }
+}
+
+/// Every run id in order (the lead is first), and the lead's id while it is at work.
+fn lead<G: Graph>(app: &App<G>) -> (Vec<String>, Option<String>) {
+    let runs: Vec<String> = app
+        .graph
+        .read_key(RUNS_ORDER)
+        .map_or(&[][..], as_list)
+        .iter()
+        .filter_map(as_str)
+        .map(str::to_owned)
+        .collect();
+    let at_work = runs.first().filter(|r| {
+        let status = app.graph.read_key(&run_key(r, "status"));
+        !matches!(
+            status.and_then(as_str),
+            Some("completed" | "partial" | "failed" | "cancelled" | "denied")
+        )
+    });
+    let at_work = at_work.cloned();
+    (runs, at_work)
 }
 
 /// One run as `session_status` shows it.
@@ -698,11 +719,20 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
-                Ask::Status => Ok(status(app, ui.remote.as_deref(), &ui.attach)),
+                Ask::Status => {
+                    let mut out = status(app, ui.remote.as_deref(), &ui.attach);
+                    // A send waits only while the lead is at work (#494).
+                    if lead(app).1.is_none() {
+                        ui.queued.clear();
+                    }
+                    out["queued"] = Json::Array(ui.queued.clone());
+                    Ok(out)
+                }
                 Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
+                        let before = app.graph.read_key(RUNS_ORDER).map_or(0, |l| as_list(l).len());
                         for m in msgs {
                             step(
                                 app,
@@ -712,7 +742,28 @@ pub fn handle<G: Graph>(
                                 },
                             )?;
                         }
-                        Ok(json!({"accepted": true, "messages": n}))
+                        let mut out = json!({"accepted": true, "messages": n});
+                        if let Ask::Send { text } = &ask {
+                            // The run the prompt belongs to, and where it stands (#494): a run it
+                            // started is at once; one for a busy lead is the lead's, waiting its turn.
+                            ui.sends += 1;
+                            let (runs, busy_lead) = lead(app);
+                            let started = runs.get(before..).and_then(<[String]>::last);
+                            if busy_lead.is_none() {
+                                ui.queued.clear();
+                            }
+                            let waits = started.is_none() && busy_lead.is_some();
+                            let position = if waits { ui.queued.len() + 1 } else { 0 };
+                            let run = started.or(runs.first()).cloned();
+                            if waits {
+                                ui.queued.push(json!({"send": ui.sends, "position": position, "run": run, "client": name, "text": short(text, 80)}));
+                            }
+                            out["send"] = json!(ui.sends);
+                            out["run"] = json!(run);
+                            out["position"] = json!(position);
+                            out["lead_busy"] = json!(busy_lead.is_some());
+                        }
+                        Ok(out)
                     }
                     Err(why) => {
                         // The refusal is on screen too; the line itself is not repeated.
