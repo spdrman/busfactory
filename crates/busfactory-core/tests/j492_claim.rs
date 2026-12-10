@@ -142,3 +142,32 @@ fn j492_a_grant_nobody_collects_expires_after_the_grace_time() {
         assert_eq!(out["client_token"].is_string(), collected, "{secs} s: {out}");
     }
 }
+
+#[test]
+fn j492_the_popup_names_the_process_that_came_back_with_the_claim() {
+    let mut a = Attachments::new(true, false);
+    let t = Instant::now();
+    let (claim, _) = asks_and_leaves(&mut a, t);
+    // The claim file is shared by every busfactory mcp under the name, so the re-ask can come from
+    // another process. The keyboard has to see the one it would attach.
+    let again = a
+        .request_attach("probe", None, &[], (Some(999), Some("/work/b"), None), &[], Some(&claim), t + Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(again["status"], "pending", "{again}");
+    let banner = a.banner().unwrap();
+    assert!(
+        banner.contains("pid 999") && banner.contains("/work/b") && !banner.contains("pid 4123"),
+        "the pop-up names the process that will be attached: {banner}"
+    );
+}
+
+#[test]
+fn j492_a_reask_without_leaving_says_how_long_the_request_still_waits() {
+    let mut a = Attachments::new(true, false);
+    let t = Instant::now();
+    let first = attach(&mut a, 4123, None, t).unwrap();
+    assert_eq!(first["expires_in"], 60, "{first}");
+    let again = attach(&mut a, 4123, None, t + Duration::from_secs(20)).unwrap();
+    assert_eq!(again["status"], "pending", "{again}");
+    assert_eq!(again["expires_in"], 40, "20 s of the minute are gone: {again}");
+}
