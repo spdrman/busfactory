@@ -95,6 +95,7 @@ fn keys(r: &mut Rig, codes: &[K]) {
 
 fn attach_ask() -> Ask {
     Ask::Attach {
+        claim: None,
         label: None,
         lineage: vec![],
         pid: Some(4123),
@@ -106,11 +107,27 @@ fn attach_ask() -> Ask {
 
 fn present_ask() -> Ask {
     Ask::Present {
+        claim: None,
         title: "the plan".into(),
         message: "three steps".into(),
         columns: vec![],
         rows: vec![],
     }
+}
+
+/// `ask` with the claim the client was given (or none: a process that only reuses the name).
+fn claimed(mut ask: Ask, given: Option<&str>) -> Ask {
+    if let Ask::Attach { claim, .. } | Ask::Present { claim, .. } = &mut ask {
+        *claim = given.map(str::to_owned);
+    }
+    ask
+}
+
+fn stranger_attach() -> Ask {
+    let Ask::Attach { label, lineage, cwd, requires, model, claim, .. } = attach_ask() else {
+        unreachable!()
+    };
+    Ask::Attach { label, lineage, pid: Some(999), cwd, requires, model, claim }
 }
 
 fn screen_code(r: &Rig) -> String {
@@ -133,11 +150,14 @@ fn accept_in_popup(r: &mut Rig) {
     keys(r, &script);
 }
 
-/// A client that asks and goes away at once, the way a one-call-per-process script does.
-fn asks_and_leaves(r: &mut Rig, ask: Ask) {
+/// A client that asks and goes away at once, the way a one-call-per-process script does. What it
+/// keeps is the claim the first answer gave it.
+fn asks_and_leaves(r: &mut Rig, ask: Ask) -> Option<String> {
     connect_as(r, "probe");
-    assert_eq!(call_as(r, "probe", ask).unwrap()["status"], "pending");
+    let out = call_as(r, "probe", ask).unwrap();
+    assert_eq!(out["status"], "pending");
     disconnect_as(r, "probe");
+    out["claim"].as_str().map(str::to_owned)
 }
 
 #[test]
@@ -157,7 +177,7 @@ fn j492_the_popup_stays_up_after_the_client_left_and_says_so() {
 #[test]
 fn j492_an_attach_accepted_after_the_client_left_is_answered_when_it_asks_again() {
     let mut r = rig(true, false);
-    asks_and_leaves(&mut r, attach_ask());
+    let claim = asks_and_leaves(&mut r, attach_ask());
     accept_in_popup(&mut r);
     assert!(
         !r.text().contains("Enter accepts"),
@@ -168,7 +188,7 @@ fn j492_an_attach_accepted_after_the_client_left_is_answered_when_it_asks_again(
         "nobody is connected to be attached"
     );
     connect_as(&mut r, "probe");
-    let out = call_as(&mut r, "probe", attach_ask()).unwrap();
+    let out = call_as(&mut r, "probe", claimed(attach_ask(), claim.as_deref())).unwrap();
     assert_eq!(out["status"], "attached", "{out}");
     assert!(out["client_token"].is_string(), "{out}");
     assert!(r.ui.attach.attached().is_some());
@@ -177,14 +197,14 @@ fn j492_an_attach_accepted_after_the_client_left_is_answered_when_it_asks_again(
 #[test]
 fn j492_a_panel_accepted_after_the_client_left_shows_when_it_asks_again() {
     let mut r = rig(false, true);
-    asks_and_leaves(&mut r, present_ask());
+    let claim = asks_and_leaves(&mut r, present_ask());
     accept_in_popup(&mut r);
     assert!(
         r.ui.presented.is_none(),
         "a panel never shows for a closed connection"
     );
     connect_as(&mut r, "probe");
-    let out = call_as(&mut r, "probe", present_ask()).unwrap();
+    let out = call_as(&mut r, "probe", claimed(present_ask(), claim.as_deref())).unwrap();
     assert_eq!(out["status"], "shown", "{out}");
     assert!(out["client_token"].is_string(), "{out}");
 }
@@ -193,12 +213,12 @@ fn j492_a_panel_accepted_after_the_client_left_shows_when_it_asks_again() {
 fn j492_the_typed_accept_works_after_the_client_left_too() {
     let mut r = rig(true, false);
     type_line(&mut r, "/attach popup off").unwrap();
-    asks_and_leaves(&mut r, attach_ask());
+    let claim = asks_and_leaves(&mut r, attach_ask());
     let code = screen_code(&r);
     type_line(&mut r, &format!("/attach accept {code}")).expect("not 'nothing is waiting'");
     connect_as(&mut r, "probe");
     assert_eq!(
-        call_as(&mut r, "probe", attach_ask()).unwrap()["status"],
+        call_as(&mut r, "probe", claimed(attach_ask(), claim.as_deref())).unwrap()["status"],
         "attached"
     );
 }
@@ -207,10 +227,10 @@ fn j492_the_typed_accept_works_after_the_client_left_too() {
 fn j492_asking_again_before_the_answer_gets_the_same_request_and_code() {
     for ask in [attach_ask(), present_ask()] {
         let mut r = rig(true, true);
-        asks_and_leaves(&mut r, ask.clone());
+        let claim = asks_and_leaves(&mut r, ask.clone());
         let code = screen_code(&r);
         connect_as(&mut r, "probe");
-        let out = call_as(&mut r, "probe", ask).unwrap();
+        let out = call_as(&mut r, "probe", claimed(ask, claim.as_deref())).unwrap();
         assert_eq!(out["status"], "pending", "{out}");
         assert_eq!(r.ui.attach.waiting().expect("still waiting").code, code);
         assert!(
@@ -242,4 +262,79 @@ fn j492_a_request_of_a_client_that_left_expires_after_the_grace_time() {
     assert!(type_line(&mut r, &format!("/attach accept {code}"))
         .unwrap_err()
         .contains("nothing is waiting"));
+}
+
+#[test]
+fn j492_the_first_pending_answer_carries_a_claim_and_the_reask_does_not_repeat_it() {
+    for ask in [attach_ask(), present_ask()] {
+        let mut r = rig(true, true);
+        let claim = asks_and_leaves(&mut r, ask.clone());
+        let claim = claim.expect("the first answer carries a claim");
+        assert!(claim.len() >= 32, "{claim}");
+        assert!(!r.text().contains(&claim), "the claim is never on the screen");
+        connect_as(&mut r, "probe");
+        let again = call_as(&mut r, "probe", claimed(ask, Some(&claim))).unwrap();
+        assert!(again.get("claim").is_none(), "{again}");
+    }
+}
+
+#[test]
+fn j492_a_second_process_under_the_same_name_does_not_inherit_the_left_request() {
+    for (ask, intruder) in [
+        (attach_ask(), stranger_attach()),
+        (present_ask(), present_ask()),
+    ] {
+        let mut r = rig(true, true);
+        let claim = asks_and_leaves(&mut r, ask.clone());
+        let code = screen_code(&r);
+        connect_as(&mut r, "probe");
+        let why = call_as(&mut r, "probe", intruder).unwrap_err();
+        assert!(why.contains("busy"), "{why}");
+        let waiting = r.ui.attach.waiting().expect("the request is still there");
+        assert_eq!((waiting.code.as_str(), waiting.left), (code.as_str(), true));
+        assert!(
+            r.text().contains("left before you answered"),
+            "it did not come back: {}",
+            r.text()
+        );
+        if let Some(banner) = r.ui.attach.banner().filter(|_| matches!(ask, Ask::Attach { .. })) {
+            assert!(banner.contains("pid 4123") && !banner.contains("999"), "{banner}");
+        }
+        let back = call_as(&mut r, "probe", claimed(ask, claim.as_deref())).unwrap();
+        assert_eq!(back["status"], "pending", "the claimant still can: {back}");
+        assert!(!r.ui.attach.waiting().unwrap().left);
+    }
+}
+
+#[test]
+fn j492_a_second_process_does_not_collect_what_was_accepted_while_the_client_was_away() {
+    for (ask, intruder) in [
+        (attach_ask(), stranger_attach()),
+        (present_ask(), present_ask()),
+    ] {
+        let mut r = rig(true, true);
+        asks_and_leaves(&mut r, ask);
+        accept_in_popup(&mut r);
+        connect_as(&mut r, "probe");
+        let out = call_as(&mut r, "probe", intruder).unwrap();
+        assert_eq!(out["status"], "pending", "it is asked like a stranger: {out}");
+        assert!(out.get("client_token").is_none(), "{out}");
+        assert!(r.ui.attach.attached().is_none() && r.ui.presented.is_none());
+        assert!(!r.ui.attach.presenting("probe"));
+    }
+}
+
+#[test]
+fn j492_an_accepted_grant_nobody_collects_expires() {
+    for ask in [attach_ask(), present_ask()] {
+        let mut r = rig(true, true);
+        let claim = asks_and_leaves(&mut r, ask.clone());
+        accept_in_popup(&mut r);
+        let t0 = Instant::now();
+        r.ui.attach.expire(t0 + Duration::from_secs(150));
+        connect_as(&mut r, "probe");
+        let out = call_as(&mut r, "probe", claimed(ask, claim.as_deref())).unwrap();
+        assert_eq!(out["status"], "pending", "asked again, not attached: {out}");
+        assert!(out.get("client_token").is_none(), "{out}");
+    }
 }
