@@ -317,7 +317,14 @@ fn hook(input: &str, marker: Option<&Path>) -> String {
         ),
     };
     let mut child = cmd.spawn().expect("sh");
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()).unwrap();
+    // With nothing to do the hook exits without reading, so the pipe can already be closed (#525).
+    if let Err(e) = std::io::Write::write_all(&mut child.stdin.take().unwrap(), input.as_bytes()) {
+        assert_eq!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe,
+            "write to the hook: {e}"
+        );
+    }
     let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),
@@ -371,4 +378,11 @@ fn the_stop_hook_example_asks_for_the_next_step_only_when_the_user_switched_it_o
     for banned in ["PermissionRequest", "Elicitation", "\"allow\"", "behavior"] {
         assert!(!script.contains(banned), "the hook must not touch {banned}");
     }
+}
+
+/// With attaching off the hook exits without reading its input, so the write can find the pipe closed.
+/// A large input makes that happen every time (#525).
+#[test]
+fn the_stop_hook_that_never_reads_its_input_is_not_a_failure_525() {
+    assert_eq!(hook(&"x".repeat(1 << 20), None), "");
 }

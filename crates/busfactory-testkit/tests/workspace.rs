@@ -472,6 +472,8 @@ fn the_lock_holds_no_version_with_a_known_advisory_fix_missed() {
         ("serde_json", [1, 0, 157]),
         // not an advisory: 0.2.18 and older are yanked, which deny.toml refuses (#457)
         ("pin-project-lite", [0, 2, 19]),
+        // not an advisory: 1.0.229 was yanked, and serde_core and serde_derive go with it (#525)
+        ("serde", [1, 0, 230]),
     ];
     // Every lock in the tree, not just the workspace's (#424): the crates outside it ship or run too.
     let mut dirs = vec![root()];
