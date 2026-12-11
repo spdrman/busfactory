@@ -706,11 +706,16 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
         let read = |j: usize| {
             let mut keys = Vec::new();
             let _ = scan(&file.steps[j].prompt, |_, key| keys.extend(key));
+            let by_id = raw.id.as_ref().map(|id| format!("steps.{id}.summary"));
             let named = format!("steps.{}.summary", raw.agent);
-            // A step of the same name in between hides this one from `steps.<agent>.summary`.
+            // A step of the same name in between hides this one from `steps.<agent>.summary`. Nothing
+            // hides an id: `parse` keeps it apart from every other id and agent.
             let hidden = file.steps[i + 1..j].iter().any(|s| s.agent == raw.agent);
-            keys.iter()
-                .any(|k| (j == i + 1 && *k == "prev.summary") || (*k == named && !hidden))
+            keys.iter().any(|k| {
+                (j == i + 1 && *k == "prev.summary")
+                    || by_id.as_deref() == Some(*k)
+                    || (*k == named && !hidden)
+            })
         };
         if n < file.steps.len() && raw.output != Output::None && !(i + 1..file.steps.len()).any(read) {
             unread.push(n);
@@ -718,7 +723,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                 None,
                 format!(
                     "nothing after this step reads its summary ({{{{prev.summary}}}} or {{{{steps.{}.summary}}}})",
-                    raw.agent
+                    raw.id.as_deref().unwrap_or(&raw.agent)
                 ),
             );
         }
@@ -758,7 +763,7 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                 step: Some(unread[0]),
                 field: None,
                 message: format!(
-                    "nothing after steps {} reads their summary ({{{{prev.summary}}}} or {{{{steps.<agent>.summary}}}}); \
+                    "nothing after steps {} reads their summary ({{{{prev.summary}}}} or {{{{steps.<key>.summary}}}}); \
                      set output = \"none\" on a step that ends a branch on purpose",
                     list.join(", ")
                 ),
