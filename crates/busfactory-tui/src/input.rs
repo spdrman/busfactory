@@ -696,6 +696,10 @@ impl Input {
         let tip = self.pinned.or(rested);
         let changed = tip != self.pointer.tip;
         self.pointer.tip = tip;
+        // Another tooltip, or none, starts at the top.
+        if changed || tip.is_none() {
+            self.pointer.tip_scroll = 0;
+        }
         changed
     }
 
@@ -789,6 +793,19 @@ impl Input {
                     }
                 }
                 self.prompt_anchor = None;
+            }
+            // A tooltip taller than the screen has the wheel while it is up.
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if drawn.tip_more > 0 && self.pointer.tip.is_some() =>
+            {
+                let at = self.pointer.tip_scroll.min(drawn.tip_more);
+                let notch = WHEEL_LINES as u16;
+                self.pointer.tip_scroll = if ev.kind == MouseEventKind::ScrollUp {
+                    at.saturating_sub(notch)
+                } else {
+                    (at + notch).min(drawn.tip_more)
+                };
+                out.redraw = true;
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let sideways = ev.modifiers.contains(KeyModifiers::SHIFT);

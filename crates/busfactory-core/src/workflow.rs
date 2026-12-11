@@ -4,7 +4,7 @@
 //! live, and `execute`, which walks the steps against a `StepHost`. The host is what actually
 //! starts a run and runs a gate; the `workflow` tool is the real one and a test brings its own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -622,7 +622,8 @@ pub struct Problem {
 const MARKERS: [&str; 6] = ["[hint]", "[run ", "[mcp ", "[hook ", "[web ", "[advisor]"];
 
 /// Everything `parse` rejects, plus the agents that `roster` does not have, and the warnings:
-/// a gate (it runs a shell command, so the text is quoted), a summary no later step reads, a
+/// a gate (it runs a shell command, so the text is quoted), a summary no later step reads, steps
+/// that look parallel but run one after another, a
 /// prompt with the shape of a busfactory marker, and an `on_fail` that will not do what it looks like.
 /// The same function backs `busfactory workflow validate` and the MCP tools.
 pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
@@ -634,8 +635,9 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
             message,
         });
     };
+    let mut parsed = None;
     match Workflow::parse(stem, text) {
-        Ok(_) => {}
+        Ok(wf) => parsed = Some(wf),
         Err(WorkflowError::Step { step, why }) => error(Some(step), None, why),
         Err(e) => error(None, None, e.to_string()),
     }
@@ -769,6 +771,75 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                 ),
             },
         );
+    }
+    // Steps that were meant to run side by side and will not (#515). Without routes the file is a
+    // chain: `parent` only records who launched a step.
+    if let Some(wf) = parsed {
+        // Native subagents run inside their parent's process, so they are not in the line.
+        let scheduled: Vec<usize> = (0..wf.steps.len()).filter(|&i| !wf.native(i)).collect();
+        let routed = !wf.routes.is_empty();
+        let mut children: BTreeMap<&str, usize> = BTreeMap::new();
+        if !routed {
+            for p in scheduled
+                .iter()
+                .filter_map(|&i| wf.steps[i].parent.as_deref())
+            {
+                *children.entry(p).or_default() += 1;
+            }
+        }
+        children.retain(|_, n| *n >= 3);
+        // The routes form one line when every step is on a level of its own.
+        let line = !routed || {
+            let dag = graph::Dag::of(&wf);
+            let mut level = vec![0; wf.steps.len()];
+            for &i in &dag.order {
+                for &t in &dag.next[i] {
+                    level[t] = level[t].max(level[i] + 1);
+                }
+            }
+            let levels: BTreeSet<usize> = scheduled.iter().map(|&i| level[i]).collect();
+            levels.len() == scheduled.len()
+        };
+        let max_parallel = wf.limits.and_then(|l| l.max_parallel).unwrap_or(1);
+        let message = if !children.is_empty() {
+            let who: Vec<String> = children
+                .iter()
+                .map(|(p, n)| format!("{n} steps have parent `{p}`"))
+                .collect();
+            let limit = if max_parallel > 1 {
+                format!(" (limits.max_parallel = {max_parallel} changes nothing)")
+            } else {
+                String::new()
+            };
+            let from = match children.keys().collect::<Vec<_>>()[..] {
+                [p] => format!("`{p}`"),
+                _ => "the parent".to_owned(),
+            };
+            Some(format!(
+                "{} and there is no [[route]], so they run one after another in file order{limit}: parent only records who launched a step. \
+                 To run them side by side, add a [[route]] from {from} to each of them and set [limits] max_parallel above 1",
+                who.join(", ")
+            ))
+        } else if max_parallel > 1 && line {
+            let why = if routed {
+                "the [[route]]s form a single line"
+            } else {
+                "there is no [[route]]"
+            };
+            Some(format!(
+                "limits.max_parallel = {max_parallel}, but {why}, so the steps run one after another; \
+                 add a [[route]] from one step to each step that should run beside the others"
+            ))
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            warn.push(Problem {
+                step: None,
+                field: None,
+                message,
+            });
+        }
     }
     // What `workflow_create` and `workflow_update` take (#497): the CLI runs a bigger one, so say so.
     if file.steps.len() > MAX_STEPS {

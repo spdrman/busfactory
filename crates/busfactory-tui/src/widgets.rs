@@ -5,6 +5,7 @@ use busfactory_graph::Value;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use ratatui::widgets::{Block, Borders, Clear, Widget};
 
 use crate::hit::Segment;
@@ -89,21 +90,33 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
     format!("{keep}…")
 }
 
-/// `s` broken at spaces into lines of at most `width` characters, with the character index each
-/// line starts at (so a typewriter can reveal them in order).
+/// `s` broken at spaces into lines of at most `width` cells, with the character index each line
+/// starts at (so a typewriter can reveal them in order). A word wider than a line is broken where
+/// the line is full.
 fn wrap(s: &str, width: usize) -> Vec<(usize, String)> {
+    let cells = |s: &str| Span::raw(s).width();
     let mut lines: Vec<(usize, String)> = Vec::new();
     let mut at = 0;
     for word in s.split(' ') {
-        let w = word.chars().count();
         match lines.last_mut() {
-            Some((_, line)) if line.chars().count() + 1 + w <= width => {
+            Some((_, line)) if cells(line) + 1 + cells(word) <= width => {
                 line.push(' ');
                 line.push_str(word);
             }
-            _ => lines.push((at, word.to_owned())),
+            _ => {
+                let (mut from, mut piece) = (at, String::new());
+                for (i, c) in word.chars().enumerate() {
+                    piece.push(c);
+                    if cells(&piece) > width && piece.chars().count() > 1 {
+                        piece.pop();
+                        lines.push((from, std::mem::replace(&mut piece, c.to_string())));
+                        from = at + i;
+                    }
+                }
+                lines.push((from, piece));
+            }
         }
-        at += w + 1;
+        at += word.chars().count() + 1;
     }
     lines
 }
@@ -1347,17 +1360,52 @@ pub fn menu(
 }
 
 /// A tooltip: a bordered box of lines next to `anchor`, over whatever is there. It is a layer,
-/// so nothing under it moves.
-pub fn tooltip(buf: &mut Buffer, full: Rect, anchor: Rect, lines: &[String], th: &Theme) -> Rect {
-    let widest = lines
+/// so nothing under it moves. Lines wrap to the screen. When the box would be taller than the
+/// screen it starts `scroll` lines down and says so on its last row. Returns the furthest it can
+/// scroll.
+pub fn tooltip(
+    buf: &mut Buffer,
+    full: Rect,
+    anchor: Rect,
+    lines: &[String],
+    scroll: u16,
+    th: &Theme,
+) -> u16 {
+    // A column of margin on each side of the box, and the box's own six around the text.
+    let room = usize::from(full.width.saturating_sub(8)).max(1);
+    let text: Vec<String> = lines
         .iter()
-        .map(|l| l.chars().count())
+        .flat_map(|l| l.lines())
+        .flat_map(|l| wrap(&l.replace('\t', " "), room))
+        .map(|(_, l)| l)
+        .collect();
+    let h = u16::try_from(text.len() + 2)
+        .unwrap_or(u16::MAX)
+        .min(full.height);
+    let mut shown = usize::from(h.saturating_sub(2));
+    let cut = text.len() > shown;
+    if cut {
+        // The last row is the hint's.
+        shown = shown.saturating_sub(1);
+    }
+    let more = text.len() - shown;
+    let first = usize::from(scroll).min(more);
+    let hint = cut.then(|| {
+        format!(
+            "lines {}-{} of {}, wheel to scroll",
+            first + 1,
+            first + shown,
+            text.len()
+        )
+    });
+    let widest = text
+        .iter()
+        .chain(hint.as_ref())
+        .map(|l| Span::raw(l.as_str()).width())
         .max()
-        .unwrap_or(0)
-        .min(60);
+        .unwrap_or(0);
     let w = (widest + 6).min(usize::from(full.width)) as u16;
-    let h = (lines.len() as u16 + 2).min(full.height);
-    // Below the element when there is room, else above it.
+    // Below the element when there is room, else above it, else over it.
     let y = if anchor.bottom() + h <= full.bottom() {
         anchor.bottom()
     } else {
@@ -1373,15 +1421,18 @@ pub fn tooltip(buf: &mut Buffer, full: Rect, anchor: Rect, lines: &[String], th:
     };
     Clear.render(rect, buf);
     let inner = padded(buf, rect, "", th.dim_text, th);
-    for (i, l) in lines.iter().enumerate() {
+    for (i, l) in text.iter().skip(first).take(shown).enumerate() {
+        put(buf, inner, 0, i as u16, l, Style::new().fg(th.fg));
+    }
+    if let Some(hint) = hint {
         put(
             buf,
             inner,
             0,
-            i as u16,
-            &clip(l, 60),
-            Style::new().fg(th.fg),
+            shown as u16,
+            &hint,
+            Style::new().fg(th.dim_text),
         );
     }
-    rect
+    u16::try_from(more).unwrap_or(u16::MAX)
 }

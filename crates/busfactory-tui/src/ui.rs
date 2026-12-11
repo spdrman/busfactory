@@ -167,6 +167,8 @@ pub struct Pointer {
     /// The element whose tooltip is up: the one the pointer has rested on for 500 ms, or the
     /// selected one after `Space`.
     pub tip: Option<HitId>,
+    /// How far down the wheel has taken a tooltip taller than the screen.
+    pub tip_scroll: u16,
 }
 
 /// The size of a scrollable list and how much of it shows.
@@ -183,6 +185,8 @@ pub struct Drawn {
     pub areas: Areas,
     pub log: Extent,
     pub cards: usize,
+    /// How far the tooltip on this frame can scroll; 0 when it fits or none is up.
+    pub tip_more: u16,
     /// The open transcript's geometry and the plain text of its rows.
     pub transcript: Option<Geom>,
     /// Each row of the prompt and the char index it starts at, and the rect of its popup rows.
@@ -712,6 +716,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     }
 
     // The context menu, or else the tooltip: layers over the frame that move nothing.
+    let mut tip_more = 0;
     if modal.is_none() && !matches!(v.menu, Value::Null) {
         hits.add(full, HitId::Backdrop, HitKind::Modal, z::BACKDROP);
         let item = |id: Option<HitId>| match id {
@@ -743,7 +748,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             .tip
             .and_then(|id| Some((hits.find(id)?.rect, tip_lines(id, v)?)));
         if let Some((anchor, lines)) = shown {
-            widgets::tooltip(buf, full, anchor, &lines, th);
+            tip_more = widgets::tooltip(buf, full, anchor, &lines, sc.pointer.tip_scroll, th);
         }
     }
 
@@ -888,6 +893,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             visible,
         },
         cards: as_list(v.cards).len(),
+        tip_more,
         transcript: transcript_geom,
         prompt_rows,
         prompt_indent: u16::try_from(sc.prompt.cwd.chars().count() + 4).unwrap_or(0),
@@ -933,6 +939,8 @@ pub struct Ui {
     pub popup_note: String,
     /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
     pub mcp: busfactory_core::mcp_caps::Policy,
+    /// Where `/attach control save` and `/mcp save` write (#516).
+    pub config_file: Option<std::path::PathBuf>,
     /// A client's change, shown for a few seconds. Set when it is made.
     pub toast: Option<(String, std::time::Instant)>,
     /// Ticks reach the screen (a run is running, advice is typing). Off, the tick counter only
@@ -983,6 +991,7 @@ impl Ui {
             remote: None,
             connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
+            config_file: None,
             sends: 0,
             queued: Vec::new(),
             presented: None,

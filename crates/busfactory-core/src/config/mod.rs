@@ -4,7 +4,7 @@
 mod load;
 mod schedule;
 
-pub use load::{find_line, load, parse_file, ConfigFileError, Loaded};
+pub use load::{find_line, load, parse_file, save_control, ConfigFileError, Loaded};
 pub use schedule::{argv, crontab, env, launchd, systemd, Cron, Schedule};
 
 use std::collections::BTreeMap;
@@ -46,6 +46,20 @@ pub struct Config {
     pub ui: Ui,
     /// Action name to key, overriding the defaults (05 section 4).
     pub keys: BTreeMap<String, String>,
+    pub control: Control,
+}
+
+/// `[control]`: the switches a terminal session starts with (#516). User file only: a project
+/// must never open a session to clients. `/attach control save` and `/mcp save` write it.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Control {
+    /// `--control-present`, `--control-attach` and `--control-permission`. A flag wins over `false`.
+    pub present: bool,
+    pub attach: bool,
+    pub permission: bool,
+    /// What `/mcp allow <cap>` has on for every client from the start (docs/MCP.md).
+    pub mcp_allow: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -608,6 +622,17 @@ impl Config {
         }
         if self.limits.max_turns == 0 {
             bad("limits.max_turns", "must be at least 1".into());
+        }
+        for cap in &self.control.mcp_allow {
+            if !crate::mcp_caps::ALL.contains(&cap.as_str()) {
+                bad(
+                    "control.mcp_allow",
+                    format!(
+                        "{cap:.40} is not a capability. They are: {}",
+                        crate::mcp_caps::ALL.join(", ")
+                    ),
+                );
+            }
         }
         for (i, s) in self.schedules.iter().enumerate() {
             for (field, why) in s.problems() {
