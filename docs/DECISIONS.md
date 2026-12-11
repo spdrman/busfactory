@@ -1118,6 +1118,13 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 - The attempt's two Swarm secrets belong to uid 10001, mode 0400, so a runner image has to run as that user. I didn't keep them world readable for images with another user: the one reference image is 10001, and an operator who needs something else can ask.
 - The §6.1 numbers are the coordinator's alone (fake backend, loopback, on MERCURY). Nothing measured on the Docker-in-Docker lab is quoted as a target met.
 
+## #516: control switches are saved by hand, in the user file only
+
+**Context.** The `/attach control` switches and the `/mcp` capabilities lived only in the running process, so every restart lost them.
+
+**Decision.** A `[control]` table in the user config, written only by `/attach control save` and `/mcp save` at the keyboard. A project's settings file is ignored for this table, although project settings otherwise override (07 section 3). The session log names what the file switched on. Accepts and the lock stay per process.
+
+**Alternatives.** Remember the last switches in the state directory without a save (rejected: a switch turned on once for a test would stay on without anyone noticing). Let a project override it (rejected: a cloned repository could open the session to clients). Only document a shell alias with the `--control-*` flags (rejected: it does not help a session started from somewhere else).
 ## D-515: `parent` stays lineage, and `validate` says when nothing runs side by side (#515)
 
 I warn and don't change what a file means. Making `parent` imply a route when there are no routes would

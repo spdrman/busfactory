@@ -939,6 +939,8 @@ pub struct Ui {
     pub popup_note: String,
     /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
     pub mcp: busfactory_core::mcp_caps::Policy,
+    /// Where `/attach control save` and `/mcp save` write (#516).
+    pub config_file: Option<std::path::PathBuf>,
     /// A client's change, shown for a few seconds. Set when it is made.
     pub toast: Option<(String, std::time::Instant)>,
     /// Ticks reach the screen (a run is running, advice is typing). Off, the tick counter only
@@ -989,6 +991,7 @@ impl Ui {
             remote: None,
             connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
+            config_file: None,
             sends: 0,
             queued: Vec::new(),
             presented: None,

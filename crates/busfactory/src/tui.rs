@@ -118,6 +118,8 @@ pub fn options(
         remote: None,
         remote_permission: false,
         remote_attach: (false, false),
+        config_file: Some(paths.config_file()),
+        control: cfg.control.clone(),
         steps: None,
         remote_kick: None,
         attach_pool: None,

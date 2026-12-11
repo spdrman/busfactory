@@ -7,6 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Added
 
+* The control switches survive a restart (#516): a `[control]` table in the user config (`present`, `attach`, `permission`, `mcp_allow`) is read at start, and `/attach control save` and `/mcp save` write it from the keyboard. A project's settings file cannot set it, a `--control-*` flag still wins over it, and the session log names what it switched on.
 * `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
 
 ### Fixed

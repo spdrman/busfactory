@@ -315,6 +315,11 @@ impl Step for LoadConfig {
             eprintln!("busfactory: warning: {w}");
         }
         crate::env::apply_limits(&mut loaded.config, |v| std::env::var(v).ok())?;
+        // `[control]` switches on what the `--control-*` flags do (#516); a flag stays on over `false`.
+        let control = &loaded.config.control;
+        ctx.global.control_present |= control.present;
+        ctx.global.control_attach |= control.attach;
+        ctx.global.control_permission |= control.permission;
 
         // The log file is private, rotated, and everything written to it passes the redactor.
         // Never the terminal.

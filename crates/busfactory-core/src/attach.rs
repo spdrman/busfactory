@@ -436,6 +436,10 @@ impl Attachments {
         self.attach_on
     }
 
+    pub fn present_on(&self) -> bool {
+        self.present_on
+    }
+
     /// The runtime setting of `--control-permission`, once the keyboard has set one.
     pub fn permission(&self) -> Option<bool> {
         self.permission
@@ -473,7 +477,9 @@ impl Attachments {
                 }
             }
             "permission" => self.permission = Some(on),
-            _ => return Err("/attach control <attach|present|permission> <on|off>".into()),
+            _ => {
+                return Err("/attach control <attach|present|permission> <on|off>, or save".into())
+            }
         }
         Ok(format!("control {flag} {state} at the keyboard"))
     }
