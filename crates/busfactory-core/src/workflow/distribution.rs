@@ -160,10 +160,126 @@ pub fn distribution(plan: &Value) -> Value {
     })
 }
 
-/// The panel of a workflow text when only the names of the agents are known, as on the session's
-/// screen: the plan is compiled against stand-ins that carry the name (so model and tool grants are
-/// the defaults), and `None` says the text has no plan.
-pub fn panel_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) -> Option<Value> {
+/// The lanes a fan-out splits into: each head with the steps that follow it one by one (a step
+/// with one successor, which has no other predecessor). Three heads or more make a group, which is
+/// a list of lanes of step indexes.
+fn lanes(plan: &Value) -> Vec<Vec<Vec<usize>>> {
+    let (keys, next, waits) = shape(plan);
+    let mut taken = BTreeSet::new();
+    let mut groups = Vec::new();
+    for f in plan["fan_out"].as_array().map_or(&[][..], Vec::as_slice) {
+        let heads: Vec<usize> = f["to"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|k| keys.iter().position(|x| Some(*x) == k.as_str()))
+            .collect();
+        if heads.len() < 3 {
+            continue;
+        }
+        let group: Vec<Vec<usize>> = heads
+            .iter()
+            .map(|&h| {
+                let mut lane = vec![h];
+                while let [only] = next[*lane.last().unwrap_or(&h)][..] {
+                    if waits[only] != 1 || lane.contains(&only) {
+                        break;
+                    }
+                    lane.push(only);
+                }
+                lane
+            })
+            .collect();
+        if group.iter().flatten().all(|i| taken.insert(*i)) {
+            groups.push(group);
+        }
+    }
+    groups
+}
+
+/// What the session screen draws as a diagram (#518): the steps with their agent and model, the
+/// routes between them (`when` only if it is not "the step before completed"), the fan-out groups
+/// with how many of their lanes run at once, and the critical path as step indexes. With `run`
+/// (the `scheduler` object of `run_status`) each step also has its state and session.
+pub fn flow(plan: &Value, run: Option<&Value>) -> Value {
+    let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
+    let live = |key: &Value, field: &str| {
+        run.and_then(|r| r["steps"].as_array())
+            .and_then(|all| all.iter().find(|s| s["step"] == *key))
+            .map_or(Value::Null, |s| s[field].clone())
+    };
+    let nodes: Vec<Value> = steps
+        .iter()
+        .map(|s| {
+            let model = match s["model"].as_str() {
+                Some(m) => json!(m),
+                None => plan["agents"][s["agent"].as_str().unwrap_or("?")]["model"].clone(),
+            };
+            json!({
+                "key": s["key"], "agent": s["agent"], "model": model,
+                "status": live(&s["key"], "status"), "session": live(&s["key"], "session"),
+            })
+        })
+        .collect();
+    let edges: Vec<Value> = plan["edges"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter(|e| e["kind"] != "data")
+        .map(|e| {
+            let usual = format!("{}.completed", e["from"].as_str().unwrap_or(""));
+            let when = e["when"].as_str().filter(|w| *w != usual);
+            json!({ "from": e["from"], "to": e["to"], "when": when, "times": e["max_iterations"] })
+        })
+        .collect();
+    let at_once = |lanes: usize| {
+        let cap = |k: &str| plan["envelope"][k].as_u64().map(|n| n as usize);
+        lanes
+            .min(cap("max_parallel").unwrap_or(1).max(1))
+            .min(cap("max_agent_runs").unwrap_or(usize::MAX))
+    };
+    let groups: Vec<Value> = lanes(plan)
+        .iter()
+        .map(|g| json!({ "lanes": g, "at_once": at_once(g.len()) }))
+        .collect();
+    json!({
+        "name": plan["workflow"]["name"],
+        "state": run.map_or(Value::Null, |r| r["state"].clone()),
+        "steps": nodes,
+        "edges": edges,
+        "groups": groups,
+        "path": levels(plan).1,
+    })
+}
+
+/// Names the attached session each running attached step of a scheduled run is on, as the
+/// session's pool says (`queue`, its `attached_queue`), into the `session` of the step's row in
+/// `rows`. The pool keys a step by its agent, so the running rows of an agent go to the running
+/// steps of that agent in plan order. A running step the pool does not list gets null.
+pub fn place_sessions(rows: &mut [Value], plan: &Value, queue: Vec<Value>) {
+    let attached = |row: &Value| {
+        plan["steps"]
+            .as_array()
+            .and_then(|all| all.iter().find(|p| p["key"] == row["step"]))
+            .is_some_and(|p| p["runtime"] == "attached")
+    };
+    let mut held: Vec<Value> = queue
+        .into_iter()
+        .filter(|q| q["state"] == "running")
+        .collect();
+    for row in rows.iter_mut().filter(|r| r["status"] == "running") {
+        if !attached(row) {
+            continue;
+        }
+        let at = held.iter().position(|q| q["step"] == row["agent"]);
+        row["session"] = at.map_or(Value::Null, |i| held.remove(i)["session"].clone());
+    }
+}
+
+/// The plan of a workflow text when only the names of the agents are known, as on the session's
+/// screen: it is compiled against stand-ins that carry the name (so model and tool grants are the
+/// defaults), and `None` says the text has no plan.
+pub fn plan_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) -> Option<Value> {
     use crate::agent::{def, DefSource, Scope};
     let wf = crate::workflow::Workflow::parse(stem, text).ok()?;
     let agents = roster
@@ -175,8 +291,7 @@ pub fn panel_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) ->
             Some((n.clone(), stand_in))
         })
         .collect();
-    let plan = crate::workflow::compile::compile(&wf, text, &agents, &crate::Redactor::new()).ok()?;
-    Some(panel(&plan, None))
+    crate::workflow::compile::compile(&wf, text, &agents, &crate::Redactor::new()).ok()
 }
 
 /// The panel a client or the screen shows: `{title, message, columns, rows}`. The rows are the tree
@@ -187,43 +302,11 @@ pub fn panel(plan: &Value, run: Option<&Value>) -> Value {
     let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
     let (keys, ..) = shape(plan);
     let (_, path) = levels(plan);
-    // The lanes a fan-out splits into: each head with the steps that follow it one by one (a step
-    // with one successor, which has no other predecessor). Three heads or more make a group. A live
-    // run shows every step, since its state is what is asked for.
-    let groups: Vec<Vec<Vec<usize>>> = if run.is_some() {
+    // A live run shows every step, since its state is what is asked for.
+    let groups = if run.is_some() {
         Vec::new()
     } else {
-        let (_, next, waits) = shape(plan);
-        let mut taken = BTreeSet::new();
-        let mut groups = Vec::new();
-        for f in plan["fan_out"].as_array().map_or(&[][..], Vec::as_slice) {
-            let heads: Vec<usize> = f["to"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice)
-                .iter()
-                .filter_map(|k| keys.iter().position(|x| Some(*x) == k.as_str()))
-                .collect();
-            if heads.len() < 3 {
-                continue;
-            }
-            let group: Vec<Vec<usize>> = heads
-                .iter()
-                .map(|&h| {
-                    let mut lane = vec![h];
-                    while let [only] = next[*lane.last().unwrap_or(&h)][..] {
-                        if waits[only] != 1 || lane.contains(&only) {
-                            break;
-                        }
-                        lane.push(only);
-                    }
-                    lane
-                })
-                .collect();
-            if group.iter().flatten().all(|i| taken.insert(*i)) {
-                groups.push(group);
-            }
-        }
-        groups
+        lanes(plan)
     };
     let member: HashMap<usize, usize> = groups
         .iter()

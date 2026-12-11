@@ -245,12 +245,17 @@ impl Server {
             }
             "workflow_show_in_session" => {
                 let m = arguments(name, args, &["name"], &["run"])?;
-                use busfactory_core::workflow::distribution::{distribution, panel};
+                use busfactory_core::workflow::distribution::{distribution, flow, panel};
                 // With `run` the plan is the one the run was pinned to and the panel carries each
                 // step's state; the run has to be a scheduled run of this server and of that workflow.
-                let (view, numbers) = match m.get("run").and_then(Value::as_str) {
+                // `diagram` is what the screen draws in the centre column (#518).
+                let (view, numbers, mut diagram) = match m.get("run").and_then(Value::as_str) {
                     None => match self.compiled(name, m)? {
-                        Ok(plan) => (panel(&plan, None), plan["distribution"].clone()),
+                        Ok(plan) => (
+                            panel(&plan, None),
+                            plan["distribution"].clone(),
+                            flow(&plan, None),
+                        ),
                         Err(refused) => return Ok(refused),
                     },
                     Some(id) => {
@@ -274,15 +279,23 @@ impl Server {
                             )));
                         }
                         self.place_steps(name, &mut body["scheduler"], &plan);
-                        (panel(&plan, Some(&body["scheduler"])), distribution(&plan))
+                        let mut diagram = flow(&plan, Some(&body["scheduler"]));
+                        diagram["run"] = body["scheduler"]["run_id"].clone();
+                        (
+                            panel(&plan, Some(&body["scheduler"])),
+                            distribution(&plan),
+                            diagram,
+                        )
                     }
                 };
                 shown = Some(numbers);
+                self.redactor.redact_json(&mut diagram);
                 let cell = |v: &Value| self.redactor.redact(v.as_str().unwrap_or("")).into_owned();
                 json!({
                     "op": "present",
                     "title": cell(&view["title"]),
                     "message": cell(&view["message"]),
+                    "flow": diagram,
                     "columns": list(self, view.get("columns")),
                     "rows": view["rows"].as_array().map_or_else(Vec::new, |r| {
                         r.iter().map(|row| list(self, Some(row))).collect::<Vec<_>>()

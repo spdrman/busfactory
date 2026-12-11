@@ -212,6 +212,8 @@ pub struct Scene<'a> {
     pub remote: Option<&'a str>,
     /// A panel an attached agent put up, drawn over the log (#322).
     pub presented: Option<&'a busfactory_core::attach::Presented>,
+    /// A workflow drawn in the centre column instead of the lead and its cards (#518).
+    pub flow: Option<&'a crate::flowview::FlowView>,
     /// The connect request's pop-up: what it is for, what was typed, and what the last try said.
     pub popup: Option<(&'a busfactory_core::attach::Waiting, &'a str, &'a str)>,
     /// A line of news over the top right corner for a few seconds (#476).
@@ -552,7 +554,17 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     widgets::header(buf, a.header, v.header, th);
     widgets::legend(buf, a.legend, v.header, th);
     let marks = widgets::rail(buf, a.rail, v.rail, th);
-    let cen = crate::diagram::centre(buf, a.centre, v, th, (a.compact, c.cards_x, c.tick));
+    let cen = match sc.flow {
+        Some(flow) => {
+            crate::diagram::workflow(buf, a.centre, flow, th);
+            Centre {
+                cards: Vec::new(),
+                lead: Rect::default(),
+                ret: Rect::default(),
+            }
+        }
+        None => crate::diagram::centre(buf, a.centre, v, th, (a.compact, c.cards_x, c.tick)),
+    };
     advisor_link(buf, a.rail, &marks, &cen, v, th, c.tick);
     let lead_label = get(v.lead, "model_label").and_then(as_str).unwrap_or("");
     let filter = (c.filter.as_str(), sc.filter_edit, c.follow);
@@ -928,6 +940,14 @@ pub struct Ui {
     pub queued: Vec<serde_json::Value>,
     /// The panel an attached agent put up, until Esc.
     pub presented: Option<busfactory_core::attach::Presented>,
+    /// The workflow in the centre column (#518).
+    pub flow: Option<crate::flowview::FlowView>,
+    /// A workflow the keyboard started: its diagram opens when its run does.
+    pub awaited_run: Option<String>,
+    /// The diagram of a client's first panel, which waits for the keyboard.
+    pub pending_flow: Option<(String, serde_json::Value)>,
+    /// `<state>/workflow-runs`, where a run's journal is read.
+    pub journals: Option<std::path::PathBuf>,
     /// What is typed in the connect request's pop-up, and what its last try said (#474).
     pub popup_typed: String,
     pub popup_note: String,
@@ -962,6 +982,7 @@ struct State {
     note: String,
     remote: Option<String>,
     presented: Option<busfactory_core::attach::Presented>,
+    flow: Option<crate::flowview::FlowView>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
     devq: u64,
@@ -986,6 +1007,10 @@ impl Ui {
             sends: 0,
             queued: Vec::new(),
             presented: None,
+            flow: None,
+            awaited_run: None,
+            pending_flow: None,
+            journals: None,
             popup_typed: String::new(),
             popup_note: String::new(),
             mcp: busfactory_core::mcp_caps::Policy::default(),
@@ -1028,6 +1053,13 @@ impl Ui {
         {
             self.toast = None;
         }
+        // A client's diagram goes when its panel does: Esc, a disconnect, a revoke.
+        if self.flow.as_ref().is_some_and(|f| {
+            f.client.is_some()
+                && f.client.as_deref() != self.presented.as_ref().map(|p| p.client.as_str())
+        }) {
+            self.flow = None;
+        }
         let waiting = self.attach.waiting();
         if waiting.is_none() {
             self.popup_typed.clear();
@@ -1045,6 +1077,7 @@ impl Ui {
             note: self.note.clone(),
             remote: self.remote.clone(),
             presented: self.presented.clone(),
+            flow: self.flow.clone(),
             popup: waiting
                 .clone()
                 .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
@@ -1076,6 +1109,7 @@ impl Ui {
             note: &self.note,
             remote: self.remote.as_deref(),
             presented: self.presented.as_ref(),
+            flow: self.flow.as_ref(),
             popup: waiting
                 .as_ref()
                 .map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),

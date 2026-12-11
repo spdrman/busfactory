@@ -1096,6 +1096,14 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
 
+## D-518: the workflow diagram is the screen's own, and a run is followed from its journal
+
+**Context.** #518 wants a loaded workflow drawn where the lead and its cards are, with live states, whether the screen or an MCP client started the run.
+
+**Decision.** `distribution::flow` turns a compiled plan into steps, routes, fan-out groups and the critical path, and the screen draws that. `workflow_show_in_session` sends it along with its panel. States come from the run's journal, read twice a second while the diagram is up, with session names from the screen's own pool. Only scheduler runs are followed. A chain run has no journal and its runs are already the cards, so the usual diagram stays for it. The keys (`Ctrl+O`, `PgUp`, `PgDn`, `Esc`) are read only while the diagram is up and are named in its heading, not in the key map, which already fills an 80 by 24 help screen.
+
+**Alternatives.** Messages from the run into the reducer (rejected: a run started by `busfactory mcp` is another process, and the journal is the one thing both have). A graph layout library (rejected: rows by distance from the start fit the column, and positions stay predictable). Horizontal scrolling for wide fan-outs (rejected: opened lanes go one per row, so only up and down scrolls).
+
 ## #420: devq over MCP
 
 - `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.

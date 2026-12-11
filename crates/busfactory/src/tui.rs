@@ -121,6 +121,7 @@ pub fn options(
         steps: None,
         remote_kick: None,
         attach_pool: None,
+        journals: Some(paths.state.join("workflow-runs")),
     };
     (opts, warnings)
 }

@@ -898,6 +898,7 @@ name = "busfactory-tui"
 version = "0.3.0"
 dependencies = [
  "arboard",
+ "async-trait",
  "busfactory-core",
  "busfactory-devq-core",
  "busfactory-graph",
@@ -906,11 +907,13 @@ dependencies = [
  "busfactory-testkit",
  "busfactory-trace",
  "crossterm",
+ "indexmap",
  "rataflow",
  "ratatui",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "toml",
  "ulid",
 ]

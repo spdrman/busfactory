@@ -82,6 +82,8 @@ pub enum Ask {
         message: String,
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
+        /// A workflow to draw as a diagram beside the panel (`distribution::flow`, #518).
+        flow: Option<Value>,
         /// As for `Attach`: the claim of the request this client left (#492).
         claim: Option<String>,
     },

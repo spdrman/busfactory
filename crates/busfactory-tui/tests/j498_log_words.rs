@@ -84,6 +84,7 @@ fn j498_a_panel_request_masks_only_the_code() {
             client: CLIENT.into(),
             ask: Ask::Present {
                 claim: None,
+                flow: None,
                 title: "t".into(),
                 message: "three steps".into(),
                 columns: vec![],

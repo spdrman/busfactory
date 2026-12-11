@@ -335,6 +335,88 @@ pub fn peek(root: &Path, run_id: Uuid) -> Result<Peek, DurableError> {
     Err(journal_error(&dir, "no attempt has begun"))
 }
 
+impl Peek {
+    /// The `scheduler` object of `run_status`: each step's agent, parent and state (`queued`,
+    /// `held`, `running`, `done`, `failed` and the rest), what a held one waits for, and which are
+    /// running at once. A step the journal says is running while no process holds the run is
+    /// `interrupted`.
+    pub fn view(&self, run_id: Uuid, plan: &Value) -> Value {
+        let sched = &self.scheduler;
+        let steps: Vec<Value> = sched
+            .steps()
+            .map(|(key, status)| {
+                let planned = plan["steps"]
+                    .as_array()
+                    .and_then(|all| all.iter().find(|p| p["key"] == key));
+                let label = match status {
+                    Status::Pending | Status::Ready => "queued",
+                    Status::WaitingApproval => "held",
+                    Status::Running if self.live => "running",
+                    Status::Running | Status::Interrupted => "interrupted",
+                    Status::Completed => "done",
+                    Status::Failed { .. } | Status::Escalated => "failed",
+                    Status::Skipped => "skipped",
+                    Status::Cancelled => "cancelled",
+                    Status::RequiresReconciliation => "needs_reconciliation",
+                };
+                let mut row = serde_json::json!({
+                    "step": key,
+                    "agent": planned.map_or(Value::Null, |p| p["agent"].clone()),
+                    "parent": planned.map_or(Value::Null, |p| p["parent"].clone()),
+                    "status": label,
+                });
+                if *status == Status::WaitingApproval {
+                    row["held_for"] = serde_json::json!(sched.pending(key));
+                }
+                row
+            })
+            .collect();
+        let running: Vec<&Value> = steps
+            .iter()
+            .filter(|s| s["status"] == "running")
+            .map(|s| &s["step"])
+            .collect();
+        serde_json::json!({
+            "run_id": run_id.to_string(),
+            "state": sched.state(),
+            "live": self.live,
+            "running": running,
+            "steps": steps,
+        })
+    }
+}
+
+/// The plan and the `scheduler` view of run `run_id` in `root`, read without changing anything.
+pub fn watch(root: &Path, run_id: &str) -> Option<(Value, Value)> {
+    let id = Uuid::parse_str(run_id).ok()?;
+    let seen = peek(root, id).ok()?;
+    let text = fs::read(root.join(id.to_string()).join("plan.json")).ok()?;
+    let plan: Value = serde_json::from_slice(&text).ok()?;
+    let view = seen.view(id, &plan);
+    Some((plan, view))
+}
+
+/// The newest run of workflow `name` in `root` that a process is working on. Run ids sort by the
+/// time they were made, and only the newest few are looked at.
+pub fn live_run(root: &Path, name: &str) -> Option<String> {
+    let mut ids: Vec<Uuid> = fs::read_dir(root)
+        .ok()?
+        .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    // The plan is read first: a journal is only replayed for a run of this workflow.
+    let named = |id: &str| {
+        fs::read(root.join(id).join("plan.json"))
+            .ok()
+            .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+            .is_some_and(|plan| plan["workflow"]["name"] == name)
+    };
+    ids.into_iter()
+        .take(32)
+        .map(|id| id.to_string())
+        .find(|id| named(id) && watch(root, id).is_some_and(|(_, view)| view["live"] == true))
+}
+
 /// A run open for writing. It holds the run's lock for as long as it lives, so a second process
 /// (or a second `open` in this one) gets `Live` and a restart can tell an orphan from a live run.
 pub struct Run {

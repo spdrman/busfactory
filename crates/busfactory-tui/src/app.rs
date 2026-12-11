@@ -80,6 +80,8 @@ pub struct Options {
     pub oauth_providers: Vec<String>,
     /// Where `/workflow list`, `show` and `save` find the files. Without it they do nothing.
     pub workflows: Option<crate::workflows::WorkflowFiles>,
+    /// `<state>/workflow-runs`, where the diagram reads a run's state (#518).
+    pub journals: Option<PathBuf>,
     /// Where `/runs` reads recorded runs (`<state>/traces`). Without it `/runs` does nothing.
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
@@ -117,6 +119,8 @@ pub type StepFn<'a, G> = dyn FnMut(&mut App<G>, Msg) -> Result<(), BusfactoryErr
 pub struct Handled {
     /// A border drag ended: the sizes are final and worth saving.
     pub layout_done: bool,
+    /// Messages for `workflows::follow`.
+    pub follow: Vec<Msg>,
     /// Text a menu pick or a selection wants on the clipboard.
     pub copies: Vec<Clip>,
     /// What keys and clicks asked the loop to do outside the graph.
@@ -315,6 +319,29 @@ pub fn terminal_events<G: Graph>(
                     }
                     continue;
                 }
+                // The workflow diagram (#518): Esc leaves it (with the panel that came with it),
+                // Ctrl+O opens the lanes, PgUp and PgDn scroll. Only over the dashboard itself.
+                let dashboard =
+                    matches!(cx.keys(), Ctx::Prompt | Ctx::Cards | Ctx::Log | Ctx::Rail)
+                        && ui.prompt.popup.is_none();
+                if let Some(flow) = ui.flow.as_mut().filter(|_| dashboard) {
+                    match key.code {
+                        KeyCode::Esc => {
+                            ui.flow = None;
+                            ui.presented = None;
+                            continue;
+                        }
+                        KeyCode::Char('o') if key.ctrl => {
+                            flow.toggle_lanes();
+                            continue;
+                        }
+                        KeyCode::PageUp | KeyCode::PageDown => {
+                            flow.page(key.code == KeyCode::PageDown);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
                 if key.code == KeyCode::Esc && ui.presented.take().is_some() {
                     continue;
                 }
@@ -361,6 +388,14 @@ pub fn terminal_events<G: Graph>(
             _ => continue,
         };
         for msg in out.msgs {
+            // What the workflow diagram answers to, once the message is stepped (#518).
+            if matches!(
+                msg.inner(),
+                Msg::Command(Command::WorkflowFile(_) | Command::Workflow { .. })
+                    | Msg::SubmitPrompt { .. }
+            ) {
+                done.follow.push(msg.clone());
+            }
             step(app, msg)?;
         }
         done.layout_done |= out.layout_done;
@@ -542,6 +577,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     }
     ui.keys = opts.keys;
     ui.prompt = opts.prompt;
+    ui.journals = opts.journals.take();
     let mut user = opts.user.take().unwrap_or_else(|| Box::new(|_| {}));
     let mut writer = opts.writer.take();
     let (mut validate, mut account) = (opts.validate.take(), opts.account.take());
@@ -579,6 +615,8 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     // A step nobody answers ends at its deadline, so the workflow waiting on it is told.
     let mut attach_clock = tokio::time::interval(Duration::from_secs(1));
     let mut watch = opts.watch.take();
+    // A followed run's journal is read again while its diagram is up or awaited (#518).
+    let mut flow_clock = tokio::time::interval(Duration::from_millis(500));
     let mut mem = tokio::time::interval(Duration::from_secs(busfactory_core::mem::SAMPLE_SECS));
 
     let size = session.term.size()?;
@@ -666,7 +704,20 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 std::future::pending().await
             }
         };
+        let followed = ui.flow.is_some() || ui.awaited_run.is_some();
+        let flow_tick = async {
+            if followed {
+                flow_clock.tick().await;
+            } else {
+                std::future::pending().await
+            }
+        };
         tokio::select! {
+            () = flow_tick => {
+                if let Some(said) = ui.refresh_flow() {
+                    ui.prompt.notice = Some(said);
+                }
+            }
             Some(u) = next_devq => {
                 ui.devq.tick(crate::devq::now_ms());
                 ui.devq.apply(u);
@@ -713,6 +764,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 }
             }
             else => break,
+        }
+        for m in done.follow.drain(..) {
+            crate::workflows::follow(&m, &mut ui, &app, workflows.as_ref());
         }
         // A tooltip comes up once the pointer has rested long enough.
         input.settle(Instant::now());

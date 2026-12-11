@@ -7,6 +7,7 @@ pub mod demo;
 pub mod devq;
 pub mod devq_detail;
 pub mod diagram;
+pub mod flowview;
 pub mod glyphs;
 pub mod hit;
 pub mod input;

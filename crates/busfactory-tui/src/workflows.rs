@@ -13,6 +13,8 @@ use busfactory_core::{
 };
 use busfactory_graph::{Graph, Value};
 
+use crate::Ui;
+
 /// Where the workflows live and what may be shown of them.
 pub struct WorkflowFiles {
     /// `workflow::dirs`: the project's first, then the user's.
@@ -36,6 +38,57 @@ fn draft<G: Graph>(app: &App<G>) -> Option<String> {
     match get(app.graph.read_key(WORKFLOW_DRAFT)?, "toml")? {
         Value::Handle(h) => app.store.text(h).map(|t| t.to_string()),
         v => as_str(v).map(str::to_owned),
+    }
+}
+
+/// What the diagram does about a message the session was given (#518): `/workflow show` draws that
+/// workflow, and a workflow the user starts is drawn once its scheduler run has begun.
+pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&WorkflowFiles>) {
+    let found = |name: &str| {
+        workflow::list(&files?.dirs)
+            .into_iter()
+            .find(|w| w.name == *name)
+    };
+    // Only a scheduler run keeps a journal to follow; a chain's runs are the cards of the usual
+    // diagram, which stays.
+    let scheduled = |name: &str| found(name).is_some_and(|w| w.runner() == Ok("scheduler"));
+    match m.inner() {
+        Msg::Command(Command::WorkflowFile(WorkflowFile::Show(name))) => {
+            let Some(plan) = found(name).and_then(|w| w.text).and_then(|text| {
+                workflow::distribution::plan_with_roster(&text, name, &roster(app))
+            }) else {
+                return;
+            };
+            let mut flow = workflow::distribution::flow(&plan, None);
+            // The stand-ins the plan was compiled against have no model; the session's agents do.
+            let defs = app.graph.read_key(AGENTS_DEFS).map_or(&[][..], as_list);
+            for step in flow["steps"].as_array_mut().into_iter().flatten() {
+                let model = defs
+                    .iter()
+                    .find(|d| get(d, "name").and_then(as_str) == step["agent"].as_str())
+                    .and_then(|d| get(d, "model").and_then(as_str));
+                if let Some(model) = model.filter(|_| step["model"] == "inherit") {
+                    step["model"] = model.into();
+                }
+            }
+            if let Some(f) = files {
+                f.redactor.redact_json(&mut flow);
+            }
+            ui.open_flow(&flow, None);
+        }
+        Msg::Command(Command::Workflow { name, .. }) if scheduled(name) => {
+            ui.awaited_run = Some(name.clone());
+        }
+        // The first prompt of a session may be `/workflow <name> <input>`, which starts its lead.
+        Msg::SubmitPrompt { text } => {
+            let name = text
+                .strip_prefix("/workflow ")
+                .and_then(|rest| rest.split_whitespace().next());
+            if let Some(name) = name.filter(|n| scheduled(n)) {
+                ui.awaited_run = Some(name.to_owned());
+            }
+        }
+        _ => {}
     }
 }
 
@@ -91,8 +144,8 @@ pub fn apply<G: Graph>(
             let mut text =
                 busfactory_core::text::strip_ansi(&files.redactor.redact(&raw)).into_owned();
             // The same view `workflow_show_in_session` gives (#500), above the file.
-            if let Some(view) =
-                workflow::distribution::panel_with_roster(&raw, name, &roster)
+            if let Some(view) = workflow::distribution::plan_with_roster(&raw, name, &roster)
+                .map(|plan| workflow::distribution::panel(&plan, None))
             {
                 let tree: Vec<String> = view["rows"]
                     .as_array()

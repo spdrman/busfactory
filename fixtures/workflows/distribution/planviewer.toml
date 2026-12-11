@@ -1,0 +1,351 @@
+schema_version = "1"
+name = "planviewer"
+revision = "1.0.0"
+description = "Read, route and plan a change, work it in thirteen lanes of two steps, review, fix and merge"
+
+[[step]]
+id = "read"
+agent = "explore"
+prompt = "Read the request: {{input}}"
+
+[[step]]
+id = "route"
+agent = "general"
+prompt = "Route it"
+
+[[step]]
+id = "plan"
+agent = "plan"
+prompt = "Plan the lanes"
+
+[[step]]
+id = "lane01h"
+agent = "explore"
+prompt = "Lane 01: find what to change"
+
+[[step]]
+id = "lane02h"
+agent = "explore"
+prompt = "Lane 02: find what to change"
+
+[[step]]
+id = "lane03h"
+agent = "explore"
+prompt = "Lane 03: find what to change"
+
+[[step]]
+id = "lane04h"
+agent = "explore"
+prompt = "Lane 04: find what to change"
+
+[[step]]
+id = "lane05h"
+agent = "explore"
+prompt = "Lane 05: find what to change"
+
+[[step]]
+id = "lane06h"
+agent = "explore"
+prompt = "Lane 06: find what to change"
+
+[[step]]
+id = "lane07h"
+agent = "explore"
+prompt = "Lane 07: find what to change"
+
+[[step]]
+id = "lane08h"
+agent = "explore"
+prompt = "Lane 08: find what to change"
+
+[[step]]
+id = "lane09h"
+agent = "explore"
+prompt = "Lane 09: find what to change"
+
+[[step]]
+id = "lane10h"
+agent = "explore"
+prompt = "Lane 10: find what to change"
+
+[[step]]
+id = "lane11h"
+agent = "explore"
+prompt = "Lane 11: find what to change"
+
+[[step]]
+id = "lane12h"
+agent = "explore"
+prompt = "Lane 12: find what to change"
+
+[[step]]
+id = "lane13h"
+agent = "explore"
+prompt = "Lane 13: find what to change"
+
+[[step]]
+id = "lane01s"
+agent = "general"
+prompt = "Lane 01: change it"
+
+[[step]]
+id = "lane02s"
+agent = "general"
+prompt = "Lane 02: change it"
+
+[[step]]
+id = "lane03s"
+agent = "general"
+prompt = "Lane 03: change it"
+
+[[step]]
+id = "lane04s"
+agent = "general"
+prompt = "Lane 04: change it"
+
+[[step]]
+id = "lane05s"
+agent = "general"
+prompt = "Lane 05: change it"
+
+[[step]]
+id = "lane06s"
+agent = "general"
+prompt = "Lane 06: change it"
+
+[[step]]
+id = "lane07s"
+agent = "general"
+prompt = "Lane 07: change it"
+
+[[step]]
+id = "lane08s"
+agent = "general"
+prompt = "Lane 08: change it"
+
+[[step]]
+id = "lane09s"
+agent = "general"
+prompt = "Lane 09: change it"
+
+[[step]]
+id = "lane10s"
+agent = "general"
+prompt = "Lane 10: change it"
+
+[[step]]
+id = "lane11s"
+agent = "general"
+prompt = "Lane 11: change it"
+
+[[step]]
+id = "lane12s"
+agent = "general"
+prompt = "Lane 12: change it"
+
+[[step]]
+id = "lane13s"
+agent = "general"
+prompt = "Lane 13: change it"
+
+[[step]]
+id = "review"
+agent = "general"
+prompt = "Review the lanes"
+
+[[step]]
+id = "fix"
+agent = "general"
+prompt = "Fix what the review found"
+
+[[step]]
+id = "merge"
+agent = "general"
+prompt = "Merge"
+
+[[route]]
+from = "read"
+to = "route"
+
+[[route]]
+from = "route"
+to = "plan"
+
+[[route]]
+from = "route"
+to = "merge"
+when = "route.failed"
+
+[[route]]
+from = "plan"
+to = "lane01h"
+
+[[route]]
+from = "plan"
+to = "lane02h"
+
+[[route]]
+from = "plan"
+to = "lane03h"
+
+[[route]]
+from = "plan"
+to = "lane04h"
+
+[[route]]
+from = "plan"
+to = "lane05h"
+
+[[route]]
+from = "plan"
+to = "lane06h"
+
+[[route]]
+from = "plan"
+to = "lane07h"
+
+[[route]]
+from = "plan"
+to = "lane08h"
+
+[[route]]
+from = "plan"
+to = "lane09h"
+
+[[route]]
+from = "plan"
+to = "lane10h"
+
+[[route]]
+from = "plan"
+to = "lane11h"
+
+[[route]]
+from = "plan"
+to = "lane12h"
+
+[[route]]
+from = "plan"
+to = "lane13h"
+
+[[route]]
+from = "lane01h"
+to = "lane01s"
+
+[[route]]
+from = "lane02h"
+to = "lane02s"
+
+[[route]]
+from = "lane03h"
+to = "lane03s"
+
+[[route]]
+from = "lane04h"
+to = "lane04s"
+
+[[route]]
+from = "lane05h"
+to = "lane05s"
+
+[[route]]
+from = "lane06h"
+to = "lane06s"
+
+[[route]]
+from = "lane07h"
+to = "lane07s"
+
+[[route]]
+from = "lane08h"
+to = "lane08s"
+
+[[route]]
+from = "lane09h"
+to = "lane09s"
+
+[[route]]
+from = "lane10h"
+to = "lane10s"
+
+[[route]]
+from = "lane11h"
+to = "lane11s"
+
+[[route]]
+from = "lane12h"
+to = "lane12s"
+
+[[route]]
+from = "lane13h"
+to = "lane13s"
+
+[[route]]
+from = "lane01s"
+to = "review"
+
+[[route]]
+from = "lane02s"
+to = "review"
+
+[[route]]
+from = "lane03s"
+to = "review"
+
+[[route]]
+from = "lane04s"
+to = "review"
+
+[[route]]
+from = "lane05s"
+to = "review"
+
+[[route]]
+from = "lane06s"
+to = "review"
+
+[[route]]
+from = "lane07s"
+to = "review"
+
+[[route]]
+from = "lane08s"
+to = "review"
+
+[[route]]
+from = "lane09s"
+to = "review"
+
+[[route]]
+from = "lane10s"
+to = "review"
+
+[[route]]
+from = "lane11s"
+to = "review"
+
+[[route]]
+from = "lane12s"
+to = "review"
+
+[[route]]
+from = "lane13s"
+to = "review"
+
+[[route]]
+from = "review"
+to = "fix"
+when = "review.failed"
+
+[[route]]
+from = "review"
+to = "merge"
+
+[[route]]
+from = "fix"
+to = "review"
+max_iterations = 3
+
+[limits]
+max_agent_runs = 64
+max_parallel = 13

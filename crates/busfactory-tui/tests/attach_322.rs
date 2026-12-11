@@ -112,6 +112,7 @@ fn attached(r: &mut Rig) {
 fn present_ask(title: &str) -> Ask {
     Ask::Present {
         claim: None,
+        flow: None,
         title: title.into(),
         message: "three steps".into(),
         columns: vec!["step".into()],

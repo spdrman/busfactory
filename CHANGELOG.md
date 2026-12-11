@@ -7,6 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Added
 
+* A loaded workflow is drawn in the centre column instead of the lead and its cards (#518): a box per step with its agent and model, the routes as edges with their conditions and loop counts, fan-out lanes as one box until `Ctrl+O` opens them, and the critical path marked. `/workflow show <name>` and `workflow_show_in_session` open it, and so does a scheduler run you start with `/workflow`. While a run is live each box shows its state and the attached session it runs on. `PgUp` and `PgDn` scroll, `Esc` or the end of the run brings the usual diagram back.
 * `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
 
 ## [0.3.0] - 2026-12-08
