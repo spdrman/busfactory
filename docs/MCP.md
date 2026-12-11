@@ -224,7 +224,7 @@ Two limits to know. A run started this way is its own process, so `--max-runs` a
 
 The session tools act on a terminal session that is already open (`busfactory` on a terminal), not on a run the server starts. Whatever a client sends goes into my session as if I had typed it, shows on my screen at once and is tagged as sent through MCP. Each tool has its own `--allow` value (table above) and is not listed without it; calling one that is off is `-32602`.
 
-**Not on Windows.** The live session is reached over a Unix socket with owner checks, so on Windows `busfactory mcp` refuses to start with a `session-*`, `attach`, `present` or `permission` flag, `busfactory sessions` (and `/sessions` and `/tap`) refuses, and the control switches (`--control-*`, `[control]`) do nothing and say so at startup.
+**Not on Windows.** The live session is reached over a Unix socket with owner checks, so on Windows `busfactory mcp` refuses to start with a `session-*`, `attach`, `present` or `permission` flag, `busfactory sessions` (and `/sessions` and `/tap`) refuses, and the control switches (`--control-*`, `[control]`) are warned about at startup and then ignored.
 
 | Tool | What it does |
 |---|---|

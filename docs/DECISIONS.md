@@ -1167,7 +1167,7 @@ One checklist for both EPICs, as #318 asks.
 ### Section 1: EPIC A and devq (the command)
 
 - [x] #424 devq acceptance merged; #409 closed (2026-12-08).
-- [x] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included (2026-12-11, table below; one NAS timing flake, passed alone).
+- [x] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included (2026-12-11, table below; one NAS timing flake, passed alone). MARS and the MacBook ran on `9139f603` plus the first fixes of this PR, Mercury and the NAS on the tree with the notices change, and no host ran the full suites after the Windows change (`82b7a5ba`): after it only the Windows `cargo check`, workspace clippy and the tests of `busfactory`, `busfactory-mcp`, `busfactory-tap` and `busfactory-tui` ran, on MARS. The MacBook's Docker was down at the end. The final tree gets the signed attestation and the e2e stamp at the cut.
 - [x] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock` (2026-12-11).
 - [x] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise (2026-12-11).
 - [x] Anthropic terms pages re-read, 2026-12-08 (the record's last section).
@@ -1184,7 +1184,7 @@ One checklist for both EPICs, as #318 asks.
 
 ### The cut
 
-- [x] The `x86_64-pc-windows-msvc` build of `release.yml` compiles again. It did not: `busfactory-mcp/src/attach.rs` and all of `busfactory-tap` used `std::os::unix` without a `cfg`. I kept the Windows binary and refuse the Unix only parts there (the live session tools, `sessions` with `/sessions` and `/tap`, the control switches), and no token file is written without owner only permissions. Dry run 48827636429 on `82b7a5ba` (2026-12-11): all six command builds, the macOS desktop build and `package` passed, the Windows binary printed `busfactory 0.3.0 (commit 82b7a5baa788)`, and every archive holds the notices. The macOS arm64 jobs needed one rerun, GitHub had no runner for them. Nothing else has been run on Windows.
+- [x] The `x86_64-pc-windows-msvc` build of `release.yml` compiles again. It did not: `busfactory-mcp/src/attach.rs` and all of `busfactory-tap` used `std::os::unix` without a `cfg`. I kept the Windows binary and refuse the Unix only parts there (the live session tools, `sessions` with `/sessions` and `/tap`, the control switches), and no token file is written without owner only permissions. Dry run 48827636429 on `82b7a5ba` (2026-12-11): all six command builds, the macOS desktop build and `package` passed, the Windows binary printed `busfactory 0.3.0 (commit 82b7a5baa788)`, and every archive holds the notices. The macOS arm64 jobs needed one rerun, GitHub had no runner for them. Nothing else has been run on Windows. Known limit there: the keyboard's `/mcp allow|deny|lock|save` answers still work as typed, but there is no control socket for them to act on.
 - [ ] **Owner:** create the `busfactory` namespace on git.opsite.ca and a package token, and put it into a `release` environment as `BUSFACTORY_CARGO_TOKEN`. Neither exists today, and a push to `release` before they do would tag and publish and then stop before `main` gets the merge and the formulae.
 - [ ] **Owner:** `ssh-add` the attestation key, then `tools/release-gate/release.sh 0.3.0` and pass `--key`.
 - [ ] Merge the PR into `release` with a merge commit, watch the run, attach the `.deb`.
