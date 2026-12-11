@@ -1118,6 +1118,13 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 - The attempt's two Swarm secrets belong to uid 10001, mode 0400, so a runner image has to run as that user. I didn't keep them world readable for images with another user: the one reference image is 10001, and an operator who needs something else can ask.
 - The §6.1 numbers are the coordinator's alone (fake backend, loopback, on MERCURY). Nothing measured on the Docker-in-Docker lab is quoted as a target met.
 
+## D-515: `parent` stays lineage, and `validate` says when nothing runs side by side (#515)
+
+I warn and don't change what a file means. Making `parent` imply a route when there are no routes would
+re-read existing files, and the compat fixtures pin the old reading. Native subagents don't count
+towards the "three or more steps under one parent" rule: they run inside their parent's process, so
+they aren't in the line. A file that trips both rules gets one warning, not two.
+
 ## Release decision record: 0.3.0 (#318, #295)
 
 **State on 2026-12-08: not ready to cut.** I have not tagged anything and nothing was pushed to `release`.
