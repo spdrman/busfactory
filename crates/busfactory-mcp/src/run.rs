@@ -21,7 +21,7 @@ use busfactory_core::ids::AgentName;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::workflow;
 use busfactory_core::workflow::durable;
-use busfactory_core::workflow::sched::{EventKind, Status};
+use busfactory_core::workflow::sched::EventKind;
 use busfactory_core::Redactor;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;
@@ -838,55 +838,10 @@ impl Runs {
         Some(body)
     }
 
-    /// The steps of a scheduled run as its journal has them, read without changing it: each one's
-    /// agent, parent and state (`queued`, `held`, `running`, `done`, `failed` and the rest), what a
-    /// held one waits for, and which are running at once. A step the journal says is running while
-    /// no process holds the run is `interrupted`.
+    /// The steps of a scheduled run as its journal has them (see `durable::Peek::view`).
     pub(crate) fn scheduler_view(&self, id: Uuid) -> Option<Value> {
         let peek = durable::peek(&self.cfg.journals, id).ok()?;
-        let plan = self.plan_of(id)?;
-        let sched = &peek.scheduler;
-        let steps: Vec<Value> = sched
-            .steps()
-            .map(|(key, status)| {
-                let planned = plan["steps"]
-                    .as_array()
-                    .and_then(|all| all.iter().find(|p| p["key"] == key));
-                let label = match status {
-                    Status::Pending | Status::Ready => "queued",
-                    Status::WaitingApproval => "held",
-                    Status::Running if peek.live => "running",
-                    Status::Running | Status::Interrupted => "interrupted",
-                    Status::Completed => "done",
-                    Status::Failed { .. } | Status::Escalated => "failed",
-                    Status::Skipped => "skipped",
-                    Status::Cancelled => "cancelled",
-                    Status::RequiresReconciliation => "needs_reconciliation",
-                };
-                let mut row = json!({
-                    "step": key,
-                    "agent": planned.map_or(Value::Null, |p| p["agent"].clone()),
-                    "parent": planned.map_or(Value::Null, |p| p["parent"].clone()),
-                    "status": label,
-                });
-                if *status == Status::WaitingApproval {
-                    row["held_for"] = json!(sched.pending(key));
-                }
-                row
-            })
-            .collect();
-        let running: Vec<&Value> = steps
-            .iter()
-            .filter(|s| s["status"] == "running")
-            .map(|s| &s["step"])
-            .collect();
-        Some(json!({
-            "run_id": id.to_string(),
-            "state": sched.state(),
-            "live": peek.live,
-            "running": running,
-            "steps": steps,
-        }))
+        Some(peek.view(id, &self.plan_of(id)?))
     }
 
     /// The plan a scheduled run was pinned to.
@@ -1379,10 +1334,8 @@ impl Server {
         Some(plan)
     }
 
-    /// Names the attached session each running attached step of a scheduled run is on, as the
-    /// session's pool says (`attached_queue` of its status), into the `session` of the step's row in
-    /// `scheduler`. The pool keys a step by its agent, so the running rows of an agent go to the
-    /// running steps of that agent in plan order. A running step the pool does not list gets null.
+    /// Names the attached session each running attached step of a scheduled run is on
+    /// (`distribution::place_sessions`), asking the live session what its pool holds.
     pub(crate) fn place_steps(&self, tool: &str, scheduler: &mut Value, plan: &Value) {
         let attached = |row: &Value| {
             plan["steps"]
@@ -1395,26 +1348,20 @@ impl Server {
         }) {
             return;
         }
-        let mut held: Vec<Value> = self
+        let queue = self
             .session
             .as_ref()
             .and_then(|link| link.call_quick(tool, json!({ "op": "status" })).ok())
             .and_then(|a| a["attached_queue"].as_array().cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|q| q["state"] == "running")
-            .collect();
+            .unwrap_or_default();
         let Some(rows) = scheduler["steps"].as_array_mut() else {
             return;
         };
-        for row in rows.iter_mut().filter(|r| r["status"] == "running") {
-            if !attached(row) {
-                continue;
+        busfactory_core::workflow::distribution::place_sessions(rows, plan, queue);
+        for row in rows.iter_mut() {
+            if let Some(session) = row.get_mut("session") {
+                self.redactor.redact_json(session);
             }
-            let at = held.iter().position(|q| q["step"] == row["agent"]);
-            row["session"] = at
-                .and_then(|i| held.remove(i)["session"].as_str().map(|n| self.redactor.redact(n).into_owned()))
-                .map_or(Value::Null, Value::from);
         }
     }
 

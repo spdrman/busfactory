@@ -126,6 +126,7 @@ fn j517_the_attach_row_from_the_report_is_whole() {
             message: "three steps".into(),
             columns: vec![],
             rows: vec![],
+            flow: None,
         },
         reply: tx,
     });

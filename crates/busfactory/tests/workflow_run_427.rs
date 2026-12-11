@@ -219,6 +219,12 @@ fn a_vendor_step_without_its_extension_fails_and_says_what_to_install() {
     let bin = stand_in(h);
     let out = scripted(h, &["no"], Some(&bin), &["run", "vendor", "the diff"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // The run says whose project it is, so another project's screen does not follow it (#518).
+    let project = h.join("proj").canonicalize().unwrap();
+    for kept in named(h, "project.txt") {
+        assert_eq!(fs::read_to_string(kept).unwrap(), project.to_string_lossy());
+    }
+    assert_eq!(named(h, "project.txt").len(), 1);
     // The reason is journaled with the step's outcome.
     let journal: String = walk(h)
         .into_iter()

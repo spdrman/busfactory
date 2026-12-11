@@ -17,6 +17,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Widget;
 
+use crate::flowview::FlowView;
 use crate::theme::Theme;
 use crate::ui::{Centre, Views};
 use crate::widgets::{self, CARD_W};
@@ -49,6 +50,18 @@ enum Piece<'a> {
     },
     Card(&'a Value),
     Return(&'a Value),
+    /// A step of a loaded workflow, or the lanes of a fan-out as one box (#518).
+    Step(StepBox),
+}
+
+#[derive(Debug, Default)]
+struct StepBox {
+    title: String,
+    line: String,
+    /// The state, over the bottom border.
+    foot: String,
+    status: String,
+    critical: bool,
 }
 
 /// A piece and the theme it draws with.
@@ -60,6 +73,37 @@ struct Boxed<'a> {
 
 impl NodeContent for Boxed<'_> {
     fn render(&self, ctx: &NodeRenderContext, buf: &mut Buffer) {
+        fn step_box(buf: &mut Buffer, area: Rect, s: &StepBox, th: &Theme) {
+            let state = match s.status.as_str() {
+                "running" => th.swarm,
+                "done" => th.ok,
+                "failed" => th.error,
+                "queued" | "skipped" | "" => th.dim_text,
+                _ => th.warn,
+            };
+            // The critical path has its own border colour and a `*`, so colour is not the only mark.
+            let border = if s.critical { th.lead } else { th.dim_text };
+            let title = widgets::clip(&s.title, usize::from(area.width.saturating_sub(4)));
+            let inner = widgets::padded(buf, area, &title, border, th);
+            let line = widgets::clip(&s.line, usize::from(inner.width));
+            widgets::put(buf, inner, 0, 0, &line, Style::new().fg(th.fg));
+            if !s.foot.is_empty() {
+                let foot = widgets::clip(&s.foot, usize::from(area.width.saturating_sub(4)));
+                let bottom = Rect {
+                    y: area.bottom().saturating_sub(1),
+                    height: 1,
+                    ..area
+                };
+                widgets::put(
+                    buf,
+                    bottom,
+                    1,
+                    0,
+                    &format!(" {foot} "),
+                    Style::new().fg(state),
+                );
+            }
+        }
         let (th, area) = (self.th, ctx.area);
         // The classic frame starts with this fill; a node's scratch buffer does not.
         buf.set_style(area, Style::new().bg(th.bg).fg(th.fg));
@@ -68,6 +112,7 @@ impl NodeContent for Boxed<'_> {
             Piece::Fork { v, footer, lead } => widgets::fork_layer(buf, area, v, th, *footer, lead),
             Piece::Card(v) => widgets::card(buf, area, v, th),
             Piece::Return(v) => widgets::return_box(buf, area, v, th),
+            Piece::Step(s) => step_box(buf, area, s, th),
         }
     }
 }
@@ -405,4 +450,398 @@ pub(crate) fn centre(
         })
         .collect();
     c
+}
+
+/// One box of the diagram: a step, or all the lanes of a fan-out.
+struct Unit {
+    members: Vec<usize>,
+    /// (group, lane) of a step of an opened fan-out.
+    lane: Option<(usize, usize)>,
+    level: usize,
+    /// Where it was put: row, left column (relative to the area) and width.
+    row: usize,
+    x: i32,
+    w: i32,
+}
+
+/// The loaded workflow in the centre column (#518): its steps as boxes in rows by how far they are
+/// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
+/// own diagram. Rows that do not fit are scrolled to, never cut.
+pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
+    /// Rows of a step box and the blank row under it, which the routes run through.
+    const BOX_H: i32 = 3;
+    const PITCH: i32 = BOX_H + 1;
+    /// Columns kept free on each side for the routes that skip rows or go back.
+    const GUTTER: u16 = 4;
+    /// What a box says.
+    fn step_text(view: &FlowView, u: &Unit) -> StepBox {
+        let on_path = u.members.iter().any(|m| view.path.contains(m));
+        let mark = if on_path { "* " } else { "" };
+        let status = |m: usize| view.steps[m].status.as_deref().unwrap_or("");
+        let glyph = |s: &str| match s {
+            "running" => "●",
+            "done" => "✓",
+            "failed" => "✗",
+            "queued" => "◌",
+            _ => "·",
+        };
+        if let [m] = u.members[..] {
+            let step = &view.steps[m];
+            let s = status(m);
+            let foot = match (&step.session, s) {
+                (_, "") => String::new(),
+                (Some(session), _) => format!("{s} on {session}"),
+                (None, _) => s.to_owned(),
+            };
+            return StepBox {
+                title: format!("{mark}{}", step.key),
+                line: format!("{} · {}", step.agent, step.model),
+                foot: if foot.is_empty() {
+                    foot
+                } else {
+                    format!("{} {foot}", glyph(s))
+                },
+                status: s.to_owned(),
+                critical: on_path,
+            };
+        }
+        let uniq = |f: fn(&crate::flowview::Step) -> &str| {
+            let all: std::collections::BTreeSet<&str> =
+                u.members.iter().map(|&m| f(&view.steps[m])).collect();
+            all.into_iter().collect::<Vec<_>>().join(", ")
+        };
+        let group = view.groups.iter().find(|g| g.lanes.concat() == u.members);
+        let first = &view.steps[u.members[0]].key;
+        let last = &view.steps[*u.members.last().unwrap_or(&u.members[0])].key;
+        // The worst or busiest state of the lanes colours the box.
+        let state = ["failed", "running", "held", "queued", "done"]
+            .into_iter()
+            .find(|s| u.members.iter().any(|&m| status(m) == *s))
+            .unwrap_or("");
+        let counts: Vec<String> = ["running", "done", "failed", "held", "queued"]
+            .into_iter()
+            .filter_map(|s| {
+                let n = u.members.iter().filter(|&&m| status(m) == s).count();
+                (n > 0).then(|| format!("{} {n} {s}", glyph(s)))
+            })
+            .collect();
+        StepBox {
+            title: format!(
+                "{mark}{first} to {last}: {} steps, {} at once",
+                u.members.len(),
+                group.map_or(1, |g| g.at_once)
+            ),
+            line: format!("{} · {}", uniq(|s| &s.agent), uniq(|s| &s.model)),
+            foot: counts.join(", "),
+            status: state.to_owned(),
+            critical: on_path,
+        }
+    }
+
+    if area.height < 4 || area.width < 2 * GUTTER + 20 {
+        return;
+    }
+    let inner_w = i32::from(area.width - 2 * GUTTER);
+    let per_row = usize::try_from((inner_w + 2) / 20).unwrap_or(1).clamp(1, 4);
+
+    // The boxes: a fan-out is one box until it is opened.
+    let mut units: Vec<Unit> = Vec::new();
+    let mut unit_of = vec![usize::MAX; view.steps.len()];
+    for i in 0..view.steps.len() {
+        if unit_of[i] != usize::MAX {
+            continue;
+        }
+        let found = view.groups.iter().enumerate().find_map(|(g, group)| {
+            group
+                .lanes
+                .iter()
+                .position(|l| l.contains(&i))
+                .map(|l| (g, l))
+        });
+        let (members, lane) = match found {
+            Some((g, _)) if !view.expanded => (view.groups[g].lanes.concat(), None),
+            other => (vec![i], other),
+        };
+        for &m in &members {
+            unit_of[m] = units.len();
+        }
+        units.push(Unit {
+            members,
+            lane,
+            level: 0,
+            row: 0,
+            x: 0,
+            w: 0,
+        });
+    }
+
+    // The routes between boxes, one per pair.
+    let mut routes: Vec<(usize, usize, Option<&str>, Option<u64>)> = Vec::new();
+    for l in &view.links {
+        let (a, b) = (unit_of[l.from], unit_of[l.to]);
+        if (a != b || l.times.is_some())
+            && !routes
+                .iter()
+                .any(|r| (r.0, r.1, r.3.is_some()) == (a, b, l.times.is_some()))
+        {
+            routes.push((a, b, l.when.as_deref(), l.times));
+        }
+    }
+    // Longest path from the start. A lane stays on its head's level, as it is drawn across.
+    let same_lane = |a: &Unit, b: &Unit| a.lane.is_some() && a.lane == b.lane;
+    for _ in 0..units.len() {
+        let mut moved = false;
+        for &(a, b, _, times) in &routes {
+            let level = units[a].level + usize::from(!same_lane(&units[a], &units[b]));
+            if times.is_none() && level > units[b].level && level <= units.len() {
+                units[b].level = level;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+
+    // Rows: the lanes of an opened fan-out go across, one a row; other boxes share their level's.
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut order: Vec<usize> = (0..units.len()).collect();
+    order.sort_by_key(|&u| (units[u].level, units[u].lane, u));
+    let mut at = 0;
+    while at < order.len() {
+        let first = &units[order[at]];
+        let (level, lane) = (first.level, first.lane);
+        let n = order[at..]
+            .iter()
+            .take_while(|&&u| units[u].level == level && units[u].lane == lane)
+            .count();
+        for chunk in order[at..at + n].chunks(per_row) {
+            rows.push(chunk.to_vec());
+        }
+        at += n;
+    }
+    let longest_lane = view
+        .groups
+        .iter()
+        .flat_map(|g| g.lanes.iter().map(Vec::len))
+        .max()
+        .unwrap_or(1)
+        .min(per_row)
+        .max(1) as i32;
+    for (r, row) in rows.iter().enumerate() {
+        let in_lane = units[row[0]].lane.is_some();
+        let slots = if in_lane {
+            longest_lane
+        } else {
+            row.len() as i32
+        };
+        let most = if slots == 1 { 56 } else { 40 };
+        let w = ((inner_w - (slots - 1) * 2) / slots).min(most);
+        let total = slots * w + (slots - 1) * 2;
+        let left = i32::from(GUTTER) + (inner_w - total) / 2;
+        for (i, &u) in row.iter().enumerate() {
+            (units[u].row, units[u].x, units[u].w) = (r, left + i as i32 * (w + 2), w);
+        }
+    }
+
+    // The rows that fit under the heading, and the first of them.
+    let fit = usize::try_from(i32::from(area.height) / PITCH).unwrap_or(0);
+    let working = |u: &Unit| {
+        u.members
+            .iter()
+            .any(|&m| view.steps[m].status.as_deref() == Some("running"))
+    };
+    let first = view
+        .scroll
+        .unwrap_or_else(|| {
+            units
+                .iter()
+                .filter(|u| working(u))
+                .map(|u| u.row)
+                .min()
+                .map_or(0, |r| r.saturating_sub(1))
+        })
+        .min(rows.len().saturating_sub(fit));
+    view.drawn.set((first, rows.len(), fit));
+    let top_of = |row: usize| 1 + (row as i32 - first as i32) * PITCH;
+    let shown = |row: usize| row >= first && row < first + fit;
+
+    let mut nodes: Vec<Node<Boxed<'_>>> = Vec::new();
+    for (n, u) in units.iter().enumerate() {
+        let y = if shown(u.row) { top_of(u.row) } else { 10_000 };
+        nodes.push(node(
+            &format!("u{n}"),
+            (u.x, y),
+            (u.w as u16, BOX_H as u16),
+            Piece::Step(step_text(view, u)),
+            th,
+        ));
+    }
+
+    let on_path = |a: &Unit, b: &Unit| {
+        view.path
+            .windows(2)
+            .any(|p| a.members.contains(&p[0]) && b.members.contains(&p[1]))
+    };
+    let visible = |(x, y): (i32, i32)| {
+        y >= 1 && y < i32::from(area.height) && x >= 0 && x < i32::from(area.width)
+    };
+    // Cells of a rule from one corner to the next, both included.
+    let walk = |corners: &[(i32, i32)]| {
+        let mut cells = vec![corners[0]];
+        for pair in corners.windows(2) {
+            let (mut p, q) = (pair[0], pair[1]);
+            while p != q {
+                p = (p.0 + (q.0 - p.0).signum(), p.1 + (q.1 - p.1).signum());
+                if cells.last() != Some(&p) {
+                    cells.push(p);
+                }
+            }
+        }
+        cells.retain(|&c| visible(c));
+        cells
+    };
+    let mut edges: Vec<Edge<Dotted>> = Vec::new();
+    // The conditions: (row, y, column, whether the text ends there rather than starts, text).
+    let mut labels: Vec<(usize, i32, i32, bool, String)> = Vec::new();
+    let (mut lefts, mut rights) = (0, 0);
+    let right_edge = i32::from(area.width) - 1;
+    for (n, &(a, b, when, times)) in routes.iter().enumerate() {
+        let (from, to) = (&units[a], &units[b]);
+        let (ya, yb) = (top_of(from.row), top_of(to.row));
+        let (mid_a, mid_b) = (ya + 1, yb + 1);
+        let (cx_a, cx_b) = (from.x + from.w / 2, to.x + to.w / 2);
+        let said = match (times, when) {
+            (Some(k), Some(w)) => Some(format!("x{k} if {w}")),
+            (Some(k), None) => Some(format!("x{k}")),
+            (None, Some(w)) => Some(format!("if {w}")),
+            (None, None) => None,
+        };
+        let (corners, head) = if times.is_some() || to.row < from.row {
+            let gx = right_edge - 1 - rights % 3;
+            rights += 1;
+            if let Some(said) = said {
+                labels.push((from.row, ya + BOX_H, right_edge - 4, true, said));
+            }
+            // It leaves from underneath, so it does not read as an edge to a box alongside.
+            let leave = (cx_a + 2, ya + BOX_H);
+            let end = (to.x + to.w, mid_b);
+            (vec![leave, (gx, leave.1), (gx, mid_b), end], (end, "◂"))
+        } else if to.row == from.row {
+            let end = (to.x - 1, mid_b);
+            (vec![(from.x + from.w, mid_a), end], (end, "▸"))
+        } else if to.row == from.row + 1 && to.lane.is_none() && from.lane.is_none() {
+            let g = ya + BOX_H;
+            if let Some(said) = said {
+                // On the outer side of the arrow, so it never sits on the rule.
+                let before = cx_b < cx_a;
+                let x = if before { cx_b - 1 } else { cx_b + 2 };
+                labels.push((from.row, g, x, before, said));
+            }
+            (vec![(cx_a, g), (cx_b, g)], ((cx_b, g), "▾"))
+        } else {
+            // Past other rows: down a side column. A lane's end joins on the right, the rest go
+            // on the left, which is where the lane heads are entered from.
+            let tail = from.lane.is_some();
+            let (gx, start) = if tail {
+                rights += 1;
+                (
+                    right_edge - 1,
+                    vec![(from.x + from.w, mid_a), (right_edge - 1, mid_a)],
+                )
+            } else {
+                let gx = i32::from(GUTTER) - 2 - lefts % 2;
+                if to.lane.is_none() {
+                    lefts += 1;
+                }
+                let gx = if to.lane.is_some() { 1 } else { gx };
+                (gx, vec![(cx_a, ya + BOX_H), (gx, ya + BOX_H)])
+            };
+            let mut corners = start;
+            let head = if to.lane.is_some() {
+                let end = (to.x - 1, mid_b);
+                corners.extend([(gx, mid_b), end]);
+                (end, "▸")
+            } else {
+                let end = (cx_b, yb - 1);
+                corners.extend([(gx, yb - 1), end]);
+                (end, "▾")
+            };
+            if let Some(said) = said {
+                let x = if to.lane.is_some() { to.x } else { cx_b + 2 };
+                labels.push((to.row, yb - 1, x, false, said));
+            }
+            (corners, head)
+        };
+        let bright = if on_path(from, to) { th.lead } else { th.fg };
+        let rule = if on_path(from, to) {
+            th.lead
+        } else {
+            th.dim_text
+        };
+        let glyph_at = visible(head.0).then(|| (head.0, th.g(head.1), Style::new().fg(bright)));
+        edges.push(
+            Edge::new(format!("r{n}"), format!("u{a}"), format!("u{b}")).with_content(Dotted {
+                cells: walk(&corners),
+                at: None,
+                dot: th.g("·"),
+                travelling: th.g("●"),
+                dim: Style::new().fg(rule),
+                bright: Style::new().fg(bright),
+                head: glyph_at,
+            }),
+        );
+    }
+    let Ok(flow) = Flow::with_graph(nodes, edges) else {
+        return;
+    };
+    let mut flow = flow
+        .with_locked(true)
+        .with_theme(FlowTheme::Custom(palette(th)));
+    (&mut flow).render(area, buf);
+
+    // The conditions go on blank cells and over the plain dots of a rule.
+    for (row, y, column, ends, text) in labels {
+        if !shown(row) || !visible((0, y)) {
+            continue;
+        }
+        let len = text.chars().count() as i32;
+        let from = if ends { column - len } else { column };
+        for (x, c) in (from.max(0)..right_edge).zip(text.chars()) {
+            let cell = &mut buf[(area.x + x as u16, area.y + y as u16)];
+            if cell.symbol() != " " && cell.symbol() != th.g("·") {
+                break;
+            }
+            cell.set_char(c).set_style(Style::new().fg(th.dim_text));
+        }
+    }
+
+    let name = format!("workflow {}", view.name);
+    let head = Rect { height: 1, ..area };
+    let x = widgets::put(
+        buf,
+        head,
+        1,
+        0,
+        &name,
+        Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+    );
+    let mut about = String::new();
+    if let Some(state) = &view.state {
+        about.push_str(&format!(" {} {state}", th.g("·")));
+    }
+    if rows.len() > fit {
+        about.push_str(&format!(
+            " {} rows {}-{} of {}, PgUp/PgDn",
+            th.g("·"),
+            first + 1,
+            (first + fit).min(rows.len()),
+            rows.len()
+        ));
+    }
+    if !view.groups.is_empty() {
+        about.push_str(&format!(" {} Ctrl+O lanes", th.g("·")));
+    }
+    about.push_str(&format!(" {} Esc", th.g("·")));
+    widgets::put(buf, head, x, 0, &about, Style::new().fg(th.dim_text));
 }

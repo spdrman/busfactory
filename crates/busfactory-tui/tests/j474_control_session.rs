@@ -118,6 +118,7 @@ fn attach_ask() -> Ask {
 fn present_ask(title: &str) -> Ask {
     Ask::Present {
         claim: None,
+        flow: None,
         title: title.into(),
         message: "three steps".into(),
         columns: vec![],

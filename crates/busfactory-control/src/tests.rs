@@ -468,6 +468,23 @@ fn j495_the_transcript_request_carries_limit_and_since_to_the_ask() {
 }
 
 #[test]
+fn j518_the_present_request_carries_the_diagram_to_the_ask() {
+    let (l, _ep) = live("01JCLINK00000000000000000C");
+    let link = Link::new(l.dir.clone(), None);
+    let got = link
+        .call(
+            "editor",
+            json!({"op": "present", "title": "t", "flow": {"name": "fan-out"}}),
+        )
+        .unwrap();
+    let ask = got["ask"].as_str().unwrap();
+    assert!(
+        ask.contains("flow: Some") && ask.contains("fan-out"),
+        "{ask}"
+    );
+}
+
+#[test]
 fn without_an_id_the_link_takes_the_only_live_session_and_refuses_when_there_are_several() {
     let (_run, dir) = sessions();
     let rt = runtime();

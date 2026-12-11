@@ -102,6 +102,10 @@ impl Engine for Answer {
 
 #[async_trait::async_trait]
 impl SchedulePort for Port {
+    fn project(&self) -> Option<PathBuf> {
+        Some(self.cwd.clone())
+    }
+
     fn agents(&self) -> IndexMap<AgentName, AgentDef> {
         let Some(launcher) = self.launcher.get() else {
             return IndexMap::new();

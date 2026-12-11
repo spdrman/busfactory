@@ -399,6 +399,9 @@ to. `attached_sessions` is null for a workflow with no attached step; otherwise 
 sessions the live session says are attached (null when this server has no session to ask) and `short_by` what is missing. The run caps of
 this server (`max_concurrent_runs` and the like) are not in it: they limit runs, not steps.
 
+The same call also draws the workflow as a diagram in the screen's centre column, beside the panel: a box per step, the routes as
+edges and, with `run`, each step's state followed from the run's journal. `Esc` closes both.
+
 `workflow_show_in_session {name, run?}` (`--allow present`, and a session started with `--control-present`) puts the workflow on the
 same read-only panel `session_present` uses, with the same redaction, accept and busy rules, and returns `{accepted, distribution}` so a client has the numbers as data. The
 panel is a tree by `parent` with the columns step, agent, model, runtime, isolation, `attach_to`, path (`*` marks the critical path)

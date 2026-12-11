@@ -1,0 +1,242 @@
+//! The workflow drawn in the centre column (#518): what is loaded, where it is scrolled, and the
+//! run it follows. The data is `distribution::flow`; `diagram::workflow` draws it.
+
+use std::cell::Cell;
+
+use busfactory_core::attach::clean;
+use busfactory_core::workflow::{distribution, durable};
+use serde_json::Value;
+
+use crate::Ui;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    pub key: String,
+    pub agent: String,
+    pub model: String,
+    pub status: Option<String>,
+    /// The attached session a running step is on.
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub from: usize,
+    pub to: usize,
+    /// The condition, when it is not "the step before completed".
+    pub when: Option<String>,
+    /// `max_iterations`: the route goes back.
+    pub times: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub lanes: Vec<Vec<usize>>,
+    pub at_once: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlowView {
+    pub name: String,
+    /// The followed run's state.
+    pub state: Option<String>,
+    pub steps: Vec<Step>,
+    pub links: Vec<Link>,
+    pub groups: Vec<Group>,
+    /// The critical path, as step indexes.
+    pub path: Vec<usize>,
+    /// The client whose panel this came with; it closes with the panel.
+    pub client: Option<String>,
+    /// The scheduler run whose journal gives the states.
+    pub run: Option<String>,
+    /// The run was seen working, so its end closes the view.
+    seen_live: bool,
+    pub expanded: bool,
+    /// The first row shown; `None` follows the first running step.
+    pub scroll: Option<usize>,
+    /// (first row, rows, rows that fit) of the last frame, which scrolling steps from.
+    pub drawn: Cell<(usize, usize, usize)>,
+}
+
+impl FlowView {
+    fn parse(flow: &Value) -> Option<Self> {
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        // A client's text is drawn, so it is cut and cleaned here.
+        let word = |v: &Value| v.as_str().map(|s| clean(s, 80, false));
+        let steps: Vec<Step> = list(&flow["steps"])
+            .iter()
+            .take(512)
+            .map(|s| Step {
+                key: word(&s["key"]).unwrap_or_default(),
+                agent: word(&s["agent"]).unwrap_or_default(),
+                model: word(&s["model"]).unwrap_or_default(),
+                status: word(&s["status"]),
+                session: word(&s["session"]),
+            })
+            .collect();
+        let at = |v: &Value| {
+            v.as_str()
+                .and_then(|k| steps.iter().position(|s| s.key == k))
+        };
+        let index = |v: &Value| v.as_u64().map(|n| n as usize).filter(|n| *n < steps.len());
+        let links = list(&flow["edges"])
+            .iter()
+            .take(2048)
+            .filter_map(|e| {
+                Some(Link {
+                    from: at(&e["from"])?,
+                    to: at(&e["to"])?,
+                    when: word(&e["when"]),
+                    times: e["times"].as_u64(),
+                })
+            })
+            .collect();
+        let mut grouped = std::collections::BTreeSet::new();
+        let groups = list(&flow["groups"])
+            .iter()
+            .filter_map(|g| {
+                let lanes: Vec<Vec<usize>> = list(&g["lanes"])
+                    .iter()
+                    .map(|l| {
+                        list(l)
+                            .iter()
+                            .filter_map(&index)
+                            .filter(|i| grouped.insert(*i))
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                (!lanes.is_empty()).then(|| Group {
+                    lanes,
+                    at_once: g["at_once"].as_u64().unwrap_or(1),
+                })
+            })
+            .collect();
+        let path = list(&flow["path"]).iter().filter_map(&index).collect();
+        (!steps.is_empty()).then(|| Self {
+            name: word(&flow["name"]).unwrap_or_default(),
+            state: word(&flow["state"]),
+            run: word(&flow["run"]),
+            links,
+            groups,
+            path,
+            steps,
+            ..Self::default()
+        })
+    }
+
+    /// PgUp and PgDn: a screen of rows at a time.
+    pub fn page(&mut self, down: bool) {
+        let (first, rows, fit) = self.drawn.get();
+        let step = fit.max(1);
+        let to = if down {
+            first + step
+        } else {
+            first.saturating_sub(step)
+        };
+        self.scroll = Some(to.min(rows.saturating_sub(step)));
+    }
+}
+
+impl Ui {
+    /// Draws `flow` (`distribution::flow`) in the centre column until Esc.
+    pub fn open_flow(&mut self, flow: &Value, client: Option<String>) {
+        let Some(view) = FlowView::parse(flow) else {
+            return;
+        };
+        let mut view = FlowView { client, ..view };
+        // A run that is already going is looked for once, here. One that starts later is waited
+        // for only when this session started it (`awaited_run`).
+        if view.run.is_none() {
+            view.run = self
+                .journals
+                .as_deref()
+                .zip(self.project.as_deref())
+                .and_then(|(root, project)| durable::live_run(root, project, &view.name));
+        }
+        self.flow = Some(view);
+        if let Some(clock) = &mut self.flow_clock {
+            clock.reset();
+        }
+        self.refresh_flow();
+    }
+
+    /// Waits until the followed run is to be read again; forever while there is none.
+    pub async fn flow_due(&mut self) {
+        // A run that was never seen working and is over will not change, nor close the view.
+        let followed = self.flow.as_ref().is_some_and(|f| {
+            f.run.is_some()
+                && (f.seen_live
+                    || !matches!(
+                        f.state.as_deref(),
+                        Some("completed" | "failed" | "cancelled")
+                    ))
+        });
+        if !followed && self.awaited_run.is_none() {
+            return std::future::pending().await;
+        }
+        self.flow_clock
+            .get_or_insert_with(|| {
+                let mut clock = tokio::time::interval(std::time::Duration::from_millis(500));
+                // Not the ticks missed while nothing was followed, one after another.
+                clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                clock
+            })
+            .tick()
+            .await;
+    }
+
+    /// Reads the followed run's journal again, or finds the run to follow. When a run that was
+    /// seen working ends, the diagram goes and the sentence saying how it ended comes back.
+    pub fn refresh_flow(&mut self) -> Option<String> {
+        let root = self.journals.clone()?;
+        // A run that has not begun after this long is not coming.
+        let wait = std::time::Duration::from_secs(600);
+        self.awaited_run
+            .take_if(|(_, since)| since.elapsed() > wait);
+        if let Some((name, _)) = &self.awaited_run {
+            if let Some((plan, view)) = self
+                .project
+                .as_deref()
+                .and_then(|project| durable::live_run(&root, project, name))
+                .and_then(|id| durable::watch(&root, &id))
+            {
+                self.awaited_run = None;
+                let mut flow = distribution::flow(&plan, Some(&view));
+                flow["run"] = view["run_id"].clone();
+                self.flow = FlowView::parse(&flow);
+            }
+        }
+        let queue = self.attach.queue();
+        let old = self.flow.as_mut()?;
+        let (plan, mut seen) = durable::watch(&root, old.run.as_deref()?)?;
+        if let Some(rows) = seen["steps"].as_array_mut() {
+            let queue = queue.as_array().cloned().unwrap_or_default();
+            distribution::place_sessions(rows, &plan, queue);
+        }
+        let live = seen["live"] == true;
+        let mut now = FlowView::parse(&distribution::flow(&plan, Some(&seen)))?;
+        now.run.clone_from(&old.run);
+        now.client.clone_from(&old.client);
+        now.drawn.clone_from(&old.drawn);
+        (now.expanded, now.scroll) = (old.expanded, old.scroll);
+        now.seen_live = old.seen_live || live;
+        let ended = now.seen_live
+            && !live
+            && matches!(
+                now.state.as_deref(),
+                Some("completed" | "failed" | "cancelled")
+            );
+        if ended {
+            let said = format!(
+                "workflow {} {}",
+                now.name,
+                now.state.as_deref().unwrap_or_default()
+            );
+            self.flow = None;
+            return Some(said);
+        }
+        *old = now;
+        None
+    }
+}

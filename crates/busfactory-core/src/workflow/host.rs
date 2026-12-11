@@ -54,6 +54,12 @@ pub trait SchedulePort: Send + Sync {
     /// The agent definitions the plan is compiled against.
     fn agents(&self) -> IndexMap<AgentName, AgentDef>;
 
+    /// The project directory a run is started in. It is kept with the run, so a screen in
+    /// another project does not take the run for its own (#518).
+    fn project(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// The provider and account a `busfactory` step of `agent` runs under. The scheduler uses it to
     /// decide on OpenRouter approval and on consent for a handoff.
     fn account(&self, agent: &AgentName, lead: RunId) -> (String, String);
@@ -202,6 +208,13 @@ pub async fn run(
         // Redacted like everything else that is kept; a resumed run reads this copy.
         let kept = schedule.redactor.redact(input);
         write_private(dir.join("input.txt"), kept.as_bytes()).map_err(io)?;
+    }
+    if let Some(project) = schedule.port.project().and_then(|p| p.canonicalize().ok()) {
+        write_private(
+            dir.join("project.txt"),
+            project.to_string_lossy().as_bytes(),
+        )
+        .map_err(io)?;
     }
     for (step, applied) in &grants.reconcile {
         run.apply(Input::Reconcile {

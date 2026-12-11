@@ -123,6 +123,8 @@ pub fn options(
         steps: None,
         remote_kick: None,
         attach_pool: None,
+        journals: Some(paths.state.join("workflow-runs")),
+        project: Some(env.cwd.clone()),
     };
     (opts, warnings)
 }

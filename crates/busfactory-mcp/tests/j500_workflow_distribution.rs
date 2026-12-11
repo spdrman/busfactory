@@ -474,6 +474,58 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_statu
     assert_eq!(r.is_error, Some(true), "{r:?}");
 }
 
+/// #518: the present request also carries what the screen draws as a diagram.
+#[test]
+fn j518_the_present_request_carries_the_diagram_and_a_runs_states() {
+    let link = fake(0);
+    let (s, _home) = server(&["present"], link.clone());
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap();
+    let flow = link.sent.lock().unwrap()[0]["flow"].clone();
+    assert_eq!(flow["name"], "lanes-32", "{flow}");
+    assert_eq!(flow["steps"].as_array().unwrap().len(), 32, "{flow}");
+    assert!(!flow["groups"].as_array().unwrap().is_empty(), "{flow}");
+    assert!(flow["steps"][0]["status"].is_null(), "{flow}");
+
+    let link = Arc::new(Fake {
+        attached: 2,
+        queue: vec![
+            json!({"step": "explore", "state": "running", "session": "workspace-a", "attempts": 1}),
+        ],
+        sent: Mutex::default(),
+    });
+    let (s, _home, run, rt, _journal) = live_run(
+        &format!("{POOL}\n[limits]\nmax_parallel = 2\n"),
+        &["split"],
+        link.clone(),
+    );
+    let ask = |tool: &str, args: Value| {
+        rt.block_on(s.call_async(None, None, tool, args.as_object().cloned(), Instant::now()))
+            .unwrap()
+    };
+    let until = Instant::now() + std::time::Duration::from_secs(10);
+    while !ask("run_status", json!({ "run": run, "wait_ms": 300 }))
+        .structured_content
+        .unwrap()["scheduler"]["steps"]
+        .is_array()
+        && Instant::now() < until
+    {}
+    ask("workflow_show_in_session", json!({ "name": "pool-fanout", "run": run }));
+    let flow = link.sent.lock().unwrap()[0]["flow"].clone();
+    assert!(flow["run"].is_string(), "{flow}");
+    let step = |key: &str| {
+        flow["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(step("split")["status"], "done", "{flow}");
+    assert_eq!(step("lane-a")["status"], "running", "{flow}");
+    assert_eq!(step("lane-a")["session"], "workspace-a", "{flow}");
+}
+
 #[test]
 fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_the_panel() {
     let link = Arc::new(Fake {

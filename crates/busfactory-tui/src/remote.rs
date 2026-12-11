@@ -977,6 +977,7 @@ fn attached<G: Graph>(
             Err(why) => Err(why),
         },
         Ask::Present {
+            flow,
             claim,
             title,
             message,
@@ -1001,6 +1002,9 @@ fn attached<G: Graph>(
                 .present(client, title, message, columns, rows, claim.as_deref(), now)
             {
                 Ok(Shown::Now(panel)) => {
+                    if let Some(flow) = flow {
+                        ui.open_flow(flow, Some(client.to_owned()));
+                    }
                     note_row(
                         app,
                         step,
@@ -1015,6 +1019,7 @@ fn attached<G: Graph>(
                     Ok(out)
                 }
                 Ok(Shown::Pending { claim, .. }) => {
+                    ui.pending_flow = flow.clone().map(|f| (client.to_owned(), f));
                     if let Some(banner) = ui.attach.banner() {
                         note_row(app, step, client, banner)?;
                     }
@@ -1116,6 +1121,9 @@ pub fn keyboard<G: Graph>(
             Ok(Accepted::Present(panel)) => {
                 let client = panel.client.clone();
                 ui.presented = Some(panel);
+                if let Some((_, flow)) = ui.pending_flow.take().filter(|(c, _)| *c == client) {
+                    ui.open_flow(&flow, Some(client.clone()));
+                }
                 let _ = note_row(
                     app,
                     step,

@@ -425,6 +425,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 title: field("title")?,
                 message: v.get("message").and_then(Value::as_str).unwrap_or("").to_owned(),
                 columns: strings(v.get("columns")),
+                flow: v.get("flow").filter(|f| f.is_object()).cloned(),
                 rows: v
                     .get("rows")
                     .and_then(Value::as_array)
