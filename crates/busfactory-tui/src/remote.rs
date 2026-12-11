@@ -822,6 +822,16 @@ pub fn settle<G: Graph>(
     Ok(())
 }
 
+/// Writes `[control]` in the user file and gives back the file's name, for the line that says so.
+fn save(
+    file: Option<&std::path::Path>,
+    entries: impl IntoIterator<Item = (&'static str, toml::Value)>,
+) -> Result<String, String> {
+    let file = file.ok_or("this session has no config file to save to")?;
+    busfactory_core::config::save_control(file, entries).map_err(|e| e.to_string())?;
+    Ok(file.display().to_string())
+}
+
 /// One line of the session log about an attached session, tagged with the client like every row
 /// it causes.
 fn note_row<G: Graph>(
@@ -1053,6 +1063,12 @@ pub fn keyboard<G: Graph>(
     {
         let said = match commands::parse_mcp(args) {
             Ok(McpCmd::Status) => return Some(Ok(ui.mcp.status())),
+            Ok(McpCmd::Save) => {
+                let caps = ui.mcp.allowed();
+                let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
+                save(ui.config_file.as_deref(), [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())])
+                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+            }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;
                 ui.mcp.lock(lock);
@@ -1149,11 +1165,26 @@ pub fn keyboard<G: Graph>(
         "status" => Ok(ui.attach.status().to_string()),
         "control" => {
             let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
-            match state {
-                "on" | "off" => ui.attach.set_flag(flag, state == "on").inspect(|said| {
+            match (flag, state) {
+                ("save", "") => {
+                    let switches = [
+                        ("present", ui.attach.present_on()),
+                        ("attach", ui.attach.attach_on()),
+                        ("permission", ui.attach.permission().unwrap_or(false)),
+                    ];
+                    let named = switches
+                        .map(|(name, on)| format!("{name} {}", if on { "on" } else { "off" }))
+                        .join(", ");
+                    save(ui.config_file.as_deref(), switches.map(|(name, on)| (name, on.into())))
+                        .map(|file| format!("saved control {named} to {file}"))
+                        .inspect(|said| {
+                            let _ = note_row(app, step, "keyboard", said.clone());
+                        })
+                }
+                (_, "on" | "off") => ui.attach.set_flag(flag, state == "on").inspect(|said| {
                     let _ = note_row(app, step, "keyboard", said.clone());
                 }),
-                _ => Err("/attach control <attach|present|permission> <on|off>".into()),
+                _ => Err("/attach control <attach|present|permission> <on|off>, or save".into()),
             }
         }
         "popup" if matches!(arg, "on" | "off") => {

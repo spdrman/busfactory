@@ -415,7 +415,7 @@ pub const REGISTRY: &[Spec] = &[
     },
     Spec {
         name: "mcp",
-        args: "allow <cap> [client] | deny <cap> [client] | status | lock | unlock",
+        args: "allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock",
         help: "what MCP clients may do, at the keyboard only (a client cannot send it)",
         asks: "",
         label: "",
@@ -1161,6 +1161,8 @@ pub enum McpCmd {
         client: Option<String>,
     },
     Status,
+    /// Writes what is allowed to `[control] mcp_allow` (#516).
+    Save,
     Lock,
     Unlock,
 }
@@ -1174,9 +1176,10 @@ pub fn parse_mcp(args: &str) -> Result<McpCmd, String> {
             Ok(if verb == "allow" { McpCmd::Allow { cap, client } } else { McpCmd::Deny { cap, client } })
         }
         (Some("status"), None, None, None) => Ok(McpCmd::Status),
+        (Some("save"), None, None, None) => Ok(McpCmd::Save),
         (Some("lock"), None, None, None) => Ok(McpCmd::Lock),
         (Some("unlock"), None, None, None) => Ok(McpCmd::Unlock),
-        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
+        _ => Err(format!("usage: /mcp allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock. Capabilities: {}", busfactory_core::mcp_caps::ALL.join(", "))),
     }
 }
 

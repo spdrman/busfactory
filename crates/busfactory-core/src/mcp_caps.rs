@@ -174,6 +174,16 @@ impl Policy {
         self.devq = Some(devq);
     }
 
+    /// What the keyboard has on for every client, which is what `/mcp save` writes.
+    pub fn allowed(&self) -> &BTreeSet<String> {
+        &self.allowed
+    }
+
+    /// What `[control] mcp_allow` saved, back on as the keyboard left it (#516).
+    pub fn restore(&mut self, caps: &[String]) {
+        self.allowed.extend(caps.iter().cloned());
+    }
+
     /// What `client` is told: the revision (it bumps on every change), the lock, whether the
     /// client is accepted, what the keyboard allowed and denied, and what the client has of its own.
     pub fn view(&self, client: &str, accepted: bool) -> Value {
