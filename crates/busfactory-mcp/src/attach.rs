@@ -129,23 +129,32 @@ pub(crate) fn client_token(client: &str) -> Option<String> {
     Some(token.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
-/// The file 0600 in a directory 0700.
+/// The file 0600 in a directory 0700. Outside Unix nothing here can make a file owner-only, so it
+/// is not written at all.
 fn store_token(file: &std::path::Path, token: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    if let Some(dir) = file.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+    #[cfg(not(unix))]
+    {
+        let _ = (file, token);
+        Err(std::io::ErrorKind::Unsupported.into())
     }
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(file)?;
-    f.write_all(token.as_bytes())
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        if let Some(dir) = file.parent() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+        }
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(file)?;
+        f.write_all(token.as_bytes())
+    }
 }
 
 impl Server {
@@ -192,6 +201,11 @@ impl Server {
         let request = match name {
             "busfactory_attach" => {
                 let m = arguments(name, args, &[], &["label", "lineage", "requires", "model"])?;
+                // The process that spawned this one is the agent session.
+                #[cfg(unix)]
+                let pid = Some(std::os::unix::process::parent_id());
+                #[cfg(not(unix))]
+                let pid: Option<u32> = None;
                 json!({
                     "op": "attach",
                     "label": m.get("label").and_then(Value::as_str),
@@ -199,8 +213,7 @@ impl Server {
                     "requires": list(self, m.get("requires")),
                     // What the client says it runs on: a routing label for `attach_to`, never a permission.
                     "model": m.get("model").and_then(Value::as_str).map(|s| self.redactor.redact(s).into_owned()),
-                    // The process that spawned this one is the agent session.
-                    "pid": std::os::unix::process::parent_id(),
+                    "pid": pid,
                     "cwd": std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
                 })
             }

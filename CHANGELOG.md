@@ -57,7 +57,7 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 * **devq on real machines.** Lab only: two nodes in containers on one host. Docker Engine 29.10.1 on x86_64 is the one version tried; an engine below 29 cannot be a worker.
 * **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been opened on a Mac, and WKWebView behaviour and timings are not verified. The release still publishes a macOS desktop build for Apple silicon, made on GitHub's macOS runner: `busfactory-desktop-aarch64-apple-darwin.tar.gz` (the `busfactory` command and `busfactory-desktop`, unsigned and not notarised, no `.app` or `.dmg`, with `THIRD-PARTY-NOTICES.txt` for both) and the `busfactory-gui` Homebrew formula that installs it. Nobody has run either of them, so treat them as untried.
 * **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. The macOS files are the untried ones above. No AppImage. No Windows.
-* **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them.
+* **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them. On Windows the live session tools of `busfactory mcp`, `busfactory sessions` (with `/sessions` and `/tap`) and the control switches (`--control-*`, `[control]`) are refused: they rest on Unix sockets and file ownership.
 
 ## [0.2.1] - 2026-11-13
 

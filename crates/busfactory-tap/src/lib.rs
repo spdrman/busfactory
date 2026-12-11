@@ -13,6 +13,10 @@
 //! * `control`: guidance to a session (#373), over the documented inbox socket only, with consent
 //!   at both ends. Nothing here types a key, answers a permission prompt or changes a setting.
 //! * `fork`: a copy of a session as a run busfactory owns (#429); the open one is not touched.
+//!
+//! Unix only: it rests on file ownership and Unix sockets, so elsewhere the crate is empty and
+//! `busfactory sessions`, `/sessions` and `/tap` refuse.
+#![cfg(unix)]
 #![forbid(unsafe_code)]
 
 pub mod agents;

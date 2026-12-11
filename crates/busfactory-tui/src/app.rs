@@ -922,6 +922,7 @@ fn step_user<G: Graph>(
         }
         (Msg::Command(Command::Runs(q)), _, Some(root)) => crate::runs::apply(q, root),
         // The CLI call runs on a thread of its own; its text comes back as messages.
+        #[cfg(unix)]
         (Msg::Command(Command::Sessions(q)), _, _) => {
             if let Some((setup, tx)) = sessions {
                 crate::sessions::spawn(
@@ -932,6 +933,14 @@ fn step_user<G: Graph>(
                 );
             }
             Vec::new()
+        }
+        #[cfg(not(unix))]
+        (Msg::Command(Command::Sessions(_)), _, _) => {
+            let _ = sessions;
+            vec![Msg::IoError {
+                context: "/sessions and /tap need Unix file ownership and sockets, which this platform does not have".into(),
+                error: String::new(),
+            }]
         }
         _ => Vec::new(),
     };

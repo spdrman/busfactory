@@ -18,7 +18,13 @@ pub mod remote;
 pub mod remote_answer;
 pub mod runs;
 pub mod screens;
+#[cfg(unix)]
 pub mod sessions;
+/// `/sessions` and `/tap` need Unix, so elsewhere there is no setup to make.
+#[cfg(not(unix))]
+pub mod sessions {
+    pub enum Setup {}
+}
 pub mod theme;
 pub mod transcript;
 pub mod ui;

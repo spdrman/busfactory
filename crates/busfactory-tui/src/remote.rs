@@ -1189,6 +1189,7 @@ pub fn keyboard<G: Graph>(
                             let _ = note_row(app, step, "keyboard", said.clone());
                         })
                 }
+                (_, "on") if cfg!(not(unix)) => Err("/attach control: this needs the control socket, which this platform does not have".into()),
                 (_, "on" | "off") => ui.attach.set_flag(flag, state == "on").inspect(|said| {
                     let _ = note_row(app, step, "keyboard", said.clone());
                 }),

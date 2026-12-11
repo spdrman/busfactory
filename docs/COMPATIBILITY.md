@@ -36,7 +36,7 @@ What a vendor CLI version change does in busfactory (tested, with fixtures and s
 | macOS arm64 (Darwin, the owner's Mac) | The spikes and the ignored live tests ran here, with the real Claude Code and Codex. The `sandbox-exec` shell sandbox profile and the keychain steps of docs/RELEASE.md were not run for this gate | Partly: live runs from earlier phases only |
 | macOS x86_64 | Built by the release workflow, never smoke-run | Unverified |
 | Linux aarch64 | Built by the release workflow, never smoke-run | Unverified |
-| Windows x86_64 | Built by the release workflow, never smoke-run; no machine (docs/RELEASE.md, "Windows (unverified so far)"). The extension manifests list `macos` and `linux` only, so no extension claims Windows | Unverified |
+| Windows x86_64 | Built by the release workflow, never smoke-run; no machine (docs/RELEASE.md, "Windows (unverified so far)"). The extension manifests list `macos` and `linux` only, so no extension claims Windows. The live session tools of `busfactory mcp`, `busfactory sessions` (with `/sessions` and `/tap`) and the control switches (`--control-*`, `[control]`) are refused there: they rest on Unix sockets and file ownership | Unverified |
 | Linux, supervisor child-subreaper (#352) | Tested in the container (`subreaper_352.rs`, `subreaper_mode_352.rs`) | Verified on Linux; macOS and Windows have none |
 
 ## Behaviours the gate names, and where each is tested
