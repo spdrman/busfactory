@@ -477,3 +477,149 @@ fn j518_workflow_show_in_session_switches_the_screen_and_esc_switches_it_back() 
     assert!(r.ui.flow.is_none());
     assert!(!r.text().contains(GROUP), "{}", r.text());
 }
+
+// ---- the clock of a followed run, and whose runs and panels the diagram takes ----
+
+use busfactory_core::workflow::compile::compile;
+use busfactory_core::workflow::durable;
+use busfactory_core::workflow::Workflow;
+
+/// How often `flow_due` comes due in the next ten milliseconds.
+async fn due(r: &mut Rig) -> usize {
+    let end = tokio::time::Instant::now() + Duration::from_millis(10);
+    let mut n = 0;
+    loop {
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(end) => return n,
+            () = r.ui.flow_due() => n += 1,
+        }
+        assert!(n < 20_000, "the clock never stops coming due");
+    }
+}
+
+/// Nothing is read in the next hour.
+async fn at_rest(r: &mut Rig) -> bool {
+    tokio::time::timeout(Duration::from_secs(3600), r.ui.flow_due())
+        .await
+        .is_err()
+}
+
+fn pool_view(project_dir: &std::path::Path) -> serde_json::Value {
+    let plan = distribution::plan_with_roster(
+        &std::fs::read_to_string(project_dir.join(".busfactory/workflows/pool-fanout.toml"))
+            .unwrap(),
+        "pool-fanout",
+        &["explore", "plan"].map(|n| n.parse().unwrap()),
+    )
+    .unwrap();
+    distribution::flow(&plan, None)
+}
+
+/// A run of `pool-fanout` that this process holds, so it is live, started in `from`.
+fn live_pool_run(journals: &std::path::Path, from: &std::path::Path) -> durable::Run {
+    let wf = Workflow::parse("pool-fanout", POOL).unwrap();
+    let plan = compile(&wf, POOL, &agents(), &Redactor::new()).unwrap();
+    let run = durable::Run::create(journals, &plan).unwrap();
+    let dir = journals.join(run.run_id().to_string());
+    std::fs::write(
+        dir.join("project.txt"),
+        from.canonicalize().unwrap().to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    run
+}
+
+fn pool_rig(root: &std::path::Path) -> Rig {
+    let mut app = session();
+    with_agents(&mut app, &["explore", "plan"]);
+    let mut r = Rig::new(app, (120, 46), Theme::recording());
+    r.ui.journals = Some(root.join("runs"));
+    r.ui.project = Some(root.to_path_buf());
+    r
+}
+
+#[tokio::test(start_paused = true)]
+async fn j518_an_idle_hour_does_not_come_back_as_a_burst_of_ticks() {
+    let (root, _files) = project("pool-fanout", POOL);
+    let _run = live_pool_run(&root.path().join("runs"), root.path());
+    let mut r = pool_rig(root.path());
+    let flow = pool_view(root.path());
+    r.ui.open_flow(&flow, None);
+    assert!(due(&mut r).await <= 1);
+    r.ui.flow = None;
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    r.ui.open_flow(&flow, None);
+    let n = due(&mut r).await;
+    assert!(n <= 1, "{n} ticks at once after an idle hour");
+    // And it still reads the run twice a second.
+    tokio::time::timeout(Duration::from_millis(600), r.ui.flow_due())
+        .await
+        .expect("the next tick");
+}
+
+#[tokio::test(start_paused = true)]
+async fn j518_a_diagram_with_no_run_and_a_run_that_never_starts_are_not_polled_forever() {
+    let (root, files) = project("pool-fanout", POOL);
+    let mut r = pool_rig(root.path());
+    command(&mut r, "/workflow show pool-fanout", &files);
+    assert!(r.ui.flow.is_some());
+    assert!(at_rest(&mut r).await, "a shown workflow is being polled");
+
+    r.ui.flow = None;
+    follow(
+        &Msg::Command(Command::Workflow {
+            name: "pool-fanout".into(),
+            input: String::new(),
+        }),
+        &mut r.ui,
+        &r.app,
+        Some(&files),
+    );
+    // Waited for a while: a lead takes its time, and a permission prompt more.
+    tokio::time::advance(Duration::from_secs(60)).await;
+    r.ui.refresh_flow();
+    assert!(!at_rest(&mut r).await);
+    tokio::time::advance(Duration::from_secs(3600)).await;
+    r.ui.refresh_flow();
+    assert!(at_rest(&mut r).await, "still waiting for a run an hour later");
+}
+
+#[test]
+fn j518_a_run_of_the_same_name_in_another_project_does_not_take_the_diagram() {
+    let (root, _files) = project("pool-fanout", POOL);
+    let other = tempfile::tempdir().unwrap();
+    let theirs = live_pool_run(&root.path().join("runs"), other.path());
+    let mut r = pool_rig(root.path());
+    r.ui.open_flow(&pool_view(root.path()), None);
+    assert_eq!(r.ui.flow.as_ref().unwrap().run, None, "another project's run");
+
+    let ours = live_pool_run(&root.path().join("runs"), root.path());
+    r.ui.open_flow(&pool_view(root.path()), None);
+    assert_eq!(
+        r.ui.flow.as_ref().unwrap().run,
+        Some(ours.run_id().to_string())
+    );
+    drop(theirs);
+}
+
+#[test]
+fn j518_esc_on_my_own_diagram_leaves_a_clients_panel_alone() {
+    let (root, files) = project("pool-fanout", POOL);
+    let mut r = pool_rig(root.path());
+    r.ui.attach = Attachments::new(false, true);
+    command(&mut r, "/workflow show pool-fanout", &files);
+    press(&mut r, K::Esc, M::NONE, None);
+    r.ui.presented = Some(busfactory_core::attach::Presented {
+        client: "editor".into(),
+        title: "the plan".into(),
+        message: "three steps".into(),
+        columns: vec![],
+        rows: vec![],
+    });
+    press(&mut r, K::Esc, M::NONE, None);
+    assert!(r.ui.flow.is_none());
+    assert!(r.ui.presented.is_some(), "the panel went with the diagram");
+    press(&mut r, K::Esc, M::NONE, None);
+    assert!(r.ui.presented.is_none());
+}

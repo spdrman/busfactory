@@ -954,6 +954,10 @@ pub struct Ui {
     pub pending_flow: Option<(String, serde_json::Value)>,
     /// `<state>/workflow-runs`, where a run's journal is read.
     pub journals: Option<std::path::PathBuf>,
+    /// The session's project directory: only its runs are followed.
+    pub project: Option<std::path::PathBuf>,
+    /// When the followed run is read next.
+    pub(crate) flow_clock: Option<tokio::time::Interval>,
     /// What is typed in the connect request's pop-up, and what its last try said (#474).
     pub popup_typed: String,
     pub popup_note: String,
@@ -1020,6 +1024,8 @@ impl Ui {
             awaited_run: None,
             pending_flow: None,
             journals: None,
+            project: None,
+            flow_clock: None,
             popup_typed: String::new(),
             popup_note: String::new(),
             mcp: busfactory_core::mcp_caps::Policy::default(),

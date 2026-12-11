@@ -626,8 +626,6 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     // A step nobody answers ends at its deadline, so the workflow waiting on it is told.
     let mut attach_clock = tokio::time::interval(Duration::from_secs(1));
     let mut watch = opts.watch.take();
-    // A followed run's journal is read again while its diagram is up or awaited (#518).
-    let mut flow_clock = tokio::time::interval(Duration::from_millis(500));
     let mut mem = tokio::time::interval(Duration::from_secs(busfactory_core::mem::SAMPLE_SECS));
 
     let size = session.term.size()?;
@@ -741,16 +739,8 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 std::future::pending().await
             }
         };
-        let followed = ui.flow.is_some() || ui.awaited_run.is_some();
-        let flow_tick = async {
-            if followed {
-                flow_clock.tick().await;
-            } else {
-                std::future::pending().await
-            }
-        };
         tokio::select! {
-            () = flow_tick => {
+            () = ui.flow_due() => {
                 if let Some(said) = ui.refresh_flow() {
                     ui.prompt.notice = Some(said);
                 }

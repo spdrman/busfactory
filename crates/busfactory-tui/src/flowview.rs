@@ -148,6 +148,17 @@ impl Ui {
         self.refresh_flow();
     }
 
+    /// Waits until the followed run is to be read again; forever while there is none.
+    pub async fn flow_due(&mut self) {
+        if self.flow.is_none() && self.awaited_run.is_none() {
+            return std::future::pending().await;
+        }
+        self.flow_clock
+            .get_or_insert_with(|| tokio::time::interval(std::time::Duration::from_millis(500)))
+            .tick()
+            .await;
+    }
+
     /// Reads the followed run's journal again, or finds the run to follow. When a run that was
     /// seen working ends, the diagram goes and the sentence saying how it ended comes back.
     pub fn refresh_flow(&mut self) -> Option<String> {
