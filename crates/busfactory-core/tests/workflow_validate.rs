@@ -137,6 +137,27 @@ fn i514_with_routes_a_read_by_step_id_counts() {
 }
 
 #[test]
+fn i514_with_routes_a_step_listed_earlier_can_read_a_later_one() {
+    // The run is `search`, `read`, `plan`, `general`; the file lists `plan` before the step it reads.
+    for (id, name) in [("id = \"read\"\n", "read"), ("", "explore")] {
+        let text = format!("[[step]]\nagent = \"search\"\nprompt = \"s\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b {{{{steps.{name}.summary}}}}\"\n\n[[step]]\n{id}agent = \"explore\"\nprompt = \"a {{{{prev.summary}}}}\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c {{{{steps.plan.summary}}}}\"\n\n[[route]]\nfrom = \"search\"\nto = \"{name}\"\n\n[[route]]\nfrom = \"{name}\"\nto = \"plan\"\n\n[[route]]\nfrom = \"plan\"\nto = \"general\"\n");
+        let v = validate(&text, "t", &roster());
+        assert!(v.ok, "{name}: {v:?}");
+        assert!(v.warnings.is_empty(), "{name}: {v:?}");
+    }
+}
+
+#[test]
+fn i514_with_routes_prev_reads_the_route_source_not_the_step_listed_before() {
+    // Both branches come off `explore`, so `general` reads it and nobody reads `plan`.
+    let text = "[[step]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c {{prev.summary}}\"\n\n[[route]]\nfrom = \"explore\"\nto = \"plan\"\n\n[[route]]\nfrom = \"explore\"\nto = \"general\"\n";
+    let v = validate(text, "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert_eq!(v.warnings[0].step, Some(2), "{v:?}");
+}
+
+#[test]
 fn marker_shapes_in_a_prompt_are_a_warning() {
     for marker in [
         "[hint]",
