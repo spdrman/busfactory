@@ -170,7 +170,14 @@ fn j517_wide_characters_wrap_by_the_cells_they_take() {
     let id = last_row(&r);
     let before = rest_on(&mut r, id);
     let lines = popup(&r, &before);
-    assert!(holds(&lines, &text), "{lines:#?}");
+    // The cells behind a wide character keep what the backend had there, so only the text's own
+    // characters count.
+    let shown: String = lines
+        .concat()
+        .chars()
+        .filter(|c| text.contains(*c))
+        .collect();
+    assert_eq!(shown, text, "{lines:#?}");
 }
 
 #[test]
