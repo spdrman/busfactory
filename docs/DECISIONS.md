@@ -1143,7 +1143,7 @@ they aren't in the line. A file that trips both rules gets one warning, not two.
 
 ## Release decision record: 0.3.0 (#318, #295)
 
-**State on 2026-12-11: not cut yet.** The pre-cut gates that can run before the cut pass (table below). The `.deb` build and its install test run on the attested commit, so they stay open until then. I have not tagged anything and nothing was pushed to `release`. What is left is under "The cut" (#461).
+**State on 2026-12-11: not cut yet.** The pre-cut gates that can run before the cut pass (table below). The `.deb` build and its install test run on the attested commit, so they stay open until then. I have not tagged anything and nothing was pushed to `release`. What is left is under "The cut" (#461), the first item of which blocks the release.
 
 **Version.** 0.3.0 for the command, the desktop host and its package, one number for the attestation,
 `provenance.json` and the notes. The command rename (#425) breaks scripts, so under 0.x it is a minor
@@ -1184,6 +1184,7 @@ One checklist for both EPICs, as #318 asks.
 
 ### The cut
 
+- [ ] **Blocker:** the `x86_64-pc-windows-msvc` build of `release.yml` does not compile. `busfactory-mcp/src/attach.rs` uses `std::os::unix` without a `cfg` (four errors, there since the control session work, J5), and more may hide behind them. `publish` needs every build, so a push to `release` today would release nothing. I found it with a dry run on 2026-12-11 (run 48819423785): the other five command builds and the macOS desktop build passed and their archives hold the notices, `package` was skipped. Fixing it means deciding what attaching does on Windows, so it is not in this change.
 - [ ] **Owner:** create the `busfactory` namespace on git.opsite.ca and a package token, and put it into a `release` environment as `BUSFACTORY_CARGO_TOKEN`. Neither exists today, and a push to `release` before they do would tag and publish and then stop before `main` gets the merge and the formulae.
 - [ ] **Owner:** `ssh-add` the attestation key, then `tools/release-gate/release.sh 0.3.0` and pass `--key`.
 - [ ] Merge the PR into `release` with a merge commit, watch the run, attach the `.deb`.
