@@ -149,7 +149,7 @@ fn step(prompt: &str) -> Value {
     json!({
         "origin": null, "id": null, "agent": "general", "prompt": prompt, "model": null,
         "gate": null, "retries": 0, "runtime": "busfactory", "mode": "busfactory_managed",
-        "parent": null, "requires": [], "isolation": "none", "output": "summary",
+        "parent": null, "requires": [], "isolation": "none", "attach_to": null, "output": "summary",
         "position": null,
     })
 }

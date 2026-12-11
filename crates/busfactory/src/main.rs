@@ -32,6 +32,7 @@ mod providers;
 mod runs_cmd;
 mod schedule_cmd;
 mod session_cmd;
+#[cfg(unix)]
 mod sessions_cmd;
 mod signals;
 mod skill_cmd;
@@ -135,7 +136,13 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         Some(Command::Memory(c)) => continuity_cmd::memory(&c, &cli.global, redactor),
         Some(Command::Runs(c)) => runs_cmd::runs(&c, &cli.global),
         Some(Command::Schedule(c)) => schedule_cmd::schedule(&c, &cli.global),
+        #[cfg(unix)]
         Some(Command::Sessions(c)) => sessions_cmd::sessions(&c, &cli.global, redactor),
+        #[cfg(not(unix))]
+        Some(Command::Sessions(_)) => Err(BusfactoryError::Usage(
+            "`busfactory sessions` needs Unix file ownership and sockets, which this platform does not have"
+                .into(),
+        )),
         Some(Command::Extensions(c)) => extensions_cmd::extensions(&c, &cli.global),
         Some(Command::Workflow(WorkflowCmd::List { names })) => {
             commands::workflow_list(&cli.global, names)

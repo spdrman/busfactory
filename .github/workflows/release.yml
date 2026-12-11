@@ -146,6 +146,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - name: musl tools
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -189,6 +192,8 @@ jobs:
           mkdir -p "dist/$name"
           bin=busfactory; if [ "$ARCHIVE" = zip ]; then bin=busfactory.exe; fi
           cp "target/$TARGET/release/$bin" LICENSE README.md "dist/$name/"
+          node tools/desktop/notices.mjs "$TARGET" . > "dist/$name/THIRD-PARTY-NOTICES.txt"
+          test -s "dist/$name/THIRD-PARTY-NOTICES.txt"
           cd dist
           if [ "$ARCHIVE" = zip ]; then 7z a "$name.zip" "$name" >/dev/null; else tar czf "$name.tar.gz" "$name"; fi
           rm -r "$name"
@@ -231,6 +236,11 @@ jobs:
         run: |
           (cd shared-ui && npm ci && npm run build)
           (cd desktop && npm ci)
+      - name: Third party notices
+        # The app's crates and npm packages, then the crates of the command that ships beside it.
+        run: |
+          node tools/desktop/notices.mjs aarch64-apple-darwin > desktop/THIRD-PARTY-NOTICES.txt
+          node tools/desktop/notices.mjs aarch64-apple-darwin . >> desktop/THIRD-PARTY-NOTICES.txt
       - name: Desktop app
         # --locked stays on: a lockfile that disagrees with the manifests must fail the release.
         run: cd desktop && npx tauri build --no-bundle -- --locked
@@ -247,10 +257,11 @@ jobs:
         run: |
           name=busfactory-desktop-aarch64-apple-darwin
           mkdir -p "dist/$name"
-          cp target/release/busfactory desktop/src-tauri/target/release/busfactory-desktop LICENSE README.md "dist/$name/"
+          cp target/release/busfactory desktop/src-tauri/target/release/busfactory-desktop LICENSE README.md desktop/THIRD-PARTY-NOTICES.txt "dist/$name/"
           cd dist
           tar czf "$name.tar.gz" "$name"
           rm -r "$name"
+          tar tzf "$name.tar.gz" | grep -qx "$name/THIRD-PARTY-NOTICES.txt"
           ls -l
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

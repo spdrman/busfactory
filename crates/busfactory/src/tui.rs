@@ -476,13 +476,16 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     opts.workflows = Some(workflows);
     // `/runs` reads the recorded runs of external CLIs where `busfactory runs` does.
     opts.recorded = Some(paths.state.join("traces"));
-    opts.sessions = Some(busfactory_tui::sessions::Setup {
-        state: paths.state.clone(),
-        config: busfactory_tap::Env::claude_config_from_env(),
-        codex: busfactory_tap::codex::Codex::home_from_env(),
-        others: busfactory_tap::others::Other::from_env(),
-        redactor: ctx.redactor.clone(),
-    });
+    #[cfg(unix)]
+    {
+        opts.sessions = Some(busfactory_tui::sessions::Setup {
+            state: paths.state.clone(),
+            config: busfactory_tap::Env::claude_config_from_env(),
+            codex: busfactory_tap::codex::Codex::home_from_env(),
+            others: busfactory_tap::others::Other::from_env(),
+            redactor: ctx.redactor.clone(),
+        });
+    }
     count_session(&paths.state);
     opts.devq = Some(devq);
     // Permission answers and messages reach the run that is waiting through its mailbox. The
@@ -621,6 +624,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     // Held until the loop ends: dropping it closes the socket and removes its files.
     #[cfg(unix)]
     let id = ctx.session.as_ref().map(|s| s.id.to_string());
+    #[cfg(unix)]
     let _control = match id {
         Some(id) if !ctx.global.no_control => {
             let dir = busfactory_control::default_runtime_dir();
@@ -628,6 +632,18 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         }
         _ => None,
     };
+    // No socket here, so the switches have nothing to switch on. The screen says so.
+    #[cfg(not(unix))]
+    if ctx.global.control_attach
+        || ctx.global.control_present
+        || ctx.global.control_permission
+        || !opts.control.mcp_allow.is_empty()
+    {
+        let _ = app.step(Msg::IoError {
+            context: "the control switches (--control-* and [control]) need the control socket, which this platform does not have".into(),
+            error: String::new(),
+        });
+    }
     let ran = rt.block_on(busfactory_tui::app::run(app, opts));
     if let Some(orch) = &ctx.orch {
         orch.cancel_all();

@@ -320,6 +320,14 @@ impl Step for LoadConfig {
         ctx.global.control_present |= control.present;
         ctx.global.control_attach |= control.attach;
         ctx.global.control_permission |= control.permission;
+        #[cfg(not(unix))]
+        if ctx.global.control_attach
+            || ctx.global.control_present
+            || ctx.global.control_permission
+            || !control.mcp_allow.is_empty()
+        {
+            eprintln!("busfactory: warning: the control switches (--control-* and [control]) need the control socket, which this platform does not have, so they do nothing");
+        }
 
         // The log file is private, rotated, and everything written to it passes the redactor.
         // Never the terminal.

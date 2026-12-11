@@ -162,6 +162,39 @@ fn packaging_turns_on_no_updater_or_signing_and_ships_the_notices() {
         .contains("THIRD-PARTY-NOTICES.txt"));
 }
 
+/// The macOS archive release.yml makes is a package too, so it carries the notices, and the
+/// busfactory-gui formula installs them (#525).
+#[test]
+fn the_macos_release_archive_ships_the_notices() {
+    let release = include_str!("../../../.github/workflows/release.yml");
+    let start = release.find("\n  desktop:\n").expect("a desktop job");
+    let end = release.find("\n  package:\n").expect("a package job");
+    let job = &release[start..end];
+    let installed = job.find("(cd desktop && npm ci)").expect("npm ci");
+    let written = job
+        .find(
+            "node tools/desktop/notices.mjs aarch64-apple-darwin > desktop/THIRD-PARTY-NOTICES.txt",
+        )
+        .expect("the desktop job never writes the notices");
+    assert!(written > installed, "the notices need node_modules");
+    assert!(
+        job.lines()
+            .any(|l| l.trim().starts_with("cp ") && l.contains("desktop/THIRD-PARTY-NOTICES.txt")),
+        "the notices are not copied into the archive"
+    );
+    assert!(
+        job.contains(r#"tar tzf "$name.tar.gz" | grep -qx "$name/THIRD-PARTY-NOTICES.txt""#),
+        "nothing checks the archive holds the notices"
+    );
+    // The archive also holds the busfactory command, which links crates the app does not.
+    assert!(
+        job.contains("node tools/desktop/notices.mjs aarch64-apple-darwin . >> desktop/THIRD-PARTY-NOTICES.txt"),
+        "the command's crates are not in the notices"
+    );
+    let formula = include_str!("../../../packaging/homebrew/busfactory-gui.rb.in");
+    assert!(formula.contains(r#"doc.install "THIRD-PARTY-NOTICES.txt""#));
+}
+
 /// VERIFY-MACOS.md runs the plain release build and people install the package, so both have to be
 /// the same app. The names live in the base config only.
 #[test]

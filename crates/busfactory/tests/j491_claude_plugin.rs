@@ -2,6 +2,7 @@
 //! plugin cannot pass by skipping its capability cross-check in CI.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -59,8 +60,15 @@ fn j491_release_verify_runs_the_plugin_check_after_the_build_with_the_binary() {
 #[test]
 fn j491_the_check_fails_instead_of_skipping_when_ci_is_set_and_there_is_no_binary() {
     let script = root().join("tools/release-gate/check-claude-plugin.sh");
+    // The build images have no jq and the script stops without it. A stand-in that accepts every file
+    // is enough here, this test is only about the missing binary (#525).
+    let stub = tempfile::tempdir().expect("a directory for the jq stand-in");
+    std::fs::write(stub.path().join("jq"), "#!/bin/sh\nexit 0\n").expect("write the jq stand-in");
+    std::fs::set_permissions(stub.path().join("jq"), std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!("{}:{}", stub.path().display(), std::env::var("PATH").unwrap_or_default());
     let run = |ci: bool| {
         let mut cmd = Command::new("sh");
+        cmd.env("PATH", &path);
         cmd.arg(&script).env("BUSFACTORY_BIN", "/nonexistent/busfactory").env_remove("CI");
         if ci {
             cmd.env("CI", "1");
