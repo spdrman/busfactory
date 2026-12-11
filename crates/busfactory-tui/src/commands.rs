@@ -422,7 +422,7 @@ pub const REGISTRY: &[Spec] = &[
         hint: "",
         scope: Scope::Global,
         needs: 0,
-        surfaces: at(35, 0, 0),
+        surfaces: at(36, 0, 0),
         // The keyboard's line is taken before it gets here (`remote::keyboard`); a line that
         // arrives through `send` is only checked, and a client's is refused by `remote::checked`.
         run: |c, _| parse_mcp(c.args).map(|_| ()),
@@ -1813,7 +1813,7 @@ mod tests {
         })
         .iter()
         .any(|(n, _)| n == "/fix"));
-        assert_eq!(slash_offered(&env).len(), 23);
+        assert_eq!(slash_offered(&env).len(), 24);
         let spec = find("open").unwrap();
         assert_eq!(env.unmet(spec, None).as_deref(), Some("no run yet"));
     }
