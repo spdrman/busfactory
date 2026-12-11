@@ -82,6 +82,8 @@ pub struct Options {
     pub workflows: Option<crate::workflows::WorkflowFiles>,
     /// `<state>/workflow-runs`, where the diagram reads a run's state (#518).
     pub journals: Option<PathBuf>,
+    /// The project directory, whose runs the diagram follows.
+    pub project: Option<PathBuf>,
     /// Where `/runs` reads recorded runs (`<state>/traces`). Without it `/runs` does nothing.
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
@@ -323,7 +325,8 @@ pub fn terminal_events<G: Graph>(
                     }
                     continue;
                 }
-                // The workflow diagram (#518): Esc leaves it (with the panel that came with it),
+                // The workflow diagram (#518): Esc leaves it (with the panel that came with it,
+                // never another client's),
                 // Ctrl+O opens the lanes, PgUp and PgDn scroll. Only over the dashboard itself.
                 let dashboard =
                     matches!(cx.keys(), Ctx::Prompt | Ctx::Cards | Ctx::Log | Ctx::Rail)
@@ -331,8 +334,10 @@ pub fn terminal_events<G: Graph>(
                 if let Some(flow) = ui.flow.as_mut().filter(|_| dashboard) {
                     match key.code {
                         KeyCode::Esc => {
+                            let came_with = flow.client.take();
                             ui.flow = None;
-                            ui.presented = None;
+                            ui.presented
+                                .take_if(|p| came_with.as_ref() == Some(&p.client));
                             continue;
                         }
                         KeyCode::Char('o') if key.ctrl => {
@@ -589,6 +594,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     ui.keys = opts.keys;
     ui.prompt = opts.prompt;
     ui.journals = opts.journals.take();
+    ui.project = opts.project.take();
     let mut user = opts.user.take().unwrap_or_else(|| Box::new(|_| {}));
     let mut writer = opts.writer.take();
     let (mut validate, mut account) = (opts.validate.take(), opts.account.take());

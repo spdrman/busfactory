@@ -77,7 +77,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
             ui.open_flow(&flow, None);
         }
         Msg::Command(Command::Workflow { name, .. }) if scheduled(name) => {
-            ui.awaited_run = Some(name.clone());
+            ui.awaited_run = Some((name.clone(), tokio::time::Instant::now()));
         }
         // The first prompt of a session may be `/workflow <name> <input>`, which starts its lead.
         Msg::SubmitPrompt { text } => {
@@ -85,7 +85,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 .strip_prefix("/workflow ")
                 .and_then(|rest| rest.split_whitespace().next());
             if let Some(name) = name.filter(|n| scheduled(n)) {
-                ui.awaited_run = Some(name.to_owned());
+                ui.awaited_run = Some((name.to_owned(), tokio::time::Instant::now()));
             }
         }
         _ => {}

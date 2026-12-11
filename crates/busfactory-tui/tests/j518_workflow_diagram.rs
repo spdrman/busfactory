@@ -193,12 +193,15 @@ fn agents() -> IndexMap<AgentName, AgentDef> {
     discover(None, dir.path(), None, &[], &[]).unwrap().agents
 }
 
-struct Port;
+struct Port(std::path::PathBuf);
 
 #[async_trait::async_trait]
 impl SchedulePort for Port {
     fn agents(&self) -> IndexMap<AgentName, AgentDef> {
         agents()
+    }
+    fn project(&self) -> Option<std::path::PathBuf> {
+        Some(self.0.clone())
     }
     fn account(&self, _: &AgentName, _: RunId) -> (String, String) {
         ("anthropic".into(), "main".into())
@@ -261,6 +264,7 @@ async fn j518_a_live_run_shows_each_step_changing_and_the_session_it_is_on() {
     with_agents(&mut app, &["explore", "plan"]);
     let mut r = Rig::new(app, (120, 46), Theme::recording());
     r.ui.journals = Some(root.path().join("runs"));
+    r.ui.project = Some(root.path().to_path_buf());
     let pool = Arc::new(Shared::new(8));
     r.ui.attach = Attachments::new(true, false);
     r.ui.attach.set_pool(pool.clone());
@@ -310,7 +314,7 @@ async fn j518_a_live_run_shows_each_step_changing_and_the_session_it_is_on() {
             grants: Mutex::new(None),
             by: "rom".into(),
             redactor: Redactor::new(),
-            port: Arc::new(Port),
+            port: Arc::new(Port(root.path().to_path_buf())),
         }),
         Some(pool),
     );
@@ -582,7 +586,10 @@ async fn j518_a_diagram_with_no_run_and_a_run_that_never_starts_are_not_polled_f
     assert!(!at_rest(&mut r).await);
     tokio::time::advance(Duration::from_secs(3600)).await;
     r.ui.refresh_flow();
-    assert!(at_rest(&mut r).await, "still waiting for a run an hour later");
+    assert!(
+        at_rest(&mut r).await,
+        "still waiting for a run an hour later"
+    );
 }
 
 #[test]
@@ -592,7 +599,11 @@ fn j518_a_run_of_the_same_name_in_another_project_does_not_take_the_diagram() {
     let theirs = live_pool_run(&root.path().join("runs"), other.path());
     let mut r = pool_rig(root.path());
     r.ui.open_flow(&pool_view(root.path()), None);
-    assert_eq!(r.ui.flow.as_ref().unwrap().run, None, "another project's run");
+    assert_eq!(
+        r.ui.flow.as_ref().unwrap().run,
+        None,
+        "another project's run"
+    );
 
     let ours = live_pool_run(&root.path().join("runs"), root.path());
     r.ui.open_flow(&pool_view(root.path()), None);

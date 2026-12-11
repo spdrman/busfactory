@@ -144,17 +144,44 @@ impl Ui {
         let Some(view) = FlowView::parse(flow) else {
             return;
         };
-        self.flow = Some(FlowView { client, ..view });
+        let mut view = FlowView { client, ..view };
+        // A run that is already going is looked for once, here. One that starts later is waited
+        // for only when this session started it (`awaited_run`).
+        if view.run.is_none() {
+            view.run = self
+                .journals
+                .as_deref()
+                .zip(self.project.as_deref())
+                .and_then(|(root, project)| durable::live_run(root, project, &view.name));
+        }
+        self.flow = Some(view);
+        if let Some(clock) = &mut self.flow_clock {
+            clock.reset();
+        }
         self.refresh_flow();
     }
 
     /// Waits until the followed run is to be read again; forever while there is none.
     pub async fn flow_due(&mut self) {
-        if self.flow.is_none() && self.awaited_run.is_none() {
+        // A run that was never seen working and is over will not change, nor close the view.
+        let followed = self.flow.as_ref().is_some_and(|f| {
+            f.run.is_some()
+                && (f.seen_live
+                    || !matches!(
+                        f.state.as_deref(),
+                        Some("completed" | "failed" | "cancelled")
+                    ))
+        });
+        if !followed && self.awaited_run.is_none() {
             return std::future::pending().await;
         }
         self.flow_clock
-            .get_or_insert_with(|| tokio::time::interval(std::time::Duration::from_millis(500)))
+            .get_or_insert_with(|| {
+                let mut clock = tokio::time::interval(std::time::Duration::from_millis(500));
+                // Not the ticks missed while nothing was followed, one after another.
+                clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                clock
+            })
             .tick()
             .await;
     }
@@ -163,9 +190,16 @@ impl Ui {
     /// seen working ends, the diagram goes and the sentence saying how it ended comes back.
     pub fn refresh_flow(&mut self) -> Option<String> {
         let root = self.journals.clone()?;
-        if let Some(name) = self.awaited_run.as_deref() {
-            if let Some((plan, view)) =
-                durable::live_run(&root, name).and_then(|id| durable::watch(&root, &id))
+        // A run that has not begun after this long is not coming.
+        let wait = std::time::Duration::from_secs(600);
+        self.awaited_run
+            .take_if(|(_, since)| since.elapsed() > wait);
+        if let Some((name, _)) = &self.awaited_run {
+            if let Some((plan, view)) = self
+                .project
+                .as_deref()
+                .and_then(|project| durable::live_run(&root, project, name))
+                .and_then(|id| durable::watch(&root, &id))
             {
                 self.awaited_run = None;
                 let mut flow = distribution::flow(&plan, Some(&view));
@@ -175,9 +209,6 @@ impl Ui {
         }
         let queue = self.attach.queue();
         let old = self.flow.as_mut()?;
-        if old.run.is_none() {
-            old.run = durable::live_run(&root, &old.name);
-        }
         let (plan, mut seen) = durable::watch(&root, old.run.as_deref()?)?;
         if let Some(rows) = seen["steps"].as_array_mut() {
             let queue = queue.as_array().cloned().unwrap_or_default();

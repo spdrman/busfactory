@@ -21,7 +21,7 @@ use busfactory_core::ids::AgentName;
 use busfactory_core::run::result::escape_markers;
 use busfactory_core::workflow;
 use busfactory_core::workflow::durable;
-use busfactory_core::workflow::sched::{EventKind};
+use busfactory_core::workflow::sched::EventKind;
 use busfactory_core::Redactor;
 use rmcp::model::{CallToolResult, Tool, ToolAnnotations};
 use rmcp::ErrorData;

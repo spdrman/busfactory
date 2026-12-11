@@ -452,12 +452,6 @@ pub(crate) fn centre(
     c
 }
 
-/// Rows of a step box and the blank row under it, which the routes run through.
-const BOX_H: i32 = 3;
-const PITCH: i32 = BOX_H + 1;
-/// Columns kept free on each side for the routes that skip rows or go back.
-const GUTTER: u16 = 4;
-
 /// One box of the diagram: a step, or all the lanes of a fan-out.
 struct Unit {
     members: Vec<usize>,
@@ -474,6 +468,11 @@ struct Unit {
 /// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
 /// own diagram. Rows that do not fit are scrolled to, never cut.
 pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
+    /// Rows of a step box and the blank row under it, which the routes run through.
+    const BOX_H: i32 = 3;
+    const PITCH: i32 = BOX_H + 1;
+    /// Columns kept free on each side for the routes that skip rows or go back.
+    const GUTTER: u16 = 4;
     /// What a box says.
     fn step_text(view: &FlowView, u: &Unit) -> StepBox {
         let on_path = u.members.iter().any(|m| view.path.contains(m));

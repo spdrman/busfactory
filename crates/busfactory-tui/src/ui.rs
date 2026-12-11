@@ -949,7 +949,7 @@ pub struct Ui {
     /// The workflow in the centre column (#518).
     pub flow: Option<crate::flowview::FlowView>,
     /// A workflow the keyboard started: its diagram opens when its run does.
-    pub awaited_run: Option<String>,
+    pub awaited_run: Option<(String, tokio::time::Instant)>,
     /// The diagram of a client's first panel, which waits for the keyboard.
     pub pending_flow: Option<(String, serde_json::Value)>,
     /// `<state>/workflow-runs`, where a run's journal is read.

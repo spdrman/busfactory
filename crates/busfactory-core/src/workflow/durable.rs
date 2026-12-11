@@ -396,17 +396,22 @@ pub fn watch(root: &Path, run_id: &str) -> Option<(Value, Value)> {
     Some((plan, view))
 }
 
-/// The newest run of workflow `name` in `root` that a process is working on. Run ids sort by the
+/// The newest run of workflow `name`, started in `project`, that a process is working on. `root`
+/// holds the runs of every project, and a run that names none is nobody's. Run ids sort by the
 /// time they were made, and only the newest few are looked at.
-pub fn live_run(root: &Path, name: &str) -> Option<String> {
+pub fn live_run(root: &Path, project: &Path, name: &str) -> Option<String> {
+    let project = project.canonicalize().ok()?;
+    let project = project.to_string_lossy();
     let mut ids: Vec<Uuid> = fs::read_dir(root)
         .ok()?
         .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
         .collect();
     ids.sort_unstable_by(|a, b| b.cmp(a));
-    // The plan is read first: a journal is only replayed for a run of this workflow.
+    // Whose it is and the plan are read first: a journal is only replayed for a run that matches.
     let named = |id: &str| {
-        fs::read(root.join(id).join("plan.json"))
+        let ours = fs::read(root.join(id).join("project.txt"))
+            .is_ok_and(|kept| kept == project.as_bytes());
+        ours && fs::read(root.join(id).join("plan.json"))
             .ok()
             .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
             .is_some_and(|plan| plan["workflow"]["name"] == name)
