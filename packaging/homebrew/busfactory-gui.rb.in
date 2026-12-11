@@ -25,6 +25,7 @@ class BusfactoryGui < Formula
     # Homebrew enters the archive's single top-level folder before this runs.
     bin.install "busfactory"
     bin.install "busfactory-desktop"
+    doc.install "THIRD-PARTY-NOTICES.txt"
 
     # The launcher wraps the by-hand recipe: make the project directory, put Homebrew's bin first on PATH,
     # cd there and start the desktop app. Inside a directory that already has a .busfactory it uses that one.

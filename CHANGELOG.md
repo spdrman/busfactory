@@ -49,12 +49,13 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 * The pop-up over a session log row shows the whole row (#517). It wraps to the screen instead of cutting at 60 characters, and when a row is taller than the screen it says so and the wheel scrolls it. Card and ledger pop-ups wrap the same way.
 * `workflow validate` now warns when steps that look parallel will run one after another: three or more steps under one `parent` in a file without `[[route]]`, or `max_parallel` above 1 on a workflow that is a single line (#515). `parent` only records who launched a step.
 * The lock files move to serde 1.0.230, because 1.0.229 was yanked (#525).
+* The command archives for all six targets and the macOS desktop archive now carry `THIRD-PARTY-NOTICES.txt`, and the `busfactory-gui` formula installs it (#525).
 
 ### Not verified
 
 * **Live vendor CLIs.** Everything with Claude Code, Codex, Gemini and the others ran on recordings and stand-ins in this round: no signed-in workflow step, no three provider demo, no Codex steer, no real agent client against `busfactory mcp --devq`.
 * **devq on real machines.** Lab only: two nodes in containers on one host. Docker Engine 29.10.1 on x86_64 is the one version tried; an engine below 29 cannot be a worker.
-* **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been opened on a Mac, and WKWebView behaviour and timings are not verified. The release still publishes a macOS desktop build for Apple silicon, made on GitHub's macOS runner: `busfactory-desktop-aarch64-apple-darwin.tar.gz` (the `busfactory` command and `busfactory-desktop`, unsigned and not notarised, no `.app` or `.dmg`) and the `busfactory-gui` Homebrew formula that installs it. Nobody has run either of them, so treat them as untried.
+* **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been opened on a Mac, and WKWebView behaviour and timings are not verified. The release still publishes a macOS desktop build for Apple silicon, made on GitHub's macOS runner: `busfactory-desktop-aarch64-apple-darwin.tar.gz` (the `busfactory` command and `busfactory-desktop`, unsigned and not notarised, no `.app` or `.dmg`, with `THIRD-PARTY-NOTICES.txt` for both) and the `busfactory-gui` Homebrew formula that installs it. Nobody has run either of them, so treat them as untried.
 * **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. The macOS files are the untried ones above. No AppImage. No Windows.
 * **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them.
 
