@@ -1,4 +1,4 @@
-                                   BUSFACTORY   ·   SONNET 5.5 LEADS
+                                BUSFACTORY   ·   SONNET 5.5 LEADS
 ──────────────────────────────────────────────────────────────────────────────────────────────────
 
   ■ Sonnet 5.5 · lead
@@ -17,7 +17,7 @@
  │ │ silent on every  │                  └──────────────────────────────────────┘
  │ │ routine turn     │
  │ ◇ same error x2 ┌ permission · workflow-author (run 01HF7YAT…) ────────────┐
- │ │ never writes  │ mcp__busfactory-write__workflow_create                        │
+ │ │ never writes  │ mcp__busfactory-write__workflow_create                   │
  │ │ code itself.  │ $ create review (project), 4 steps, no gate              │
  │ │ Sonnet applies│ cwd ~/app                                                │
  │ │ the advice.   │                                                          │
@@ -35,7 +35,7 @@
  └────────────────────┘
 
 ┌ session log ───────────────────────────────────────────────────────────────────────────────────┐
-│ 22:13:20  busfactory      queued lead                                                               │
+│ 22:13:20  busfactory queued lead                                                               │
 │ 22:13:20  lead       started                                                                   │
 │                                                                                                │
 │                                                                                                │

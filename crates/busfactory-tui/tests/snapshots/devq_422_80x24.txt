@@ -1,4 +1,4 @@
-                          BUSFACTORY   ·   SONNET 5.5 LEADS
+                       BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ devq: job ######## ──────────────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                │
   │ running  attempt 1  worker -                                             │

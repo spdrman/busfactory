@@ -1,4 +1,4 @@
-                                              BUSFACTORY   ·   SONNET 5.5 LEADS
+                                           BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ 11-foreground.hooks: a51dc098ebaef1926 ──────────────────────────────────────────────────────────────────────────┐──
   │ agent a51dc098ebaef1926                                                                                          │
  ┌│   attempt 00000000-0000-0000-0000-000002820002                                                                   │
@@ -6,7 +6,7 @@
  ││   status completed                                                                                               │
  ││   parent 20d7adb0-33a7-4cb1-b8b8-661dcf32e384                                                                    │
  ││   edge observed cross-checked (cli_stream, hook) via toolu_01Mogri4cjssotDxPiAw6PWk sources #3 observed/cli_str… │
- ││   elapsed 2.618 s (derived from busfactory's clock, first to last event)                                              │
+ ││   elapsed 2.618 s (derived from busfactory's clock, first to last event)                                         │
  ││   prompt: not in the trace (a plan keeps prompt hashes; text only under payload retention)                       │
  ││   messages 2 observed                                                                                            │
  ││   messages: text not retained (a metadata-only trace; payloads are kept only when asked for)                     │
