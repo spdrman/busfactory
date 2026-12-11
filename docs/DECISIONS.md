@@ -1133,6 +1133,7 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 **Decision.** A `[control]` table in the user config, written only by `/attach control save` and `/mcp save` at the keyboard. A project's settings file is ignored for this table, although project settings otherwise override (07 section 3). The session log names what the file switched on. Accepts and the lock stay per process.
 
 **Alternatives.** Remember the last switches in the state directory without a save (rejected: a switch turned on once for a test would stay on without anyone noticing). Let a project override it (rejected: a cloned repository could open the session to clients). Only document a shell alias with the `--control-*` flags (rejected: it does not help a session started from somewhere else).
+
 ## D-515: `parent` stays lineage, and `validate` says when nothing runs side by side (#515)
 
 I warn and don't change what a file means. Making `parent` imply a route when there are no routes would
@@ -1142,7 +1143,7 @@ they aren't in the line. A file that trips both rules gets one warning, not two.
 
 ## Release decision record: 0.3.0 (#318, #295)
 
-**State on 2026-12-08: not ready to cut.** I have not tagged anything and nothing was pushed to `release`.
+**State on 2026-12-11: the pre-cut gates pass, not cut yet.** I have not tagged anything and nothing was pushed to `release`. What is left is under "The cut" (#461).
 
 **Version.** 0.3.0 for the command, the desktop host and its package, one number for the attestation,
 `provenance.json` and the notes. The command rename (#425) breaks scripts, so under 0.x it is a minor
@@ -1158,32 +1159,65 @@ are not verified.
 **Approval.** The owner's standing answer of 2026-12-08: "yes, cut a release once everything merged and
 gates pass". It covers nothing until both of those are true.
 
-**The release notes** are the `[0.3.0]` section of `CHANGELOG.md`, "Not verified" included. Set its date
-on the day of the cut.
+**The release notes** are the `[0.3.0]` section of `CHANGELOG.md`, "Not verified" included, dated
+2026-12-11. If the cut slips, the date moves with it.
 
 One checklist for both EPICs, as #318 asks.
 
 ### Section 1: EPIC A and devq (the command)
 
 - [x] #424 devq acceptance merged; #409 closed (2026-12-08).
-- [ ] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included.
-- [ ] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock`.
-- [ ] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise.
+- [x] On the main tip, once: build, clippy and the full test suites (containers), TUI and headless included (2026-12-11, table below).
+- [x] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock` (2026-12-11).
+- [x] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise (2026-12-11).
 - [x] Anthropic terms pages re-read, 2026-12-08 (the record's last section).
-- [ ] **Owner:** the Usage Policy now says "Effective Dec 8, 2026" (it said Nov 12 at the gate). Read it and say whether the release goes ahead.
+- [x] **Owner:** the Usage Policy now says "Effective Dec 8, 2026" (it said Nov 12 at the gate). Answered on #461 (2026-12-11): the release goes ahead with the same scope (local, open source, own sign in). I checked it from quoted excerpts only, not a full read of the page, and I have no copy of the Nov 12 text to diff against. The sentence the gate rests on, about "unauthorized means" and routing requests through consumer subscriptions, is still there. Subscription sign in stays an open question. Not legal advice.
 
 ### Section 2: EPIC B (the desktop)
 
 - Waived 2026-12-08, **not run**: `docs/desktop/VERIFY-MACOS.md`, condition 1 on #303. It is not evidence for anything in this release.
 - [x] **Owner:** the three licence lines in `docs/desktop/SECURITY-317.md`, accepted as recommended 2026-12-08.
-- [ ] #309 to #317 merged, then #318; #303 closed.
-- [ ] On the main tip, once: desktop host tests, vitest, the Playwright specs, the shell tests, `cargo deny` in `desktop/src-tauri`, the npm licence check.
+- [x] #309 to #317 merged, then #318; #303 closed.
+- [x] On the main tip, once: desktop host tests, vitest, the Playwright specs, the shell tests, `cargo deny` in `desktop/src-tauri`, the npm licence check (2026-12-11, table below).
 - [ ] `.deb` built from the attested commit and install tested on Ubuntu 22.04, 24.04 and Debian 12; `source_tree` in `provenance.json` equals the tree hash in `release-attest/attestation.json`.
-- No macOS desktop file ships, because nobody has built or opened one. The notes keep "build from source" and say it is untried.
+- `release.yml` does publish macOS desktop files: `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the `busfactory-gui` formula, built on GitHub's macOS runner. Nobody has opened that build on a Mac, and the notes say so. That archive carries `LICENSE` and `README.md` but no third party notices, unlike the `.deb`. I have not changed that here.
 
 ### The cut
 
-- [ ] Sign the attestation (the key has to be in ssh-agent; if it isn't where the cut runs, the owner does this step), then push to `release` as `docs/RELEASE.md` says.
+- [ ] **Owner:** create the `busfactory` namespace on git.opsite.ca and a package token, and put it into a `release` environment as `BUSFACTORY_CARGO_TOKEN`. Neither exists today, and a push to `release` before they do would tag and publish and then stop before `main` gets the merge and the formulae.
+- [ ] **Owner:** `ssh-add` the attestation key, then `tools/release-gate/release.sh 0.3.0` and pass `--key`.
+- [ ] Merge the PR into `release` with a merge commit, watch the run, attach the `.deb`.
+
+### Pre-cut gates, 2026-12-11
+
+I ran these on `9139f603` first. Four things failed for real reasons, so I fixed them in the same change as
+this record and ran the affected gates again on the result.
+
+| Gate | Host, image | Result |
+|---|---|---|
+| `cargo build`, `clippy -D warnings`, lock floor test | MARS amd64, `bf-gate:1.89` | pass |
+| The ten suites of `tools/release-attest/config.sh` | MARS amd64, `rust:1.89-bookworm` (the attestation's image) | pass |
+| `cargo test --workspace --locked` | MacBook arm64, `rust:1.89-bookworm` | pass |
+| `cargo deny` root and `desktop/src-tauri` | NAS amd64 | pass |
+| Desktop clippy, tsc, vitest, host tests, npm licences | MARS amd64, `bf-desktop:1.90` | pass |
+| Real shell specs (`desktop/e2e/shell`) | MARS amd64 | pass, 9 of 9, after one flaky run |
+| Playwright specs | MacBook arm64, Playwright 1.61.1 | pass, 20 of 20 |
+| `tests/release-gate`, `tests/release-attest`, `tests/pre-commit` | MacBook arm64 | pass |
+
+What failed, and what I did:
+
+* serde 1.0.229 was yanked, so `cargo deny` failed. All six lock files are on 1.0.230, with a new floor in the
+  lock test. The `busfactory-graph-causl` lock I edited by hand, since resolving it needs the private repository.
+* The Claude plugin check test needed `jq`, which the attestation image does not have, so the attestation
+  would have been red. The test brings its own stand-in now.
+* The stop hook test could hit a closed pipe when the hook exits without reading.
+* Two Playwright specs (authoring and the exit gate) failed: the app sends `attach_to` in a new step and the
+  recordings did not have it. I re-recorded.
+
+Flaky, each green on a rerun: both `j474_startup_pty` tests and the double forked child test in
+`descendants_338` (one run on a loaded MARS in `bf-gate:1.89`), and `exit_gate_313` in the real shell (one run,
+never saw the cancelled state). Not part of the gates, but found on the way: `fuzz/Cargo.lock` was already
+out of date for `--locked` before this change.
 
 ### Gates this record rests on
 

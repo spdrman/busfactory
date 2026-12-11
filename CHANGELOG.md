@@ -5,20 +5,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
-### Added
-
-* A loaded workflow is drawn in the centre column instead of the lead and its cards (#518): a box per step with its agent and model, the routes as edges with their conditions and loop counts, fan-out lanes as one box until `Ctrl+O` opens them, and the critical path marked. `/workflow show <name>` and `workflow_show_in_session` open it, and so does a scheduler run you start with `/workflow`. While a run is live each box shows its state and the attached session it runs on. `PgUp` and `PgDn` scroll, `Esc` or the end of the run brings the usual diagram back.
-* The control switches survive a restart (#516): a `[control]` table in the user config (`present`, `attach`, `permission`, `mcp_allow`) is read at start, and `/attach control save` and `/mcp save` write it from the keyboard. A project's settings file cannot set it, a `--control-*` flag still wins over it, and the session log names what it switched on.
-* `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
-
-### Fixed
-
-* `workflow validate` no longer says nothing reads a step's summary when another step reads it by the step's `id`, or when a `[[route]]` puts the reader after it though the file lists it first. With routes, `{{prev.summary}}` now counts for the step the route comes from, and the warning names `{{steps.<key>.summary}}` (#514).
-* The test targets that were red on main are green again (#508). The workflow plan goldens and TUI frames still carried hashes and spacing from before the rename (#465), and the command list had `/tool` and `/mcp` on the same position.
-* The pop-up over a session log row shows the whole row (#517). It wraps to the screen instead of cutting at 60 characters, and when a row is taller than the screen it says so and the wheel scrolls it. Card and ledger pop-ups wrap the same way.
-* `workflow validate` now warns when steps that look parallel will run one after another: three or more steps under one `parent` in a file without `[[route]]`, or `max_parallel` above 1 on a workflow that is a single line (#515). `parent` only records who launched a step.
-
-## [0.3.0] - 2026-12-08
+## [0.3.0] - 2026-12-11
 
 The first release under the `busfactory` name. The rename breaks scripts, so the minor number moves. It is not 1.0: the v1 gate in `docs/V1-GATE.md` is still not passed, and commercial release stays blocked (#280). devq and the desktop app are previews. Read "Not verified" at the end of this section before you rely on anything here.
 
@@ -39,6 +26,9 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 * `busfactory mcp` can drive a live terminal session, one `--allow` per ability (#274).
 * devq, a preview: `busfactory --devq` queues builds and tests from your worktree on a Docker Swarm of your own, with a TUI screen, MCP tools (`--devq`, plus `--allow devq-control` for cancel and retry) and opt-in routing of an agent's shell commands (`docs/devq/INSTALL.md`).
 * The desktop app, an unsigned preview: workflow designer, live graph, timeline, transcript and metrics, runtime controls, recorded replay and comparison, and diagnostics (`docs/desktop/STATUS.md`). The package carries the same version as the command, and its files say `unsigned-preview`. The app is **busfactory Desktop** (`busfactory-desktop` on Linux, identifier `org.devshell.busfactory.desktop`), whether you install the package or build it yourself.
+* A loaded workflow is drawn in the centre column instead of the lead and its cards (#518): a box per step with its agent and model, the routes as edges with their conditions and loop counts, fan-out lanes as one box until `Ctrl+O` opens them, and the critical path marked. `/workflow show <name>` and `workflow_show_in_session` open it, and so does a scheduler run you start with `/workflow`. While a run is live each box shows its state and the attached session it runs on. `PgUp` and `PgDn` scroll, `Esc` or the end of the run brings the usual diagram back.
+* The control switches survive a restart (#516): a `[control]` table in the user config (`present`, `attach`, `permission`, `mcp_allow`) is read at start, and `/attach control save` and `/mcp save` write it from the keyboard. A project's settings file cannot set it, a `--control-*` flag still wins over it, and the session log names what it switched on.
+* `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
 
 ### Libraries without a command yet
 
@@ -54,13 +44,18 @@ The first release under the `busfactory` name. The rename breaks scripts, so the
 
 * Starting with a model list older than seven days no longer panics (#405).
 * The desktop app no longer replaces a run you pick while it is still starting with the fixture replay.
+* `workflow validate` no longer says nothing reads a step's summary when another step reads it by the step's `id`, or when a `[[route]]` puts the reader after it though the file lists it first. With routes, `{{prev.summary}}` now counts for the step the route comes from, and the warning names `{{steps.<key>.summary}}` (#514).
+* The test targets that were red on main are green again (#508). The workflow plan goldens and TUI frames still carried hashes and spacing from before the rename (#465), and the command list had `/tool` and `/mcp` on the same position.
+* The pop-up over a session log row shows the whole row (#517). It wraps to the screen instead of cutting at 60 characters, and when a row is taller than the screen it says so and the wheel scrolls it. Card and ledger pop-ups wrap the same way.
+* `workflow validate` now warns when steps that look parallel will run one after another: three or more steps under one `parent` in a file without `[[route]]`, or `max_parallel` above 1 on a workflow that is a single line (#515). `parent` only records who launched a step.
+* The lock files move to serde 1.0.230, because 1.0.229 was yanked (#525).
 
 ### Not verified
 
 * **Live vendor CLIs.** Everything with Claude Code, Codex, Gemini and the others ran on recordings and stand-ins in this round: no signed-in workflow step, no three provider demo, no Codex steer, no real agent client against `busfactory mcp --devq`.
 * **devq on real machines.** Lab only: two nodes in containers on one host. Docker Engine 29.10.1 on x86_64 is the one version tried; an engine below 29 cannot be a worker.
-* **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been built or opened on a Mac, and WKWebView behaviour and timings are not verified. No macOS desktop file ships.
-* **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. macOS: build from source. No AppImage. No Windows.
+* **macOS desktop.** The check in `docs/desktop/VERIFY-MACOS.md` was waived on 2026-12-08 and **not run**. The app has never been opened on a Mac, and WKWebView behaviour and timings are not verified. The release still publishes a macOS desktop build for Apple silicon, made on GitHub's macOS runner: `busfactory-desktop-aarch64-apple-darwin.tar.gz` (the `busfactory` command and `busfactory-desktop`, unsigned and not notarised, no `.app` or `.dmg`) and the `busfactory-gui` Homebrew formula that installs it. Nobody has run either of them, so treat them as untried.
+* **Desktop.** The Linux `.deb` is for Ubuntu 22.04, 24.04 and Debian 12 on x86_64, install tested under a virtual X server only. The macOS files are the untried ones above. No AppImage. No Windows.
 * **Builds.** Windows, Linux aarch64 and macOS x86_64 binaries are built and nobody has smoke run them.
 
 ## [0.2.1] - 2026-11-13
