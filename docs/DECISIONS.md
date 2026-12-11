@@ -1125,6 +1125,12 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 **Decision.** A `[control]` table in the user config, written only by `/attach control save` and `/mcp save` at the keyboard. A project's settings file is ignored for this table, although project settings otherwise override (07 section 3). The session log names what the file switched on. Accepts and the lock stay per process.
 
 **Alternatives.** Remember the last switches in the state directory without a save (rejected: a switch turned on once for a test would stay on without anyone noticing). Let a project override it (rejected: a cloned repository could open the session to clients). Only document a shell alias with the `--control-*` flags (rejected: it does not help a session started from somewhere else).
+## D-515: `parent` stays lineage, and `validate` says when nothing runs side by side (#515)
+
+I warn and don't change what a file means. Making `parent` imply a route when there are no routes would
+re-read existing files, and the compat fixtures pin the old reading. Native subagents don't count
+towards the "three or more steps under one parent" rule: they run inside their parent's process, so
+they aren't in the line. A file that trips both rules gets one warning, not two.
 
 ## Release decision record: 0.3.0 (#318, #295)
 
@@ -1215,3 +1221,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 6. **Live verification of the extensions** and the list above (#291).
 7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
 8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
+
+## #517 the wheel over a tall tooltip
+
+**Context.** A tooltip now wraps and grows with its text, and a log row can still be taller than the screen. The wheel normally scrolls the pane under the pointer, which is the log the tooltip came from.
+
+**Decision.** While a tooltip that does not fit is up, the wheel scrolls the tooltip and leaves the panes alone; its last row says which lines are showing. A tooltip that fits does not touch the wheel. Moving off the row, a press or a key takes it down, and the next one starts at the top.
+
+**Alternatives.** Only a "more lines" hint, with no scrolling (simpler, but the end of the row can't be read from the dashboard). Opening the row in the transcript view (no size limit, but one click more).
+
+**What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.

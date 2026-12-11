@@ -10,6 +10,11 @@ uses as the release notes, so every release needs its entry before it is merged 
 * The control switches survive a restart (#516): a `[control]` table in the user config (`present`, `attach`, `permission`, `mcp_allow`) is read at start, and `/attach control save` and `/mcp save` write it from the keyboard. A project's settings file cannot set it, a `--control-*` flag still wins over it, and the session log names what it switched on.
 * `workflow_run` over MCP starts scheduler workflows, `run_status` shows their steps and `workflow_resume` carries a stopped run on (#480). `workflow_list` items gain an optional `runner` (`chain` or `scheduler`); older clients can ignore it. `--max-parallel N` on `workflow run`, `workflow resume` and `run --workflow` holds a run to at most N steps at once, and `--max-concurrent-runs` now cuts a wider workflow to what is left instead of refusing it.
 
+### Fixed
+
+* The pop-up over a session log row shows the whole row (#517). It wraps to the screen instead of cutting at 60 characters, and when a row is taller than the screen it says so and the wheel scrolls it. Card and ledger pop-ups wrap the same way.
+* `workflow validate` now warns when steps that look parallel will run one after another: three or more steps under one `parent` in a file without `[[route]]`, or `max_parallel` above 1 on a workflow that is a single line (#515). `parent` only records who launched a step.
+
 ## [0.3.0] - 2026-12-08
 
 The first release under the `busfactory` name. The rename breaks scripts, so the minor number moves. It is not 1.0: the v1 gate in `docs/V1-GATE.md` is still not passed, and commercial release stays blocked (#280). devq and the desktop app are previews. Read "Not verified" at the end of this section before you rely on anything here.
