@@ -477,7 +477,9 @@ impl Attachments {
                 }
             }
             "permission" => self.permission = Some(on),
-            _ => return Err("/attach control <attach|present|permission> <on|off>, or save".into()),
+            _ => {
+                return Err("/attach control <attach|present|permission> <on|off>, or save".into())
+            }
         }
         Ok(format!("control {flag} {state} at the keyboard"))
     }

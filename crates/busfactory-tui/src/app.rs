@@ -11,8 +11,8 @@ use busfactory_core::state::store::Store;
 use busfactory_core::state::value::{as_str, get};
 use busfactory_core::state::{run_key, ANIMATING, MODAL};
 use busfactory_core::{
-    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker, UiIntent,
-    MSG_CAPACITY,
+    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker,
+    UiIntent, MSG_CAPACITY,
 };
 use busfactory_graph::{Graph, Value};
 use crossterm::event::{
@@ -620,15 +620,29 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     }
     // What the file switched on is on screen, since nobody typed it this time.
     let c = &opts.control;
-    let from_file: Vec<String> = [("present", c.present), ("attach", c.attach), ("permission", c.permission)]
-        .into_iter()
-        .filter(|(_, on)| *on)
-        .map(|(name, _)| name.to_owned())
-        .chain(c.mcp_allow.iter().map(|cap| format!("mcp {cap}")))
-        .collect();
+    let from_file: Vec<String> = [
+        ("present", c.present),
+        ("attach", c.attach),
+        ("permission", c.permission),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| name.to_owned())
+    .chain(c.mcp_allow.iter().map(|cap| format!("mcp {cap}")))
+    .collect();
     if !from_file.is_empty() {
-        let said = format!("config.toml [control] switched on: {}", from_file.join(", "));
-        step_written(&mut app, &mut writer, Msg::Client { name: "config".into(), event: ClientEvent::Note(said) })?;
+        let said = format!(
+            "config.toml [control] switched on: {}",
+            from_file.join(", ")
+        );
+        step_written(
+            &mut app,
+            &mut writer,
+            Msg::Client {
+                name: "config".into(),
+                event: ClientEvent::Note(said),
+            },
+        )?;
     }
     ui.devq.tick(crate::devq::now_ms());
     ui.note_commit(&app.graph);
