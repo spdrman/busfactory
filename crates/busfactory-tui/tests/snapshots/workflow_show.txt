@@ -1,6 +1,16 @@
-                                    BUSFACTORY   ·   SONNET 5.5 LEADS
+                                 BUSFACTORY   ·   SONNET 5.5 LEADS
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ┌ review ──────────────────────────────────────────────────────────────────────────────────────────┐
+│ # how the work is spread                                                                         │
+│ 2 steps. Per agent: explore 1, plan 1.                                                           │
+│ Per model: inherit 2. Per runtime: busfactory 2.                                                 │
+│ Widest level: 1 steps, 1 run at once.                                                            │
+│ Leaves nobody reads: 1.                                                                          │
+│ Critical path marked with *.                                                                     │
+│                                                                                                  │
+│ explore                                  explore    busfactory  *                                │
+│ plan                                     plan       busfactory  *                                │
+│                                                                                                  │
 │ name = "review"                                                                                  │
 │ description = "Find what changed, then review it"                                                │
 │                                                                                                  │
@@ -11,16 +21,6 @@
 │ [[step]]                                                                                         │
 │ agent = "plan"                                                                                   │
 │ prompt = "Review this change for bugs, missing tests and risks. Quote file paths and lines. Con… │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │

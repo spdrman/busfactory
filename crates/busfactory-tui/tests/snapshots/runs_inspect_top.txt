@@ -1,9 +1,9 @@
-                                              BUSFACTORY   ·   SONNET 5.5 LEADS
+                                           BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ 11-foreground.hooks ─────────────────────────────────────────────────────────────────────────────────────────────┐──
   │ run 11-foreground.hooks                                                                                          │
  ┌│   workflow run 00000000-0000-0000-0000-000002820001                                                              │
- ││   provider org.devshell.busfactory.reference-cli                                                                      │
- ││   recorded 40 events, observed 2026-11-14T21:19:41.292Z to 2026-11-14T21:19:45.168Z (busfactory clock)                │
+ ││   provider org.devshell.busfactory.reference-cli                                                                 │
+ ││   recorded 40 events, observed 2026-11-14T21:19:41.292Z to 2026-11-14T21:19:45.168Z (busfactory clock)           │
  ││   data quality: every line read                                                                                  │
  ││   levels: observed = a native event, correlated = linked across ids or channels, inferred = a labelled guess, u… │
  ││ plan (the definition graph: intent, not proof of execution)                                                      │
@@ -28,8 +28,8 @@
  ││   | | tool toolu_01W7MEo4jNqMwkNhgW9R3Gc4 Read: completed  [observed 2, correlated 2]                            │
  ││ gaps (what the trace does not show)                                                                              │
  ││   #18 reasoning_not_exposed (unavailable) attempt 00000000-0000-0000-0000-000002820002                           │
- ││ timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)                              │
- └│ #1 2026-11-14T21:19:41.292Z - attempt_started observed busfactory_scheduler agent=-                                   │
+ ││ timeline (sequence, observed by busfactory, reported by the vendor, kind, level, origin)                         │
+ └│ #1 2026-11-14T21:19:41.292Z - attempt_started observed busfactory_scheduler agent=-                              │
 ┌ │ #2 2026-11-14T21:19:41.662Z - agent_started observed cli_stream agent=20d7adb0-33a7-4cb1-b8b8-661dcf32e384 role… │─┐
 │ │ #3 2026-11-14T21:19:42.528Z 2026-11-14T21:19:42.527Z task_delegated observed cli_stream agent=20d7adb0-33a7-4cb… │ │
 │ │ #4 2026-11-14T21:19:42.550Z - agent_started observed cli_stream agent=a51dc098ebaef1926 tool_use=toolu_01Mogri4… │ │

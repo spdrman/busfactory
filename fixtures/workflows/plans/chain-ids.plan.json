@@ -86,7 +86,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -115,7 +115,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -127,12 +127,12 @@
         "step": "check"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:4dc8953e6f39c3910bb1b429950d63a8a6b66bac652b111420b7dfbc617cb9ea",
+  "plan_hash": "sha256:a05e39bb198978311adc5bb9dd8e8e7d3db1cd0b6172562dce4753cb4b85f514",
   "plan_only_because": null,
   "prompts": {
     "sha256:1df96bee67e80df75cc3a55dbdee0dcd01fb22f7a8eb72b3630b9c67d1e0e546": "Draft a fix for: {{input}}",

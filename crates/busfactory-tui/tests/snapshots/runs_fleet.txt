@@ -1,4 +1,4 @@
-                                              BUSFACTORY   ·   SONNET 5.5 LEADS
+                                           BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ recorded runs ───────────────────────────────────────────────────────────────────────────────────────────────────┐──
   │ RUN                          STATE        EVENTS AGENTS  TOOLS EDGES o/c/i/u     GAPS COST                     … │
  ┌│ 15-killed-midrun             interrupted      15      3      1 2/0/0/0              1 unknown usd (unknown)    … │

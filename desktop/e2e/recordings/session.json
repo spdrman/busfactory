@@ -39,7 +39,7 @@
       "policy": {
         "allow_publishers": null,
         "extra_clis": [],
-        "jev_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+        "jev_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
         "require_signature": false,
         "revocations": 0,
         "runtimes": [
@@ -637,7 +637,7 @@
             "notes": [
               "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:4ce8a219bce2c48c9f57c6bfd5a14c9ceb009a96dee3594db58f115032d85469",
+            "plan_hash": "sha256:af9e9c3040bd45d494f0c8bf1ec9e8174b36b855eb24fc35996f7cd30e440369",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -720,7 +720,7 @@
             "notes": [
               "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:31519c4bbc776814a9324662de51a0fb925c58f632eb4177d7b83c81b3410c5b",
+            "plan_hash": "sha256:9d34327084215b36dec480b519c890e538dfbc1d9e06fbb23d8d5b612434e4b4",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -801,7 +801,7 @@
           "check": {
             "errors": [],
             "notes": [],
-            "plan_hash": "sha256:c92c0386f9bc7f3901c6b9e183231cf7e94a8d50c9f1c9ee187e659321653225",
+            "plan_hash": "sha256:e1340f16b9946ab156cacafd7bffb9c51cb512480ef945eb1726d73c1ef90d44",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -900,7 +900,7 @@
             "notes": [
               "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_hash": "sha256:5064ce8b8c0c18c61f9ec387b540b924ada92157967da66e2bf63bc7d24b8ec8",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1044,7 +1044,7 @@
             "notes": [
               "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_hash": "sha256:5064ce8b8c0c18c61f9ec387b540b924ada92157967da66e2bf63bc7d24b8ec8",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1076,6 +1076,7 @@
             "steps": [
               {
                 "agent": "general",
+                "attach_to": null,
                 "gate": null,
                 "id": null,
                 "isolation": "none",
@@ -1092,6 +1093,7 @@
               },
               {
                 "agent": "general",
+                "attach_to": null,
                 "gate": null,
                 "id": null,
                 "isolation": "none",
@@ -1125,6 +1127,7 @@
           "steps": [
             {
               "agent": "general",
+              "attach_to": null,
               "gate": null,
               "id": null,
               "isolation": "none",
@@ -1141,6 +1144,7 @@
             },
             {
               "agent": "general",
+              "attach_to": null,
               "gate": null,
               "id": null,
               "isolation": "none",
@@ -1174,7 +1178,7 @@
             "notes": [
               "step general#2: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:f62c692f1add8abeeda06f09627d75cd5cac9728dfe7722784c85aaf597b68a3",
+            "plan_hash": "sha256:5064ce8b8c0c18c61f9ec387b540b924ada92157967da66e2bf63bc7d24b8ec8",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1438,7 +1442,7 @@
             "notes": [
               "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:4ce8a219bce2c48c9f57c6bfd5a14c9ceb009a96dee3594db58f115032d85469",
+            "plan_hash": "sha256:af9e9c3040bd45d494f0c8bf1ec9e8174b36b855eb24fc35996f7cd30e440369",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1521,7 +1525,7 @@
             "notes": [
               "step general: the prompt starts with a template, so it has no stable prefix for the prompt cache; put the task text at the end"
             ],
-            "plan_hash": "sha256:e0e2276b7c703d429c0b9ea545b7d2c90b12841b9bc1a0e0d9c350dd397ec369",
+            "plan_hash": "sha256:707b38290cf3fd4c312f0cb48eb73983a3f5b723eec519d1e205e1b106ad16f8",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1602,7 +1606,7 @@
           "check": {
             "errors": [],
             "notes": [],
-            "plan_hash": "sha256:a1a1266adda7020d375751fa14e014b799f74f326ad93c998002494eb0110b60",
+            "plan_hash": "sha256:105a59a8f0235b5d273694dca569cd5094d6196b362c7cef093cb5a4c72ac05c",
             "plan_only_because": null,
             "runnable_now": true,
             "steps": [
@@ -1685,7 +1689,7 @@
           "check": {
             "errors": [],
             "notes": [],
-            "plan_hash": "sha256:6689a3443b1ecedc14d9985ac106258b20a7d8bffe3f42101cffe5247257fca5",
+            "plan_hash": "sha256:033a1297c76a16ad029bd112ea5067a28951b541c5b09cc3ef6009c11d1b8178",
             "plan_only_because": "workflow e2e-gate uses [approvals], which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan e2e-gate --dry-run shows the plan)",
             "runnable_now": false,
             "steps": [
@@ -1800,7 +1804,7 @@
           "check": {
             "errors": [],
             "notes": [],
-            "plan_hash": "sha256:6689a3443b1ecedc14d9985ac106258b20a7d8bffe3f42101cffe5247257fca5",
+            "plan_hash": "sha256:033a1297c76a16ad029bd112ea5067a28951b541c5b09cc3ef6009c11d1b8178",
             "plan_only_because": "workflow e2e-gate uses [approvals], which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan e2e-gate --dry-run shows the plan)",
             "runnable_now": false,
             "steps": [
@@ -1825,6 +1829,7 @@
             "steps": [
               {
                 "agent": "general",
+                "attach_to": null,
                 "gate": null,
                 "id": null,
                 "isolation": "none",
@@ -1860,6 +1865,7 @@
           "steps": [
             {
               "agent": "general",
+              "attach_to": null,
               "gate": null,
               "id": null,
               "isolation": "none",
@@ -1891,7 +1897,7 @@
           "check": {
             "errors": [],
             "notes": [],
-            "plan_hash": "sha256:6689a3443b1ecedc14d9985ac106258b20a7d8bffe3f42101cffe5247257fca5",
+            "plan_hash": "sha256:033a1297c76a16ad029bd112ea5067a28951b541c5b09cc3ef6009c11d1b8178",
             "plan_only_because": "workflow e2e-gate uses [approvals], which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan e2e-gate --dry-run shows the plan)",
             "runnable_now": false,
             "steps": [
