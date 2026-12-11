@@ -525,7 +525,7 @@ The format is still v1. Every field below is optional, and a file that uses none
 | `id` | step | a name for the step (its key) when its agent is not enough, such as the same agent twice; `{{steps.<key>.summary}}` reads it |
 | `runtime` | step | `busfactory` (default), `cli.claude`, the official Claude Code CLI, which plans and does not run until #285 rules on the spike (the id is provisional, #286 names extensions), or `attached`, the agent session attached to this one (#322, #353), which runs from a session started with `--control-attach` and is refused when none is attached |
 | `mode` | step | `busfactory_managed` (default), `native` (a subagent inside its parent's process, on a runtime with native child lineage) or `native_or_managed` (Jev picks: native under a parent on the same runtime, else managed) |
-| `parent` | step | the key of an earlier step that launches this one; the plan records the lineage as native or busfactory-managed |
+| `parent` | step | the key of an earlier step that launches this one; the plan records the lineage as native or busfactory-managed. It does not order anything: without a `[[route]]` the steps still run one after another, and `workflow validate` warns when three or more share a parent that way |
 | `requires` | step | capabilities the agent must have tools for: `repo_read`, `repo_write`, `shell`, `network`, `delegate`, `network_write`, `git_merge`, `destructive_tool` |
 | `isolation` | step | `git_worktree` for a busfactory-managed step that gets its own worktree |
 | `output` | step | `summary` (default), `json` (a route can test it with `<step>.artifact_valid`) or `none` (the step is a leaf on purpose, so `workflow validate` does not warn that nothing reads its summary) |
