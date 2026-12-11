@@ -1214,3 +1214,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 6. **Live verification of the extensions** and the list above (#291).
 7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
 8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
+
+## #517 the wheel over a tall tooltip
+
+**Context.** A tooltip now wraps and grows with its text, and a log row can still be taller than the screen. The wheel normally scrolls the pane under the pointer, which is the log the tooltip came from.
+
+**Decision.** While a tooltip that does not fit is up, the wheel scrolls the tooltip and leaves the panes alone; its last row says which lines are showing. A tooltip that fits does not touch the wheel. Moving off the row, a press or a key takes it down, and the next one starts at the top.
+
+**Alternatives.** Only a "more lines" hint, with no scrolling (simpler, but the end of the row can't be read from the dashboard). Opening the row in the transcript view (no size limit, but one click more).
+
+**What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.
