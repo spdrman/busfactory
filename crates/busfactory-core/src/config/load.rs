@@ -3,8 +3,8 @@
 //! Each file is checked on its own first, so a mistake is reported against the file and line that
 //! hold it: a syntax or type error, a `key = "..."` under `auth`, and unknown keys (warnings).
 //! The merge works on the TOML tables before they become a `Config`: tables merge, arrays
-//! replace, `[[account]]`, `[[provider]]`, `[[schedule]]` and `tools.devq_local` come from the user file
-//! only, and the `[hooks]` arrays and `tools.devq_route` concatenate.
+//! replace, `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.devq_local` come from the
+//! user file only, and the `[hooks]` arrays and `tools.devq_route` concatenate.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
 use super::Config;
+use crate::persist::fs::write_atomic;
 
 /// A config problem with where it is. `busfactory config validate` prints it and exits 3.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,7 +110,7 @@ fn merge(user: Table, project: Table) -> Table {
     let mut out = user;
     for (key, value) in project {
         match (key.as_str(), value) {
-            ("account" | "provider" | "schedule", _) => {}
+            ("account" | "provider" | "schedule" | "control", _) => {}
             // A project can send more to the devq pool and never pull work back to this machine.
             ("tools", Value::Table(mut tools)) => {
                 tools.remove("devq_local");
@@ -167,6 +168,13 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
                         find_line(&text, table).unwrap_or(1)
                     ));
                 }
+            }
+            if t.contains_key("control") {
+                warnings.push(format!(
+                    "{}:{}: [control] is user-only, ignored here",
+                    path.display(),
+                    find_line(&text, "control").unwrap_or(1)
+                ));
             }
             if t.get("tools").and_then(|v| v.get("devq_local")).is_some() {
                 warnings.push(format!(
@@ -238,6 +246,50 @@ pub fn load(user: &Path, project: Option<&Path>) -> Result<Loaded, ConfigFileErr
         ));
     }
     Ok(Loaded { config, warnings })
+}
+
+/// Writes `entries` into the `[control]` table of the user file. The rest of the file, comments
+/// included, stays as it was, and a file that does not parse is left alone.
+pub fn save_control(
+    file: &Path,
+    entries: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Result<(), ConfigFileError> {
+    let fail = |message: String| ConfigFileError {
+        path: file.to_owned(),
+        line: None,
+        message,
+    };
+    // A linked config file (dotfiles) is written where it points, so the link stays.
+    let target = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
+    let text = match std::fs::read_to_string(&target) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| fail(e.to_string()))?;
+    let table = doc
+        .entry("control")
+        .or_insert_with(toml_edit::table)
+        .as_table_like_mut()
+        .ok_or_else(|| fail("control is not a table".into()))?;
+    for (key, value) in entries {
+        // A bool or an array prints as the TOML it is, which is what the editing parser reads.
+        let mut value: toml_edit::Value = value
+            .to_string()
+            .parse()
+            .map_err(|e: toml_edit::TomlError| fail(e.to_string()))?;
+        match table.get(key).and_then(toml_edit::Item::as_value) {
+            Some(old) => *value.decor_mut() = old.decor().clone(),
+            None => value = value.decorated(" ", ""),
+        }
+        table.insert(key, toml_edit::Item::Value(value));
+    }
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| fail(e.to_string()))?;
+    }
+    write_atomic(&target, doc.to_string()).map_err(|e| fail(e.to_string()))
 }
 
 /// `http://` to a host that is not `localhost`, a loopback address or an RFC 1918 address. A

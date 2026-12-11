@@ -55,6 +55,8 @@ Global options (before or after the subcommand):
 | `--control-attach` | an agent session may attach through `busfactory mcp --allow attach`, accepted by a typed `/attach accept <code>` (#322) |
 | `--control-present` | a client of `busfactory mcp --allow present` may put a read-only panel on the screen, the first one accepted at the keyboard (#322) |
 
+The user config's `[control]` table switches the last three on at start (#516, `docs/MCP.md`); a flag wins over `false` there.
+
 ## 2. `busfactory run`
 
 The headless mode. Stdout is NDJSON, one event per line, stderr is human-readable status. The prompt comes from the argument or stdin (`-` or no TTY on stdin). An argument is visible to every local user in `ps` while the run lives, and in shell history when typed, so pipe anything secret (`busfactory mcp` always does, for the input of a workflow run).

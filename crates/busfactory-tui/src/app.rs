@@ -11,8 +11,8 @@ use busfactory_core::state::store::Store;
 use busfactory_core::state::value::{as_str, get};
 use busfactory_core::state::{run_key, ANIMATING, MODAL};
 use busfactory_core::{
-    App, BusfactoryError, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker, UiIntent,
-    MSG_CAPACITY,
+    App, BusfactoryError, ClientEvent, Command, KeyCode, KeyEvent, Msg, RunId, Screen, Ticker,
+    UiIntent, MSG_CAPACITY,
 };
 use busfactory_graph::{Graph, Value};
 use crossterm::event::{
@@ -96,6 +96,10 @@ pub struct Options {
     /// `--control-attach` and `--control-present` (#322): an agent session may attach, and may
     /// put a panel on the screen. Off, only the keyboard decides what is on it.
     pub remote_attach: (bool, bool),
+    /// The user config file, which `/attach control save` and `/mcp save` write (#516).
+    pub config_file: Option<PathBuf>,
+    /// Its `[control]` table as read at start: what it switched on is said in the log.
+    pub control: busfactory_core::config::Control,
     /// What a workflow run asks of the attachment: a check, or a step with `runtime = "attached"`
     /// (#353). The run's `workflow` tool holds the other end.
     pub steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
@@ -576,6 +580,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     if let Some(kick) = opts.remote_kick.take() {
         ui.attach.set_kick(kick);
     }
+    if opts.remote_permission {
+        // The flag or the file, so that `/attach control save` keeps what is in force.
+        let _ = ui.attach.set_flag("permission", true);
+    }
+    ui.mcp.restore(&opts.control.mcp_allow);
+    ui.config_file = opts.config_file.take();
     ui.keys = opts.keys;
     ui.prompt = opts.prompt;
     ui.journals = opts.journals.take();
@@ -646,6 +656,32 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         if let Some(link) = &devq {
             link.set_open(true);
         }
+    }
+    // What the file switched on is on screen, since nobody typed it this time.
+    let c = &opts.control;
+    let from_file: Vec<String> = [
+        ("present", c.present),
+        ("attach", c.attach),
+        ("permission", c.permission),
+    ]
+    .into_iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| name.to_owned())
+    .chain(c.mcp_allow.iter().map(|cap| format!("mcp {cap}")))
+    .collect();
+    if !from_file.is_empty() {
+        let said = format!(
+            "config.toml [control] switched on: {}",
+            from_file.join(", ")
+        );
+        step_written(
+            &mut app,
+            &mut writer,
+            Msg::Client {
+                name: "config".into(),
+                event: ClientEvent::Note(said),
+            },
+        )?;
     }
     ui.devq.tick(crate::devq::now_ms());
     ui.note_commit(&app.graph);
