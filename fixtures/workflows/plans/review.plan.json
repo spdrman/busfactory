@@ -79,7 +79,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -108,7 +108,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -120,12 +120,12 @@
         "step": "plan"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:de47dee0dcb14a827bfa393c905694d4a86ff6c49f04baccaddb7cee108205c7",
+  "plan_hash": "sha256:d15d5ad8d1f458773dc26db867c43e18d33f1870190d2fc0b1c4d96915e1c438",
   "plan_only_because": null,
   "prompts": {
     "sha256:96ebd218bb9f2b48a2c0b7ab7de95c7bad7e8a24db6223bdc5019afbedc20c5e": "Find the code that changed for this and the code around it (callers, tests): {{input}}",

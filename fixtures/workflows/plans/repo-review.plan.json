@@ -134,7 +134,7 @@
             "cli.claude"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -163,7 +163,7 @@
             "cli.claude"
           ],
           "parent_runtime": "cli.claude",
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "native_or_managed",
           "requires": [
             "headless",
@@ -192,7 +192,7 @@
             "busfactory"
           ],
           "parent_runtime": "cli.claude",
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -204,12 +204,12 @@
         "step": "audit"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:730ef130a6c31342ee2a838bb224fd8305022647aa6fc6a3e9b048ce9de33e20",
+  "plan_hash": "sha256:f6425c903c024fc396abd428392d92a59e30f304bfb93bc4dbeb28951c4eca1d",
   "plan_only_because": "workflow repo-review uses [[route]], [limits], [approvals], a runtime other than busfactory, mode or parent, isolation, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan repo-review --dry-run shows the plan)",
   "prompts": {
     "sha256:2bc4a1ec34bfe242b4deef1a6dd6853bf5036f41971b96c02f1b8c64d3635a7a": "Lead the review of a pull request. Ask the search subagent for the code the change touches, wait for it in the foreground, and hand back what changed and where.\nPull request: {{input}}",
@@ -392,6 +392,6 @@
     "description": "Review a pull request and produce a verified recommendation",
     "name": "repo-review",
     "revision": "1.0.0",
-    "source_sha256": "sha256:e02ec779a43a8972728f034a2754c718752c34b5a671a7658cabc1956ce96019"
+    "source_sha256": "sha256:9ae7b9289e3c320e2c94e6c04af04e56b08911ba506e9c2582d5e398faccb8e8"
   }
 }
