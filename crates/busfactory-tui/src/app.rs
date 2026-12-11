@@ -622,7 +622,8 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let c = &opts.control;
     let from_file: Vec<String> = [("present", c.present), ("attach", c.attach), ("permission", c.permission)]
         .into_iter()
-        .filter_map(|(name, on)| on.then(|| name.to_owned()))
+        .filter(|(_, on)| *on)
+        .map(|(name, _)| name.to_owned())
         .chain(c.mcp_allow.iter().map(|cap| format!("mcp {cap}")))
         .collect();
     if !from_file.is_empty() {
