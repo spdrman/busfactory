@@ -719,7 +719,17 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
                     || (*k == named && !hidden)
             })
         };
-        if n < file.steps.len() && raw.output != Output::None && !(i + 1..file.steps.len()).any(read) {
+        let is_read = match &parsed {
+            // With routes the order of the file is not the order of the run, so ask the same
+            // resolver the compiler does which step each read means.
+            Some(wf) if !wf.routes.is_empty() => (0..wf.steps.len()).any(|j| {
+                reads(&wf.steps[j].prompt)
+                    .iter()
+                    .any(|k| wf.source(j, k) == Some(i))
+            }),
+            _ => (i + 1..file.steps.len()).any(read),
+        };
+        if n < file.steps.len() && raw.output != Output::None && !is_read {
             unread.push(n);
             note(
                 None,
