@@ -136,12 +136,6 @@ impl FlowView {
         };
         self.scroll = Some(to.min(rows.saturating_sub(step)));
     }
-
-    /// Ctrl+O: the fan-out lanes, or one box for all of them.
-    pub fn toggle_lanes(&mut self) {
-        self.expanded = !self.expanded;
-        self.scroll = None;
-    }
 }
 
 impl Ui {

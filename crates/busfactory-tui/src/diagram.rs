@@ -73,6 +73,37 @@ struct Boxed<'a> {
 
 impl NodeContent for Boxed<'_> {
     fn render(&self, ctx: &NodeRenderContext, buf: &mut Buffer) {
+        fn step_box(buf: &mut Buffer, area: Rect, s: &StepBox, th: &Theme) {
+            let state = match s.status.as_str() {
+                "running" => th.swarm,
+                "done" => th.ok,
+                "failed" => th.error,
+                "queued" | "skipped" | "" => th.dim_text,
+                _ => th.warn,
+            };
+            // The critical path has its own border colour and a `*`, so colour is not the only mark.
+            let border = if s.critical { th.lead } else { th.dim_text };
+            let title = widgets::clip(&s.title, usize::from(area.width.saturating_sub(4)));
+            let inner = widgets::padded(buf, area, &title, border, th);
+            let line = widgets::clip(&s.line, usize::from(inner.width));
+            widgets::put(buf, inner, 0, 0, &line, Style::new().fg(th.fg));
+            if !s.foot.is_empty() {
+                let foot = widgets::clip(&s.foot, usize::from(area.width.saturating_sub(4)));
+                let bottom = Rect {
+                    y: area.bottom().saturating_sub(1),
+                    height: 1,
+                    ..area
+                };
+                widgets::put(
+                    buf,
+                    bottom,
+                    1,
+                    0,
+                    &format!(" {foot} "),
+                    Style::new().fg(state),
+                );
+            }
+        }
         let (th, area) = (self.th, ctx.area);
         // The classic frame starts with this fill; a node's scratch buffer does not.
         buf.set_style(area, Style::new().bg(th.bg).fg(th.fg));
@@ -421,38 +452,6 @@ pub(crate) fn centre(
     c
 }
 
-fn step_box(buf: &mut Buffer, area: Rect, s: &StepBox, th: &Theme) {
-    let state = match s.status.as_str() {
-        "running" => th.swarm,
-        "done" => th.ok,
-        "failed" => th.error,
-        "queued" | "skipped" | "" => th.dim_text,
-        _ => th.warn,
-    };
-    // The critical path has its own border colour and a `*`, so colour is not the only mark.
-    let border = if s.critical { th.lead } else { th.dim_text };
-    let title = widgets::clip(&s.title, usize::from(area.width.saturating_sub(4)));
-    let inner = widgets::padded(buf, area, &title, border, th);
-    let line = widgets::clip(&s.line, usize::from(inner.width));
-    widgets::put(buf, inner, 0, 0, &line, Style::new().fg(th.fg));
-    if !s.foot.is_empty() {
-        let foot = widgets::clip(&s.foot, usize::from(area.width.saturating_sub(4)));
-        let bottom = Rect {
-            y: area.bottom().saturating_sub(1),
-            height: 1,
-            ..area
-        };
-        widgets::put(
-            buf,
-            bottom,
-            1,
-            0,
-            &format!(" {foot} "),
-            Style::new().fg(state),
-        );
-    }
-}
-
 /// Rows of a step box and the blank row under it, which the routes run through.
 const BOX_H: i32 = 3;
 const PITCH: i32 = BOX_H + 1;
@@ -475,6 +474,71 @@ struct Unit {
 /// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
 /// own diagram. Rows that do not fit are scrolled to, never cut.
 pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme) {
+    /// What a box says.
+    fn step_text(view: &FlowView, u: &Unit) -> StepBox {
+        let on_path = u.members.iter().any(|m| view.path.contains(m));
+        let mark = if on_path { "* " } else { "" };
+        let status = |m: usize| view.steps[m].status.as_deref().unwrap_or("");
+        let glyph = |s: &str| match s {
+            "running" => "●",
+            "done" => "✓",
+            "failed" => "✗",
+            "queued" => "◌",
+            _ => "·",
+        };
+        if let [m] = u.members[..] {
+            let step = &view.steps[m];
+            let s = status(m);
+            let foot = match (&step.session, s) {
+                (_, "") => String::new(),
+                (Some(session), _) => format!("{s} on {session}"),
+                (None, _) => s.to_owned(),
+            };
+            return StepBox {
+                title: format!("{mark}{}", step.key),
+                line: format!("{} · {}", step.agent, step.model),
+                foot: if foot.is_empty() {
+                    foot
+                } else {
+                    format!("{} {foot}", glyph(s))
+                },
+                status: s.to_owned(),
+                critical: on_path,
+            };
+        }
+        let uniq = |f: fn(&crate::flowview::Step) -> &str| {
+            let all: std::collections::BTreeSet<&str> =
+                u.members.iter().map(|&m| f(&view.steps[m])).collect();
+            all.into_iter().collect::<Vec<_>>().join(", ")
+        };
+        let group = view.groups.iter().find(|g| g.lanes.concat() == u.members);
+        let first = &view.steps[u.members[0]].key;
+        let last = &view.steps[*u.members.last().unwrap_or(&u.members[0])].key;
+        // The worst or busiest state of the lanes colours the box.
+        let state = ["failed", "running", "held", "queued", "done"]
+            .into_iter()
+            .find(|s| u.members.iter().any(|&m| status(m) == *s))
+            .unwrap_or("");
+        let counts: Vec<String> = ["running", "done", "failed", "held", "queued"]
+            .into_iter()
+            .filter_map(|s| {
+                let n = u.members.iter().filter(|&&m| status(m) == s).count();
+                (n > 0).then(|| format!("{} {n} {s}", glyph(s)))
+            })
+            .collect();
+        StepBox {
+            title: format!(
+                "{mark}{first} to {last}: {} steps, {} at once",
+                u.members.len(),
+                group.map_or(1, |g| g.at_once)
+            ),
+            line: format!("{} · {}", uniq(|s| &s.agent), uniq(|s| &s.model)),
+            foot: counts.join(", "),
+            status: state.to_owned(),
+            critical: on_path,
+        }
+    }
+
     if area.height < 4 || area.width < 2 * GUTTER + 20 {
         return;
     }
@@ -781,69 +845,4 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     }
     about.push_str(&format!(" {} Esc", th.g("·")));
     widgets::put(buf, head, x, 0, &about, Style::new().fg(th.dim_text));
-}
-
-/// What a box says.
-fn step_text(view: &FlowView, u: &Unit) -> StepBox {
-    let on_path = u.members.iter().any(|m| view.path.contains(m));
-    let mark = if on_path { "* " } else { "" };
-    let status = |m: usize| view.steps[m].status.as_deref().unwrap_or("");
-    let glyph = |s: &str| match s {
-        "running" => "●",
-        "done" => "✓",
-        "failed" => "✗",
-        "queued" => "◌",
-        _ => "·",
-    };
-    if let [m] = u.members[..] {
-        let step = &view.steps[m];
-        let s = status(m);
-        let foot = match (&step.session, s) {
-            (_, "") => String::new(),
-            (Some(session), _) => format!("{s} on {session}"),
-            (None, _) => s.to_owned(),
-        };
-        return StepBox {
-            title: format!("{mark}{}", step.key),
-            line: format!("{} · {}", step.agent, step.model),
-            foot: if foot.is_empty() {
-                foot
-            } else {
-                format!("{} {foot}", glyph(s))
-            },
-            status: s.to_owned(),
-            critical: on_path,
-        };
-    }
-    let uniq = |f: fn(&crate::flowview::Step) -> &str| {
-        let all: std::collections::BTreeSet<&str> =
-            u.members.iter().map(|&m| f(&view.steps[m])).collect();
-        all.into_iter().collect::<Vec<_>>().join(", ")
-    };
-    let group = view.groups.iter().find(|g| g.lanes.concat() == u.members);
-    let first = &view.steps[u.members[0]].key;
-    let last = &view.steps[*u.members.last().unwrap_or(&u.members[0])].key;
-    // The worst or busiest state of the lanes colours the box.
-    let state = ["failed", "running", "held", "queued", "done"]
-        .into_iter()
-        .find(|s| u.members.iter().any(|&m| status(m) == *s))
-        .unwrap_or("");
-    let counts: Vec<String> = ["running", "done", "failed", "held", "queued"]
-        .into_iter()
-        .filter_map(|s| {
-            let n = u.members.iter().filter(|&&m| status(m) == s).count();
-            (n > 0).then(|| format!("{} {n} {s}", glyph(s)))
-        })
-        .collect();
-    StepBox {
-        title: format!(
-            "{mark}{first} to {last}: {} steps, {} at once",
-            u.members.len(),
-            group.map_or(1, |g| g.at_once)
-        ),
-        line: format!("{} · {}", uniq(|s| &s.agent), uniq(|s| &s.model)),
-        foot: counts.join(", "),
-        status: state.to_owned(),
-        critical: on_path,
-    }
 }

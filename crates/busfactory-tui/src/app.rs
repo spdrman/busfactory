@@ -332,7 +332,8 @@ pub fn terminal_events<G: Graph>(
                             continue;
                         }
                         KeyCode::Char('o') if key.ctrl => {
-                            flow.toggle_lanes();
+                            flow.expanded = !flow.expanded;
+                            flow.scroll = None;
                             continue;
                         }
                         KeyCode::PageUp | KeyCode::PageDown => {
