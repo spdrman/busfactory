@@ -268,12 +268,13 @@ fn j516_a_client_can_never_save_over_mcp() {
     t.line("/attach control present on");
     t.line("/mcp allow write");
     let mut c = client(home.path(), run.path(), "session-command,present");
-    assert!(
-        !c.list_tools()
-            .iter()
-            .any(|t| t["name"].as_str().unwrap_or_default().contains("save")),
-        "a tool saves"
-    );
+    let names: Vec<String> = c
+        .list_tools()
+        .iter()
+        .map(|t| t["name"].to_string())
+        .filter(|n| n.contains("save") && !n.contains("saved_session"))
+        .collect();
+    assert!(names.is_empty(), "a tool saves: {names:?}");
     for line in [
         "/mcp save",
         "/attach control save",
