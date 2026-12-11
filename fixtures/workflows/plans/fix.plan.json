@@ -134,7 +134,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -163,7 +163,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -192,7 +192,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -221,7 +221,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -233,12 +233,12 @@
         "step": "general#4"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:fb9a8f8683c387702544a007b28ae293f71d4f39d896cef62a6c26b2c7c566fe",
+  "plan_hash": "sha256:e218317875fb2e57f00502fa6c127df6d5c70c5f3cfcfb0bc3955bc50f17eaad",
   "plan_only_because": null,
   "prompts": {
     "sha256:3458bae05aa0b647229604f9ef2633ce10f2840dc62c610658491449d1be7062": "Verify the fix: run the project's tests and report what passed and what failed. Problem: {{input}}",

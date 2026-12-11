@@ -13,6 +13,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 ### Fixed
 
 * `workflow validate` no longer says nothing reads a step's summary when another step reads it by the step's `id`, or when a `[[route]]` puts the reader after it though the file lists it first. With routes, `{{prev.summary}}` now counts for the step the route comes from, and the warning names `{{steps.<key>.summary}}` (#514).
+* The test targets that were red on main are green again (#508). The workflow plan goldens and TUI frames still carried hashes and spacing from before the rename (#465), and the command list had `/tool` and `/mcp` on the same position.
 * The pop-up over a session log row shows the whole row (#517). It wraps to the screen instead of cutting at 60 characters, and when a row is taller than the screen it says so and the wheel scrolls it. Card and ledger pop-ups wrap the same way.
 * `workflow validate` now warns when steps that look parallel will run one after another: three or more steps under one `parent` in a file without `[[route]]`, or `max_parallel` above 1 on a workflow that is a single line (#515). `parent` only records who launched a step.
 

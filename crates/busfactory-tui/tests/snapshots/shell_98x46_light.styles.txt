@@ -1,10 +1,10 @@
-00 00..23 fg=#1a1b26 bg=#f4f4f8
-00 23..28 fg=#1a1b26 bg=#e2e5f2 BOLD
-00 28..35 fg=#4b5273 bg=#f4f4f8
-00 35..51 fg=#9a4208 bg=#f4f4f8 BOLD
-00 51..58 fg=#4b5273 bg=#f4f4f8
-00 58..74 fg=#2250c0 bg=#f4f4f8 BOLD
-00 74..98 fg=#1a1b26 bg=#f4f4f8
+00 00..21 fg=#1a1b26 bg=#f4f4f8
+00 21..31 fg=#1a1b26 bg=#e2e5f2 BOLD
+00 31..38 fg=#4b5273 bg=#f4f4f8
+00 38..54 fg=#9a4208 bg=#f4f4f8 BOLD
+00 54..61 fg=#4b5273 bg=#f4f4f8
+00 61..77 fg=#2250c0 bg=#f4f4f8 BOLD
+00 77..98 fg=#1a1b26 bg=#f4f4f8
 01 00..98 fg=#7a809c bg=#f4f4f8
 02 00..98 fg=#1a1b26 bg=#f4f4f8
 03 00..02 fg=#1a1b26 bg=#f4f4f8

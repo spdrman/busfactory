@@ -107,7 +107,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -136,7 +136,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -165,7 +165,7 @@
             "busfactory"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -177,12 +177,12 @@
         "step": "plan"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:d17a3c37b86da03a6b131efeca3be3bae059407c96141426356b2412d6b0f653",
+  "plan_hash": "sha256:4bb2ce5449b6b3ee62bcbb7fb041ff02d1e32e60521e6b6bf22ab9dbafa8032a",
   "plan_only_because": null,
   "prompts": {
     "sha256:3210248d918cd22c6e0298105892f6195d304bf300e55db1dc13bc9b7a216b64": "Find the call sites and tests that touch what was found: {{prev.summary}}",

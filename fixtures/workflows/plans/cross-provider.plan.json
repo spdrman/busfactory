@@ -77,7 +77,7 @@
             "cli.codex"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -106,7 +106,7 @@
             "cli.claude"
           ],
           "parent_runtime": null,
-          "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3",
+          "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07",
           "requested_mode": "busfactory_managed",
           "requires": [
             "headless",
@@ -118,12 +118,12 @@
         "step": "review"
       }
     ],
-    "policy_revision": "sha256:cdc75a0bbd0f6a8ee4ccce2c244245f23352db63ff86a414245bf557fd4f9ab3"
+    "policy_revision": "sha256:7413b804051c714b4b7c7c2d07e2482af3c05b85aaa5ef86a909dae7de7e9f07"
   },
   "kind": "busfactory.workflow.plan",
   "manifest_version": 1,
   "notes": [],
-  "plan_hash": "sha256:9b4cd6b8a324337dd2ec087c1a89c27d0e8442d136baf01224e3810daad1c0a5",
+  "plan_hash": "sha256:d42c46260640d5e434e749dfaded0b95b90ab871bec05f82a8ebd7398ae8c7d1",
   "plan_only_because": "workflow cross-provider uses a runtime other than busfactory, which the scheduler (#288) runs and the chain runner does not; nothing was started (busfactory workflow plan cross-provider --dry-run shows the plan)",
   "prompts": {
     "sha256:29481936eba613c559b20f31ef9513e70cd677ce6c7c7ac7da3563b86c0a5a8a": "Draft a short answer to this: {{input}}",
@@ -248,6 +248,6 @@
     "description": "Draft on one provider's CLI, review on another's; the handoff needs your yes",
     "name": "cross-provider",
     "revision": null,
-    "source_sha256": "sha256:77c6adf5a325bb038db8ff7f4c5b56f5128544034ad9edc4f332fbd36093ca5c"
+    "source_sha256": "sha256:0c59cb39beab8dbf89575847329e507aef91203f94bfdfbad2773da7763c0824"
   }
 }

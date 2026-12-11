@@ -1,4 +1,4 @@
-                                              BUSFACTORY   ·   SONNET 5.5 LEADS
+                                           BUSFACTORY   ·   SONNET 5.5 LEADS
 ──┌ devq ────────────────────────────────────────────────────────────────────────────────────────────────────────────┐──
   │ connected, updated 0s ago                                                                                        │
  ┌│ eligible 16 cpu 32GiB on 2 of 3 workers                                                                          │
