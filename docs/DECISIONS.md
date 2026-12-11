@@ -1143,7 +1143,7 @@ they aren't in the line. A file that trips both rules gets one warning, not two.
 
 ## Release decision record: 0.3.0 (#318, #295)
 
-**State on 2026-12-11: the pre-cut gates pass, not cut yet.** I have not tagged anything and nothing was pushed to `release`. What is left is under "The cut" (#461).
+**State on 2026-12-11: not cut yet.** The pre-cut gates that can run before the cut pass (table below). The `.deb` build and its install test run on the attested commit, so they stay open until then. I have not tagged anything and nothing was pushed to `release`. What is left is under "The cut" (#461).
 
 **Version.** 0.3.0 for the command, the desktop host and its package, one number for the attestation,
 `provenance.json` and the notes. The command rename (#425) breaks scripts, so under 0.x it is a minor
@@ -1167,7 +1167,7 @@ One checklist for both EPICs, as #318 asks.
 ### Section 1: EPIC A and devq (the command)
 
 - [x] #424 devq acceptance merged; #409 closed (2026-12-08).
-- [x] On the main tip, once: build, clippy and the full test suites (containers), TUI and headless included (2026-12-11, table below).
+- [x] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included (2026-12-11, table below; one NAS timing flake, passed alone).
 - [x] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock` (2026-12-11).
 - [x] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise (2026-12-11).
 - [x] Anthropic terms pages re-read, 2026-12-08 (the record's last section).
@@ -1179,8 +1179,8 @@ One checklist for both EPICs, as #318 asks.
 - [x] **Owner:** the three licence lines in `docs/desktop/SECURITY-317.md`, accepted as recommended 2026-12-08.
 - [x] #309 to #317 merged, then #318; #303 closed.
 - [x] On the main tip, once: desktop host tests, vitest, the Playwright specs, the shell tests, `cargo deny` in `desktop/src-tauri`, the npm licence check (2026-12-11, table below).
-- [ ] `.deb` built from the attested commit and install tested on Ubuntu 22.04, 24.04 and Debian 12; `source_tree` in `provenance.json` equals the tree hash in `release-attest/attestation.json`.
-- `release.yml` does publish macOS desktop files: `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the `busfactory-gui` formula, built on GitHub's macOS runner. Nobody has opened that build on a Mac, and the notes say so. That archive carries `LICENSE` and `README.md` but no third party notices, unlike the `.deb`. I have not changed that here.
+- [ ] `.deb` built from the attested commit and install tested on Ubuntu 22.04, 24.04 and Debian 12; `source_tree` in `provenance.json` equals the tree hash in `release-attest/attestation.json`. It runs on the attested commit, so it is open until the cut.
+- `release.yml` does publish macOS desktop files: `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the `busfactory-gui` formula, built on GitHub's macOS runner. Nobody has opened that build on a Mac, and the notes say so. That archive and the six command archives now carry `THIRD-PARTY-NOTICES.txt` (`tools/desktop/notices.mjs`), and the `busfactory-gui` formula installs it. The `busfactory` formula and `install.sh` still install the binary without it.
 
 ### The cut
 
@@ -1198,11 +1198,17 @@ this record and ran the affected gates again on the result.
 | `cargo build`, `clippy -D warnings`, lock floor test | MARS amd64, `bf-gate:1.89` | pass |
 | The ten suites of `tools/release-attest/config.sh` | MARS amd64, `rust:1.89-bookworm` (the attestation's image) | pass |
 | `cargo test --workspace --locked` | MacBook arm64, `rust:1.89-bookworm` | pass |
+| `cargo build` and `cargo test --workspace --locked` | Mercury arm64, `rust:1.89-bookworm` | pass |
+| `cargo build` and `cargo test --workspace --locked` | NAS amd64, `rust:1.89-bookworm`, two test threads, `/tmp` on tmpfs | one failure (a one second replay limit, took 5.4 s), passed alone |
 | `cargo deny` root and `desktop/src-tauri` | NAS amd64 | pass |
 | Desktop clippy, tsc, vitest, host tests, npm licences | MARS amd64, `bf-desktop:1.90` | pass |
 | Real shell specs (`desktop/e2e/shell`) | MARS amd64 | pass, 9 of 9, after one flaky run |
 | Playwright specs | MacBook arm64, Playwright 1.61.1 | pass, 20 of 20 |
-| `tests/release-gate`, `tests/release-attest`, `tests/pre-commit` | MacBook arm64 | pass |
+| `tests/release-gate`, `tests/release-attest`, `tests/pre-commit` | MacBook arm64, then Mercury arm64 | pass |
+| `tools/desktop/notices.mjs` for the six release targets and the app | MARS amd64, `bf-desktop:1.90` | pass |
+
+The workspace runs on Mercury and the NAS and the second run of the shell tests were on the tree with the
+notices change. The other rows ran before it, apart from the desktop boundary tests, which I ran again.
 
 What failed, and what I did:
 
@@ -1214,9 +1220,14 @@ What failed, and what I did:
 * Two Playwright specs (authoring and the exit gate) failed: the app sends `attach_to` in a new step and the
   recordings did not have it. I re-recorded.
 
+Review then found that no release archive carried third party notices (the `.deb` did). All seven do now.
+
 Flaky, each green on a rerun: both `j474_startup_pty` tests and the double forked child test in
 `descendants_338` (one run on a loaded MARS in `bf-gate:1.89`), and `exit_gate_313` in the real shell (one run,
-never saw the cancelled state). Not part of the gates, but found on the way: `fuzz/Cargo.lock` was already
+never saw the cancelled state). A first full run on the NAS with default test threads and its own disk also
+hit 20 s timeouts in `attach_pool_479`, `j479_two_clients`, `j516_control_config` (the save over MCP test
+among them) and `subreaper_352`; the connection dropped before it finished, and none of them failed in the
+second run. Not part of the gates, but found on the way: `fuzz/Cargo.lock` was already
 out of date for `--locked` before this change.
 
 ### Gates this record rests on

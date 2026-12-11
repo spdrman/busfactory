@@ -107,7 +107,7 @@ Tauri's GTK3 bindings) is ignored until 2027-03-08.
 | Rust licences, advisories, sources | `cargo deny --locked check` at the root and in `desktop/src-tauri` (a `deny.toml` each) | ok, with the exceptions below |
 | npm licences, `desktop` and `shared-ui` | `node tools/desktop/licences.mjs` after `npm ci` in both | ok, with the exceptions below |
 | No GPL, AGPL, proprietary or per-seat dependency | the two checks above | ok for crates and npm; see D2 and D3 for system libraries |
-| Third party notices in every package | `tools/desktop/notices.mjs`, bundled by `tauri.bundle.conf.json` | ok |
+| Third party notices in every package | `tools/desktop/notices.mjs`, bundled by `tauri.bundle.conf.json`, and by `release.yml` into the macOS archive | ok |
 | Shared UI colour values | owner sign-off recorded in `shared-ui/LICENSING.md` | ok |
 | No provider CLI or credential bundled | [INSTALL.md](INSTALL.md) | ok |
 | No signing, notarisation or updater | `boundary_317::packaging_turns_on_no_updater_or_signing_and_ships_the_notices` | ok |

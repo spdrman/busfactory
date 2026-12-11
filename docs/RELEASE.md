@@ -92,7 +92,8 @@ On a push to `release` it runs these jobs, each one only if the ones before it s
    x86_64 and aarch64 Linux glibc, x86_64 Linux musl, x86_64 Windows) with `BUSFACTORY_TAG` and
    `BUSFACTORY_COMMIT` set, runs the binary once (`busfactory version` must show the commit, and the tag on a
    release), and packs `busfactory-<target>.tar.gz` (`.zip` on Windows) holding `busfactory-<target>/` with
-   the binary, `LICENSE` and `README.md`.
+   the binary, `LICENSE`, `README.md` and `THIRD-PARTY-NOTICES.txt` (the crates that target links,
+   from `node tools/desktop/notices.mjs <target> .`).
 3. `package` (read-only) writes the CycloneDX SBOM `busfactory.cdx.json`, copies `install.sh` and
    `install.ps1` from the repo root, and writes `SHA256SUMS` over all of it.
 4. `publish` (with `finalize`, the only job with `contents: write`, and the only one with
@@ -399,7 +400,8 @@ message too. A bump never rides in a patch release.
 * Homebrew GUI formula: a second formula, `busfactory-gui`, installs the CLI and the desktop GUI (macOS arm64 only, the one
   target the GUI is built for). The `desktop` job builds it the way I do by hand, with `--locked` kept on: `(cd shared-ui &&
   npm ci && npm run build)`, `cd desktop && npm ci && npx tauri build --no-bundle -- --locked`, and `cargo build --release
-  --locked -p busfactory`. The archive `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the formula `busfactory-gui.rb`
+  --locked -p busfactory`. Before the build it writes `THIRD-PARTY-NOTICES.txt` for the app and then for the command
+  (`tools/desktop/notices.mjs`), and the archive is checked to hold it. The archive `busfactory-desktop-aarch64-apple-darwin.tar.gz` and the formula `busfactory-gui.rb`
   (rendered in `package` by `packaging/homebrew/render-gui-formula.sh` from `busfactory-gui.rb.in`) are release assets, so they
   are in `SHA256SUMS`, signed, and in the asset list `verify` enforces; `verify` also checks the formula's sha256 and version
   against the archive. `finalize` commits the same file to `Formula/busfactory-gui.rb` on `main`, so this repository is the
