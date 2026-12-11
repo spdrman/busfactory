@@ -83,6 +83,80 @@ fn a_same_named_step_in_between_hides_the_earlier_summary() {
     assert_eq!(unread, [1], "{v:?}");
 }
 
+/// Steps whose id is not their agent, as in #514.
+fn i514_steps(third: &str) -> String {
+    format!("[[step]]\nid = \"read\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nid = \"review\"\nagent = \"audit\"\nprompt = \"b {{{{steps.read.summary}}}}\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"c\"\n\n[[step]]\nagent = \"general\"\nprompt = \"{third} {{{{prev.summary}}}}\"\n")
+}
+
+#[test]
+fn i514_a_read_by_step_id_counts() {
+    // `read` is read by the next step, `review` two steps on, both by id.
+    let v = validate(&i514_steps("{{steps.review.summary}}"), "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert!(v.warnings.is_empty(), "{v:?}");
+}
+
+#[test]
+fn i514_a_step_nobody_reads_is_named_by_its_id() {
+    let v = validate(&i514_steps("d"), "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert_eq!(v.warnings[0].step, Some(2), "{v:?}");
+    assert!(
+        v.warnings[0].message.contains("{{steps.review.summary}}"),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn i514_several_unread_steps_are_told_to_read_by_key() {
+    let text = "[[step]]\nid = \"a\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nid = \"b\"\nagent = \"plan\"\nprompt = \"b\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c\"\n";
+    let v = validate(text, "t", &roster());
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert!(v.warnings[0].message.contains("steps 1, 2 reads"), "{v:?}");
+    assert!(
+        v.warnings[0].message.contains("{{steps.<key>.summary}}"),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn i514_a_step_with_an_id_still_answers_to_its_agent() {
+    let text = i514_steps("{{steps.audit.summary}}");
+    let v = validate(&text, "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert!(v.warnings.is_empty(), "{v:?}");
+}
+
+#[test]
+fn i514_with_routes_a_read_by_step_id_counts() {
+    let text = "[[step]]\nid = \"read\"\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[step]]\nagent = \"general\"\nprompt = \"{{steps.read.summary}} {{prev.summary}}\"\n\n[[route]]\nfrom = \"read\"\nto = \"plan\"\n\n[[route]]\nfrom = \"plan\"\nto = \"general\"\n";
+    let v = validate(text, "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert!(v.warnings.is_empty(), "{v:?}");
+}
+
+#[test]
+fn i514_with_routes_a_step_listed_earlier_can_read_a_later_one() {
+    // The run is `search`, `read`, `plan`, `general`; the file lists `plan` before the step it reads.
+    for (id, name) in [("id = \"read\"\n", "read"), ("", "explore")] {
+        let text = format!("[[step]]\nagent = \"search\"\nprompt = \"s\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b {{{{steps.{name}.summary}}}}\"\n\n[[step]]\n{id}agent = \"explore\"\nprompt = \"a {{{{prev.summary}}}}\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c {{{{steps.plan.summary}}}}\"\n\n[[route]]\nfrom = \"search\"\nto = \"{name}\"\n\n[[route]]\nfrom = \"{name}\"\nto = \"plan\"\n\n[[route]]\nfrom = \"plan\"\nto = \"general\"\n");
+        let v = validate(&text, "t", &roster());
+        assert!(v.ok, "{name}: {v:?}");
+        assert!(v.warnings.is_empty(), "{name}: {v:?}");
+    }
+}
+
+#[test]
+fn i514_with_routes_prev_reads_the_route_source_not_the_step_listed_before() {
+    // Both branches come off `explore`, so `general` reads it and nobody reads `plan`.
+    let text = "[[step]]\nagent = \"explore\"\nprompt = \"a\"\n\n[[step]]\nagent = \"plan\"\nprompt = \"b\"\n\n[[step]]\nagent = \"general\"\nprompt = \"c {{prev.summary}}\"\n\n[[route]]\nfrom = \"explore\"\nto = \"plan\"\n\n[[route]]\nfrom = \"explore\"\nto = \"general\"\n";
+    let v = validate(text, "t", &roster());
+    assert!(v.ok, "{v:?}");
+    assert_eq!(v.warnings.len(), 1, "{v:?}");
+    assert_eq!(v.warnings[0].step, Some(2), "{v:?}");
+}
+
 #[test]
 fn marker_shapes_in_a_prompt_are_a_warning() {
     for marker in [
