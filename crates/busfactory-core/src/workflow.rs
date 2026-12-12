@@ -1203,6 +1203,8 @@ pub struct WorkflowRow {
     pub runner: Option<String>,
     /// The bundle's file name when it came from one.
     pub bundle: Option<String>,
+    /// Every step has `runtime = "attached"` (#529), so no lead or account is needed to start it.
+    pub all_attached: bool,
 }
 
 /// The rows of `dirs` (as `list` finds them); the first directory is the project's. Text from a
@@ -1211,6 +1213,9 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
     list(dirs)
         .into_iter()
         .map(|found| {
+            let all_attached = found.parsed.as_ref().is_ok_and(|w| {
+                !w.steps.is_empty() && w.steps.iter().all(|s| s.runtime == Runtime::Attached)
+            });
             let (description, agents, error, runner) = match &found.parsed {
                 Ok(w) => {
                     let (runner, error) = match found.runner() {
@@ -1239,6 +1244,7 @@ pub fn rows(dirs: &[PathBuf]) -> Vec<WorkflowRow> {
                 error,
                 runner,
                 bundle: found.bundle,
+                all_attached,
             }
         })
         .collect()

@@ -80,6 +80,7 @@ pub fn commands_send(data: &[u8]) {
         accounts: true,
         mcp: flags & 0b1000_0000 != 0,
         account_names: &accounts,
+        attached_workflows: &[],
     };
 
     let sent = send(line, &env);
