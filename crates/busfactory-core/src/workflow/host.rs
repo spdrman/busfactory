@@ -92,12 +92,26 @@ pub struct Grants {
 pub struct Schedule {
     /// Where runs are kept.
     pub root: PathBuf,
-    /// Used up by the first run of the workflow they name.
+    /// What the command line granted, used up by the first run of the workflow it names (`take`).
+    /// A resume from a session is not kept here: its grant is the journal's own, handed to that run.
     pub grants: Mutex<Option<Grants>>,
     /// Who gave the approvals and answers.
     pub by: String,
     pub redactor: Redactor,
     pub port: Arc<dyn SchedulePort>,
+}
+
+impl Schedule {
+    /// The command line's grants if they are for `workflow`, used up. With `resume` false a grant
+    /// that carries on an earlier run stays where it is, so a start that is not that resume cannot
+    /// take it; none left means the default grants.
+    pub fn take(&self, workflow: &str, resume: bool) -> Grants {
+        self.grants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|g| g.workflow == workflow && (resume || g.resume.is_none()))
+            .unwrap_or_default()
+    }
 }
 
 /// Why the scheduled path cannot run `wf`, if it cannot. Nothing is started then.
@@ -155,7 +169,9 @@ impl Scheduled {
     }
 }
 
-/// Runs `wf` (read from `source`) on the scheduler. `steps` runs the `busfactory` steps and the gates.
+/// Runs `wf` (read from `source`) on the scheduler under `grants`. `steps` runs the `busfactory` steps
+/// and the gates.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     wf: &Workflow,
     source: &str,
@@ -164,6 +180,7 @@ pub async fn run(
     steps: &dyn StepHost,
     lead: RunId,
     cancel: &CancellationToken,
+    grants: Grants,
 ) -> Result<Scheduled, String> {
     if let Some(why) = unhosted(wf) {
         return Err(why);
@@ -173,12 +190,6 @@ pub async fn run(
         let why: Vec<&str> = problems.iter().map(|p| p.message.as_str()).collect();
         format!("workflow {}: {}", wf.name, why.join("; "))
     })?;
-    let grants = schedule
-        .grants
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take_if(|g| g.workflow == wf.name)
-        .unwrap_or_default();
     let says = |e: DurableError| format!("workflow {}: {e}", wf.name);
     let io = |e: std::io::Error| format!("workflow {}: {e}", wf.name);
     let mut run = match grants.resume {
