@@ -110,6 +110,8 @@ pub struct Ctx {
     pub attached_steps: Option<mpsc::Receiver<busfactory_core::attach::Dispatch>>,
     /// The pool of attached sessions, shared by the registry and the workflow tool (#479).
     pub attach_pool: Option<Arc<busfactory_core::attach_pool::Shared>>,
+    /// The `workflow` tool, which `/workflow run` reaches directly when no lead runs (#530).
+    pub workflow_tool: Option<Arc<RunWorkflow>>,
     /// The outcome for the handoff from `--outcome` or `BUSFACTORY_OUTCOME`, canonical.
     pub outcome: Option<String>,
     /// The ledger, handoffs, memory and learnings of the session (01 section 8).
@@ -152,6 +154,7 @@ impl Ctx {
             control: None,
             attached_steps: None,
             attach_pool: None,
+            workflow_tool: None,
             outcome: None,
             continuity: None,
             trace_guard: None,
@@ -1003,14 +1006,16 @@ impl Step for EnterLoop {
                 redactor: ctx.redactor.clone(),
             }),
         };
-        registry.register(Arc::new(RunWorkflow::new(
+        let workflow = Arc::new(RunWorkflow::new(
             orch.clone(),
             hooks.clone(),
             workflow_dirs.clone(),
             to_attached,
             Some(schedule),
             ctx.attach_pool.clone(),
-        )));
+        ));
+        ctx.workflow_tool = Some(workflow.clone());
+        registry.register(workflow);
         registry.register(Arc::new(Delegate::new(orch.clone())));
         // Skills (EPIC H): the tool only exists when there is something to load.
         let skill_user = paths.config.join("skills");

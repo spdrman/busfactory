@@ -359,6 +359,13 @@ to the queue and another session takes it, once. A second drop fails the step, a
 is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
 those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
 
+A workflow whose steps are all `runtime = "attached"` needs no lead and no account. With no lead running, `/workflow run` hands
+the workflow to the `workflow` tool directly, and the run hangs under a synthetic root (no model, no account) instead of a lead's
+run, so the scheduler journals it and it can be resumed like any other. The same refusals hold: the session has to be started with
+`--control-attach` and a client has to be accepted, or nothing starts. A workflow with even one step that runs on busfactory still
+needs a lead and is refused with "needs a lead ... nothing was started". The report goes to the session log when the run ends, and
+the cost and turn caps do not reach the attached steps, as before.
+
 The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
 `attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
 refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with

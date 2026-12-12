@@ -145,6 +145,7 @@ fn rig(wf: &str, scheduled: bool, limits: Limits, client: Client) -> Rig {
                 }
             }
         }
+        att.settle(Instant::now());
         att
     });
     let schedule = scheduled.then(|| Schedule {
@@ -207,7 +208,10 @@ async fn an_all_attached_workflow_runs_on_the_scheduler_with_no_lead_and_no_acco
     let journaled = std::fs::read_dir(rig.dir.path().join("runs"))
         .map(|d| d.count())
         .unwrap_or(0);
-    assert_eq!(journaled, 1, "the scheduler journaled the run, so it can resume");
+    assert_eq!(
+        journaled, 1,
+        "the scheduler journaled the run, so it can resume"
+    );
     let Rig { tool, session, .. } = rig;
     drop(tool);
     let att = session.await.unwrap();
@@ -218,9 +222,7 @@ async fn an_all_attached_workflow_runs_on_the_scheduler_with_no_lead_and_no_acco
 async fn the_chain_runner_hosts_it_too_when_there_is_no_scheduler() {
     let mut rig = rig(ATTACHED, false, Limits::default(), Client::Answers);
     let cancel = CancellationToken::new();
-    rig.tool
-        .run_without_lead("att", "x", &cancel)
-        .await;
+    rig.tool.run_without_lead("att", "x", &cancel).await;
     let report = said(&mut rig).await.unwrap();
     assert!(report.contains("found it in step 2"), "{report}");
 }
@@ -248,7 +250,10 @@ async fn a_workflow_with_a_busfactory_step_still_needs_a_lead() {
     let why = said(&mut rig).await.unwrap_err();
     assert!(why.contains("needs a lead"), "{why}");
     assert!(why.contains("nothing was started"), "{why}");
-    assert!(rig.prompts.lock().unwrap().is_empty(), "no step was handed over");
+    assert!(
+        rig.prompts.lock().unwrap().is_empty(),
+        "no step was handed over"
+    );
 }
 
 #[tokio::test]
@@ -261,7 +266,10 @@ async fn it_is_refused_and_nothing_starts_when_no_attachment_was_accepted() {
     assert!(why.contains("nothing was started"), "{why}");
     assert!(
         !rig.dir.path().join("runs").exists()
-            || std::fs::read_dir(rig.dir.path().join("runs")).unwrap().count() == 0,
+            || std::fs::read_dir(rig.dir.path().join("runs"))
+                .unwrap()
+                .count()
+                == 0,
         "no run was journaled"
     );
 }
@@ -285,5 +293,10 @@ async fn a_cancel_ends_the_run_and_cancels_the_step_the_session_holds() {
     let Rig { tool, session, .. } = rig;
     drop(tool);
     let att = session.await.unwrap();
-    assert_eq!(att.steps().last().unwrap().state, StepState::Cancelled);
+    assert_eq!(
+        att.steps().last().unwrap().state,
+        StepState::Cancelled,
+        "{:?}",
+        att.steps()
+    );
 }

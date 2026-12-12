@@ -1290,3 +1290,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** Only a "more lines" hint, with no scrolling (simpler, but the end of the row can't be read from the dashboard). Opening the row in the transcript view (no size limit, but one click more).
 
 **What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.
+
+## #530 an all-attached workflow has a host without a lead
+
+**Context.** `Command::Workflow` was only ever delivered to the lead's mailbox, and the workflow tool parented every step under the calling run, so with no lead the command was dropped and an all-attached workflow had no host. The attached session cannot be the lead (it is a busfactory model run), only the worker.
+
+**Decision.** When no lead is running, `/workflow run` goes straight to the workflow tool (`RunWorkflow::run_without_lead`), which parents the run under a fresh root run id with no model and no account behind it. Only a workflow made of attached steps only may run this way; any other is refused before anything starts. The `--control-attach` and accepted-attachment refusals and the cost and turn cap exemption of attached steps are unchanged, and the run goes through the same scheduler path, so it is journaled and resumable. How it ended is one line on the session log. It is cancelled when the session ends.
+
+**Alternatives.** A scripted dispatcher lead (smaller, but a hidden fake agent in the run tree). The attached session as the lead of its own workflow over MCP (needs the MCP start tool of #531).
+
+**What is left.** There is no card for the run on the dashboard yet, only the attach queue in `session_status`, and a cancel from the keyboard does not reach it (it ends with the session).

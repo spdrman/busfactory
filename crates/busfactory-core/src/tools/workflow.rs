@@ -20,6 +20,7 @@ use crate::orchestrator::{Orchestrator, Waited};
 use crate::run::{result, RunStatus};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 use crate::workflow::host::{self, Schedule};
+use crate::workflow::Runtime;
 use crate::workflow::{self, GateCall, GateVerdict, HostError, StepHost, StepOutcome};
 
 pub struct RunWorkflow {
@@ -57,11 +58,28 @@ impl RunWorkflow {
             pool,
         }
     }
-}
 
-impl RunWorkflow {
-    /// `/workflow run` with no lead running (#530). Not written yet.
-    pub async fn run_without_lead(&self, _name: &str, _input: &str, _cancel: &CancellationToken) {}
+    /// `/workflow run` with no lead running (#530). The workflow's steps all run on the attached
+    /// session, so the run hangs under a synthetic root id (no model, no account) instead of a
+    /// lead's run. A workflow with a step that runs on busfactory still needs a lead and is refused
+    /// before anything starts. How it ended goes to the session log.
+    pub async fn run_without_lead(&self, name: &str, input: &str, cancel: &CancellationToken) {
+        let tx = self.orch.sender();
+        let said = match self
+            .start(None, &tx, cancel, name.to_owned(), input.to_owned())
+            .await
+        {
+            Ok(out) => Msg::Said { text: out.content },
+            Err(ToolError::Cancelled) => Msg::Said {
+                text: format!("workflow {name} cancelled"),
+            },
+            Err(e) => Msg::IoError {
+                context: format!("workflow {name}"),
+                error: e.to_string(),
+            },
+        };
+        let _ = tx.send(said).await;
+    }
 }
 
 #[derive(Deserialize)]
@@ -339,6 +357,23 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
+        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input)
+            .await
+    }
+}
+
+impl RunWorkflow {
+    /// Runs the named workflow under `parent`, the lead's run; with none the workflow must be made
+    /// of attached steps only and hangs under a fresh root id.
+    async fn start(
+        &self,
+        parent: Option<RunId>,
+        tx: &tokio::sync::mpsc::Sender<Msg>,
+        cancel: &CancellationToken,
+        name: String,
+        input: String,
+    ) -> Result<ToolOutput, ToolError> {
+        let i = WorkflowInput { name, input };
         let found = workflow::list(&self.dirs)
             .into_iter()
             .find(|f| f.name == i.name);
@@ -360,6 +395,12 @@ impl Tool for RunWorkflow {
                 None,
             ),
         };
+        if parent.is_none() && wf.steps.iter().any(|s| s.runtime != Runtime::Attached) {
+            return Err(ToolError::Invalid(format!(
+                "workflow {} needs a lead, because some of its steps run on busfactory and only an all-attached workflow can run without one; nothing was started",
+                wf.name
+            )));
+        }
         let roster = self.orch.roster();
         if let Some(step) = wf
             .steps
@@ -393,15 +434,16 @@ impl Tool for RunWorkflow {
                 .map_err(|_| refuse("the session is gone".into()))?
                 .map_err(refuse)?;
         }
+        let root = parent.unwrap_or_default();
         let host = Host {
             tool: self,
-            parent: cx.run,
-            tx: &cx.tx,
-            cancel: &cx.cancel,
+            parent: root,
+            tx,
+            cancel,
         };
         let (report, content) = match scheduled {
             Some((schedule, text)) => {
-                let done = host::run(&wf, &text, &i.input, schedule, &host, cx.run, &cx.cancel)
+                let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel)
                     .await
                     .map_err(ToolError::Invalid)?;
                 let content = done.text(&wf);
@@ -413,7 +455,7 @@ impl Tool for RunWorkflow {
                 (report, content)
             }
         };
-        if report.ending == workflow::Ending::Cancelled && cx.cancel.is_cancelled() {
+        if report.ending == workflow::Ending::Cancelled && cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
         Ok(ToolOutput {
