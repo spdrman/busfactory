@@ -1289,7 +1289,7 @@ From measured or recorded gaps. Proposals only, no issues filed.
 
 **Alternatives.** Letting `session_command` carry `/attach` verbs behind a per-verb allow list (simpler, but accept and deny would have to stay out of it, and the agent would parse text). Only improving `session_status` (no way to start a run).
 
-**What is left.** A start goes to the host of #530 as the keyboard's `Command::Workflow`; status, cancel and resume call the workflow tool directly (`leadless_runs`, `cancel_run`, `resume_without_lead`). Cancel is final: the scheduler does not carry a cancelled run on, so resume is only for a run whose session went down, by its journal id and with a reconcile list for the steps that were in flight. The answer to a refused start (a step that is not attached) is a `failed` run, not an error. Several attached sessions and a width above one are #532.
+**What is left.** A start goes to the host of #530 as the keyboard's `Command::Workflow`; status, cancel and resume call the workflow tool directly (`leadless_runs`, `cancel_run`, `resume_without_lead`). Cancel is final: the scheduler does not carry a cancelled run on, so resume is only for a run whose session went down, by its journal id and with a reconcile list for the steps that were in flight. A start of a workflow with a step that is not attached is refused before anything is sent, since with a lead running the command would go to the lead and its account; with a lead running an all-attached start is the lead's run and the answer names no handle. Several attached sessions and a width above one are #532.
 
 ## #517 the wheel over a tall tooltip
 

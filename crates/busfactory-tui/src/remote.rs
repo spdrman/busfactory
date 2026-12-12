@@ -628,7 +628,7 @@ pub fn handle<G: Graph>(
                 | Ask::AttachedRunCancel { .. }
                 | Ask::AttachedRunResume { .. }
                 | Ask::Present { .. } => {
-                    let answer = attached(app, ui, &name, &ask, busy, &cx.workflows, step)?;
+                    let answer = attached(app, ui, &name, &ask, busy, &cx, step)?;
                     if let Err(why) = &answer {
                         step(
                             app,
@@ -882,7 +882,7 @@ fn attached<G: Graph>(
     client: &str,
     ask: &Ask,
     busy: Option<&str>,
-    workflows: &[String],
+    cx: &Context,
     step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
@@ -904,25 +904,33 @@ fn attached<G: Graph>(
     Ok(match ask {
         Ask::AttachedRun { name, input } => {
             note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
-            if workflows.iter().any(|w| w == name) {
+            if !cx.workflows.iter().any(|w| w == name) {
+                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
+            } else if !cx.attached_workflows.iter().any(|w| w == name) {
+                // A step that runs on busfactory would go to the lead and its account, which this
+                // tool does not reach: `workflow_run` (--allow run) or the keyboard start those.
+                Err(format!(
+                    "workflow {} has a step that is not runtime = \"attached\", so attached_workflow_run does not start it; nothing was started",
+                    short(name, 64)
+                ))
+            } else {
                 // The same command the keyboard's `/workflow run` sends: with no lead running the
-                // workflow tool takes it (#530), and a workflow with a step that is not attached is
-                // refused there, on the session log.
+                // workflow tool takes it (#530). Only a run this start added is its handle, so an
+                // older run of the same workflow is never named, and with a lead running there is none.
+                let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_runs().len());
                 step(
                     app,
                     Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
                 )?;
                 let run = ui.leadless.as_ref().and_then(|(tool, _)| {
-                    tool.leadless_runs().into_iter().rev().find(|r| r.workflow == *name).map(|r| r.run.to_string())
+                    tool.leadless_runs().get(before..)?.iter().find(|r| r.workflow == *name).map(|r| r.run.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
                     "workflow": name,
                     "run": run,
-                    "note": "watch it with attached_workflow_status and pull its steps with next_step; a refusal (a step that is not attached) ends the run as failed and is on the session log",
+                    "note": "watch it with attached_workflow_status and pull its steps with next_step; run is null when the lead took the start, and then the run is the lead's",
                 }))
-            } else {
-                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
             }
         }
         Ask::AttachedRunStatus { run } => {

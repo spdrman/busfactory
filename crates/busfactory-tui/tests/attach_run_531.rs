@@ -166,6 +166,36 @@ fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
     assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
 }
 
+const MIXED: &str = "description = \"One attached step, one on busfactory\"\n\n\
+    [[step]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[step]]\nid = \"two\"\nagent = \"explore\"\nprompt = \"Two {{prev.summary}}\"\n";
+
+#[test]
+fn j531_a_start_of_a_workflow_with_a_busfactory_step_is_refused_and_sends_nothing() {
+    // With a lead running, the keyboard's command would hand it to the lead and its account.
+    let mut r = with_workflow("mixed", MIXED);
+    attach_and_accept(&mut r);
+    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "mixed".into(), input: "go".into() });
+    let why = answer.unwrap_err();
+    assert!(why.contains("not runtime = \"attached\"") && why.contains("nothing was started"), "{why}");
+    assert!(seen.iter().all(|m| !m.contains("Workflow {")), "{seen:?}");
+}
+
+#[tokio::test]
+async fn j531_a_start_names_only_the_run_it_added_never_an_older_one() {
+    let mut r = with_workflow("xl", ALL_ATTACHED);
+    let _dir = tool(&mut r, "xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let host = r.ui.leadless.clone().unwrap();
+    let older = host.0.run_without_lead("xl", "before", &host.1).to_string();
+    // The rig's step does not reach the session's run host, so this start adds no run: the answer
+    // must not hand back the older run as if it were this one.
+    let (answer, _) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: "now".into() });
+    let answer = answer.unwrap();
+    assert_ne!(answer["run"], older.as_str(), "{answer}");
+    assert!(answer["run"].is_null(), "{answer}");
+}
+
 // The tool behind the handler: a real RunWorkflow with no scheduler and no attach handle, so a start
 // ends as failed at once. The scripted-client runs (cancel mid-step, resume after a crash, a cancelled
 // run refused) are crates/busfactory-core/tests/leadless_530.rs, which owns the host.
