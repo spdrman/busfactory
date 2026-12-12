@@ -912,26 +912,67 @@ fn attached<G: Graph>(
                     app,
                     Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
                 )?;
+                let run = ui.leadless.as_ref().and_then(|(tool, _)| {
+                    tool.leadless_runs().into_iter().rev().find(|r| r.workflow == *name).map(|r| r.run.to_string())
+                });
                 Ok(json!({
                     "state": "starting",
                     "workflow": name,
-                    "note": "watch it with attached_workflow_status and pull its steps with next_step; a refusal (a step that is not attached) is on the session log",
+                    "run": run,
+                    "note": "watch it with attached_workflow_status and pull its steps with next_step; a refusal (a step that is not attached) ends the run as failed and is on the session log",
                 }))
             } else {
                 Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
             }
         }
-        Ask::AttachedRunStatus { run } => match run {
-            Some(run) => Err(format!("no run {}", short(run, 64))),
-            None => Ok(json!({
-                "runs": [],
-                "queue": ui.attach.queue(),
-                "attached_sessions": ui.attach.status()["sessions"],
-                "pool": ui.attach.status()["pool"],
-            })),
-        },
-        Ask::AttachedRunCancel { run } => Err(format!("no run {}", short(run, 64))),
-        Ask::AttachedRunResume { run_id } => Err(format!("no run {}", short(run_id, 64))),
+        Ask::AttachedRunStatus { run } => {
+            let runs: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
+                tool.leadless_runs()
+                    .iter()
+                    .filter(|r| run.as_ref().is_none_or(|want| *want == r.run.to_string()))
+                    .map(|r| json!({"run": r.run.to_string(), "workflow": r.workflow, "state": r.state, "journal": r.journal.map(|j| j.to_string())}))
+                    .collect()
+            });
+            match (run, runs.is_empty()) {
+                (Some(run), true) => Err(format!("no run {}", short(run, 64))),
+                _ => Ok(json!({
+                    "runs": runs,
+                    "queue": ui.attach.queue(),
+                    "attached_sessions": ui.attach.status()["sessions"],
+                    "pool": ui.attach.status()["pool"],
+                })),
+            }
+        }
+        Ask::AttachedRunCancel { run } => {
+            let found = ui.leadless.as_ref().and_then(|(tool, _)| {
+                let id = tool.leadless_runs().into_iter().find(|r| r.run.to_string() == *run)?.run;
+                Some(tool.cancel_run(id))
+            });
+            match found {
+                None => Err(format!("no run {}", short(run, 64))),
+                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(run, 64))),
+                Some(true) => {
+                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(run, 64)))?;
+                    Ok(json!({"run": run, "state": "cancelling", "final": true}))
+                }
+            }
+        }
+        Ask::AttachedRunResume { run_id, reconcile } => {
+            let Some((tool, stop)) = ui.leadless.as_ref() else {
+                return Ok(Err("this session has no run host, so a run cannot be resumed".into()));
+            };
+            let journal: uuid::Uuid = match run_id.parse() {
+                Ok(j) => j,
+                Err(_) => return Ok(Err("run_id is the journal id (a uuid) the status answer shows as journal".into())),
+            };
+            match tool.resume_without_lead(journal, reconcile, stop) {
+                Ok(run) => {
+                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
+                    Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
+                }
+                Err(why) => Err(why),
+            }
+        }
         Ask::Attach {
             claim,
             label,

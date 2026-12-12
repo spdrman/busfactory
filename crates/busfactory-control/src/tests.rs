@@ -478,6 +478,8 @@ fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
     assert!(ask(json!({"op": "attached_run_status", "run": "run-01A"})).contains("run-01A"));
     assert!(ask(json!({"op": "attached_run_cancel", "run": "run-01A"})).starts_with("AttachedRunCancel"));
     assert!(ask(json!({"op": "attached_run_resume", "run_id": "01JCRUN0000000000000000001"})).starts_with("AttachedRunResume"));
+    let resumed = ask(json!({"op": "attached_run_resume", "run_id": "j", "reconcile": [{"step": "find", "applied": true}]}));
+    assert!(resumed.contains("(\"find\", true)"), "{resumed}");
     // The fields are required where the ask needs them.
     assert!(link.call("editor", json!({"op": "attached_run"})).is_err());
     assert!(link.call("editor", json!({"op": "attached_run_cancel"})).is_err());

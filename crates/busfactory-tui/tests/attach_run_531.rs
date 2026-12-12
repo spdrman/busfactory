@@ -58,7 +58,7 @@ fn asks() -> [Ask; 4] {
         Ask::AttachedRun { name: "all-attached".into(), input: "go".into() },
         Ask::AttachedRunStatus { run: None },
         Ask::AttachedRunCancel { run: "run-01A".into() },
-        Ask::AttachedRunResume { run_id: "01JCRUN0000000000000000001".into() },
+        Ask::AttachedRunResume { run_id: "01JCRUN0000000000000000001".into(), reconcile: vec![] },
     ]
 }
 
@@ -164,4 +164,58 @@ fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
     assert_eq!(out["queue"], serde_json::json!([]), "nothing queued yet: {out}");
     assert_eq!(out["attached_sessions"][0]["client"], "editor", "{out}");
     assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
+}
+
+// The tool behind the handler: a real RunWorkflow with no scheduler and no attach handle, so a start
+// ends as failed at once. The scripted-client runs (cancel mid-step, resume after a crash, a cancelled
+// run refused) are crates/busfactory-core/tests/leadless_530.rs, which owns the host.
+fn tool(r: &mut Rig, name: &str, text: &str) -> tempfile::TempDir {
+    use busfactory_core::config::Hooks;
+    use busfactory_core::{HookRunner, Limits, Orchestrator};
+    let dir = tempfile::tempdir().unwrap();
+    let wfs = dir.path().join(".busfactory/workflows");
+    std::fs::create_dir_all(&wfs).unwrap();
+    std::fs::write(wfs.join(format!("{name}.toml")), text).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    std::mem::forget(rx);
+    let orch = Orchestrator::new(Limits::default(), tx);
+    let hooks = std::sync::Arc::new(HookRunner::new(&Hooks::default(), vec![], dir.path().to_path_buf(), "s".into(), None, None));
+    let tool = std::sync::Arc::new(busfactory_core::tools::RunWorkflow::new(orch, hooks, vec![wfs], None, None, None));
+    r.ui.leadless = Some((tool, tokio_util::sync::CancellationToken::new()));
+    dir
+}
+
+#[tokio::test]
+async fn j531_status_cancel_and_resume_go_through_the_run_host() {
+    let mut r = with_workflow("xl", ALL_ATTACHED);
+    let _dir = tool(&mut r, "xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let (host, _) = (r.ui.leadless.clone().unwrap(), ());
+    let id = host.0.run_without_lead("xl", "go", &host.1).to_string();
+    let seen = call(&mut r, Ask::AttachedRunStatus { run: Some(id.clone()) }).unwrap();
+    assert_eq!(seen["runs"][0]["workflow"], "xl", "{seen}");
+    assert_eq!(seen["runs"][0]["run"], id.as_str());
+    let all = call(&mut r, Ask::AttachedRunStatus { run: None }).unwrap();
+    assert_eq!(all["runs"].as_array().unwrap().len(), 1, "{all}");
+    // An id nobody started.
+    let why = call(&mut r, Ask::AttachedRunCancel { run: "run-nope".into() }).unwrap_err();
+    assert!(why.contains("no run"), "{why}");
+    // A run that already ended has nothing to cancel.
+    for _ in 0..200 {
+        if host.0.leadless_runs()[0].state != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let why = call(&mut r, Ask::AttachedRunCancel { run: id }).unwrap_err();
+    assert!(why.contains("not running"), "{why}");
+    // A resume names a journal, and the host has no scheduler here.
+    let why = call(&mut r, Ask::AttachedRunResume { run_id: "not-a-uuid".into(), reconcile: vec![] }).unwrap_err();
+    assert!(why.contains("journal id"), "{why}");
+    let why = call(
+        &mut r,
+        Ask::AttachedRunResume { run_id: uuid::Uuid::nil().to_string(), reconcile: vec![("find".into(), true)] },
+    )
+    .unwrap_err();
+    assert!(why.contains("no scheduler"), "{why}");
 }

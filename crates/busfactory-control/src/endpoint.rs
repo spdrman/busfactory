@@ -405,7 +405,21 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
         ),
         "attached_run_cancel" => (Ask::AttachedRunCancel { run: field("run")? }, true, false),
-        "attached_run_resume" => (Ask::AttachedRunResume { run_id: field("run_id")? }, true, false),
+        "attached_run_resume" => (
+            Ask::AttachedRunResume {
+                run_id: field("run_id")?,
+                reconcile: v
+                    .get("reconcile")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |a| {
+                        a.iter()
+                            .filter_map(|r| Some((r.get("step")?.as_str()?.to_owned(), r.get("applied")?.as_bool()?)))
+                            .collect()
+                    }),
+            },
+            true,
+            false,
+        ),
         "capability" => (
             Ask::Capability {
                 token: field("client_token")?,

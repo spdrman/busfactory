@@ -65,7 +65,9 @@ pub enum Ask {
     /// The attached session cancels an attached run (#531).
     AttachedRunCancel { run: String },
     /// The attached session carries on an attached run from its journal (#531).
-    AttachedRunResume { run_id: String },
+    /// `run_id` is the scheduler's journal id of the run (`journal` in the status answer). `reconcile`
+    /// says, for each step key that was in flight when the session went down, whether it happened.
+    AttachedRunResume { run_id: String, reconcile: Vec<(String, bool)> },
     /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
     /// keyboard handed it when it accepted it: without it the session does not know the client.
     Capability {

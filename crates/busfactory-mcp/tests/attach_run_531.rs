@@ -233,3 +233,21 @@ fn j531_workflow_run_says_it_refuses_an_attached_workflow_and_names_the_new_tool
     assert!(about.contains("attached"), "{about}");
     assert!(about.contains("attached_workflow_run"), "{about}");
 }
+
+#[test]
+fn j531_resume_carries_the_reconcile_list_and_cancel_and_resume_say_cancel_is_final() {
+    let (s, _home, fake) = server(&["attach-run"], Redactor::new());
+    call(&s, "attached_workflow_resume", json!({"run_id": "01JCRUN0000000000000000001", "reconcile": [{"step": "find", "applied": true}, {"step": "say", "applied": false}]})).unwrap();
+    let sent = fake.sent.lock().unwrap();
+    let ask = sent.iter().find(|q| q["op"] == "attached_run_resume").unwrap();
+    assert_eq!(ask["reconcile"], json!([{"step": "find", "applied": true}, {"step": "say", "applied": false}]));
+    drop(sent);
+    for bad in [json!([{"step": "x"}]), json!([{"applied": true}]), json!("x")] {
+        assert_eq!(call(&s, "attached_workflow_resume", json!({"run_id": "r", "reconcile": bad})).unwrap_err().code.0, -32602);
+    }
+    let too_many: Vec<Value> = (0..65).map(|i| json!({"step": format!("s{i}"), "applied": true})).collect();
+    assert_eq!(call(&s, "attached_workflow_resume", json!({"run_id": "r", "reconcile": too_many})).unwrap_err().code.0, -32602);
+    let about = |t: &str| tool(&s, t).description.unwrap().to_string();
+    assert!(about("attached_workflow_cancel").contains("final"), "{}", about("attached_workflow_cancel"));
+    assert!(about("attached_workflow_resume").contains("went down"), "{}", about("attached_workflow_resume"));
+}
