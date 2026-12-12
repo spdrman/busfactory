@@ -71,6 +71,9 @@ pub struct Env<'a> {
     pub mcp: bool,
     /// The accounts there are, for `/logout`.
     pub account_names: &'a [String],
+    /// The workflows whose every step runs on the attached session (#529): they need no lead and
+    /// no account to start.
+    pub attached_workflows: &'a [String],
 }
 
 impl<'a> Env<'a> {
@@ -87,6 +90,7 @@ impl<'a> Env<'a> {
             accounts: true,
             mcp: true,
             account_names: &[],
+            attached_workflows: &[],
         }
     }
 }
@@ -822,7 +826,11 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
         if name.is_empty() {
             return need(c, "a workflow name");
         }
-        if c.env.lacking(c.name, LEAD, None).is_none() {
+        // Every step of it is the attached session's work, so there is no lead to wait for and no
+        // account to ask for. Whether a session is attached is the run host's refusal to make.
+        if c.env.lacking(c.name, LEAD, None).is_none()
+            || c.env.attached_workflows.iter().any(|w| w == name)
+        {
             return command(
                 out,
                 Command::Workflow {
@@ -896,6 +904,12 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             out,
             Command::WorkflowFile(WorkflowFile::Show(rest.to_owned())),
         ),
+        "pin" if rest.is_empty() => need(c, "a workflow name"),
+        "pin" => command(
+            out,
+            Command::WorkflowFile(WorkflowFile::Pin(rest.to_owned())),
+        ),
+        "unpin" => command(out, Command::WorkflowFile(WorkflowFile::Unpin)),
         "save" => {
             let (mut name, mut user, mut force) = (None, false, false);
             for word in rest.split_whitespace() {
@@ -1485,6 +1499,26 @@ mod tests {
             Sent::Login(p, _) => format!("LOGIN {p}"),
             Sent::Bad(why) => format!("BAD {why}"),
         }
+    }
+
+    #[test]
+    fn an_all_attached_workflow_starts_with_no_lead_and_only_the_fake_account() {
+        let (fake, attached) = (["fake".to_owned()], ["xl".to_owned()]);
+        let env = Env {
+            account_names: &fake,
+            attached_workflows: &attached,
+            ..Env::bare(&[], &[])
+        };
+        let m = |line: &str| match send(line, &env) {
+            Sent::Msgs(m) => format!("{m:?}"),
+            Sent::Bad(why) => format!("BAD {why}"),
+            Sent::Login(..) => unreachable!(),
+        };
+        assert_eq!(
+            m("/workflow run xl go"),
+            "[Command(Workflow { name: \"xl\", input: \"go\" })]"
+        );
+        assert!(m("/workflow other go").starts_with("BAD /workflow needs a lead"));
     }
 
     #[test]

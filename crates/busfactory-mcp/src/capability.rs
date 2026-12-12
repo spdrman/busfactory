@@ -23,7 +23,7 @@ use crate::{arguments, attach, listing, schema, text, Caps, Server, SessionLink,
 
 const TOOLS: [(&str, bool, &str); 3] = [
     ("capability_list", false, "Every capability, whether it is on for you, and the tools you can call now. Read-only."),
-    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, present, devq-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
+    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, attach-run, present, devq-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
     ("capability_deny", true, "Switch off a capability you switched on for yourself. Refused while the user has locked the session."),
 ];
 

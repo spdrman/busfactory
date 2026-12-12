@@ -5,6 +5,9 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added
+* A workflow can be pinned to the main screen (#528): `/workflow pin <name>` and the `pin` argument of `workflow_show_in_session` keep its step graph, and a run's live states, beside the prompt. Esc no longer closes it, `/workflow unpin` does. `F6` gives it the paging keys and `F7` folds it to one line.
+
 ## [0.3.0] - 2026-12-11
 
 The first release under the `busfactory` name. The rename breaks scripts, so the minor number moves. It is not 1.0: the v1 gate in `docs/V1-GATE.md` is still not passed, and commercial release stays blocked (#280). devq and the desktop app are previews. Read "Not verified" at the end of this section before you rely on anything here.

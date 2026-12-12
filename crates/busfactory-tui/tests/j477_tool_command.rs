@@ -51,6 +51,7 @@ fn keyboard(line: &str) -> Result<Vec<Msg>, String> {
         accounts: true,
         mcp: true,
         account_names: &[],
+        attached_workflows: &[],
     };
     match commands::send(line, &env) {
         Sent::Msgs(m) => Ok(m),

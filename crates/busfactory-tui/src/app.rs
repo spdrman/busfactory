@@ -88,6 +88,9 @@ pub struct Options {
     pub recorded: Option<PathBuf>,
     /// Where `/sessions` and `/tap` look (#355). Without it they do nothing.
     pub sessions: Option<crate::sessions::Setup>,
+    /// The workflow tool and the token that ends the runs it starts without a lead (#531): the
+    /// attached agent's start, status, cancel and resume go through it.
+    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
     /// The pool behind the devq screen (#421). Without it the screen says it has no pool.
     pub devq: Option<crate::devq::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
@@ -331,21 +334,36 @@ pub fn terminal_events<G: Graph>(
                 let dashboard =
                     matches!(cx.keys(), Ctx::Prompt | Ctx::Cards | Ctx::Log | Ctx::Rail)
                         && ui.prompt.popup.is_none();
+                // A pinned pane (#528) is left by /workflow unpin only: Esc is the menus' and the
+                // prompt's, F6 gives the pane PgUp, PgDn and Ctrl+O, F7 folds it to one line.
                 if let Some(flow) = ui.flow.as_mut().filter(|_| dashboard) {
+                    let keys = !flow.pinned || (flow.focused && !flow.collapsed);
                     match key.code {
-                        KeyCode::Esc => {
+                        KeyCode::F(6) if flow.pinned => {
+                            flow.focused = !flow.focused;
+                            continue;
+                        }
+                        KeyCode::F(7) if flow.pinned => {
+                            flow.collapsed = !flow.collapsed;
+                            continue;
+                        }
+                        KeyCode::Esc if flow.pinned && flow.focused => {
+                            flow.focused = false;
+                            continue;
+                        }
+                        KeyCode::Esc if !flow.pinned => {
                             let came_with = flow.client.take();
                             ui.flow = None;
                             ui.presented
                                 .take_if(|p| came_with.as_ref() == Some(&p.client));
                             continue;
                         }
-                        KeyCode::Char('o') if key.ctrl => {
+                        KeyCode::Char('o') if key.ctrl && keys => {
                             flow.expanded = !flow.expanded;
                             flow.scroll = None;
                             continue;
                         }
-                        KeyCode::PageUp | KeyCode::PageDown => {
+                        KeyCode::PageUp | KeyCode::PageDown if keys => {
                             flow.page(key.code == KeyCode::PageDown);
                             continue;
                         }
@@ -592,6 +610,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         // The flag or the file, so that `/attach control save` keeps what is in force.
         let _ = ui.attach.set_flag("permission", true);
     }
+    ui.leadless = opts.leadless.take();
     ui.mcp.restore(&opts.control.mcp_allow);
     ui.config_file = opts.config_file.take();
     ui.keys = opts.keys;

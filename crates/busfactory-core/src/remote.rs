@@ -59,6 +59,17 @@ pub enum Ask {
     StepAck { token: String },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StepToolCall { token: String, name: String },
+    /// The attached session starts a workflow whose steps all run on it (#531). The run host is the
+    /// session's (#530); this only carries the request.
+    AttachedRun { name: String, input: String },
+    /// The attached session asks where its attached runs stand: one run, or all of them (#531).
+    AttachedRunStatus { run: Option<String> },
+    /// The attached session cancels an attached run (#531).
+    AttachedRunCancel { run: String },
+    /// The attached session carries on an attached run from its journal (#531).
+    /// `run_id` is the scheduler's journal id of the run (`journal` in the status answer). `reconcile`
+    /// says, for each step key that was in flight when the session went down, whether it happened.
+    AttachedRunResume { run_id: String, reconcile: Vec<(String, bool)> },
     /// A client asks for a capability for itself, or gives one back (#476). The token is the one the
     /// keyboard handed it when it accepted it: without it the session does not know the client.
     Capability {

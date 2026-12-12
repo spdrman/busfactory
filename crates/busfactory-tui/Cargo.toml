@@ -22,13 +22,14 @@ ratatui = "0.30"
 rataflow = { version = "0.1", default-features = false, features = ["crossterm"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+tokio-util = "0.7"
 toml = "0.8"
+uuid = "1"
 
 [dev-dependencies]
 async-trait = "0.1"
 busfactory-testkit.workspace = true
 indexmap = "2"
-tokio-util = "0.7"
 tempfile = "3"
 ulid = "1"
 tokio = { version = "1", features = ["sync", "time", "rt", "macros", "test-util"] }

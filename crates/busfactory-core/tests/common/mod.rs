@@ -716,6 +716,7 @@ pub fn cases() -> Vec<Case> {
                     error: None,
                     runner: Some("chain".into()),
                     bundle: None,
+                    all_attached: false,
                 }],
                 shown: Some(WorkflowShown {
                     name: "review".into(),

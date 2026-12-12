@@ -622,6 +622,11 @@ impl Orchestrator {
         });
     }
 
+    /// The session's channel, for a task that has to hand one to a tool.
+    pub fn sender(&self) -> mpsc::Sender<Msg> {
+        self.tx.clone()
+    }
+
     /// Puts `msg` on the session's channel from outside the loop (a task that has something to say).
     pub fn send_later(&self, msg: Msg) {
         let tx = self.tx.clone();

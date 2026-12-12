@@ -89,7 +89,9 @@ fn effect(m: &Msg) -> Effect {
                 }
             }
             // The loop answers these with a screen.
-            Command::WorkflowFile(WorkflowFile::List | WorkflowFile::Show(_))
+            Command::WorkflowFile(
+                WorkflowFile::List | WorkflowFile::Show(_) | WorkflowFile::Pin(_) | WorkflowFile::Unpin,
+            )
             | Command::Runs(_)
             | Command::Sessions(_) => Effect::Keys,
             Command::CloseModal | Command::OpenHelp => Effect::Screen,
@@ -176,6 +178,13 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
         };
         if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
             "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
+        } else if has(|c| {
+            matches!(
+                c,
+                Command::WorkflowFile(WorkflowFile::Pin(_) | WorkflowFile::Unpin)
+            )
+        }) {
+            "workflow_show_in_session with pin (--allow present) pins a workflow"
         } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
             "workflow_create and workflow_update (--allow write) cover it"
         } else if has(|c| matches!(c, Command::CreateHandoff { .. })) {
@@ -283,6 +292,10 @@ pub fn msgs(
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
         | Ask::StepToolCall { .. }
+        | Ask::AttachedRun { .. }
+        | Ask::AttachedRunStatus { .. }
+        | Ask::AttachedRunCancel { .. }
+        | Ask::AttachedRunResume { .. }
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
@@ -586,7 +599,13 @@ pub fn handle<G: Graph>(
             }
             // While the step busfactory gave this client is in flight, the client may not start more
             // work through the session: it would be busfactory driving itself (#322).
-            let looping = matches!(ask, Ask::Send { .. } | Ask::Command { .. })
+            let looping = matches!(
+                ask,
+                Ask::Send { .. }
+                    | Ask::Command { .. }
+                    | Ask::AttachedRun { .. }
+                    | Ask::AttachedRunResume { .. }
+            )
                 .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
                 .flatten();
             // A screen command is answered from the session's state, and nothing opens (#471).
@@ -615,8 +634,12 @@ pub fn handle<G: Graph>(
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }
                 | Ask::StepToolCall { .. }
+                | Ask::AttachedRun { .. }
+                | Ask::AttachedRunStatus { .. }
+                | Ask::AttachedRunCancel { .. }
+                | Ask::AttachedRunResume { .. }
                 | Ask::Present { .. } => {
-                    let answer = attached(app, ui, &name, &ask, busy, step)?;
+                    let answer = attached(app, ui, &name, &ask, busy, &cx, step)?;
                     if let Err(why) = &answer {
                         step(
                             app,
@@ -870,10 +893,105 @@ fn attached<G: Graph>(
     client: &str,
     ask: &Ask,
     busy: Option<&str>,
+    cx: &Context,
     step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
+    // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
+    if matches!(
+        ask,
+        Ask::AttachedRun { .. }
+            | Ask::AttachedRunStatus { .. }
+            | Ask::AttachedRunCancel { .. }
+            | Ask::AttachedRunResume { .. }
+    ) {
+        if !ui.attach.attach_on() {
+            return Ok(Err("this session was not started with --control-attach".to_owned()));
+        }
+        if let Err(why) = ui.attach.holds(client) {
+            return Ok(Err(why));
+        }
+    }
     Ok(match ask {
+        Ask::AttachedRun { name, input } => {
+            note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
+            if !cx.workflows.iter().any(|w| w == name) {
+                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
+            } else if !cx.attached_workflows.iter().any(|w| w == name) {
+                // A step that runs on busfactory would go to the lead and its account, which this
+                // tool does not reach: `workflow_run` (--allow run) or the keyboard start those.
+                Err(format!(
+                    "workflow {} has a step that is not runtime = \"attached\", so attached_workflow_run does not start it; nothing was started",
+                    short(name, 64)
+                ))
+            } else {
+                // The same command the keyboard's `/workflow run` sends: with no lead running the
+                // workflow tool takes it (#530). Only a run this start added is its handle, so an
+                // older run of the same workflow is never named, and with a lead running there is none.
+                let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_runs().len());
+                step(
+                    app,
+                    Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
+                )?;
+                let run = ui.leadless.as_ref().and_then(|(tool, _)| {
+                    tool.leadless_runs().get(before..)?.iter().find(|r| r.workflow == *name).map(|r| r.run.to_string())
+                });
+                Ok(json!({
+                    "state": "starting",
+                    "workflow": name,
+                    "run": run,
+                    "note": "watch it with attached_workflow_status and pull its steps with next_step; run is null when the lead took the start, and then the run is the lead's",
+                }))
+            }
+        }
+        Ask::AttachedRunStatus { run } => {
+            let runs: Vec<Json> = ui.leadless.as_ref().map_or_else(Vec::new, |(tool, _)| {
+                tool.leadless_runs()
+                    .iter()
+                    .filter(|r| run.as_ref().is_none_or(|want| *want == r.run.to_string()))
+                    .map(|r| json!({"run": r.run.to_string(), "workflow": r.workflow, "state": r.state, "journal": r.journal.map(|j| j.to_string())}))
+                    .collect()
+            });
+            match (run, runs.is_empty()) {
+                (Some(run), true) => Err(format!("no run {}", short(run, 64))),
+                _ => Ok(json!({
+                    "runs": runs,
+                    "queue": ui.attach.queue(),
+                    "attached_sessions": ui.attach.status()["sessions"],
+                    "pool": ui.attach.status()["pool"],
+                })),
+            }
+        }
+        Ask::AttachedRunCancel { run } => {
+            let found = ui.leadless.as_ref().and_then(|(tool, _)| {
+                let id = tool.leadless_runs().into_iter().find(|r| r.run.to_string() == *run)?.run;
+                Some(tool.cancel_run(id))
+            });
+            match found {
+                None => Err(format!("no run {}", short(run, 64))),
+                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(run, 64))),
+                Some(true) => {
+                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(run, 64)))?;
+                    Ok(json!({"run": run, "state": "cancelling", "final": true}))
+                }
+            }
+        }
+        Ask::AttachedRunResume { run_id, reconcile } => {
+            let Some((tool, stop)) = ui.leadless.as_ref() else {
+                return Ok(Err("this session has no run host, so a run cannot be resumed".into()));
+            };
+            let journal: uuid::Uuid = match run_id.parse() {
+                Ok(j) => j,
+                Err(_) => return Ok(Err("run_id is the journal id (a uuid) the status answer shows as journal".into())),
+            };
+            match tool.resume_without_lead(journal, reconcile, stop) {
+                Ok(run) => {
+                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
+                    Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
+                }
+                Err(why) => Err(why),
+            }
+        }
         Ask::Attach {
             claim,
             label,

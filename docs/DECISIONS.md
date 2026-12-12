@@ -1104,6 +1104,14 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** Messages from the run into the reducer (rejected: a run started by `busfactory mcp` is another process, and the journal is the one thing both have). A graph layout library (rejected: rows by distance from the start fit the column, and positions stay predictable). Horizontal scrolling for wide fan-outs (rejected: opened lanes go one per row, so only up and down scrolls).
 
+## D-528: a pinned workflow is the same diagram with a longer life
+
+**Context.** #528 wants a loaded workflow to stay on the main screen while I work in the prompt, not to go with the first Esc.
+
+**Decision.** The pane is the #518 diagram with a `pin` flag, so there is one drawing and one journal reader. `/workflow pin <name>` and `workflow_show_in_session {pin: true}` set it, `/workflow unpin` is the only way it closes. A pinned pane does not belong to the panel that came with it, so Esc and a disconnect take the panel and leave the pane. Esc stays the menus' and the prompt's. Its keys are `F6` (it takes PgUp, PgDn and Ctrl+O, so the log keeps them otherwise) and `F7` (one line). Under 60 columns of centre it is one line without asking. It already takes the centre column and not the log, so the lead transcript is never covered. A run I start is followed as before, but when it ends the pane keeps its last states and stops reading the journal, where an unpinned diagram goes. Colours are the existing tokens (`fg`, `dim_text`) on `bg`, which the theme tables already measure.
+
+**Alternatives.** A separate `/runs` screen (rejected: not next to the prompt). Persistent panels by default (rejected: every `session_present` would need closing by hand). Status bar only (too small for ten lanes). A new key for the one-line fold was weighed against reusing Ctrl+O, which already opens lanes, so it got F7.
+
 ## #420: devq over MCP
 
 - `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
@@ -1281,6 +1289,16 @@ From measured or recorded gaps. Proposals only, no issues filed.
 7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
 8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
 
+## #531 MCP tools to start, watch, cancel and resume an attached run
+
+**Context.** An attached agent could pull steps (`next_step`) but had no way to start a workflow, read its steps or stop it: `workflow_run` and `workflow_resume` start child processes that refuse a workflow with an attached step, `session_command` has no `/attach` verbs, and `run_status` only sees child runs.
+
+**Decision.** A new capability, `attach-run`, lists four tools (`attached_workflow_run`, `_status`, `_cancel`, `_resume`). Each is one control-socket request that the session answers through the same host as the keyboard's `/workflow run` (#530), so the journal and resume are the keyboard's too. The accept stays the keyboard's: the session answers only the accepted attachment, and only with `--control-attach`. The user is asked before a start, a cancel and a resume (the same elicitation as `workflow_run`). `attach-run` is keyboard-only like `attach` (a client cannot switch it on for itself) and is in the plugin launcher's default list, since it adds nothing without `--control-attach` and an accept. A start and a resume are loop-guarded while a step is in flight; status and cancel are not.
+
+**Alternatives.** Letting `session_command` carry `/attach` verbs behind a per-verb allow list (simpler, but accept and deny would have to stay out of it, and the agent would parse text). Only improving `session_status` (no way to start a run).
+
+**What is left.** A start goes to the host of #530 as the keyboard's `Command::Workflow`; status, cancel and resume call the workflow tool directly (`leadless_runs`, `cancel_run`, `resume_without_lead`). Cancel is final: the scheduler does not carry a cancelled run on, so resume is only for a run whose session went down, by its journal id and with a reconcile list for the steps that were in flight. A start of a workflow with a step that is not attached is refused before anything is sent, since with a lead running the command would go to the lead and its account; with a lead running an all-attached start is the lead's run and the answer names no handle. Several attached sessions and a width above one are #532.
+
 ## #517 the wheel over a tall tooltip
 
 **Context.** A tooltip now wraps and grows with its text, and a log row can still be taller than the screen. The wheel normally scrolls the pane under the pointer, which is the log the tooltip came from.
@@ -1300,3 +1318,25 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** N attached sessions, one per lane (still works, but every one needs its own accept). A `fan_out = N` field on an attached step that tells the agent to split its work (busfactory cannot journal or cancel the sub-agents). `next_step` returning a batch of steps (a bigger protocol change, and `step_result` is per token already).
 
 **What is left.** `/attach cancel` ends the oldest open step only. `widest` still counts one lane for a workflow with no routes, because the chain runner runs those in sequence.
+
+## #530 an all-attached workflow has a host without a lead
+
+**Context.** `Command::Workflow` was only ever delivered to the lead's mailbox, and the workflow tool parented every step under the calling run, so with no lead the command was dropped and an all-attached workflow had no host. The attached session cannot be the lead (it is a busfactory model run), only the worker.
+
+**Decision.** When no lead is running, `/workflow run` goes straight to the workflow tool (`RunWorkflow::run_without_lead`), which parents the run under a fresh root run id with no model and no account behind it. Only a workflow made of attached steps only may run this way; any other is refused before anything starts. The `--control-attach` and accepted-attachment refusals and the cost and turn cap exemption of attached steps are unchanged, and the run goes through the same scheduler path, so it is journaled and resumable. How it ended is one line on the session log. It is cancelled when the session ends.
+
+**Alternatives.** A scripted dispatcher lead (smaller, but a hidden fake agent in the run tree). The attached session as the lead of its own workflow over MCP (needs the MCP start tool of #531).
+
+**Run handle (added for #531).** `run_without_lead` returns a run id at once instead of running to the end. The session keeps one cancel token per run (a child of the session's, so the end of the session still stops all of them), the run's state and, once the scheduler has one, its journal id. `cancel_run`, `leadless_runs` and `resume_without_lead` work from that list. A resume takes the journal id, not the handle, because the journal outlives the session, and it only carries on a run whose session went down: the scheduler treats cancelled, failed and completed runs as over, so a cancel by id cannot be undone, and the step that was in flight at the crash needs a `reconcile` answer from the caller. The state label is the scheduler's, with `failed` for a run that was refused before it started.
+
+**What is left.** There is no card for the run on the dashboard yet, only the attach queue in `session_status`, and no keyboard command cancels it by id (the MCP tools of #531 do).
+
+## #529 /workflow run on an all-attached workflow
+
+**Context.** `/workflow run` refused every workflow with "needs a lead, and no account is set up" before it looked at the steps, so a workflow made only of attached steps could not start on a fresh install, from the keyboard or through `session_command`.
+
+**Decision.** The workflow rows carry an `all_attached` bit (every step is `runtime = "attached"`), the dashboard's `Env` lists those names, and the `/workflow` handler lets them through as a `workflow` command without the lead and account checks. A mixed workflow is refused as before.
+
+**Alternatives.** A separate `/attach run <workflow>` command (clear intent, but a second way to start the same thing). Checking for an accepted attachment in the parser (the attach state lives in the terminal loop, not in the graph the parser reads, so the run host keeps that refusal).
+
+**What is left.** The command still needs a host with no lead to receive it (#530).

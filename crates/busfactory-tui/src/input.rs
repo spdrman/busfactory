@@ -107,6 +107,8 @@ pub struct Context {
     pub agents: Vec<String>,
     /// The workflows that parse, which the prompt's `/fix` family reads.
     pub workflows: Vec<String>,
+    /// The workflows whose every step is `runtime = "attached"` (#529).
+    pub attached_workflows: Vec<String>,
     /// The rows of `/workflow list`, broken files included.
     pub workflow_rows: Vec<String>,
     /// Every run, oldest first, with its agent (the `@target` of a command).
@@ -269,6 +271,11 @@ impl Context {
             .filter(|w| matches!(get(w, "error"), None | Some(Value::Null)))
             .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
             .collect();
+        let attached_workflows = workflow_values
+            .iter()
+            .filter(|w| matches!(get(w, "all_attached"), Some(Value::Bool(true))))
+            .filter_map(|w| get(w, "name").and_then(as_str).map(str::to_owned))
+            .collect();
         let runs: Vec<(RunId, String)> = g
             .read_key(RUNS_ORDER)
             .map_or(&[][..], as_list)
@@ -324,6 +331,7 @@ impl Context {
             models_target,
             agents,
             workflows,
+            attached_workflows,
             workflow_rows,
             runs,
             states,
@@ -346,6 +354,7 @@ impl Context {
             accounts: true,
             mcp: true,
             account_names: &self.account_names,
+            attached_workflows: &self.attached_workflows,
         }
     }
 

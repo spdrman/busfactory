@@ -392,6 +392,35 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             false,
             false,
         ),
+        "attached_run" => (
+            Ask::AttachedRun {
+                name: field("name")?,
+                input: v.get("input").and_then(Value::as_str).unwrap_or("").to_owned(),
+            },
+            true,
+            false,
+        ),
+        "attached_run_status" => (
+            Ask::AttachedRunStatus { run: v.get("run").and_then(Value::as_str).map(str::to_owned) },
+            false,
+            false,
+        ),
+        "attached_run_cancel" => (Ask::AttachedRunCancel { run: field("run")? }, true, false),
+        "attached_run_resume" => (
+            Ask::AttachedRunResume {
+                run_id: field("run_id")?,
+                reconcile: v
+                    .get("reconcile")
+                    .and_then(Value::as_array)
+                    .map_or_else(Vec::new, |a| {
+                        a.iter()
+                            .filter_map(|r| Some((r.get("step")?.as_str()?.to_owned(), r.get("applied")?.as_bool()?)))
+                            .collect()
+                    }),
+            },
+            true,
+            false,
+        ),
         "capability" => (
             Ask::Capability {
                 token: field("client_token")?,
@@ -437,7 +466,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, capability, capabilities, tool or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool or present".into(),
             )
         }
     })
