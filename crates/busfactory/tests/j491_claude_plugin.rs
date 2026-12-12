@@ -48,6 +48,26 @@ fn j491_the_wrapper_turns_globbing_off_before_it_splits_the_caps() {
 }
 
 #[test]
+fn j531_the_wrapper_grants_attach_run_by_default_and_the_docs_say_so() {
+    let wrapper = read("integrations/claude-code/busfactory/bin/bf-mcp.sh");
+    let caps = line_with(&wrapper, "CAPS=\"${BUSFACTORY_MCP_CAPS:-");
+    assert!(caps.split(',').any(|c| c.trim_end_matches(['}', '"']) == "attach-run"), "{caps}");
+    let docs = read("docs/MCP.md");
+    let default = line_with(&docs, "By default it grants");
+    assert!(default.contains("`attach-run`"), "{default}");
+    for tool in ["attached_workflow_run", "attached_workflow_status", "attached_workflow_cancel", "attached_workflow_resume"] {
+        assert!(docs.contains(tool), "docs/MCP.md does not name {tool}");
+    }
+}
+
+#[test]
+fn j531_the_cli_accepts_allow_attach_run() {
+    let out = Command::new(env!("CARGO_BIN_EXE_busfactory")).args(["mcp", "--help"]).output().unwrap();
+    let help = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(help.contains("attach-run"), "busfactory mcp --help does not list attach-run");
+}
+
+#[test]
 fn j491_release_verify_runs_the_plugin_check_after_the_build_with_the_binary() {
     let text = read(".github/workflows/release-verify.yml");
     let build = text.find("cargo build --workspace").expect("no cargo build step");

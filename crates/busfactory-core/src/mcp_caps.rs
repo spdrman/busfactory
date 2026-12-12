@@ -99,6 +99,12 @@ mod tests {
     }
 
     #[test]
+    fn j531_attach_run_is_a_known_cap_and_stays_the_keyboards() {
+        assert!(ALL.contains(&"attach-run"), "attach-run is not in ALL");
+        assert!(!client_can("attach-run"), "a client cannot switch attach-run on for itself");
+    }
+
+    #[test]
     fn j476_every_command_cap_is_known_and_keyboard_only() {
         for cap in [
             "workflow-pack",

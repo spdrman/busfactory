@@ -468,6 +468,35 @@ fn j495_the_transcript_request_carries_limit_and_since_to_the_ask() {
 }
 
 #[test]
+fn j531_the_attached_run_requests_reach_the_session_as_their_own_asks() {
+    let (l, _ep) = live("01JCLINK00000000000000000D");
+    let link = Link::new(l.dir.clone(), None);
+    let ask = |req: Value| link.call("editor", req).unwrap()["ask"].as_str().unwrap().to_owned();
+    let run = ask(json!({"op": "attached_run", "name": "all-attached", "input": "go"}));
+    assert!(run.starts_with("AttachedRun") && run.contains("all-attached") && run.contains("go"), "{run}");
+    assert!(ask(json!({"op": "attached_run_status"})).contains("AttachedRunStatus { run: None }"));
+    assert!(ask(json!({"op": "attached_run_status", "run": "run-01A"})).contains("run-01A"));
+    assert!(ask(json!({"op": "attached_run_cancel", "run": "run-01A"})).starts_with("AttachedRunCancel"));
+    assert!(ask(json!({"op": "attached_run_resume", "run_id": "01JCRUN0000000000000000001"})).starts_with("AttachedRunResume"));
+    // The fields are required where the ask needs them.
+    assert!(link.call("editor", json!({"op": "attached_run"})).is_err());
+    assert!(link.call("editor", json!({"op": "attached_run_cancel"})).is_err());
+    assert!(link.call("editor", json!({"op": "attached_run_resume"})).is_err());
+}
+
+#[test]
+fn j531_an_attached_run_request_does_not_take_the_controller_slot() {
+    let (l, _ep) = live("01JCLINK00000000000000000E");
+    let link = Link::new(l.dir.clone(), None);
+    link.call("editor", json!({"op": "attached_run", "name": "w"})).unwrap();
+    assert!(
+        !l.seen.lock().unwrap().iter().any(|s| s.starts_with("controls editor")),
+        "attach never takes the slot: {:?}",
+        l.seen.lock().unwrap()
+    );
+}
+
+#[test]
 fn j518_the_present_request_carries_the_diagram_to_the_ask() {
     let (l, _ep) = live("01JCLINK00000000000000000C");
     let link = Link::new(l.dir.clone(), None);
