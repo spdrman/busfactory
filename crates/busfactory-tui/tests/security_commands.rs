@@ -52,6 +52,7 @@ fn with_env<T>(f: impl FnOnce(&Env) -> T) -> T {
         accounts: true,
         mcp: true,
         account_names: &accounts,
+        attached_workflows: &[],
     })
 }
 

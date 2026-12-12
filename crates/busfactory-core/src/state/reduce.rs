@@ -1791,6 +1791,7 @@ fn arm(r: &mut R, msg: &Msg) -> Result<(), BusfactoryError> {
                     ("error", w.error.as_deref().map_or(Value::Null, s)),
                     ("runner", w.runner.as_deref().map_or(Value::Null, s)),
                     ("bundle", w.bundle.as_deref().map_or(Value::Null, s)),
+                    ("all_attached", Value::Bool(w.all_attached)),
                 ])
             };
             r.put(WORKFLOWS, list(rows.iter().map(row).collect()));

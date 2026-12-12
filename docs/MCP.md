@@ -366,6 +366,8 @@ run, so the scheduler journals it and it can be resumed like any other. The same
 needs a lead and is refused with "needs a lead ... nothing was started". The report goes to the session log when the run ends, and
 the cost and turn caps do not reach the attached steps, as before.
 
+`/workflow run <name> <input>` (and `/workflow <name> <input>`) on a workflow whose every step has `runtime = "attached"` is no longer refused for want of a lead or a provider account (#529): the parser reads the workflow's steps, and an all-attached one goes straight through as a `workflow` command, so a fresh install with only the built-in `fake` account gets past it. A workflow with even one other step still needs a lead and an account. The parser does not check for an accepted attachment; the run host keeps refusing with "nothing was started" when the session has none.
+
 The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
 `attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
 refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with
