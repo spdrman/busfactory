@@ -276,7 +276,7 @@ async fn j518_a_live_run_shows_each_step_changing_and_the_session_it_is_on() {
                     client,
                     None,
                     &[],
-                    (Some(4242), Some(cwd), None),
+                    (Some(4242), Some(cwd), None, None),
                     &[],
                     None,
                     now,

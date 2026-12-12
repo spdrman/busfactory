@@ -885,7 +885,7 @@ fn attached<G: Graph>(
                 client,
                 label.as_deref(),
                 lineage,
-                (*pid, cwd.as_deref(), model.as_deref()),
+                (*pid, cwd.as_deref(), model.as_deref(), None),
                 requires,
                 claim.as_deref(),
                 now,

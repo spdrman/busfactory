@@ -136,7 +136,7 @@ fn accepted() -> Attachments {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let out = a
-        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .unwrap();
     a.accept(out["code"].as_str().unwrap(), now).unwrap();
     a
@@ -338,7 +338,7 @@ fn the_banner_shows_the_code_before_a_long_directory_can_push_it_off_the_row() {
             "claude-code",
             Some("claude-live"),
             &[],
-            (Some(4123), Some(&cwd), None),
+            (Some(4123), Some(&cwd), None, None),
             &[],
             None,
             now,

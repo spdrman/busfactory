@@ -13,7 +13,7 @@ fn pending_code(a: &mut Attachments, client: &str, now: Instant) -> String {
             client,
             None,
             &[],
-            (Some(4123), Some("~/work/app"), None),
+            (Some(4123), Some("~/work/app"), None, None),
             &[],
             None,
             now,
@@ -35,7 +35,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     let now = Instant::now();
     let mut off = Attachments::new(false, false);
     let why = off
-        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("--control-attach"), "{why}");
 
@@ -87,7 +87,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     let mut a = attached(now);
     // The pool (#479) holds several sessions: a second client asks and the keyboard accepts it.
     let asked = a
-        .request_attach("codex", None, &[], (None, None, None), &[], None, now)
+        .request_attach("codex", None, &[], (None, None, None, None), &[], None, now)
         .unwrap();
     assert_eq!(asked["status"], "pending");
     a.accept(asked["code"].as_str().unwrap(), now).unwrap();
@@ -99,7 +99,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     );
     // The same client asking again just hears it is attached.
     let again = a
-        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .unwrap();
     assert_eq!(again["status"], "attached");
 }
@@ -312,17 +312,17 @@ fn a_session_that_descends_from_this_one_cannot_attach_back() {
     let mut a = Attachments::new(true, false);
     let me = a.lineage().to_owned();
     let why = a
-        .request_attach("claude-code", None, &[me], (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &[me], (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop"), "{why}");
     // Any lineage at the bound is refused as well, whoever's it is: the depth is bounded.
     let deep: Vec<String> = (0..MAX_LINEAGE).map(|i| format!("lin-other{i}")).collect();
     let why = a
-        .request_attach("claude-code", None, &deep, (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &deep, (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop") && why.contains("depth"), "{why}");
     assert!(a
-        .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .is_ok());
 }
 

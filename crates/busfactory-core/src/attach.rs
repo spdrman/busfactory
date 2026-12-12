@@ -33,6 +33,8 @@ const CELL_MAX: usize = 80;
 /// How long a step has to be answered when nobody says otherwise (the keyboard's `/attach step`
 /// and a workflow's attached step).
 pub const STEP_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// The most steps a session may hold at once when the config does not say.
+pub const DEFAULT_CAPACITY_MAX: usize = 16;
 /// The most a step's summary keeps.
 const SUMMARY_MAX: usize = 16 * 1024;
 /// Where a cancel got to for a step the session had already pulled (#346). The pull leg cannot
@@ -275,6 +277,8 @@ pub struct Attachments {
     /// Every accepted session, in the order they were accepted; each is also in the pool.
     attachments: Vec<Attachment>,
     pool: Arc<crate::attach_pool::Shared>,
+    /// The most steps one session may declare it holds at once (`[control] attach_capacity_max`).
+    capacity_max: usize,
     /// The client whose first panel the keyboard allowed.
     presenter: Option<String>,
     steps: Vec<Step>,
@@ -340,6 +344,7 @@ impl Attachments {
             pool: Arc::new(crate::attach_pool::Shared::new(
                 crate::Limits::default().max_concurrent_runs as usize,
             )),
+            capacity_max: DEFAULT_CAPACITY_MAX,
             presenter: None,
             steps: Vec::new(),
             waiting: Vec::new(),
@@ -605,6 +610,11 @@ impl Attachments {
             .map(|a| (a.id.as_str(), a.client.as_str()))
     }
 
+    /// Caps the capacity a session may declare.
+    pub fn set_capacity_max(&mut self, max: usize) {
+        self.capacity_max = max;
+    }
+
     /// Uses `pool` (made with the run cap) from now on. For a registry with nobody accepted yet.
     pub fn set_pool(&mut self, pool: Arc<crate::attach_pool::Shared>) {
         self.pool = pool;
@@ -623,7 +633,7 @@ impl Attachments {
         lineage: &[String],
         // the client's process id, its working directory and the model it says it runs on (only a
         // label for routing steps); they are asked for and drawn together
-        who: (Option<u32>, Option<&str>, Option<&str>),
+        who: (Option<u32>, Option<&str>, Option<&str>, Option<usize>),
         // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
         // the claim the first "pending" answer gave this client (#492)
