@@ -1340,3 +1340,11 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** A separate `/attach run <workflow>` command (clear intent, but a second way to start the same thing). Checking for an accepted attachment in the parser (the attach state lives in the terminal loop, not in the graph the parser reads, so the run host keeps that refusal).
 
 **What is left.** The command still needs a host with no lead to receive it (#530).
+
+## #538 a resume grant belongs to its journal
+
+**Context.** In the leadless host a resume was a grant parked on the schedule under the workflow's name, and the next start of that workflow took it. A plain `/workflow run` of the same workflow in that window carried on the old journal instead of starting a new one, and a second resume of a different journal replaced the first one's grant. The pattern was already there before #530.
+
+**Decision.** `resume_without_lead` no longer parks anything: the grant is handed to the run it starts, which makes it the journal's own. `host::run` takes the grants as an argument, and `Schedule::take` hands over what the command line left, with a flag for whether a resume may be taken. A start with no lead passes false, so it ignores a pending resume; the workflow tool, which is what the command line's `--resume` is for, passes true. The cleanup of a refused resume's grant is gone because there is nothing left to clean up.
+
+**Alternatives.** Leave it and document the window in docs/MCP.md. Expire the grant after a few seconds (a timing guess that still lets a start in the window take it).

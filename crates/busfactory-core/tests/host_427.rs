@@ -144,6 +144,7 @@ async fn drive(text: &str, schedule: &Schedule, world: &World) -> Result<Schedul
         world,
         RunId::new(),
         &CancellationToken::new(),
+        schedule.take(&wf.name, true),
     )
     .await
 }
@@ -455,6 +456,7 @@ prompt = "fail {{input}}"
         &*world,
         RunId::new(),
         &CancellationToken::new(),
+        Grants::default(),
     )
     .await
     .unwrap();

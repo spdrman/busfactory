@@ -74,6 +74,18 @@ impl RunWorkflow {
         input: &str,
         session: &CancellationToken,
     ) -> RunId {
+        self.spawn_run(name, input, session, None)
+    }
+
+    /// `own` is the grant of a resume, which only that run holds: a start of the same workflow
+    /// meanwhile never sees it. With none the run takes what the command line left, minus a resume.
+    fn spawn_run(
+        self: &Arc<Self>,
+        name: &str,
+        input: &str,
+        session: &CancellationToken,
+        own: Option<host::Grants>,
+    ) -> RunId {
         let run = RunId::default();
         let cancel = session.child_token();
         self.runs
@@ -93,7 +105,7 @@ impl RunWorkflow {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
-                .start(None, &tx, &cancel, name.clone(), input, &mut ended)
+                .start(None, &tx, &cancel, name.clone(), input, &mut ended, own)
                 .await;
             let (state, said) = match result {
                 Ok(out) => (
@@ -117,14 +129,6 @@ impl RunWorkflow {
                     },
                 ),
             };
-            // A resume that was refused before it started must not leave its grant for the next run.
-            if let Some(schedule) = &me.schedule {
-                schedule
-                    .grants
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .take_if(|g| g.workflow == name && g.resume.is_some());
-            }
             // The listing says it ended before the log does.
             {
                 let mut runs = me
@@ -202,16 +206,15 @@ impl RunWorkflow {
                 over.1
             ));
         }
-        *schedule
-            .grants
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(host::Grants {
+        // The grant goes to this run alone, so it is the journal's: no other start can take it, and
+        // two resumes at once do not share one.
+        let own = host::Grants {
             workflow: name.clone(),
             resume: Some(journal),
             reconcile: reconcile.to_vec(),
             ..host::Grants::default()
-        });
-        Ok(self.run_without_lead(&name, &input, session))
+        };
+        Ok(self.spawn_run(&name, &input, session, Some(own)))
     }
 }
 
@@ -499,7 +502,7 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
-        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input, &mut None)
+        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
             .await
     }
 }
@@ -507,6 +510,7 @@ impl Tool for RunWorkflow {
 impl RunWorkflow {
     /// Runs the named workflow under `parent`, the lead's run; with none the workflow must be made
     /// of attached steps only and hangs under a fresh root id.
+    #[allow(clippy::too_many_arguments)]
     async fn start(
         &self,
         parent: Option<RunId>,
@@ -515,6 +519,7 @@ impl RunWorkflow {
         name: String,
         input: String,
         ended: &mut Option<(uuid::Uuid, String)>,
+        own: Option<host::Grants>,
     ) -> Result<ToolOutput, ToolError> {
         let i = WorkflowInput { name, input };
         let found = workflow::list(&self.dirs)
@@ -586,7 +591,10 @@ impl RunWorkflow {
         };
         let (report, content) = match scheduled {
             Some((schedule, text)) => {
-                let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel)
+                // With a lead the command line's grants are for it, resume included; without one a
+                // start leaves a resume to its own journal.
+                let grants = own.unwrap_or_else(|| schedule.take(&wf.name, parent.is_some()));
+                let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel, grants)
                     .await
                     .map_err(ToolError::Invalid)?;
                 *ended = Some((
