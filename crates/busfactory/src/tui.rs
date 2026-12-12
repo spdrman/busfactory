@@ -596,10 +596,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
                         input: call,
                     });
                 } else if let Some(tool) = workflow_tool.clone() {
-                    let (name, input, stop) = (name.clone(), input.clone(), session_stop.clone());
-                    tokio::spawn(async move {
-                        tool.run_without_lead(&name, &input, &stop).await;
-                    });
+                    tool.run_without_lead(name, input, &session_stop);
                 }
             }
             // A prompt typed while the lead runs is a message to it; slash commands are not.

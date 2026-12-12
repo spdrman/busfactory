@@ -46,7 +46,7 @@ pub use shell::ShellDeny;
 pub use skill::SkillTool;
 pub use user::{AskUser, EnterPlanMode, ExitPlanMode, Plan, ReportArtifact};
 pub use web::{Fetched, WebFetch, WebFetcher};
-pub use workflow::RunWorkflow;
+pub use workflow::{LeadlessRun, RunWorkflow};
 pub use write::{Edit, Write};
 
 /// The tools a run may call: allow patterns with the denies that still need a runtime check.

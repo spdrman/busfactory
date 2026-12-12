@@ -63,23 +63,57 @@ impl RunWorkflow {
     /// session, so the run hangs under a synthetic root id (no model, no account) instead of a
     /// lead's run. A workflow with a step that runs on busfactory still needs a lead and is refused
     /// before anything starts. How it ended goes to the session log.
-    pub async fn run_without_lead(&self, name: &str, input: &str, cancel: &CancellationToken) {
-        let tx = self.orch.sender();
-        let said = match self
-            .start(None, &tx, cancel, name.to_owned(), input.to_owned())
-            .await
-        {
-            Ok(out) => Msg::Said { text: out.content },
-            Err(ToolError::Cancelled) => Msg::Said {
-                text: format!("workflow {name} cancelled"),
-            },
-            Err(e) => Msg::IoError {
-                context: format!("workflow {name}"),
-                error: e.to_string(),
-            },
-        };
-        let _ = tx.send(said).await;
+    pub fn run_without_lead(
+        self: &Arc<Self>,
+        name: &str,
+        input: &str,
+        cancel: &CancellationToken,
+    ) -> RunId {
+        let (me, name, input, cancel) = (self.clone(), name.to_owned(), input.to_owned(), cancel.clone());
+        tokio::spawn(async move {
+            let tx = me.orch.sender();
+            let said = match me.start(None, &tx, &cancel, name.clone(), input).await {
+                Ok(out) => Msg::Said { text: out.content },
+                Err(ToolError::Cancelled) => Msg::Said {
+                    text: format!("workflow {name} cancelled"),
+                },
+                Err(e) => Msg::IoError {
+                    context: format!("workflow {name}"),
+                    error: e.to_string(),
+                },
+            };
+            let _ = tx.send(said).await;
+        });
+        RunId::default()
     }
+
+    /// Not written yet.
+    pub fn cancel_run(&self, _run: RunId) -> bool {
+        false
+    }
+
+    /// Not written yet.
+    pub fn leadless_runs(&self) -> Vec<LeadlessRun> {
+        Vec::new()
+    }
+
+    /// Not written yet.
+    pub fn resume_without_lead(
+        self: &Arc<Self>,
+        _journal: uuid::Uuid,
+        _cancel: &CancellationToken,
+    ) -> Result<RunId, String> {
+        Err("not written yet".into())
+    }
+}
+
+/// One run started without a lead, as the status of the session lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeadlessRun {
+    pub run: RunId,
+    pub workflow: String,
+    pub state: String,
+    pub journal: Option<uuid::Uuid>,
 }
 
 #[derive(Deserialize)]
