@@ -336,6 +336,14 @@ pub fn terminal_events<G: Graph>(
                         && ui.prompt.popup.is_none();
                 // A pinned pane (#528) is left by /workflow unpin only: Esc is the menus' and the
                 // prompt's, F6 gives the pane PgUp, PgDn and Ctrl+O, F7 folds it to one line.
+                // A diagram shown over a pinned pane goes first (#539).
+                if dashboard && key.code == KeyCode::Esc {
+                    if let Some(over) = ui.over.take() {
+                        ui.presented
+                            .take_if(|p| over.client.as_ref() == Some(&p.client));
+                        continue;
+                    }
+                }
                 if let Some(flow) = ui.flow.as_mut().filter(|_| dashboard) {
                     let keys = !flow.pinned || (flow.focused && !flow.collapsed);
                     match key.code {

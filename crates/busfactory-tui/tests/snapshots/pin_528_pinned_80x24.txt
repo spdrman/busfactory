@@ -1,7 +1,7 @@
                        BUSFACTORY   ·   SONNET 5.5 LEADS
 ────────────────────────────────────────────────────────────────────────────────
   ■ Sonnet 5.5 · lead
-  ◇    workflow planviewer · pinned · rows 1-3 of 6 · F6 focus, F7 folds
+  ◇    workflow planviewer · pinned · /workflow unpin · F6 focus, F7 folds
               ┌ * read ──────────────────────────────────────────────┐
   ◇           │ explore · haiku                                      │
               └──────────────────────────────────────────────────────┘

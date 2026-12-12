@@ -7,6 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Added
 * A workflow can be pinned to the main screen (#528): `/workflow pin <name>` and the `pin` argument of `workflow_show_in_session` keep its step graph, and a run's live states, beside the prompt. Esc no longer closes it, `/workflow unpin` does. `F6` gives it the paging keys and `F7` folds it to one line.
+* A diagram shown while a workflow is pinned (`workflow_show_in_session` without `pin`, or `/workflow show`) opens above the pinned pane instead of replacing it, and the pinned heading now says `/workflow unpin` (#539). `tools/tui-gif.sh` turns a recording of the TUI into a GIF.
 
 ## [0.3.0] - 2026-12-11
 

@@ -3,7 +3,7 @@
 
   ■ Sonnet 5.5 · lead
 
- ┌ OPUS 5.5 ──────────┐   pinned planviewer · 32 steps · F7 opens
+ ┌ OPUS 5.5 ──────────┐   pinned planviewer · 32 steps · F7 opens, /workflow unpin
  │ advisor · on call  │                  ┌ Sonnet 5.5 · main session ───────────┐
  │                    │                  │ edits + runs tests                   │
  │ ◇ before a plan    │                  │ effort ▮▮▮▮ high      --model sonnet │

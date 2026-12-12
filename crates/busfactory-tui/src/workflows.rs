@@ -55,7 +55,10 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
     match m.inner() {
         Msg::Command(Command::WorkflowFile(WorkflowFile::Unpin)) => {
             // Only a pinned pane is unpinned; a transient diagram is closed with Esc.
-            ui.flow.take_if(|f| f.pinned);
+            // A diagram shown over it stays, as the usual one.
+            if ui.flow.take_if(|f| f.pinned).is_some() {
+                ui.flow = ui.over.take();
+            }
         }
         Msg::Command(Command::WorkflowFile(
             op @ (WorkflowFile::Show(name) | WorkflowFile::Pin(name)),

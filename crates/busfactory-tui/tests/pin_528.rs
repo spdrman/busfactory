@@ -549,3 +549,115 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
     command(&mut r, "/workflow unpin", &files);
     assert!(r.ui.flow.is_none());
 }
+
+// ---- #539: an unpinned show does not replace the pinned pane, and the header says how to unpin ----
+
+/// (pinned panes, shown diagrams) on the screen, told apart by their heading lines.
+fn panes(r: &Rig) -> (usize, usize) {
+    let text = r.text();
+    let heads = text
+        .lines()
+        .filter(|l| l.contains("workflow planviewer ·") && !l.contains("read only"));
+    let pinned = heads.clone().filter(|l| l.contains("pinned")).count();
+    (pinned, heads.count() - pinned)
+}
+
+#[test]
+fn pin_539_the_pinned_header_says_how_to_unpin() {
+    let (mut r, _files, _root) = pinned((98, 46), Theme::recording());
+    assert!(r.text().contains("/workflow unpin"), "{}", r.text());
+    press(&mut r, K::F(6), M::NONE, None);
+    assert!(r.text().contains("pinned, focused"), "{}", r.text());
+    assert!(r.text().contains("/workflow unpin"), "{}", r.text());
+}
+
+#[test]
+fn pin_539_an_unpinned_show_in_session_opens_above_the_pinned_pane() {
+    let mut app = session();
+    with_agents(&mut app, &["explore", "general", "plan"]);
+    let (_root, files) = project("planviewer", PLANVIEWER);
+    let mut r = Rig::new(app, (98, 60), Theme::recording());
+    allowed(&mut r);
+    command(&mut r, "/workflow pin planviewer", &files);
+    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+    assert_eq!(show_call(&mut r, false)["status"], "shown");
+    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "the show replaced the pinned pane");
+    // The panel's diagram and the pinned pane are both on the screen.
+    assert_eq!(panes(&r), (1, 1), "{}", r.text());
+    assert!(r.text().contains("pinned"), "{}", r.text());
+}
+
+#[test]
+fn pin_539_esc_closes_the_shown_diagram_and_leaves_the_pinned_pane() {
+    let mut app = session();
+    with_agents(&mut app, &["explore", "general", "plan"]);
+    let (_root, files) = project("planviewer", PLANVIEWER);
+    let mut r = Rig::new(app, (98, 60), Theme::recording());
+    allowed(&mut r);
+    command(&mut r, "/workflow pin planviewer", &files);
+    show_call(&mut r, false);
+    press(&mut r, K::Esc, M::NONE, None);
+    assert!(r.ui.presented.is_none());
+    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "Esc took the pinned pane");
+    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+    assert!(r.text().contains(GROUP), "{}", r.text());
+}
+
+#[test]
+fn pin_539_a_client_leaving_takes_its_diagram_and_not_the_pinned_pane() {
+    let mut app = session();
+    with_agents(&mut app, &["explore", "general", "plan"]);
+    let (_root, files) = project("planviewer", PLANVIEWER);
+    let mut r = Rig::new(app, (98, 60), Theme::recording());
+    allowed(&mut r);
+    command(&mut r, "/workflow pin planviewer", &files);
+    show_call(&mut r, false);
+    busfactory_tui::remote::handle(
+        &mut r.app,
+        &mut r.ui,
+        Remote::Disconnected { client: "editor".into() },
+        false,
+        &mut |app, m| app.step(m),
+    )
+    .unwrap();
+    r.settle();
+    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned));
+    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+}
+
+#[test]
+fn pin_539_the_keyboards_workflow_show_does_not_replace_the_pinned_pane_either() {
+    let (mut r, files, _root) = pinned((98, 60), Theme::recording());
+    command(&mut r, "/workflow show planviewer", &files);
+    // The text screen of the file is the first Esc's.
+    press(&mut r, K::Esc, M::NONE, None);
+    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "show replaced the pinned pane");
+    assert_eq!(panes(&r), (1, 1), "{}", r.text());
+    press(&mut r, K::Esc, M::NONE, None);
+    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+    assert!(r.ui.flow.is_some());
+}
+
+#[test]
+fn pin_539_a_pinned_show_still_replaces_the_pinned_pane() {
+    let mut app = session();
+    with_agents(&mut app, &["explore", "general", "plan"]);
+    let (_root, files) = project("planviewer", PLANVIEWER);
+    let mut r = Rig::new(app, (98, 60), Theme::recording());
+    allowed(&mut r);
+    command(&mut r, "/workflow pin planviewer", &files);
+    assert_eq!(show_call(&mut r, true)["status"], "shown");
+    assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned));
+    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+}
+
+#[test]
+fn pin_539_unpin_removes_the_pane_and_keeps_the_shown_diagram() {
+    let (mut r, files, _root) = pinned((98, 60), Theme::recording());
+    command(&mut r, "/workflow show planviewer", &files);
+    press(&mut r, K::Esc, M::NONE, None);
+    command(&mut r, "/workflow unpin", &files);
+    assert!(r.ui.flow.as_ref().is_some_and(|f| !f.pinned), "the shown diagram went with the pane");
+    assert!(!r.text().contains("pinned"), "{}", r.text());
+    assert_eq!(panes(&r), (0, 1), "{}", r.text());
+}

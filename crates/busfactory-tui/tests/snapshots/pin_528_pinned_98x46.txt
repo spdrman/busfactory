@@ -3,7 +3,7 @@
 
   ■ Sonnet 5.5 · lead
 
- ┌ OPUS 5.5 ──────────┐   workflow planviewer · pinned · F6 focus, F7 folds
+ ┌ OPUS 5.5 ──────────┐   workflow planviewer · pinned · /workflow unpin · F6 focus, F7 folds
  │ advisor · on call  │          ┌ * read ──────────────────────────────────────────────┐
  │                    │          │ explore · haiku                                      │
  │ ◇ before a plan    │          └──────────────────────────────────────────────────────┘

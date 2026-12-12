@@ -1348,3 +1348,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Decision.** `resume_without_lead` no longer parks anything: the grant is handed to the run it starts, which makes it the journal's own. `host::run` takes the grants as an argument, and `Schedule::take` hands over what the command line left, with a flag for whether a resume may be taken. A start with no lead passes false, so it ignores a pending resume; the workflow tool, which is what the command line's `--resume` is for, passes true. The cleanup of a refused resume's grant is gone because there is nothing left to clean up.
 
 **Alternatives.** Leave it and document the window in docs/MCP.md. Expire the grant after a few seconds (a timing guess that still lets a start in the window take it).
+
+## #539 an unpinned show does not replace a pinned pane
+
+**Context.** `open_flow` always set the one `flow`, so `workflow_show_in_session` without `pin`, or `/workflow show`, threw away a pinned pane, and Esc or the client leaving then closed what was left. The pinned heading also never said how to get rid of the pane, and the TUI had no recording path for the animated GIF the repo rule asks for.
+
+**Decision.** `Ui` has a second slot, `over`. While `flow` is pinned, an unpinned diagram goes into `over`, drawn in the top half of the centre column with the pane under it. Esc closes `over` first (and the panel that came with it), a client leaving closes it like it closes `flow`, and `/workflow unpin` removes the pane and moves `over` into `flow` as the usual diagram. A `pin: true` show or `/workflow pin` still replaces the pane, since that is a request for a new pane. The pinned heading puts `/workflow unpin` straight after `pinned`, ahead of the keys, because a narrow column cuts the end of the line (the focused heading now says `Esc leaves` and drops `F7 folds`). A part of the heading that does not fit is left out whole, so the line ends on a separator and never mid-word. `tools/tui-gif.sh` records a command with asciinema and renders any cast with the `agg` that `tools/record-demo.sh` pins.
+
+**Alternatives.** Replace only when the client passes `pin` (the pane would still be lost to the keyboard's show). Only add the heading hint (the pane is still lost). A stack of any depth (one shown diagram at a time is enough, a new one replaces the old).
+
+**What is left.** The shown diagram is a snapshot: it does not follow a run, only the pinned pane does. `tools/tui-gif.sh gif` has not been run on the arm64 gate image, because the pinned `agg` is x86_64.

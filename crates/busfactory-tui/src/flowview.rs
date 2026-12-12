@@ -154,6 +154,11 @@ impl Ui {
         // A pinned pane outlives the panel that came with it.
         let client = client.filter(|_| !view.pinned);
         let mut view = FlowView { client, ..view };
+        // A show never replaces a pinned pane: it opens above it, and Esc closes it (#539).
+        if !view.pinned && self.flow.as_ref().is_some_and(|f| f.pinned) {
+            self.over = Some(view);
+            return;
+        }
         // A run that is already going is looked for once, here. One that starts later is waited
         // for only when this session started it (`awaited_run`).
         if view.run.is_none() {
