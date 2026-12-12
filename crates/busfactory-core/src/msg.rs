@@ -642,6 +642,10 @@ pub enum RunsQuery {
 pub enum WorkflowFile {
     List,
     Show(String),
+    /// `/workflow pin <name>`: the workflow stays on the main screen, through Esc, until `Unpin` (#528).
+    Pin(String),
+    /// `/workflow unpin`.
+    Unpin,
     /// Writes `model:workflow:draft` as `name`, in the user's directory with `user`.
     Save {
         name: String,

@@ -817,6 +817,7 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     }
 
     let name = format!("workflow {}", view.name);
+    let keys = !view.pinned || view.focused;
     let head = Rect { height: 1, ..area };
     let x = widgets::put(
         buf,
@@ -830,18 +831,29 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     if let Some(state) = &view.state {
         about.push_str(&format!(" {} {state}", th.g("·")));
     }
+    if view.pinned {
+        let focus = if view.focused { ", focused" } else { "" };
+        about.push_str(&format!(" {} pinned{focus}", th.g("·")));
+    }
     if rows.len() > fit {
         about.push_str(&format!(
-            " {} rows {}-{} of {}, PgUp/PgDn",
+            " {} rows {}-{} of {}{}",
             th.g("·"),
             first + 1,
             (first + fit).min(rows.len()),
-            rows.len()
+            rows.len(),
+            if keys { ", PgUp/PgDn" } else { "" }
         ));
     }
-    if !view.groups.is_empty() {
+    if !view.groups.is_empty() && keys {
         about.push_str(&format!(" {} Ctrl+O lanes", th.g("·")));
     }
-    about.push_str(&format!(" {} Esc", th.g("·")));
+    if !view.pinned {
+        about.push_str(&format!(" {} Esc", th.g("·")));
+    } else if view.focused {
+        about.push_str(&format!(" {} Esc leaves, F7 folds", th.g("·")));
+    } else {
+        about.push_str(&format!(" {} F6 focus, F7 folds", th.g("·")));
+    }
     widgets::put(buf, head, x, 0, &about, Style::new().fg(th.dim_text));
 }

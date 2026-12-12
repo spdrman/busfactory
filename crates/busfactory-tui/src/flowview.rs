@@ -52,6 +52,12 @@ pub struct FlowView {
     /// The run was seen working, so its end closes the view.
     seen_live: bool,
     pub expanded: bool,
+    /// Pinned (#528): Esc leaves it, the end of its run leaves it, only `/workflow unpin` closes it.
+    pub pinned: bool,
+    /// A pinned pane folded to one line (F7).
+    pub collapsed: bool,
+    /// A pinned pane that has PgUp, PgDn and Ctrl+O (F6).
+    pub focused: bool,
     /// The first row shown; `None` follows the first running step.
     pub scroll: Option<usize>,
     /// (first row, rows, rows that fit) of the last frame, which scrolling steps from.
@@ -117,6 +123,7 @@ impl FlowView {
             name: word(&flow["name"]).unwrap_or_default(),
             state: word(&flow["state"]),
             run: word(&flow["run"]),
+            pinned: flow["pin"] == true,
             links,
             groups,
             path,
@@ -144,6 +151,8 @@ impl Ui {
         let Some(view) = FlowView::parse(flow) else {
             return;
         };
+        // A pinned pane outlives the panel that came with it.
+        let client = client.filter(|_| !view.pinned);
         let mut view = FlowView { client, ..view };
         // A run that is already going is looked for once, here. One that starts later is waited
         // for only when this session started it (`awaited_run`).
@@ -204,7 +213,17 @@ impl Ui {
                 self.awaited_run = None;
                 let mut flow = distribution::flow(&plan, Some(&view));
                 flow["run"] = view["run_id"].clone();
-                self.flow = FlowView::parse(&flow);
+                // A pinned pane follows the run it was waiting for, as it was left.
+                let kept = self.flow.take().filter(|f| f.pinned);
+                self.flow = FlowView::parse(&flow).map(|now| match kept {
+                    Some(old) => FlowView {
+                        pinned: true,
+                        collapsed: old.collapsed,
+                        focused: old.focused,
+                        ..now
+                    },
+                    None => now,
+                });
             }
         }
         let queue = self.attach.queue();
@@ -220,6 +239,7 @@ impl Ui {
         now.client.clone_from(&old.client);
         now.drawn.clone_from(&old.drawn);
         (now.expanded, now.scroll) = (old.expanded, old.scroll);
+        (now.pinned, now.collapsed, now.focused) = (old.pinned, old.collapsed, old.focused);
         now.seen_live = old.seen_live || live;
         let ended = now.seen_live
             && !live
@@ -233,7 +253,13 @@ impl Ui {
                 now.name,
                 now.state.as_deref().unwrap_or_default()
             );
-            self.flow = None;
+            // A pinned pane keeps the finished lanes, and stops reading a journal that is over.
+            if old.pinned {
+                now.seen_live = false;
+                *old = now;
+            } else {
+                self.flow = None;
+            }
             return Some(said);
         }
         *old = now;

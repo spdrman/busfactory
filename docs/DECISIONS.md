@@ -1104,6 +1104,14 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** Messages from the run into the reducer (rejected: a run started by `busfactory mcp` is another process, and the journal is the one thing both have). A graph layout library (rejected: rows by distance from the start fit the column, and positions stay predictable). Horizontal scrolling for wide fan-outs (rejected: opened lanes go one per row, so only up and down scrolls).
 
+## D-528: a pinned workflow is the same diagram with a longer life
+
+**Context.** #528 wants a loaded workflow to stay on the main screen while I work in the prompt, not to go with the first Esc.
+
+**Decision.** The pane is the #518 diagram with a `pin` flag, so there is one drawing and one journal reader. `/workflow pin <name>` and `workflow_show_in_session {pin: true}` set it, `/workflow unpin` is the only way it closes. A pinned pane does not belong to the panel that came with it, so Esc and a disconnect take the panel and leave the pane. Esc stays the menus' and the prompt's. Its keys are `F6` (it takes PgUp, PgDn and Ctrl+O, so the log keeps them otherwise) and `F7` (one line). Under 60 columns of centre it is one line without asking. It already takes the centre column and not the log, so the lead transcript is never covered. A run I start is followed as before, but when it ends the pane keeps its last states and stops reading the journal, where an unpinned diagram goes. Colours are the existing tokens (`fg`, `dim_text`) on `bg`, which the theme tables already measure.
+
+**Alternatives.** A separate `/runs` screen (rejected: not next to the prompt). Persistent panels by default (rejected: every `session_present` would need closing by hand). Status bar only (too small for ten lanes). A new key for the one-line fold was weighed against reusing Ctrl+O, which already opens lanes, so it got F7.
+
 ## #420: devq over MCP
 
 - `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.

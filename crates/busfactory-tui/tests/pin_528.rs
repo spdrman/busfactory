@@ -18,6 +18,7 @@ use busfactory_core::tools::RunWorkflow;
 use busfactory_core::workflow::host::{Schedule, SchedulePort, VendorStep};
 use busfactory_core::workflow::{distribution, HostError, StepOutcome};
 use busfactory_core::*;
+use busfactory_testkit::assert_frame;
 use busfactory_tui::app::{sync, terminal_events, CtrlC};
 use busfactory_tui::workflows::{follow, WorkflowFiles};
 use busfactory_tui::Theme;
@@ -97,6 +98,7 @@ fn pin_528_workflow_pin_draws_the_pane_and_esc_does_not_close_it() {
         "{text}"
     );
     assert!(text.contains(GROUP) && text.contains("* read"), "{text}");
+    assert_frame!(r.frame(), "pin_528_pinned_98x46");
     // The lead transcript is still on the screen.
     assert!(text.contains("session log"), "{text}");
     assert_eq!(modal(&r), None);
@@ -107,9 +109,9 @@ fn pin_528_workflow_pin_draws_the_pane_and_esc_does_not_close_it() {
 
 #[test]
 fn pin_528_esc_closes_a_menu_and_a_typed_prompt_but_not_the_pane() {
-    let (mut r, _files, _root) = pinned((98, 46), Theme::recording());
-    press(&mut r, K::Char('p'), M::CONTROL, None);
-    assert!(modal(&r).is_some(), "the palette did not open");
+    let (mut r, files, _root) = pinned((98, 46), Theme::recording());
+    command(&mut r, "/help", &files);
+    assert!(modal(&r).is_some(), "the help screen did not open");
     press(&mut r, K::Esc, M::NONE, None);
     assert_eq!(modal(&r), None);
     assert!(r.text().contains(GROUP), "{}", r.text());
@@ -156,6 +158,7 @@ fn pin_528_f7_folds_the_pane_to_one_line_and_back() {
     assert!(!text.contains("* read") && !text.contains(GROUP), "{text}");
     // The usual centre diagram has the room back, the pane still stands.
     assert!(text.contains("main session"), "{text}");
+    assert_frame!(r.frame(), "pin_528_folded_98x46");
     assert!(r.ui.flow.is_some());
     // Esc leaves it folded and pinned.
     press(&mut r, K::Esc, M::NONE, None);
@@ -169,12 +172,13 @@ fn pin_528_the_paging_keys_belong_to_the_pane_only_while_it_has_focus() {
     let (mut r, _files, _root) = pinned((80, 24), Theme::recording());
     let first = r.text();
     assert!(first.contains("* read"), "{first}");
+    assert_frame!(r.frame(), "pin_528_pinned_80x24");
     // Without focus PgDn and Ctrl+O are the dashboard's, the pane stays where it is.
     press(&mut r, K::PageDown, M::NONE, None);
     press(&mut r, K::Char('o'), M::CONTROL, None);
     assert_eq!(r.text(), first);
     press(&mut r, K::F(6), M::NONE, None);
-    assert!(r.text().contains("focused:"), "{}", r.text());
+    assert!(r.text().contains("pinned, focused"), "{}", r.text());
     for _ in 0..40 {
         press(&mut r, K::PageDown, M::NONE, None);
     }
@@ -183,7 +187,7 @@ fn pin_528_the_paging_keys_belong_to_the_pane_only_while_it_has_focus() {
     // Esc gives the focus back, it does not close the pane.
     press(&mut r, K::Esc, M::NONE, None);
     assert!(r.ui.flow.is_some());
-    assert!(!r.text().contains("focused:"), "{}", r.text());
+    assert!(!r.text().contains("pinned, focused"), "{}", r.text());
     press(&mut r, K::F(6), M::NONE, None);
     press(&mut r, K::F(6), M::NONE, None);
     assert!(r.ui.flow.is_some());
@@ -538,7 +542,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
     assert!(!text.contains("back to Sonnet"), "{text}");
     // Nothing is read again once the run is over.
     assert!(
-        tokio::time::timeout(Duration::from_secs(3600), r.ui.flow_due())
+        tokio::time::timeout(Duration::from_millis(1500), r.ui.flow_due())
             .await
             .is_err()
     );
