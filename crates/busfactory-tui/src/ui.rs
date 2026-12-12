@@ -974,6 +974,8 @@ pub struct Ui {
     pub connected: Vec<String>,
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
+    /// The workflow tool that runs workflows without a lead, and the token that ends them (#531).
+    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
     /// How many prompts clients have sent through `session_send`, and those still waiting on a
     /// busy lead, for `session_status` (#494).
     pub sends: u64,
@@ -1051,6 +1053,7 @@ impl Ui {
             connected: Vec::new(),
             attach: busfactory_core::attach::Attachments::new(false, false),
             config_file: None,
+            leadless: None,
             sends: 0,
             queued: Vec::new(),
             presented: None,

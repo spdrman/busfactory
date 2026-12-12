@@ -902,7 +902,7 @@ impl Attachments {
         Ok(token)
     }
 
-    fn holds(&self, client: &str) -> Result<(), String> {
+    pub fn holds(&self, client: &str) -> Result<(), String> {
         match self.attachments.first() {
             _ if self.attachments.iter().any(|a| a.client == client) => Ok(()),
             Some(a) => Err(format!(

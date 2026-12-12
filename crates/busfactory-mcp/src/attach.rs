@@ -16,12 +16,16 @@ use crate::limits::SESSION_TEXT_MAX;
 use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
 /// Name, the `--allow` value that lists it, and what it says it does.
-const TOOLS: [(&str, &str, &str); 7] = [
+const TOOLS: [(&str, &str, &str); 11] = [
     ("busfactory_attach", "attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached."),
     ("next_step", "attach", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
     ("step_result", "attach", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
     ("step_ack", "attach", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
     ("step_tool_call", "attach", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
+    ("attached_workflow_run", "attach-run", "Start a workflow whose steps all run on this attached session, in the live busfactory session, with no provider account. busfactory queues the steps and you pull them with next_step, in plan order, and answer each with step_result. It asks the user to confirm first, and needs the session to have been started with --control-attach and this session accepted. Poll with attached_workflow_status."),
+    ("attached_workflow_status", "attach-run", "Where an attached workflow run stands: each step's state, the step you hold now, and the pool of attached sessions. Without run, every run of the live session. Read-only."),
+    ("attached_workflow_cancel", "attach-run", "Cancel an attached workflow run: the steps not started are dropped and a step you hold is interrupted (you see it on your next step_ack, step_tool_call or next_step). Cancel is final: a cancelled run cannot be resumed."),
+    ("attached_workflow_resume", "attach-run", "Carry on an attached workflow run whose busfactory session went down, from its journal (run_id is the journal id the status answer shows), with the steps it already finished left alone. Only a run whose session went down continues: a completed, failed or cancelled run is refused. reconcile says, for each step that was in flight when the session went down, whether it took effect (applied true) or not (false, it runs again). It asks the user to confirm first."),
     ("session_present", "present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
     ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
@@ -47,6 +51,26 @@ fn input_schema(tool: &str) -> Value {
             json!({ "token": string, "name": string }),
             vec!["token", "name"],
         ),
+        "attached_workflow_run" => (
+            json!({ "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }, "input": string }),
+            vec!["name"],
+        ),
+        "attached_workflow_status" | "attached_workflow_cancel" => (
+            json!({ "run": string }),
+            if tool == "attached_workflow_cancel" { vec!["run"] } else { vec![] },
+        ),
+        "attached_workflow_resume" => (
+            json!({
+                "run_id": string,
+                "reconcile": { "type": "array", "maxItems": 64, "items": {
+                    "type": "object",
+                    "properties": { "step": string, "applied": { "type": "boolean" } },
+                    "required": ["step", "applied"],
+                    "additionalProperties": false,
+                } },
+            }),
+            vec!["run_id"],
+        ),
         "session_present" => (
             json!({ "title": string, "message": string, "columns": list, "rows": { "type": "array", "items": list } }),
             vec!["title"],
@@ -71,14 +95,15 @@ pub(crate) fn tools(on: impl Fn(&str) -> bool) -> Vec<Tool> {
         .iter()
         .filter(|(_, flag, _)| on(flag))
         .map(|(name, _, about)| {
-            let reads = *name == "next_step";
+            let status = *name == "attached_workflow_status";
+            let reads = *name == "next_step" || status;
             Tool::new(*name, *about, schema(input_schema(name)))
                 .with_raw_output_schema(schema(
                     json!({ "$schema": DRAFT_2020_12, "type": "object" }),
                 ))
                 .with_annotations(
                     ToolAnnotations::new()
-                        .read_only(false)
+                        .read_only(status)
                         .destructive(false)
                         .idempotent(reads)
                         .open_world(false),
@@ -259,6 +284,66 @@ impl Server {
                     "name": self.redactor.redact(text(name, m, "name")?),
                 })
             }
+            "attached_workflow_run" => {
+                let m = arguments(name, args, &["name"], &["input"])?;
+                let wf = text(name, m, "name")?;
+                if !busfactory_core::workflow::valid_name(wf) {
+                    return Ok(self.fail("the name must match ^[a-z0-9][a-z0-9_-]{0,63}$"));
+                }
+                let input = m.get("input").map_or(Ok(""), |_| text(name, m, "input"))?;
+                if input.len() > SESSION_TEXT_MAX {
+                    return Ok(self.fail(format!(
+                        "attached_workflow_run: the input is over {} KiB, so nothing was started",
+                        SESSION_TEXT_MAX / 1024
+                    )));
+                }
+                json!({ "op": "attached_run", "name": wf, "input": self.redactor.redact(input) })
+            }
+            "attached_workflow_status" => {
+                let m = arguments(name, args, &[], &["run"])?;
+                let mut request = json!({ "op": "attached_run_status" });
+                if m.contains_key("run") {
+                    request["run"] = json!(text(name, m, "run")?);
+                }
+                request
+            }
+            "attached_workflow_cancel" => {
+                let m = arguments(name, args, &["run"], &[])?;
+                json!({ "op": "attached_run_cancel", "run": text(name, m, "run")? })
+            }
+            "attached_workflow_resume" => {
+                let m = arguments(name, args, &["run_id"], &["reconcile"])?;
+                let mut reconcile = Vec::new();
+                let given = match m.get("reconcile") {
+                    None => &[][..],
+                    Some(Value::Array(a)) => a.as_slice(),
+                    Some(_) => {
+                        return Err(ErrorData::invalid_params(
+                            "attached_workflow_resume: reconcile is a list of {step, applied}",
+                            None,
+                        ))
+                    }
+                };
+                for r in given {
+                    let (Some(step), Some(applied)) = (
+                        r.get("step").and_then(Value::as_str),
+                        r.get("applied").and_then(Value::as_bool),
+                    ) else {
+                        return Err(ErrorData::invalid_params(
+                            "attached_workflow_resume: reconcile is a list of {step, applied}",
+                            None,
+                        ));
+                    };
+                    reconcile.push(json!({ "step": self.redactor.redact(step), "applied": applied }));
+                }
+                if reconcile.len() > 64 {
+                    return Err(ErrorData::invalid_params(
+                        "attached_workflow_resume: at most 64 reconcile entries",
+                        None,
+                    ));
+                }
+                json!({ "op": "attached_run_resume", "run_id": text(name, m, "run_id")?, "reconcile": reconcile })
+            }
             "workflow_show_in_session" => {
                 let m = arguments(name, args, &["name"], &["run", "pin"])?;
                 let pin = match m.get("pin") {
@@ -390,7 +475,10 @@ impl Server {
         ) {
             request["claim"] = json!(claim);
         }
-        let change = !matches!(name, "next_step" | "step_ack" | "step_tool_call");
+        let change = !matches!(
+            name,
+            "next_step" | "step_ack" | "step_tool_call" | "attached_workflow_status"
+        );
         if change {
             let limited = self
                 .session_limiter

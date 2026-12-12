@@ -249,7 +249,7 @@ pub struct McpArgs {
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "devq-control", "tools",
+            "attach", "present", "attach-run", "devq-control", "tools",
             "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
             "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
             "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",

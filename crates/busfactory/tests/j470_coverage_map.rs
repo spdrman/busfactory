@@ -81,6 +81,7 @@ fn listed_tools() -> BTreeSet<String> {
         "permission",
         "attach",
         "present",
+        "attach-run",
         "workflow-pack",
         "workflow-install",
         "workflow-diff",

@@ -241,7 +241,7 @@ pub(crate) fn tools() -> Vec<Tool> {
     vec![
         Tool::new(
             "workflow_run",
-            "Start a workflow as a run and return a handle at once. A workflow that uses routes, parents, isolation or other runtimes goes to the scheduler, and run_status then shows its steps. approve names steps whose hold is yours to give; a step the workflow holds for the keyboard cannot be approved here. Nothing prompts: a tool call that would ask for permission is denied unless the server was started with a matching --allow-tool. Poll with run_status.",
+            "Start a workflow as a run and return a handle at once. A workflow that uses routes, parents, isolation or other runtimes goes to the scheduler, and run_status then shows its steps. approve names steps whose hold is yours to give; a step the workflow holds for the keyboard cannot be approved here. Nothing prompts: a tool call that would ask for permission is denied unless the server was started with a matching --allow-tool. Poll with run_status. A workflow with a step of runtime \"attached\" is refused here, because this starts a child process that has no attached session: run it on your own attached session with attached_workflow_run (--allow attach-run) instead.",
             schema(json!({
                 "$schema": DRAFT_2020_12,
                 "type": "object",
@@ -1063,7 +1063,7 @@ impl Server {
         // The child this would start has no attached session to give the step to.
         if parsed.uses_attached() {
             return Ok(self.fail(format!(
-                "workflow {name} has an attached step, which runs only from the interactive busfactory session started with --control-attach; no run was started"
+                "workflow {name} has an attached step, which runs only from the interactive busfactory session started with --control-attach (from an attached session, attached_workflow_run starts it there); no run was started"
             )));
         }
         let steps = parsed.steps.iter().map(|s| s.agent.to_string()).collect();

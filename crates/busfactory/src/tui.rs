@@ -123,6 +123,7 @@ pub fn options(
         steps: None,
         remote_kick: None,
         attach_pool: None,
+        leadless: None,
         journals: Some(paths.state.join("workflow-runs")),
         project: Some(env.cwd.clone()),
     };
@@ -493,6 +494,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     let workflow_tool = ctx.workflow_tool.clone();
     // Ends a workflow that runs without a lead when the session does.
     let stop = tokio_util::sync::CancellationToken::new();
+    opts.leadless = workflow_tool.clone().map(|t| (t, stop.clone()));
     let author = ctx.launcher.clone().map(|launcher| {
         let session = ctx
             .session

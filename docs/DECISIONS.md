@@ -1289,6 +1289,16 @@ From measured or recorded gaps. Proposals only, no issues filed.
 7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
 8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
 
+## #531 MCP tools to start, watch, cancel and resume an attached run
+
+**Context.** An attached agent could pull steps (`next_step`) but had no way to start a workflow, read its steps or stop it: `workflow_run` and `workflow_resume` start child processes that refuse a workflow with an attached step, `session_command` has no `/attach` verbs, and `run_status` only sees child runs.
+
+**Decision.** A new capability, `attach-run`, lists four tools (`attached_workflow_run`, `_status`, `_cancel`, `_resume`). Each is one control-socket request that the session answers through the same host as the keyboard's `/workflow run` (#530), so the journal and resume are the keyboard's too. The accept stays the keyboard's: the session answers only the accepted attachment, and only with `--control-attach`. The user is asked before a start, a cancel and a resume (the same elicitation as `workflow_run`). `attach-run` is keyboard-only like `attach` (a client cannot switch it on for itself) and is in the plugin launcher's default list, since it adds nothing without `--control-attach` and an accept. A start and a resume are loop-guarded while a step is in flight; status and cancel are not.
+
+**Alternatives.** Letting `session_command` carry `/attach` verbs behind a per-verb allow list (simpler, but accept and deny would have to stay out of it, and the agent would parse text). Only improving `session_status` (no way to start a run).
+
+**What is left.** A start goes to the host of #530 as the keyboard's `Command::Workflow`; status, cancel and resume call the workflow tool directly (`leadless_runs`, `cancel_run`, `resume_without_lead`). Cancel is final: the scheduler does not carry a cancelled run on, so resume is only for a run whose session went down, by its journal id and with a reconcile list for the steps that were in flight. A start of a workflow with a step that is not attached is refused before anything is sent, since with a lead running the command would go to the lead and its account; with a lead running an all-attached start is the lead's run and the answer names no handle. Several attached sessions and a width above one are #532.
+
 ## #517 the wheel over a tall tooltip
 
 **Context.** A tooltip now wraps and grows with its text, and a log row can still be taller than the screen. The wheel normally scrolls the pane under the pointer, which is the log the tooltip came from.
