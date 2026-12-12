@@ -33,8 +33,6 @@ const CELL_MAX: usize = 80;
 /// How long a step has to be answered when nobody says otherwise (the keyboard's `/attach step`
 /// and a workflow's attached step).
 pub const STEP_WITHIN: Duration = Duration::from_secs(10 * 60);
-/// The most steps a session may hold at once when the config does not say.
-pub const DEFAULT_CAPACITY_MAX: usize = 16;
 /// The most a step's summary keeps.
 const SUMMARY_MAX: usize = 16 * 1024;
 /// Where a cancel got to for a step the session had already pulled (#346). The pull leg cannot
@@ -348,7 +346,8 @@ impl Attachments {
             pool: Arc::new(crate::attach_pool::Shared::new(
                 crate::Limits::default().max_concurrent_runs as usize,
             )),
-            capacity_max: DEFAULT_CAPACITY_MAX,
+            // `[control] attach_capacity_max` when the config does not say.
+            capacity_max: 16,
             presenter: None,
             steps: Vec::new(),
             waiting: Vec::new(),

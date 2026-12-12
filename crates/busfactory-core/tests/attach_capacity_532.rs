@@ -63,7 +63,7 @@ fn j532_the_config_caps_what_a_client_asks_for_and_the_prompt_says_so() {
     let banner = a.banner().unwrap();
     assert!(banner.contains("capacity 2"), "{banner}");
     assert!(banner.contains("asked for 5"), "{banner}");
-    let code = banner.split("code ").nth(1).unwrap()[..4].to_owned();
+    let code = banner.split(", code ").nth(1).unwrap()[..4].to_owned();
     a.accept(&code, now).unwrap();
     assert_eq!(pool_capacity(&a), 2);
 }
