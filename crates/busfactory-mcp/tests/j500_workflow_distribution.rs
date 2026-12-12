@@ -578,3 +578,24 @@ fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_
     let message = sent[0]["message"].as_str().unwrap();
     assert!(message.contains("not reported by run_status"), "the host is still said to be unknown: {message}");
 }
+
+/// #528: the pin argument rides on the diagram the screen draws; without it nothing is pinned.
+#[test]
+fn pin_528_the_pin_argument_marks_the_diagram_and_defaults_off() {
+    let link = fake(0);
+    let (s, _home) = server(&["present"], link.clone());
+    let tool = s.tools().into_iter().find(|t| t.name == "workflow_show_in_session").unwrap();
+    assert_eq!(tool.input_schema["properties"]["pin"]["type"], "boolean");
+    assert!(!tool.input_schema["required"].as_array().unwrap().iter().any(|r| r == "pin"));
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap();
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": false })).unwrap();
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": true })).unwrap();
+    let sent = link.sent.lock().unwrap().clone();
+    assert_ne!(sent[0]["flow"]["pin"], true, "{}", sent[0]["flow"]);
+    assert_ne!(sent[1]["flow"]["pin"], true, "{}", sent[1]["flow"]);
+    assert_eq!(sent[2]["flow"]["pin"], true, "{}", sent[2]["flow"]);
+    // A pin that is not a boolean is refused before anything reaches the screen.
+    let bad = call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": "yes" }));
+    assert!(bad.is_err(), "{bad:?}");
+    assert_eq!(link.sent.lock().unwrap().len(), 3);
+}
