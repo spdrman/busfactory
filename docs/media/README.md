@@ -21,6 +21,10 @@ $tools clean busfactory-r3
 
 The text frames and the cast are deterministic; the GIF pixels depend on agg and the font version the image's Debian ships.
 
+## A GIF of any TUI change
+
+`tools/tui-gif.sh` is the same renderer for a recording that is not the demo (#539). `tools/tui-gif.sh rec out.cast 98 40 -- busfactory` records a command with asciinema (not installed by the script), and `tools/tui-gif.sh gif out.cast out.gif` renders any asciicast, from `rec`, from asciinema or from `tools/demo-cast.py`, with the `agg` pinned in `tools/record-demo.sh`. Like the demo it belongs in a build container, and `agg` is the x86_64 release, so on this Mac it runs on an amd64 host, not in the arm64 image.
+
 ## The rataflow path
 
 The centre column is drawn through rataflow, so the recording above is of that path. `BUSFACTORY_FEATURES` goes straight to `cargo build --features` in `tools/record-demo.sh`, for any feature you want in a recording; nothing else in the script changes. The two plays inside a run have to agree byte for byte (`cmp` on the casts and on the text frames), which is what keeps the drawing deterministic.

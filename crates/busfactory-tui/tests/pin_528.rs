@@ -555,10 +555,11 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
 /// (pinned panes, shown diagrams) on the screen, told apart by their heading lines.
 fn panes(r: &Rig) -> (usize, usize) {
     let text = r.text();
-    (
-        text.matches("workflow planviewer · pinned").count(),
-        text.matches("workflow planviewer · Esc").count(),
-    )
+    let heads = text
+        .lines()
+        .filter(|l| l.contains("workflow planviewer ·") && !l.contains("read only"));
+    let pinned = heads.clone().filter(|l| l.contains("pinned")).count();
+    (pinned, heads.count() - pinned)
 }
 
 #[test]
@@ -658,5 +659,5 @@ fn pin_539_unpin_removes_the_pane_and_keeps_the_shown_diagram() {
     command(&mut r, "/workflow unpin", &files);
     assert!(r.ui.flow.as_ref().is_some_and(|f| !f.pinned), "the shown diagram went with the pane");
     assert!(!r.text().contains("pinned"), "{}", r.text());
-    assert_eq!(panes(&r), (1, 0), "{}", r.text());
+    assert_eq!(panes(&r), (0, 1), "{}", r.text());
 }

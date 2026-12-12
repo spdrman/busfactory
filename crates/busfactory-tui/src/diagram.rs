@@ -833,7 +833,14 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     }
     if view.pinned {
         let focus = if view.focused { ", focused" } else { "" };
+        // How to leave it comes first: a narrow column cuts the end of this line (#539).
         about.push_str(&format!(" {} pinned{focus}", th.g("·")));
+        about.push_str(&format!(" {} /workflow unpin", th.g("·")));
+        if view.focused {
+            about.push_str(&format!(" {} Esc leaves", th.g("·")));
+        } else {
+            about.push_str(&format!(" {} F6 focus, F7 folds", th.g("·")));
+        }
     }
     if rows.len() > fit {
         about.push_str(&format!(
@@ -850,10 +857,6 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     }
     if !view.pinned {
         about.push_str(&format!(" {} Esc", th.g("·")));
-    } else if view.focused {
-        about.push_str(&format!(" {} Esc leaves, F7 folds", th.g("·")));
-    } else {
-        about.push_str(&format!(" {} F6 focus, F7 folds", th.g("·")));
     }
     widgets::put(buf, head, x, 0, &about, Style::new().fg(th.dim_text));
 }

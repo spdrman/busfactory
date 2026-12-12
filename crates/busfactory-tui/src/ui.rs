@@ -218,6 +218,8 @@ pub struct Scene<'a> {
     pub presented: Option<&'a busfactory_core::attach::Presented>,
     /// A workflow drawn in the centre column instead of the lead and its cards (#518).
     pub flow: Option<&'a crate::flowview::FlowView>,
+    /// A diagram shown while `flow` is pinned: it takes the top half of the column (#539).
+    pub over: Option<&'a crate::flowview::FlowView>,
     /// The connect request's pop-up: what it is for, what was typed, and what the last try said.
     pub popup: Option<(&'a busfactory_core::attach::Waiting, &'a str, &'a str)>,
     /// A line of news over the top right corner for a few seconds (#476).
@@ -558,13 +560,29 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     widgets::header(buf, a.header, v.header, th);
     widgets::legend(buf, a.legend, v.header, th);
     let marks = widgets::rail(buf, a.rail, v.rail, th);
+    // A diagram shown over a pinned pane takes the top half of the column (#539).
+    let pane = match sc.over {
+        Some(over) => {
+            let top = Rect {
+                height: a.centre.height / 2,
+                ..a.centre
+            };
+            crate::diagram::workflow(buf, top, over, th);
+            Rect {
+                y: a.centre.y + top.height,
+                height: a.centre.height - top.height,
+                ..a.centre
+            }
+        }
+        None => a.centre,
+    };
     let cen = match sc.flow {
         // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
         // usual diagram (#528).
         Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
             let line = Rect {
                 height: 1,
-                ..a.centre
+                ..pane
             };
             let steps = |s: &str| flow.steps.iter().filter(|x| x.status.as_deref() == Some(s)).count();
             let mut about = format!(" {} {} steps", th.g("·"), flow.steps.len());
@@ -576,7 +594,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
                     about.push_str(&format!(" {} {} {s}", th.g("·"), steps(s)));
                 }
             }
-            about.push_str(&format!(" {} F7 opens", th.g("·")));
+            about.push_str(&format!(" {} F7 opens, /workflow unpin", th.g("·")));
             let x = widgets::put(
                 buf,
                 line,
@@ -587,14 +605,14 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             );
             widgets::put(buf, line, x, 0, &about, Style::new().fg(th.dim_text));
             let rest = Rect {
-                y: a.centre.y + 1,
-                height: a.centre.height.saturating_sub(1),
-                ..a.centre
+                y: pane.y + 1,
+                height: pane.height.saturating_sub(1),
+                ..pane
             };
             crate::diagram::centre(buf, rest, v, th, (a.compact, c.cards_x, c.tick))
         }
         Some(flow) => {
-            crate::diagram::workflow(buf, a.centre, flow, th);
+            crate::diagram::workflow(buf, pane, flow, th);
             Centre {
                 cards: Vec::new(),
                 lead: Rect::default(),
@@ -984,6 +1002,9 @@ pub struct Ui {
     pub presented: Option<busfactory_core::attach::Presented>,
     /// The workflow in the centre column (#518).
     pub flow: Option<crate::flowview::FlowView>,
+    /// A diagram shown (not pinned) while `flow` is pinned: it draws above the pane and Esc
+    /// closes it, so a show never replaces a pin (#539).
+    pub over: Option<crate::flowview::FlowView>,
     /// A workflow the keyboard started: its diagram opens when its run does.
     pub awaited_run: Option<(String, tokio::time::Instant)>,
     /// The diagram of a client's first panel, which waits for the keyboard.
@@ -1031,6 +1052,7 @@ struct State {
     remote: Option<String>,
     presented: Option<busfactory_core::attach::Presented>,
     flow: Option<crate::flowview::FlowView>,
+    over: Option<crate::flowview::FlowView>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
     devq: u64,
@@ -1058,6 +1080,7 @@ impl Ui {
             queued: Vec::new(),
             presented: None,
             flow: None,
+            over: None,
             awaited_run: None,
             pending_flow: None,
             journals: None,
@@ -1112,6 +1135,12 @@ impl Ui {
         }) {
             self.flow = None;
         }
+        if self.over.as_ref().is_some_and(|f| {
+            f.client.is_some()
+                && f.client.as_deref() != self.presented.as_ref().map(|p| p.client.as_str())
+        }) {
+            self.over = None;
+        }
         let waiting = self.attach.waiting();
         if waiting.is_none() {
             self.popup_typed.clear();
@@ -1130,6 +1159,7 @@ impl Ui {
             remote: self.remote.clone(),
             presented: self.presented.clone(),
             flow: self.flow.clone(),
+            over: self.over.clone(),
             popup: waiting
                 .clone()
                 .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
@@ -1162,6 +1192,7 @@ impl Ui {
             remote: self.remote.as_deref(),
             presented: self.presented.as_ref(),
             flow: self.flow.as_ref(),
+            over: self.over.as_ref(),
             popup: waiting
                 .as_ref()
                 .map(|w| (w, self.popup_typed.as_str(), self.popup_note.as_str())),
