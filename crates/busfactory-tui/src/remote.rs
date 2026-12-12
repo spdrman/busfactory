@@ -902,11 +902,23 @@ fn attached<G: Graph>(
         }
     }
     Ok(match ask {
-        Ask::AttachedRun { name, .. } => {
+        Ask::AttachedRun { name, input } => {
             note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
-            match workflows.iter().any(|w| w == name) {
-                true => Err("the run host is not wired in yet".to_owned()),
-                false => Err(format!("no workflow {} (workflow_list names them)", short(name, 64))),
+            if workflows.iter().any(|w| w == name) {
+                // The same command the keyboard's `/workflow run` sends: with no lead running the
+                // workflow tool takes it (#530), and a workflow with a step that is not attached is
+                // refused there, on the session log.
+                step(
+                    app,
+                    Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
+                )?;
+                Ok(json!({
+                    "state": "starting",
+                    "workflow": name,
+                    "note": "watch it with attached_workflow_status and pull its steps with next_step; a refusal (a step that is not attached) is on the session log",
+                }))
+            } else {
+                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
             }
         }
         Ask::AttachedRunStatus { run } => match run {

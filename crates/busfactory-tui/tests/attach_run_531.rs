@@ -98,3 +98,70 @@ fn j531_a_start_of_a_workflow_that_does_not_exist_is_refused_and_logged_with_the
     assert!(why.contains("no-such-workflow"), "{why}");
     assert!(log_text(&r).contains("attached (editor)"), "{}", log_text(&r));
 }
+
+// The run host is the one #530 added: a start sends the same Command::Workflow the keyboard's
+// /workflow run sends, which the session turns into RunWorkflow::run_without_lead. Its end to end
+// run against a scripted attached client is crates/busfactory-core/tests/leadless_530.rs.
+
+const ALL_ATTACHED: &str = "description = \"Two attached steps\"\n\n\
+    [[step]]\nid = \"one\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"One {{input}}\"\n\n\
+    [[step]]\nid = \"two\"\nagent = \"explore\"\nruntime = \"attached\"\nprompt = \"Two {{prev.summary}}\"\n";
+
+fn with_workflow(name: &str, text: &str) -> Rig {
+    use busfactory_core::{workflow, App, Msg};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("project/.busfactory/workflows");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
+    let dirs = workflow::dirs(&root.path().join("project"), Some(&root.path().join("config")));
+    let mut app = App::new(busfactory_graph::mini::MiniGraph::new(), || busfactory_testkit::tui::NOW);
+    let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
+    app.keys.extend(keys);
+    app.step(Msg::WorkflowsLoaded { rows: workflow::rows(&dirs), shown: None, said: None }).unwrap();
+    let mut r = Rig::new(app, (120, 40), Theme::recording());
+    r.ui.attach = Attachments::new(true, false);
+    r
+}
+
+fn sent_by(r: &mut Rig, ask: Ask) -> (Result<Json, String>, Vec<String>) {
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let event = Remote::Call { client: "editor".into(), ask, reply: tx };
+    let mut seen = Vec::new();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        seen.push(format!("{m:?}"));
+        app.step(m)
+    })
+    .unwrap();
+    r.settle();
+    (rx.try_recv().expect("answered at once"), seen)
+}
+
+#[test]
+fn j531_a_start_of_an_existing_workflow_sends_the_workflow_command_the_keyboard_sends() {
+    let mut r = with_workflow("xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: "check it".into() });
+    assert_eq!(answer.unwrap()["state"], "starting");
+    assert!(
+        seen.iter().any(|m| m == "Command(Workflow { name: \"xl\", input: \"check it\" })"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn j531_a_start_from_a_client_that_is_not_attached_sends_nothing() {
+    let mut r = with_workflow("xl", ALL_ATTACHED);
+    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: String::new() });
+    assert!(answer.unwrap_err().contains("not attached"));
+    assert!(seen.iter().all(|m| !m.contains("Workflow {")), "{seen:?}");
+}
+
+#[test]
+fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
+    let mut r = with_workflow("xl", ALL_ATTACHED);
+    attach_and_accept(&mut r);
+    let out = call(&mut r, Ask::AttachedRunStatus { run: None }).unwrap();
+    assert_eq!(out["queue"], serde_json::json!([]), "nothing queued yet: {out}");
+    assert_eq!(out["attached_sessions"][0]["client"], "editor", "{out}");
+    assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
+}
