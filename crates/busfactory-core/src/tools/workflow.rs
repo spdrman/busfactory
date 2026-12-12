@@ -59,6 +59,11 @@ impl RunWorkflow {
     }
 }
 
+impl RunWorkflow {
+    /// `/workflow run` with no lead running (#530). Not written yet.
+    pub async fn run_without_lead(&self, _name: &str, _input: &str, _cancel: &CancellationToken) {}
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowInput {
