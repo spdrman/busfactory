@@ -490,6 +490,9 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
     opts.devq = Some(devq);
     // Permission answers and messages reach the run that is waiting through its mailbox. The
     // map of which run asked is kept from what the runs say.
+    let workflow_tool = ctx.workflow_tool.clone();
+    // Ends a workflow that runs without a lead when the session does.
+    let stop = tokio_util::sync::CancellationToken::new();
     let author = ctx.launcher.clone().map(|launcher| {
         let session = ctx
             .session
@@ -532,6 +535,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
             }
         }));
         let o = orch.clone();
+        let session_stop = stop.clone();
         opts.user = Some(Box::new(move |m| match m {
             Msg::Command(busfactory_core::Command::Permission { id, decision }) => {
                 let run = asked
@@ -579,6 +583,8 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
             }
             // `/workflow run <name> <input>` and the shorthands: the lead makes the `workflow`
             // call at its next turn boundary, so the steps are cards under it.
+            // With no lead running the workflow tool takes it directly: a workflow made only of
+            // attached steps needs none (#530), and any other is refused on the log.
             Msg::Command(busfactory_core::Command::Workflow { name, input }) => {
                 let run = *lead
                     .lock()
@@ -589,6 +595,8 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
                         tool: "workflow".into(),
                         input: call,
                     });
+                } else if let Some(tool) = workflow_tool.clone() {
+                    tool.run_without_lead(name, input, &session_stop);
                 }
             }
             // A prompt typed while the lead runs is a message to it; slash commands are not.
@@ -645,6 +653,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         });
     }
     let ran = rt.block_on(busfactory_tui::app::run(app, opts));
+    stop.cancel();
     if let Some(orch) = &ctx.orch {
         orch.cancel_all();
     }

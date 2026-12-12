@@ -359,6 +359,15 @@ to the queue and another session takes it, once. A second drop fails the step, a
 is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
 those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
 
+A workflow whose steps are all `runtime = "attached"` needs no lead and no account. With no lead running, `/workflow run` hands
+the workflow to the `workflow` tool directly, and the run hangs under a synthetic root (no model, no account) instead of a lead's
+run, so the scheduler journals it and it can be resumed like any other. The same refusals hold: the session has to be started with
+`--control-attach` and a client has to be accepted, or nothing starts. A workflow with even one step that runs on busfactory still
+needs a lead and is refused with "needs a lead ... nothing was started". The report goes to the session log when the run ends, and
+the cost and turn caps do not reach the attached steps, as before.
+
+Each such run has a handle (a run id) so a caller can drive it: `RunWorkflow::run_without_lead(name, input, session) -> RunId` returns at once and the run goes on in the background; `cancel_run(run) -> bool` stops that run's steps and interrupts the attached step it holds, as `/attach cancel` does (false when the run is not going); `leadless_runs() -> Vec<LeadlessRun>` lists every run of the session, oldest first, as `{run, workflow, state, journal}` where `state` is `running`, `completed`, `failed`, `cancelled`, or another scheduler state, and `journal` is the scheduler's run id once the run has one; `resume_without_lead(journal, reconcile, session) -> Result<RunId, String>` carries a run whose session went down on from its journal as a new handle, without running the steps that finished again; `reconcile` is a list of `(step key, applied)` answers for the step that was in flight (it may have happened), and a run that ended for good (completed, failed or cancelled) is refused because the scheduler does not carry those on. The handles are for this session only; the journal id outlives it.
+
 `/workflow run <name> <input>` (and `/workflow <name> <input>`) on a workflow whose every step has `runtime = "attached"` is no longer refused for want of a lead or a provider account (#529): the parser reads the workflow's steps, and an all-attached one goes straight through as a `workflow` command, so a fresh install with only the built-in `fake` account gets past it. A workflow with even one other step still needs a lead and an account. The parser does not check for an accepted attachment; the run host keeps refusing with "nothing was started" when the session has none.
 
 The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as

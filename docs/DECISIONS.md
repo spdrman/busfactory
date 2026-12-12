@@ -1299,6 +1299,18 @@ From measured or recorded gaps. Proposals only, no issues filed.
 
 **What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.
 
+## #530 an all-attached workflow has a host without a lead
+
+**Context.** `Command::Workflow` was only ever delivered to the lead's mailbox, and the workflow tool parented every step under the calling run, so with no lead the command was dropped and an all-attached workflow had no host. The attached session cannot be the lead (it is a busfactory model run), only the worker.
+
+**Decision.** When no lead is running, `/workflow run` goes straight to the workflow tool (`RunWorkflow::run_without_lead`), which parents the run under a fresh root run id with no model and no account behind it. Only a workflow made of attached steps only may run this way; any other is refused before anything starts. The `--control-attach` and accepted-attachment refusals and the cost and turn cap exemption of attached steps are unchanged, and the run goes through the same scheduler path, so it is journaled and resumable. How it ended is one line on the session log. It is cancelled when the session ends.
+
+**Alternatives.** A scripted dispatcher lead (smaller, but a hidden fake agent in the run tree). The attached session as the lead of its own workflow over MCP (needs the MCP start tool of #531).
+
+**Run handle (added for #531).** `run_without_lead` returns a run id at once instead of running to the end. The session keeps one cancel token per run (a child of the session's, so the end of the session still stops all of them), the run's state and, once the scheduler has one, its journal id. `cancel_run`, `leadless_runs` and `resume_without_lead` work from that list. A resume takes the journal id, not the handle, because the journal outlives the session, and it only carries on a run whose session went down: the scheduler treats cancelled, failed and completed runs as over, so a cancel by id cannot be undone, and the step that was in flight at the crash needs a `reconcile` answer from the caller. The state label is the scheduler's, with `failed` for a run that was refused before it started.
+
+**What is left.** There is no card for the run on the dashboard yet, only the attach queue in `session_status`, and no keyboard command cancels it by id (the MCP tools of #531 do).
+
 ## #529 /workflow run on an all-attached workflow
 
 **Context.** `/workflow run` refused every workflow with "needs a lead, and no account is set up" before it looked at the steps, so a workflow made only of attached steps could not start on a fresh install, from the keyboard or through `session_command`.
