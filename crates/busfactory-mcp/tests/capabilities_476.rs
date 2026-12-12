@@ -24,7 +24,7 @@ use rmcp::ErrorData;
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write), and the tool it lists.
-const CAPS: [(&str, Option<&str>); 13] = [
+const CAPS: [(&str, Option<&str>); 14] = [
     ("write", Some("workflow_create")),
     ("gates", None),
     ("run", Some("workflow_run")),
@@ -37,6 +37,7 @@ const CAPS: [(&str, Option<&str>); 13] = [
     ("permission", Some("session_permission")),
     ("attach", Some("busfactory_attach")),
     ("present", Some("session_present")),
+    ("attach-run", Some("attached_workflow_run")),
     ("devq-control", Some("devq_cancel")),
 ];
 
@@ -233,7 +234,7 @@ fn j476_the_keyboard_turns_every_capability_on_and_off() {
 }
 
 /// The keyboard alone holds these: a client cannot switch them on, for itself or anyone.
-const KEYBOARD_ONLY: [&str; 4] = ["permission", "attach", "present", "devq-control"];
+const KEYBOARD_ONLY: [&str; 5] = ["permission", "attach", "present", "attach-run", "devq-control"];
 
 fn client_caps() -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
     CAPS.into_iter()

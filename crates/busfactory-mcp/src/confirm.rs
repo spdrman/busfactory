@@ -33,17 +33,20 @@ use serde_json::{json, Value};
 use crate::Server;
 
 /// The tools that change the disk or spend money, the ones the epic puts a human in front of.
-const GATED: [&str; 5] = [
+const GATED: [&str; 6] = [
     "workflow_create",
     "workflow_update",
     "workflow_run",
     "workflow_resume",
+    "attached_workflow_run",
     "agent_run",
 ];
 
 /// The live-session tools that change the session (#274): the same question, with the session's
 /// short id to retype in place of a workflow name.
-const SESSION_GATED: [&str; 4] = [
+const SESSION_GATED: [&str; 6] = [
+    "attached_workflow_resume",
+    "attached_workflow_cancel",
     "session_send",
     "session_command",
     "session_cancel",
@@ -211,6 +214,15 @@ impl Server {
             "session_permission" => format!(
                 "Confirm: answer a permission prompt of the live busfactory session {name}."
             ),
+            "attached_workflow_resume" => format!(
+                "Confirm: carry on an attached workflow run in the live busfactory session {name}."
+            ),
+            "attached_workflow_cancel" => format!(
+                "Confirm: cancel an attached workflow run in the live busfactory session {name}."
+            ),
+            "attached_workflow_run" => {
+                format!("Confirm: start the workflow {name} on your attached session.")
+            }
             "workflow_run" => format!("Confirm: start a run of the workflow {name}."),
             "workflow_resume" => format!("Confirm: carry on a run of the workflow {name}."),
             "agent_run" => format!("Confirm: start a run of the agent {name}."),

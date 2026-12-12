@@ -145,13 +145,18 @@ fn j531_a_bad_call_is_refused_before_anything_goes_down() {
     let (s, _home, fake) = server(&["attach-run"], Redactor::new());
     for (t, a) in [
         ("attached_workflow_run", json!({})),
-        ("attached_workflow_run", json!({"name": "Bad Name"})),
         ("attached_workflow_run", json!({"name": "ok", "extra": 1})),
         ("attached_workflow_cancel", json!({})),
         ("attached_workflow_resume", json!({})),
         ("attached_workflow_status", json!({"nope": 1})),
     ] {
         assert_eq!(call(&s, t, a.clone()).unwrap_err().code.0, -32602, "{t} {a}");
+    }
+    // A name that is not a name is a failed call, as for workflow_run, and nothing is sent either.
+    for name in ["Bad Name", "../x", ""] {
+        let r = call(&s, "attached_workflow_run", json!({"name": name})).unwrap();
+        assert_eq!(r.is_error, Some(true), "{name:?}");
+        assert!(text(&r).contains("^[a-z0-9][a-z0-9_-]{0,63}$"), "{}", text(&r));
     }
     assert!(fake.sent.lock().unwrap().iter().all(|q| !q["op"].as_str().unwrap().starts_with("attached_")));
 }

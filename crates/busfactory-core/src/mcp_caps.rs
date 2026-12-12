@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 31] = [
+pub const ALL: [&str; 32] = [
     "write",
     "gates",
     "run",
@@ -24,6 +24,7 @@ pub const ALL: [&str; 31] = [
     "attach",
     "present",
     "devq-control",
+    "attach-run",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
     "workflow-pack",
     "workflow-install",
@@ -48,7 +49,7 @@ pub const ALL: [&str; 31] = [
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
 /// nothing else. A list of what is allowed, so a capability added later is the keyboard's until
-/// someone decides otherwise (permission, attach, present and devq-control are the session's own
+/// someone decides otherwise (permission, attach, attach-run, present and devq-control are the session's own
 /// say-so and a pool's token).
 pub fn client_can(cap: &str) -> bool {
     matches!(cap, "run" | "write" | "gates")

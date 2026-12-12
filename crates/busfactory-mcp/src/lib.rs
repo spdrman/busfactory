@@ -103,6 +103,10 @@ pub struct Caps {
     /// `--allow present`: `session_present`, which the session also has to allow
     /// (`busfactory --control-present`).
     pub present: bool,
+    /// `--allow attach-run`: `attached_workflow_run`, `attached_workflow_status`,
+    /// `attached_workflow_cancel` and `attached_workflow_resume` (#531), which the session also has to
+    /// allow (`busfactory --control-attach`) and which act through the accepted attachment.
+    pub attach_run: bool,
     /// `--allow devq-control`: `devq_cancel` and `devq_retry`, on top of `--devq` (#420). They reach
     /// any job the token owns, and a retry can answer for an outcome nobody knows.
     pub devq_control: bool,
@@ -161,6 +165,7 @@ impl Caps {
             "permission" => &mut self.permission,
             "attach" => &mut self.attach,
             "present" => &mut self.present,
+            "attach-run" => &mut self.attach_run,
             "devq-control" => &mut self.devq_control,
             "tools" => &mut self.tools,
             other if cmd::CMDS.iter().any(|c| c.cap == other) => {
@@ -192,6 +197,7 @@ impl Caps {
             "permission" => self.permission,
             "attach" => self.attach,
             "present" => self.present,
+            "attach-run" => self.attach_run,
             "devq-control" => self.devq_control,
             "tools" => self.tools,
             other => self.commands.contains(other),
@@ -200,7 +206,7 @@ impl Caps {
 
     /// Some live-session tool is on, so the server needs a way into a session.
     pub fn session(&self) -> bool {
-        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag)) || self.attach || self.present
+        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag)) || self.attach || self.present || self.attach_run
     }
 }
 
@@ -279,6 +285,7 @@ impl Server {
                 "permission": caps.permission,
                 "attach": caps.attach,
                 "present": caps.present,
+                "attach_run": caps.attach_run,
                 "devq_control": caps.devq_control,
                 "commands": caps.commands,
                 "tools": caps.tools,
@@ -579,6 +586,8 @@ impl Server {
             name,
             "workflow_run"
                 | "workflow_resume"
+                | "attached_workflow_run"
+                | "attached_workflow_resume"
                 | "agent_run"
                 | "session_send"
                 | "session_command"
@@ -602,7 +611,11 @@ impl Server {
             | "step_ack"
             | "step_tool_call"
             | "session_present"
-            | "workflow_show_in_session" => self.attach_tool(name, args, client, session),
+            | "workflow_show_in_session"
+            | "attached_workflow_run"
+            | "attached_workflow_status"
+            | "attached_workflow_cancel"
+            | "attached_workflow_resume" => self.attach_tool(name, args, client, session),
             "workflow_list" => {
                 if args.as_object().is_some_and(|a| !a.is_empty()) {
                     return Err(ErrorData::invalid_params(

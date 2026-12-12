@@ -283,6 +283,10 @@ pub fn msgs(
         | Ask::StepResult { .. }
         | Ask::StepAck { .. }
         | Ask::StepToolCall { .. }
+        | Ask::AttachedRun { .. }
+        | Ask::AttachedRunStatus { .. }
+        | Ask::AttachedRunCancel { .. }
+        | Ask::AttachedRunResume { .. }
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
@@ -584,7 +588,13 @@ pub fn handle<G: Graph>(
             }
             // While the step busfactory gave this client is in flight, the client may not start more
             // work through the session: it would be busfactory driving itself (#322).
-            let looping = matches!(ask, Ask::Send { .. } | Ask::Command { .. })
+            let looping = matches!(
+                ask,
+                Ask::Send { .. }
+                    | Ask::Command { .. }
+                    | Ask::AttachedRun { .. }
+                    | Ask::AttachedRunResume { .. }
+            )
                 .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
                 .flatten();
             // A screen command is answered from the session's state, and nothing opens (#471).
@@ -613,8 +623,12 @@ pub fn handle<G: Graph>(
                 | Ask::StepResult { .. }
                 | Ask::StepAck { .. }
                 | Ask::StepToolCall { .. }
+                | Ask::AttachedRun { .. }
+                | Ask::AttachedRunStatus { .. }
+                | Ask::AttachedRunCancel { .. }
+                | Ask::AttachedRunResume { .. }
                 | Ask::Present { .. } => {
-                    let answer = attached(app, ui, &name, &ask, busy, step)?;
+                    let answer = attached(app, ui, &name, &ask, busy, &cx.workflows, step)?;
                     if let Err(why) = &answer {
                         step(
                             app,
@@ -868,10 +882,44 @@ fn attached<G: Graph>(
     client: &str,
     ask: &Ask,
     busy: Option<&str>,
+    workflows: &[String],
     step: &mut StepFn<G>,
 ) -> Result<Result<Json, String>, BusfactoryError> {
     let now = Instant::now();
+    // The attached run tools (#531) are the accepted attachment's, on a session that allows it.
+    if matches!(
+        ask,
+        Ask::AttachedRun { .. }
+            | Ask::AttachedRunStatus { .. }
+            | Ask::AttachedRunCancel { .. }
+            | Ask::AttachedRunResume { .. }
+    ) {
+        if !ui.attach.attach_on() {
+            return Ok(Err("this session was not started with --control-attach".to_owned()));
+        }
+        if let Err(why) = ui.attach.holds(client) {
+            return Ok(Err(why));
+        }
+    }
     Ok(match ask {
+        Ask::AttachedRun { name, .. } => {
+            note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
+            match workflows.iter().any(|w| w == name) {
+                true => Err("the run host is not wired in yet".to_owned()),
+                false => Err(format!("no workflow {} (workflow_list names them)", short(name, 64))),
+            }
+        }
+        Ask::AttachedRunStatus { run } => match run {
+            Some(run) => Err(format!("no run {}", short(run, 64))),
+            None => Ok(json!({
+                "runs": [],
+                "queue": ui.attach.queue(),
+                "attached_sessions": ui.attach.status()["sessions"],
+                "pool": ui.attach.status()["pool"],
+            })),
+        },
+        Ask::AttachedRunCancel { run } => Err(format!("no run {}", short(run, 64))),
+        Ask::AttachedRunResume { run_id } => Err(format!("no run {}", short(run_id, 64))),
         Ask::Attach {
             claim,
             label,

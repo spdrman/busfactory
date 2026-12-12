@@ -45,6 +45,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow session-transcript` | `session_transcript`: a run's transcript and the session log, redacted | yes |
 | `--allow permission` | `session_permission`: answer a permission prompt, only in a session started with `--control-permission` | yes |
 | `--allow attach` | `busfactory_attach`, `next_step`, `step_result`: attach an open agent session to a live session and run steps on it, only in a session started with `--control-attach` (see Attached sessions) | yes |
+| `--allow attach-run` | `attached_workflow_run`, `attached_workflow_status`, `attached_workflow_cancel`, `attached_workflow_resume`: start, watch, cancel and resume a workflow run whose steps all go to this attached session, only in a session started with `--control-attach` (see Attached sessions) | yes |
 | `--allow present` | `session_present` and `workflow_show_in_session`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
@@ -283,7 +284,7 @@ claude plugin install busfactory@busfactory
 
 The plugin lives in `integrations/claude-code/busfactory/`. Its `.mcp.json` starts `bin/bf-mcp.sh`, which runs `busfactory mcp --client-name claude-<pid>`, so every Claude process gets its own client name and two sessions never collide on it (the session takes one connection per name). The wrapper uses the `busfactory` on your PATH, or `BUSFACTORY_BIN`.
 
-By default it grants `session-list`, `session-status`, `session-send`, `session-command`, `session-cancel`, `session-transcript`, `permission`, `attach` and `present`; `BUSFACTORY_MCP_CAPS` (comma separated) replaces that list. `session_list` and `session_status` need no accept. What acts on the session waits for you at the busfactory keyboard: type `/attach control present on` for panels, `/attach control attach on` for attached steps and `/attach control permission on` if you want a client to answer permission prompts, then accept the first request from `claude-<pid>` in the pop-up. One controller at a time: `session_send`, `session_command`, cancel, permission, `session_transcript` and panels (`session_present`) take the slot, and `session_list`, `session_status` and attach never do. The plugin also ships a skill that tells Claude all of this. `tools/release-gate/check-claude-plugin.sh` checks the manifests, the wrapper and that every capability it grants is one `--allow` accepts.
+By default it grants `session-list`, `session-status`, `session-send`, `session-command`, `session-cancel`, `session-transcript`, `permission`, `attach`, `present` and `attach-run`; `BUSFACTORY_MCP_CAPS` (comma separated) replaces that list. `session_list` and `session_status` need no accept. What acts on the session waits for you at the busfactory keyboard: type `/attach control present on` for panels, `/attach control attach on` for attached steps and `/attach control permission on` if you want a client to answer permission prompts, then accept the first request from `claude-<pid>` in the pop-up. One controller at a time: `session_send`, `session_command`, cancel, permission, `session_transcript` and panels (`session_present`) take the slot, and `session_list`, `session_status` and attach never do. The plugin also ships a skill that tells Claude all of this. `tools/release-gate/check-claude-plugin.sh` checks the manifests, the wrapper and that every capability it grants is one `--allow` accepts.
 
 ## Attached sessions (Phase 1 spike, #322)
 
@@ -358,6 +359,8 @@ registered session matches fails at once rather than waiting for ever. `attach_t
 to the queue and another session takes it, once. A second drop fails the step, and a late answer from the session that dropped
 is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
 those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
+
+**Start, watch, cancel and resume from the attached session (#531).** With `--allow attach-run` the attached agent has four more tools: `attached_workflow_run {name, input?}` starts a workflow whose steps all run on its own session, `attached_workflow_status {run?}` reads each step's state, the step it holds and the pool (read-only, and not counted as a change), `attached_workflow_cancel {run}` drops the steps not yet started and interrupts the one it holds, and `attached_workflow_resume {run_id}` carries a stopped run on from its journal. They go down to the live session as one request each (`attached_run`, `attached_run_status`, `attached_run_cancel`, `attached_run_resume`) and call the same run host as the keyboard's `/workflow run`, so the run is journaled and resumable. They need `--control-attach` and an accepted attachment, and answer `not attached` or `this session was not started with --control-attach` otherwise. A start, a cancel and a resume ask the user first like `workflow_run` does (retype the workflow name, or the session's id for a cancel or a resume), with no cost cap field since attached steps are not counted against the cap. While a step is in flight on the attachment, a start and a resume are refused as `would loop`, here and again in the session; status and cancel are not, so the agent can still watch and stop a run mid-step. `workflow_run` names its refusal of an attached workflow and points at `attached_workflow_run`. `attach-run` is the keyboard's to grant: a client cannot switch it on for itself.
 
 The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
 `attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
@@ -604,6 +607,10 @@ These are listed by the server and no single `busfactory` command stands behind 
 | `step_ack` | `--allow attach` | says the step has begun |
 | `step_result` | `--allow attach` | answers the step |
 | `step_tool_call` | `--allow attach` | reports one tool call made for the step |
+| `attached_workflow_run` | `--allow attach-run` | starts a workflow whose steps run on the attached session (asks first) |
+| `attached_workflow_status` | `--allow attach-run` | each step's state of an attached run, and the pool; read-only |
+| `attached_workflow_cancel` | `--allow attach-run` | cancels an attached run (asks first) |
+| `attached_workflow_resume` | `--allow attach-run` | carries on an attached run from its journal (asks first) |
 
 ## Limits and the audit log
 
