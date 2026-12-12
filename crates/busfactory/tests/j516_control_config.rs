@@ -314,7 +314,7 @@ fn j516_a_project_file_cannot_switch_control_on() {
     let shown: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         shown["control"],
-        json!({"present": false, "attach": false, "permission": false, "mcp_allow": []})
+        json!({"present": false, "attach": false, "permission": false, "mcp_allow": [], "attach_capacity_max": null})
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("[control] is user-only"), "{err}");
