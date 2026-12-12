@@ -1341,6 +1341,14 @@ From measured or recorded gaps. Proposals only, no issues filed.
 
 **What is left.** The command still needs a host with no lead to receive it (#530).
 
+## #538 a resume grant belongs to its journal
+
+**Context.** In the leadless host a resume was a grant parked on the schedule under the workflow's name, and the next start of that workflow took it. A plain `/workflow run` of the same workflow in that window carried on the old journal instead of starting a new one, and a second resume of a different journal replaced the first one's grant. The pattern was already there before #530.
+
+**Decision.** `resume_without_lead` no longer parks anything: the grant is handed to the run it starts, which makes it the journal's own. `host::run` takes the grants as an argument, and `Schedule::take` hands over what the command line left, with a flag for whether a resume may be taken. A start with no lead passes false, so it ignores a pending resume; the workflow tool, which is what the command line's `--resume` is for, passes true. The cleanup of a refused resume's grant is gone because there is nothing left to clean up.
+
+**Alternatives.** Leave it and document the window in docs/MCP.md. Expire the grant after a few seconds (a timing guess that still lets a start in the window take it).
+
 ## #539 an unpinned show does not replace a pinned pane
 
 **Context.** `open_flow` always set the one `flow`, so `workflow_show_in_session` without `pin`, or `/workflow show`, threw away a pinned pane, and Esc or the client leaving then closed what was left. The pinned heading also never said how to get rid of the pane, and the TUI had no recording path for the animated GIF the repo rule asks for.

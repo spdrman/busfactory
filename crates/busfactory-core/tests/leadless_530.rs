@@ -521,3 +521,80 @@ async fn pulled(rig: &Rig) {
     }
     panic!("the client never pulled the step");
 }
+
+/// A session that went down with its step in flight, in `dir`; the journal it left behind.
+fn went_down(dir: tempfile::TempDir) -> (tempfile::TempDir, uuid::Uuid) {
+    let before: Vec<_> = std::fs::read_dir(dir.path().join("runs"))
+        .map(|d| d.map(|e| e.unwrap().file_name()).collect())
+        .unwrap_or_default();
+    let dir = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = rt.block_on(async {
+            let rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Silent);
+            let stop = CancellationToken::new();
+            let run = rig.tool.run_without_lead("att", "the login bug", &stop);
+            listed_as(&rig, run, "running").await;
+            held(&rig).await;
+            rig.dir
+        });
+        drop(rt);
+        dir
+    })
+    .join()
+    .unwrap();
+    let journal = std::fs::read_dir(dir.path().join("runs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .find(|n| !before.contains(n))
+        .unwrap()
+        .to_string_lossy()
+        .parse()
+        .unwrap();
+    (dir, journal)
+}
+
+#[tokio::test]
+async fn j538_a_plain_start_leaves_a_resume_grant_for_its_own_journal_alone() {
+    let (dir, journal) = std::thread::spawn(|| went_down(tempfile::tempdir().unwrap()))
+        .join()
+        .unwrap();
+    let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
+    let stop = CancellationToken::new();
+    // A plain start goes first and so reaches the scheduler first; the resume grant is in place
+    // before either one has run.
+    let plain = rig.tool.run_without_lead("att", "a fresh task", &stop);
+    let resumed = rig.tool.resume_without_lead(journal, &[("find".into(), false)], &stop).unwrap();
+    said(&mut rig).await.unwrap();
+    said(&mut rig).await.unwrap();
+    let plain = listed_as(&rig, plain, "completed").await;
+    let resumed = listed_as(&rig, resumed, "completed").await;
+    assert_ne!(
+        plain.journal,
+        Some(journal),
+        "the plain start took the resume grant and carried on a journal it was never asked to"
+    );
+    assert_eq!(
+        resumed.journal,
+        Some(journal),
+        "the resume still carried on its own journal"
+    );
+}
+
+#[tokio::test]
+async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
+    let (dir, first) = std::thread::spawn(|| went_down(tempfile::tempdir().unwrap()))
+        .join()
+        .unwrap();
+    let (dir, second) = std::thread::spawn(move || went_down(dir)).join().unwrap();
+    let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
+    let stop = CancellationToken::new();
+    let a = rig.tool.resume_without_lead(first, &[("find".into(), false)], &stop).unwrap();
+    let b = rig.tool.resume_without_lead(second, &[("find".into(), false)], &stop).unwrap();
+    said(&mut rig).await.unwrap();
+    said(&mut rig).await.unwrap();
+    assert_eq!(listed_as(&rig, a, "completed").await.journal, Some(first));
+    assert_eq!(listed_as(&rig, b, "completed").await.journal, Some(second));
+}
