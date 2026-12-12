@@ -1298,3 +1298,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** Only a "more lines" hint, with no scrolling (simpler, but the end of the row can't be read from the dashboard). Opening the row in the transcript view (no size limit, but one click more).
 
 **What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.
+
+## #529 /workflow run on an all-attached workflow
+
+**Context.** `/workflow run` refused every workflow with "needs a lead, and no account is set up" before it looked at the steps, so a workflow made only of attached steps could not start on a fresh install, from the keyboard or through `session_command`.
+
+**Decision.** The workflow rows carry an `all_attached` bit (every step is `runtime = "attached"`), the dashboard's `Env` lists those names, and the `/workflow` handler lets them through as a `workflow` command without the lead and account checks. A mixed workflow is refused as before.
+
+**Alternatives.** A separate `/attach run <workflow>` command (clear intent, but a second way to start the same thing). Checking for an accepted attachment in the parser (the attach state lives in the terminal loop, not in the graph the parser reads, so the run host keeps that refusal).
+
+**What is left.** The command still needs a host with no lead to receive it (#530).

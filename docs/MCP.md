@@ -359,6 +359,8 @@ to the queue and another session takes it, once. A second drop fails the step, a
 is refused, so a step is never held by two sessions. The cost and turn limits do not reach an attached step (its session owns
 those); `busfactory mcp`'s `workflow_run` still refuses a workflow with an attached step.
 
+`/workflow run <name> <input>` (and `/workflow <name> <input>`) on a workflow whose every step has `runtime = "attached"` is no longer refused for want of a lead or a provider account (#529): the parser reads the workflow's steps, and an all-attached one goes straight through as a `workflow` command, so a fresh install with only the built-in `fake` account gets past it. A workflow with even one other step still needs a lead and an account. The parser does not check for an accepted attachment; the run host keeps refusing with "nothing was started" when the session has none.
+
 The queue (each attached step, its state, the session it is on, its attempts) is in the `session_status` answer as
 `attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
 refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with
