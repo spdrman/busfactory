@@ -23,7 +23,7 @@ const TOOLS: [(&str, &str, &str); 7] = [
     ("step_ack", "attach", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
     ("step_tool_call", "attach", "Report one tool call you made for the step you hold, by tool name only (no arguments, no output). Optional, and what you report is labelled as reported by you. If the user cancelled the step the answer says interrupt: stop work on it."),
     ("session_present", "present", "Show the user a message or a small table on a read-only panel of the busfactory screen. The first panel waits for the user's yes at the busfactory keyboard. It never opens a screen with live keys and never takes the focus."),
-    ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. The answer carries the same numbers as data. Same rules as session_present."),
+    ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
 fn input_schema(tool: &str) -> Value {
@@ -51,7 +51,10 @@ fn input_schema(tool: &str) -> Value {
             json!({ "title": string, "message": string, "columns": list, "rows": { "type": "array", "items": list } }),
             vec!["title"],
         ),
-        "workflow_show_in_session" => (json!({ "name": string, "run": string }), vec!["name"]),
+        "workflow_show_in_session" => (
+            json!({ "name": string, "run": string, "pin": { "type": "boolean" } }),
+            vec!["name"],
+        ),
         _ => (json!({}), vec![]),
     };
     json!({
@@ -257,7 +260,17 @@ impl Server {
                 })
             }
             "workflow_show_in_session" => {
-                let m = arguments(name, args, &["name"], &["run"])?;
+                let m = arguments(name, args, &["name"], &["run", "pin"])?;
+                let pin = match m.get("pin") {
+                    None => false,
+                    Some(Value::Bool(b)) => *b,
+                    Some(_) => {
+                        return Err(ErrorData::invalid_params(
+                            format!("{name}: pin must be a boolean"),
+                            None,
+                        ))
+                    }
+                };
                 use busfactory_core::workflow::distribution::{distribution, flow, panel};
                 // With `run` the plan is the one the run was pinned to and the panel carries each
                 // step's state; the run has to be a scheduled run of this server and of that workflow.
@@ -302,6 +315,8 @@ impl Server {
                     }
                 };
                 shown = Some(numbers);
+                // Pinned, the screen keeps the diagram through Esc until the user unpins it (#528).
+                diagram["pin"] = pin.into();
                 self.redactor.redact_json(&mut diagram);
                 let cell = |v: &Value| self.redactor.redact(v.as_str().unwrap_or("")).into_owned();
                 json!({

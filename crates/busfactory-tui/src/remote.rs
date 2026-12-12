@@ -89,7 +89,9 @@ fn effect(m: &Msg) -> Effect {
                 }
             }
             // The loop answers these with a screen.
-            Command::WorkflowFile(WorkflowFile::List | WorkflowFile::Show(_))
+            Command::WorkflowFile(
+                WorkflowFile::List | WorkflowFile::Show(_) | WorkflowFile::Pin(_) | WorkflowFile::Unpin,
+            )
             | Command::Runs(_)
             | Command::Sessions(_) => Effect::Keys,
             Command::CloseModal | Command::OpenHelp => Effect::Screen,
@@ -176,6 +178,13 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
         };
         if has(|c| matches!(c, Command::OpenScreen(Screen::ConfirmCancel(_)))) {
             "session_cancel cancels a worker, the lead's confirmation stays the keyboard's"
+        } else if has(|c| {
+            matches!(
+                c,
+                Command::WorkflowFile(WorkflowFile::Pin(_) | WorkflowFile::Unpin)
+            )
+        }) {
+            "workflow_show_in_session with pin (--allow present) pins a workflow"
         } else if has(|c| matches!(c, Command::WorkflowFile(WorkflowFile::Save { .. }))) {
             "workflow_create and workflow_update (--allow write) cover it"
         } else if has(|c| matches!(c, Command::CreateHandoff { .. })) {

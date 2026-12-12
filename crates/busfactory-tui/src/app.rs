@@ -331,21 +331,36 @@ pub fn terminal_events<G: Graph>(
                 let dashboard =
                     matches!(cx.keys(), Ctx::Prompt | Ctx::Cards | Ctx::Log | Ctx::Rail)
                         && ui.prompt.popup.is_none();
+                // A pinned pane (#528) is left by /workflow unpin only: Esc is the menus' and the
+                // prompt's, F6 gives the pane PgUp, PgDn and Ctrl+O, F7 folds it to one line.
                 if let Some(flow) = ui.flow.as_mut().filter(|_| dashboard) {
+                    let keys = !flow.pinned || (flow.focused && !flow.collapsed);
                     match key.code {
-                        KeyCode::Esc => {
+                        KeyCode::F(6) if flow.pinned => {
+                            flow.focused = !flow.focused;
+                            continue;
+                        }
+                        KeyCode::F(7) if flow.pinned => {
+                            flow.collapsed = !flow.collapsed;
+                            continue;
+                        }
+                        KeyCode::Esc if flow.pinned && flow.focused => {
+                            flow.focused = false;
+                            continue;
+                        }
+                        KeyCode::Esc if !flow.pinned => {
                             let came_with = flow.client.take();
                             ui.flow = None;
                             ui.presented
                                 .take_if(|p| came_with.as_ref() == Some(&p.client));
                             continue;
                         }
-                        KeyCode::Char('o') if key.ctrl => {
+                        KeyCode::Char('o') if key.ctrl && keys => {
                             flow.expanded = !flow.expanded;
                             flow.scroll = None;
                             continue;
                         }
-                        KeyCode::PageUp | KeyCode::PageDown => {
+                        KeyCode::PageUp | KeyCode::PageDown if keys => {
                             flow.page(key.code == KeyCode::PageDown);
                             continue;
                         }

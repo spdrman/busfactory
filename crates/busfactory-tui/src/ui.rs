@@ -559,6 +559,40 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
     widgets::legend(buf, a.legend, v.header, th);
     let marks = widgets::rail(buf, a.rail, v.rail, th);
     let cen = match sc.flow {
+        // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
+        // usual diagram (#528).
+        Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
+            let line = Rect {
+                height: 1,
+                ..a.centre
+            };
+            let steps = |s: &str| flow.steps.iter().filter(|x| x.status.as_deref() == Some(s)).count();
+            let mut about = format!(" {} {} steps", th.g("·"), flow.steps.len());
+            if let Some(state) = &flow.state {
+                about.push_str(&format!(" {} {state}", th.g("·")));
+            }
+            for s in ["running", "done", "failed", "held"] {
+                if steps(s) > 0 {
+                    about.push_str(&format!(" {} {} {s}", th.g("·"), steps(s)));
+                }
+            }
+            about.push_str(&format!(" {} F7 opens", th.g("·")));
+            let x = widgets::put(
+                buf,
+                line,
+                1,
+                0,
+                &format!("pinned {}", flow.name),
+                Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+            );
+            widgets::put(buf, line, x, 0, &about, Style::new().fg(th.dim_text));
+            let rest = Rect {
+                y: a.centre.y + 1,
+                height: a.centre.height.saturating_sub(1),
+                ..a.centre
+            };
+            crate::diagram::centre(buf, rest, v, th, (a.compact, c.cards_x, c.tick))
+        }
         Some(flow) => {
             crate::diagram::workflow(buf, a.centre, flow, th);
             Centre {

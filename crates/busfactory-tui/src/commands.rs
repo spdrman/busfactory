@@ -896,6 +896,12 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             out,
             Command::WorkflowFile(WorkflowFile::Show(rest.to_owned())),
         ),
+        "pin" if rest.is_empty() => need(c, "a workflow name"),
+        "pin" => command(
+            out,
+            Command::WorkflowFile(WorkflowFile::Pin(rest.to_owned())),
+        ),
+        "unpin" => command(out, Command::WorkflowFile(WorkflowFile::Unpin)),
         "save" => {
             let (mut name, mut user, mut force) = (None, false, false);
             for word in rest.split_whitespace() {

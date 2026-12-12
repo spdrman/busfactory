@@ -53,10 +53,20 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
     // diagram, which stays.
     let scheduled = |name: &str| found(name).is_some_and(|w| w.runner() == Ok("scheduler"));
     match m.inner() {
-        Msg::Command(Command::WorkflowFile(WorkflowFile::Show(name))) => {
+        Msg::Command(Command::WorkflowFile(WorkflowFile::Unpin)) => {
+            // Only a pinned pane is unpinned; a transient diagram is closed with Esc.
+            ui.flow.take_if(|f| f.pinned);
+        }
+        Msg::Command(Command::WorkflowFile(
+            op @ (WorkflowFile::Show(name) | WorkflowFile::Pin(name)),
+        )) => {
             let Some(plan) = found(name).and_then(|w| w.text).and_then(|text| {
                 workflow::distribution::plan_with_roster(&text, name, &roster(app))
             }) else {
+                if matches!(op, WorkflowFile::Pin(_)) {
+                    let said = format!("no workflow named {name} to pin (/workflow list)");
+                    ui.toast = Some((said, std::time::Instant::now()));
+                }
                 return;
             };
             let mut flow = workflow::distribution::flow(&plan, None);
@@ -74,6 +84,7 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
             if let Some(f) = files {
                 f.redactor.redact_json(&mut flow);
             }
+            flow["pin"] = matches!(op, WorkflowFile::Pin(_)).into();
             ui.open_flow(&flow, None);
         }
         Msg::Command(Command::Workflow { name, .. }) if scheduled(name) => {
@@ -113,6 +124,8 @@ pub fn apply<G: Graph>(
     let roster = roster(app);
     match op {
         WorkflowFile::List => vec![loaded(None, None), open(Screen::Workflows)],
+        // Drawn by `follow`, which has the screen; nothing to load.
+        WorkflowFile::Pin(_) | WorkflowFile::Unpin => Vec::new(),
         WorkflowFile::Show(name) => {
             let Some(found) = workflow::list(&files.dirs)
                 .into_iter()
