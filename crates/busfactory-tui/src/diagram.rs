@@ -858,5 +858,11 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     if !view.pinned {
         about.push_str(&format!(" {} Esc", th.g("·")));
     }
+    // A part that does not fit is left out whole, so the line never ends mid-word (#539).
+    let sep = format!(" {} ", th.g("·"));
+    while about.chars().count() > usize::from(head.width.saturating_sub(x)) {
+        let Some(cut) = about.rfind(&sep) else { break };
+        about.truncate(cut);
+    }
     widgets::put(buf, head, x, 0, &about, Style::new().fg(th.dim_text));
 }
