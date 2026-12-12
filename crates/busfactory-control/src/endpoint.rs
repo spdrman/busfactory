@@ -367,6 +367,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 cwd: v.get("cwd").and_then(Value::as_str).map(str::to_owned),
                 requires: strings(v.get("requires")),
                 model: v.get("model").and_then(Value::as_str).map(str::to_owned),
+                capacity: v.get("capacity").and_then(Value::as_u64).and_then(|c| usize::try_from(c).ok()),
             },
             true,
             false,

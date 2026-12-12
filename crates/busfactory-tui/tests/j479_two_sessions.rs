@@ -64,6 +64,7 @@ fn attach_ask() -> Ask {
         cwd: Some("~/work/app".into()),
         requires: vec![],
         model: None,
+        capacity: None,
     }
 }
 
@@ -122,6 +123,7 @@ fn j479_the_status_answer_says_how_many_sessions_are_attached() {
     }
     let status = call_as(&mut r, "claude-a", Ask::Status).unwrap();
     assert_eq!(status["attached_sessions"], 2, "{status}");
+    assert_eq!(status["attached_capacity"], 2, "two sessions of capacity 1: {status}");
     deliver(
         &mut r,
         Remote::Disconnected {

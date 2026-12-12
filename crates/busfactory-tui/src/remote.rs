@@ -426,6 +426,8 @@ pub fn status<G: Graph>(
         "attached_queue": attach.queue(),
         // How many sessions are attached and in the pool right now: `workflow plan` reads it.
         "attached_sessions": attach.status()["pool"].as_array().map_or(0, Vec::len),
+        // What they can hold at once between them (each one's capacity, #532): the plan's width is counted in it.
+        "attached_capacity": attach.status()["pool"].as_array().map_or(0, |p| p.iter().filter_map(|s| s["capacity"].as_u64()).sum::<u64>()),
     })
 }
 
@@ -880,12 +882,13 @@ fn attached<G: Graph>(
             cwd,
             requires,
             model,
+            capacity,
         } => {
             match ui.attach.request_attach(
                 client,
                 label.as_deref(),
                 lineage,
-                (*pid, cwd.as_deref(), model.as_deref(), None),
+                (*pid, cwd.as_deref(), model.as_deref(), *capacity),
                 requires,
                 claim.as_deref(),
                 now,

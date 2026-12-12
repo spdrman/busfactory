@@ -78,6 +78,7 @@ fn attach_ask() -> Ask {
         cwd: Some("~/work/app".into()),
         requires: vec![],
         model: None,
+        capacity: None,
     }
 }
 

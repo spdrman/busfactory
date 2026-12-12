@@ -1290,3 +1290,13 @@ From measured or recorded gaps. Proposals only, no issues filed.
 **Alternatives.** Only a "more lines" hint, with no scrolling (simpler, but the end of the row can't be read from the dashboard). Opening the row in the transcript view (no size limit, but one click more).
 
 **What is left.** A tooltip pinned with `Space` has no keyboard scroll, because any key closes it.
+
+## D-532: an attached session declares its capacity, and the config caps it (#532)
+
+**Context.** The pool already knew a per-session capacity (#479), but the registry always registered 1 and `dispatch` allowed one open step per client, so a workflow with parallel lanes queued lane by lane through one attached session, even though that session can run sub-agents.
+
+**Decision.** `busfactory_attach` takes `capacity` (a whole number, 1 or more). The registry clamps it to `[control] attach_capacity_max` (16 without it), shows both numbers on the accept prompt, keeps it in the grant so a resume registers the same capacity, and registers the session in the pool with it. `dispatch` and the workflow's free-check count open steps against that capacity. `next_step` keeps handing out one step per call. The live status carries `attached_capacity` (the sum), and the plan's `available` reads it, so a plan that needs four lanes is not short when one session holds four.
+
+**Alternatives.** N attached sessions, one per lane (still works, but every one needs its own accept). A `fan_out = N` field on an attached step that tells the agent to split its work (busfactory cannot journal or cancel the sub-agents). `next_step` returning a batch of steps (a bigger protocol change, and `step_result` is per token already).
+
+**What is left.** `/attach cancel` ends the oldest open step only. `widest` still counts one lane for a workflow with no routes, because the chain runner runs those in sequence.

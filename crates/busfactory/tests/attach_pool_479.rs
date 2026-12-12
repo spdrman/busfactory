@@ -601,7 +601,7 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2})));
+                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2, "attached_capacity": 2})));
             }
         }
     });

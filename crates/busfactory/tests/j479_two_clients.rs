@@ -106,8 +106,8 @@ async fn session_loop(
                     let client = client.as_str();
                     let now = Instant::now();
                     let out = match ask {
-                        Ask::Attach { label, lineage, pid, cwd, requires, model, claim } => {
-                            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref(), None), &requires, claim.as_deref(), now)
+                        Ask::Attach { label, lineage, pid, cwd, requires, model, claim, capacity } => {
+                            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref(), capacity), &requires, claim.as_deref(), now)
                         }
                         Ask::Resume { token } => att.resume(client, &token, now),
                         Ask::NextStep => att.next_step(client, now).inspect(|out| {

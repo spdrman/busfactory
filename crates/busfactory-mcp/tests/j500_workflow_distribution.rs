@@ -47,7 +47,7 @@ impl SessionLink for Fake {
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
             Some("status") => {
-                Ok(json!({"attached_sessions": self.attached, "attached_queue": self.queue}))
+                Ok(json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}))
             }
             _ => {
                 self.sent.lock().unwrap().push(request);
