@@ -3,7 +3,7 @@
 //! session, and the report lands on the session log. These run it on the scheduler and on the chain
 //! runner against a scripted attached client, with no provider account behind it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -75,8 +75,11 @@ impl SchedulePort for Port {
 
 struct Rig {
     tool: Arc<RunWorkflow>,
-    /// Whether the scripted client answers the steps it pulls; a test can flip it.
-    answering: Arc<AtomicBool>,
+    /// How many steps the session has been asked to hold.
+    asked: Arc<AtomicUsize>,
+    /// How many of those the session has seen cancelled.
+    cancelled: Arc<AtomicUsize>,
+    states: Arc<Mutex<String>>,
     orch: Arc<Orchestrator>,
     rx: mpsc::Receiver<Msg>,
     prompts: Arc<Mutex<Vec<String>>>,
@@ -90,11 +93,23 @@ enum Client {
     Answers,
     Silent,
     NotAccepted,
+    /// Pulls the step it is handed and never answers it.
+    Holds,
 }
 
 /// The session loop in miniature: it owns the registry and plays the one attached client.
 fn rig(wf: &str, scheduled: bool, limits: Limits, client: Client) -> Rig {
-    let dir = tempfile::tempdir().unwrap();
+    rig_in(tempfile::tempdir().unwrap(), wf, scheduled, limits, client)
+}
+
+/// The same, in a project directory that already exists (a second session on the same journals).
+fn rig_in(
+    dir: tempfile::TempDir,
+    wf: &str,
+    scheduled: bool,
+    limits: Limits,
+    client: Client,
+) -> Rig {
     let wfs = dir.path().join(".busfactory/workflows");
     std::fs::create_dir_all(&wfs).unwrap();
     std::fs::write(wfs.join("att.toml"), wf).unwrap();
@@ -122,8 +137,15 @@ fn rig(wf: &str, scheduled: bool, limits: Limits, client: Client) -> Rig {
     let (to, mut from) = mpsc::channel::<Dispatch>(8);
     let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = prompts.clone();
-    let answering = Arc::new(AtomicBool::new(client == Client::Answers));
-    let answers = answering.clone();
+    let answers = client == Client::Answers;
+    let holds = client == Client::Holds;
+    let mut held_one = false;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let stopped = cancelled.clone();
+    let states: Arc<Mutex<String>> = Arc::default();
+    let said_states = states.clone();
     let session = tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(5));
         loop {
@@ -138,11 +160,27 @@ fn rig(wf: &str, scheduled: bool, limits: Limits, client: Client) -> Rig {
             }
             let now = Instant::now();
             att.settle(now);
-            if answers.load(Ordering::SeqCst) {
+            *said_states.lock().unwrap() = format!(
+                "{:?}",
+                att.steps().iter().map(|s| s.state).collect::<Vec<_>>()
+            );
+            counted.store(att.steps().len(), Ordering::SeqCst);
+            stopped.store(
+                att.steps()
+                    .iter()
+                    .filter(|s| s.state == StepState::Cancelled)
+                    .count(),
+                Ordering::SeqCst,
+            );
+            if (answers || holds) && !held_one {
                 if let Ok(pulled) = att.next_step("claude-code", now) {
                     if let Some(p) = pulled["step"]["prompt"].as_str() {
                         seen.lock().unwrap().push(p.to_owned());
                         let token = pulled["step"]["token"].as_str().unwrap().to_owned();
+                        if holds {
+                            held_one = true;
+                            continue;
+                        }
                         let said = format!("found it in step {}", seen.lock().unwrap().len());
                         att.step_result("claude-code", &token, "done", &said, now)
                             .unwrap();
@@ -170,7 +208,9 @@ fn rig(wf: &str, scheduled: bool, limits: Limits, client: Client) -> Rig {
     ));
     Rig {
         tool,
-        answering,
+        asked,
+        cancelled,
+        states,
         orch,
         rx,
         prompts,
@@ -315,50 +355,113 @@ async fn listed_as(rig: &Rig, run: RunId, state: &str) -> LeadlessRun {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("run {run:?} never became {state}: {:?}", rig.tool.leadless_runs());
+    panic!(
+        "run {run:?} never became {state}: {:?}",
+        rig.tool.leadless_runs()
+    );
 }
 
 #[tokio::test]
 async fn a_cancel_by_run_id_stops_that_run_and_queues_the_interrupt_for_its_step() {
-    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
+    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Holds);
     let stop = CancellationToken::new();
     let run = rig.tool.run_without_lead("att", "x", &stop);
     listed_as(&rig, run, "running").await;
-    assert!(!rig.tool.cancel_run(RunId::new()), "an id nobody holds is not a run");
+    pulled(&rig).await;
+    assert!(
+        !rig.tool.cancel_run(RunId::new()),
+        "an id nobody holds is not a run"
+    );
     assert!(rig.tool.cancel_run(run));
     let ended = said(&mut rig).await.unwrap();
     assert!(ended.contains("cancelled"), "{ended}");
     let gone = listed_as(&rig, run, "cancelled").await;
-    assert!(gone.journal.is_some(), "the journal is kept, so it can be resumed");
-    assert!(!rig.tool.cancel_run(run), "a finished run is not live any more");
-    let Rig { tool, session, .. } = rig;
-    drop(tool);
-    let att = session.await.unwrap();
-    assert_eq!(att.steps().last().unwrap().state, StepState::Cancelled);
+    assert!(
+        gone.journal.is_some(),
+        "the journal is kept, so it can be resumed"
+    );
+    assert!(
+        !rig.tool.cancel_run(run),
+        "a finished run is not live any more"
+    );
+    interrupted(&rig).await;
 }
 
 #[tokio::test]
-async fn a_stopped_run_is_resumed_by_its_journal_id_and_carries_on() {
-    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
-    let stop = CancellationToken::new();
-    let first = rig.tool.run_without_lead("att", "the login bug", &stop);
-    listed_as(&rig, first, "running").await;
-    rig.tool.cancel_run(first);
-    said(&mut rig).await.unwrap();
-    let journal = listed_as(&rig, first, "cancelled").await.journal.unwrap();
+async fn a_run_whose_session_went_down_is_resumed_by_its_journal_id_and_carries_on() {
+    // The first session dies with its step in flight: its runtime is dropped, so the journal is left
+    // as it was.
+    let dir = std::thread::spawn(|| {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = rt.block_on(async {
+            let rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
+            let stop = CancellationToken::new();
+            let run = rig.tool.run_without_lead("att", "the login bug", &stop);
+            listed_as(&rig, run, "running").await;
+            held(&rig).await;
+            rig.dir
+        });
+        drop(rt);
+        dir
+    })
+    .join()
+    .unwrap();
+    let journal: uuid::Uuid = std::fs::read_dir(dir.path().join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .parse()
+        .unwrap();
 
-    rig.answering.store(true, Ordering::SeqCst);
-    let second = rig.tool.resume_without_lead(journal, &stop).unwrap();
-    assert_ne!(first, second, "a resume is a new handle on the same journal");
+    let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
+    let stop = CancellationToken::new();
+    let run = rig
+        .tool
+        .resume_without_lead(journal, &[("find".into(), false)], &stop)
+        .unwrap();
     let report = said(&mut rig).await.unwrap();
     assert!(report.contains("completed"), "{report}");
-    let done = listed_as(&rig, second, "completed").await;
-    assert_eq!(done.journal, Some(journal));
+    let done = listed_as(&rig, run, "completed").await;
+    assert_eq!(
+        done.journal,
+        Some(journal),
+        "it carried on the same journal"
+    );
     assert_eq!(done.workflow, "att");
+    assert_eq!(
+        rig.prompts.lock().unwrap().len(),
+        2,
+        "the step that was in flight ran again (it did not apply) and the next one followed"
+    );
     assert!(
-        rig.tool.resume_without_lead(uuid::Uuid::now_v7(), &stop).is_err(),
+        rig.tool
+            .resume_without_lead(uuid::Uuid::now_v7(), &[], &stop)
+            .is_err(),
         "a journal that is not there is refused"
     );
+}
+
+#[tokio::test]
+async fn a_cancelled_run_is_not_carried_on() {
+    let mut rig = rig(ATTACHED, true, Limits::default(), Client::Silent);
+    let stop = CancellationToken::new();
+    let run = rig.tool.run_without_lead("att", "x", &stop);
+    listed_as(&rig, run, "running").await;
+    held(&rig).await;
+    rig.tool.cancel_run(run);
+    said(&mut rig).await.unwrap();
+    let journal = listed_as(&rig, run, "cancelled").await.journal.unwrap();
+    let why = rig
+        .tool
+        .resume_without_lead(journal, &[], &stop)
+        .unwrap_err();
+    assert!(why.contains("cancelled"), "{why}");
 }
 
 #[tokio::test]
@@ -371,10 +474,50 @@ async fn the_status_lists_the_runs_oldest_first_with_where_each_one_is() {
     let done = listed_as(&rig, one, "completed").await;
     assert_eq!(done.workflow, "att");
     assert!(done.journal.is_some());
-    let two = rig.tool.run_without_lead("nothing-by-this-name", "b", &stop);
+    let two = rig
+        .tool
+        .run_without_lead("nothing-by-this-name", "b", &stop);
     said(&mut rig).await.unwrap_err();
     let runs = rig.tool.leadless_runs();
     assert_eq!(runs.iter().map(|r| r.run).collect::<Vec<_>>(), [one, two]);
     assert_eq!(runs[1].state, "failed");
     assert_eq!(runs[1].journal, None);
+}
+
+/// Waits until the session holds a step, so a cancel has one to interrupt.
+async fn held(rig: &Rig) {
+    for _ in 0..400 {
+        if rig.asked.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the session was never asked for a step");
+}
+
+/// Waits until the session has cancelled the step, so a resume does not find it still in flight.
+async fn interrupted(rig: &Rig) {
+    for _ in 0..400 {
+        if rig.cancelled.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "the session never cancelled the step: {} asked {} prompts {:?}",
+        rig.states.lock().unwrap(),
+        rig.asked.load(Ordering::SeqCst),
+        rig.prompts.lock().unwrap()
+    );
+}
+
+/// Waits until the client has pulled its step, so a cancel finds it in flight.
+async fn pulled(rig: &Rig) {
+    for _ in 0..400 {
+        if !rig.prompts.lock().unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the client never pulled the step");
 }

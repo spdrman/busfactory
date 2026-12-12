@@ -1299,7 +1299,9 @@ From measured or recorded gaps. Proposals only, no issues filed.
 
 **Alternatives.** A scripted dispatcher lead (smaller, but a hidden fake agent in the run tree). The attached session as the lead of its own workflow over MCP (needs the MCP start tool of #531).
 
-**What is left.** There is no card for the run on the dashboard yet, only the attach queue in `session_status`, and a cancel from the keyboard does not reach it (it ends with the session).
+**Run handle (added for #531).** `run_without_lead` returns a run id at once instead of running to the end. The session keeps one cancel token per run (a child of the session's, so the end of the session still stops all of them), the run's state and, once the scheduler has one, its journal id. `cancel_run`, `leadless_runs` and `resume_without_lead` work from that list. A resume takes the journal id, not the handle, because the journal outlives the session. The state label is the scheduler's, with `failed` for a run that was refused before it started.
+
+**What is left.** There is no card for the run on the dashboard yet, only the attach queue in `session_status`, and no keyboard command cancels it by id (the MCP tools of #531 do).
 
 ## #529 /workflow run on an all-attached workflow
 
