@@ -102,6 +102,7 @@ fn attach_ask() -> Ask {
         cwd: Some("~/work/app".into()),
         requires: vec![],
         model: None,
+        capacity: None,
     }
 }
 
@@ -125,10 +126,10 @@ fn claimed(mut ask: Ask, given: Option<&str>) -> Ask {
 }
 
 fn stranger_attach() -> Ask {
-    let Ask::Attach { label, lineage, cwd, requires, model, claim, .. } = attach_ask() else {
+    let Ask::Attach { label, lineage, cwd, requires, model, claim, capacity, .. } = attach_ask() else {
         unreachable!()
     };
-    Ask::Attach { label, lineage, pid: Some(999), cwd, requires, model, claim }
+    Ask::Attach { label, lineage, pid: Some(999), cwd, requires, model, claim, capacity }
 }
 
 fn screen_code(r: &Rig) -> String {

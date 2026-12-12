@@ -105,6 +105,7 @@ fn accepted(r: &mut Rig, client: &str) -> String {
         cwd: Some("~/work/app".into()),
         requires: vec![],
         model: None,
+        capacity: None,
     };
     call_as(r, client, ask.clone()).unwrap();
     let text = r

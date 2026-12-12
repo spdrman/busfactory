@@ -67,6 +67,7 @@ fn attached(r: &mut Rig) {
             cwd: None,
             requires: vec![],
             model: None,
+            capacity: None,
         },
     )
     .unwrap();

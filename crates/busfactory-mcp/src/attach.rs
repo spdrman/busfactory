@@ -17,7 +17,7 @@ use crate::{arguments, schema, text, Server, DRAFT_2020_12};
 
 /// Name, the `--allow` value that lists it, and what it says it does.
 const TOOLS: [(&str, &str, &str); 11] = [
-    ("busfactory_attach", "attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached."),
+    ("busfactory_attach", "attach", "Ask to attach this agent session to the live busfactory session. The user's busfactory screen shows a code, which is not given to you: ask the user to accept it at the busfactory keyboard. Until then nothing is attached. capacity (default 1) is how many steps you can hold at once, for instance as sub-agents; the user's config caps it."),
     ("next_step", "attach", "Ask for the next step busfactory queued for this session. The step arrives as data; carry it out in your own context and answer with step_result. You may decline."),
     ("step_result", "attach", "Answer the step you were given: done, declined (with a reason) or failed, and a short summary. A late result or a used token is refused."),
     ("step_ack", "attach", "Tell busfactory you have begun the step you pulled with next_step. Once per step. If the user cancelled the step the answer says interrupt: stop work on it and do not send a result."),
@@ -35,7 +35,7 @@ fn input_schema(tool: &str) -> Value {
     let list = json!({ "type": "array", "items": string });
     let (props, required): (Value, Vec<&str>) = match tool {
         "busfactory_attach" => (
-            json!({ "label": string, "lineage": list, "requires": list, "model": string }),
+            json!({ "label": string, "lineage": list, "requires": list, "model": string, "capacity": { "type": "integer", "minimum": 1 } }),
             vec![],
         ),
         "next_step" => (
@@ -228,7 +228,20 @@ impl Server {
         let mut shown: Option<Value> = None;
         let request = match name {
             "busfactory_attach" => {
-                let m = arguments(name, args, &[], &["label", "lineage", "requires", "model"])?;
+                let m = arguments(name, args, &[], &["label", "lineage", "requires", "model", "capacity"])?;
+                // How many steps this session holds at once, each run as a sub-agent; busfactory caps it.
+                let capacity = match m.get("capacity") {
+                    None | Some(Value::Null) => None,
+                    Some(c) => match c.as_u64().filter(|n| *n >= 1) {
+                        Some(n) => Some(n),
+                        None => {
+                            return Err(ErrorData::invalid_params(
+                                "busfactory_attach: capacity is a whole number of 1 or more",
+                                None,
+                            ))
+                        }
+                    },
+                };
                 // The process that spawned this one is the agent session.
                 #[cfg(unix)]
                 let pid = Some(std::os::unix::process::parent_id());
@@ -241,6 +254,7 @@ impl Server {
                     "requires": list(self, m.get("requires")),
                     // What the client says it runs on: a routing label for `attach_to`, never a permission.
                     "model": m.get("model").and_then(Value::as_str).map(|s| self.redactor.redact(s).into_owned()),
+                    "capacity": capacity,
                     "pid": pid,
                     "cwd": std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
                 })

@@ -437,7 +437,7 @@ async fn pin_528_a_pinned_pane_follows_the_run_and_keeps_the_finished_lanes() {
                 "claude-a",
                 None,
                 &[],
-                (Some(4242), Some("/work/a"), None),
+                (Some(4242), Some("/work/a"), None, None),
                 &[],
                 None,
                 now,

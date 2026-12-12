@@ -106,8 +106,8 @@ async fn session_loop(
                     let client = client.as_str();
                     let now = Instant::now();
                     let out = match ask {
-                        Ask::Attach { label, lineage, pid, cwd, requires, model, claim } => {
-                            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref()), &requires, claim.as_deref(), now)
+                        Ask::Attach { label, lineage, pid, cwd, requires, model, claim, capacity } => {
+                            att.request_attach(client, label.as_deref(), &lineage, (pid, cwd.as_deref(), model.as_deref(), capacity), &requires, claim.as_deref(), now)
                         }
                         Ask::Resume { token } => att.resume(client, &token, now),
                         Ask::NextStep => att.next_step(client, now).inspect(|out| {
@@ -480,7 +480,7 @@ async fn j479_attach_to_model_matches_what_the_attach_request_named() {
             "claude-b",
             None,
             &[],
-            (Some(4242), Some("/work/b"), Some("opus")),
+            (Some(4242), Some("/work/b"), Some("opus"), None),
             &[],
             None,
             now,

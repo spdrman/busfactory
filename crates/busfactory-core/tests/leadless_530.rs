@@ -130,7 +130,7 @@ fn rig_in(
     if client != Client::NotAccepted {
         let now = Instant::now();
         let asked = att
-            .request_attach("claude-code", None, &[], (None, None, None), &[], None, now)
+            .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
             .unwrap();
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }

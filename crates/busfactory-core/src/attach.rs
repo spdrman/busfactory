@@ -180,6 +180,9 @@ enum Wants {
         requires: Vec<String>,
         /// The model the client declared; shown as declared, and only a routing label.
         model: String,
+        /// How many steps it will hold at once, after the config's cap, and what it asked for (#532).
+        capacity: usize,
+        asked: usize,
     },
     Present(Presented),
 }
@@ -210,6 +213,7 @@ struct Grant {
     /// Where and on what the client said it runs, so a resume registers it the same way.
     cwd: String,
     model: String,
+    capacity: usize,
     hash: [u8; 32],
     attach: bool,
     present: bool,
@@ -275,6 +279,8 @@ pub struct Attachments {
     /// Every accepted session, in the order they were accepted; each is also in the pool.
     attachments: Vec<Attachment>,
     pool: Arc<crate::attach_pool::Shared>,
+    /// The most steps one session may declare it holds at once (`[control] attach_capacity_max`).
+    capacity_max: usize,
     /// The client whose first panel the keyboard allowed.
     presenter: Option<String>,
     steps: Vec<Step>,
@@ -340,6 +346,8 @@ impl Attachments {
             pool: Arc::new(crate::attach_pool::Shared::new(
                 crate::Limits::default().max_concurrent_runs as usize,
             )),
+            // `[control] attach_capacity_max` when the config does not say.
+            capacity_max: 16,
             presenter: None,
             steps: Vec::new(),
             waiting: Vec::new(),
@@ -351,11 +359,7 @@ impl Attachments {
         match ask {
             Dispatch::Check(reply) => {
                 self.expire(now);
-                let idle = self.attachments.iter().any(|a| {
-                    self.steps
-                        .iter()
-                        .all(|s| s.client != a.client || !s.state.open())
-                });
+                let idle = self.attachments.iter().any(|a| self.has_room(&a.client));
                 let free = match self.steps.iter().find(|s| s.state.open()) {
                     _ if !self.attach_on => {
                         Err("this session was not started with --control-attach".to_owned())
@@ -551,11 +555,11 @@ impl Attachments {
     pub fn resume(&mut self, client: &str, token: &str, now: Instant) -> Result<Value, String> {
         self.expire(now);
         let want = digest(&self.boot, client, token);
-        let Some((attach, present, cwd, model)) = self
+        let Some((attach, present, cwd, model, capacity)) = self
             .grants
             .iter()
             .find(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
-            .map(|g| (g.attach, g.present, g.cwd.clone(), g.model.clone()))
+            .map(|g| (g.attach, g.present, g.cwd.clone(), g.model.clone(), g.capacity))
         else {
             return Err(
                 "that is not a token this session gave this client, so it is asked again".into(),
@@ -565,7 +569,8 @@ impl Attachments {
             self.presenter = Some(client.to_owned());
         }
         if attach && self.attach_on && !self.attachments.iter().any(|a| a.client == client) {
-            self.pool.with(|p| p.register(client, &cwd, &model, None))?;
+            self.pool
+                .with(|p| p.register(client, &cwd, &model, Some(capacity)))?;
             self.attachments.push(Attachment {
                 id: format!("att-{}", Ulid::new()),
                 client: client.to_owned(),
@@ -605,6 +610,11 @@ impl Attachments {
             .map(|a| (a.id.as_str(), a.client.as_str()))
     }
 
+    /// Caps the capacity a session may declare.
+    pub fn set_capacity_max(&mut self, max: usize) {
+        self.capacity_max = max;
+    }
+
     /// Uses `pool` (made with the run cap) from now on. For a registry with nobody accepted yet.
     pub fn set_pool(&mut self, pool: Arc<crate::attach_pool::Shared>) {
         self.pool = pool;
@@ -623,7 +633,7 @@ impl Attachments {
         lineage: &[String],
         // the client's process id, its working directory and the model it says it runs on (only a
         // label for routing steps); they are asked for and drawn together
-        who: (Option<u32>, Option<&str>, Option<&str>),
+        who: (Option<u32>, Option<&str>, Option<&str>, Option<usize>),
         // what the session declares its steps need; the accept prompt shows it
         requires: &[String],
         // the claim the first "pending" answer gave this client (#492)
@@ -641,6 +651,10 @@ impl Attachments {
         if lineage.len() >= MAX_LINEAGE {
             return Err(format!("would loop: a session {} levels deep cannot attach (the depth is bounded at {MAX_LINEAGE})", lineage.len()));
         }
+        let asked = who.3.unwrap_or(1);
+        if asked == 0 {
+            return Err("capacity 0 can never take a step: ask for 1 or more".into());
+        }
         self.expire(now);
         if let Some(a) = self.attachments.iter().find(|a| a.client == client) {
             let id = a.id.clone();
@@ -652,7 +666,7 @@ impl Attachments {
         }
         // Accepted while its connection was closed (#492): it attaches now, with the token, if it is
         // the process that asked. Another one that reuses the name is asked like a stranger.
-        if let Some((cwd, model)) = self
+        if let Some((cwd, model, capacity)) = self
             .grants
             .iter_mut()
             .find(|g| {
@@ -664,10 +678,11 @@ impl Attachments {
             })
             .map(|g| {
                 g.away = None;
-                (g.cwd.clone(), g.model.clone())
+                (g.cwd.clone(), g.model.clone(), g.capacity)
             })
         {
-            self.pool.with(|p| p.register(client, &cwd, &model, None))?;
+            self.pool
+                .with(|p| p.register(client, &cwd, &model, Some(capacity)))?;
             let id = format!("att-{}", Ulid::new());
             self.attachments.push(Attachment {
                 id: id.clone(),
@@ -694,6 +709,8 @@ impl Attachments {
                 .map(|r| clean(r, 60, false))
                 .collect(),
             model: clean(who.2.unwrap_or(""), 40, false),
+            capacity: asked.min(self.capacity_max),
+            asked,
         };
         if let Some(p) = self.pending.as_mut() {
             // A request its client left is only given back to the claim it was given (#492).
@@ -740,7 +757,7 @@ impl Attachments {
         let p = self.pending.as_ref()?;
         Some(match &p.wants {
             // The code comes first: a long directory would push it off a log row otherwise.
-            Wants::Attach { label, pid, cwd, requires, model } => {
+            Wants::Attach { label, pid, cwd, requires, model, capacity, asked } => {
                 let mut who = Vec::new();
                 if !label.is_empty() {
                     who.push(format!("as {label}"));
@@ -751,6 +768,11 @@ impl Attachments {
                 }
                 if !model.is_empty() {
                     who.push(format!("model {model}, declared by the client"));
+                }
+                if capacity != asked {
+                    who.push(format!("capacity {capacity}, asked for {asked}, capped by the config"));
+                } else if *capacity != 1 {
+                    who.push(format!("capacity {capacity}, steps at once"));
                 }
                 if !requires.is_empty() {
                     who.push(format!("needs {}", requires.join(", ")));
@@ -794,18 +816,19 @@ impl Attachments {
             matches!(p.wants, Wants::Present(_)),
         );
         let old = self.grants.iter().find(|g| g.client == p.client);
-        let old_where = old.map(|g| (g.cwd.clone(), g.model.clone()));
+        let old_where = old.map(|g| (g.cwd.clone(), g.model.clone(), g.capacity));
         let old = old.map(|g| (g.attach, g.present));
         // Where and on what it runs is what an attach request said; a panel keeps what it had.
-        let (cwd, model) = match &p.wants {
-            Wants::Attach { cwd, model, .. } => (cwd.clone(), model.clone()),
-            Wants::Present(_) => old_where.unwrap_or_default(),
+        let (cwd, model, capacity) = match &p.wants {
+            Wants::Attach { cwd, model, capacity, .. } => (cwd.clone(), model.clone(), *capacity),
+            Wants::Present(_) => old_where.unwrap_or((String::new(), String::new(), 1)),
         };
         self.grants.retain(|g| g.client != p.client);
         self.grants.push(Grant {
             client: p.client.clone(),
             cwd: cwd.clone(),
             model: model.clone(),
+            capacity,
             hash: digest(&self.boot, &p.client, &token),
             attach: attach || old.is_some_and(|o| o.0),
             present: present || old.is_some_and(|o| o.1),
@@ -821,7 +844,7 @@ impl Attachments {
             Wants::Attach { requires, .. } => {
                 let id = format!("att-{}", Ulid::new());
                 self.pool
-                    .with(|pool| pool.register(&p.client, &cwd, &model, None))?;
+                    .with(|pool| pool.register(&p.client, &cwd, &model, Some(capacity)))?;
                 self.attachments.push(Attachment {
                     id: id.clone(),
                     client: p.client.clone(),
@@ -844,8 +867,23 @@ impl Attachments {
         self.pending.take().is_some()
     }
 
-    /// Queues one step for `session` (a client name), or for the first one that is free. A session
-    /// holds one step at a time.
+    /// Whether the client holds fewer open steps than the capacity it declared (1 when it said none).
+    fn has_room(&self, client: &str) -> bool {
+        let capacity = self.pool.with(|p| {
+            p.sessions()
+                .iter()
+                .find(|s| s.name == client)
+                .map_or(1, |s| s.capacity)
+        });
+        self.steps
+            .iter()
+            .filter(|s| s.client == client && s.state.open())
+            .count()
+            < capacity
+    }
+
+    /// Queues one step for `session` (a client name), or for the first one that has room. A session
+    /// holds as many steps at once as the capacity it declared, one when it declared none.
     pub fn dispatch(
         &mut self,
         session: Option<&str>,
@@ -867,7 +905,7 @@ impl Attachments {
         let client = match session {
             Some(c) if self.attachments.iter().any(|a| a.client == c) => c.to_owned(),
             Some(c) => return Err(format!("no attached session {}", clean(c, 40, false))),
-            None => match self.attachments.iter().find(|a| busy(&a.client).is_none()) {
+            None => match self.attachments.iter().find(|a| self.has_room(&a.client)) {
                 Some(a) => a.client.clone(),
                 None => {
                     let s = busy(&self.attachments[0].client).unwrap_or_default();
@@ -877,7 +915,8 @@ impl Attachments {
                 }
             },
         };
-        if let Some(token) = busy(&client) {
+        if !self.has_room(&client) {
+            let token = busy(&client).unwrap_or_default();
             return Err(format!(
                 "busy: step {token} is in flight on the attached session"
             ));

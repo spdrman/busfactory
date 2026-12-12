@@ -14,7 +14,7 @@ fn attach(
     claim: Option<&str>,
     now: Instant,
 ) -> Result<Value, String> {
-    a.request_attach("probe", None, &[], (Some(pid), Some("/work"), None), &[], claim, now)
+    a.request_attach("probe", None, &[], (Some(pid), Some("/work"), None, None), &[], claim, now)
 }
 
 /// A client that asks and leaves: its claim, its code, and when it left.
@@ -151,7 +151,7 @@ fn j492_the_popup_names_the_process_that_came_back_with_the_claim() {
     // The claim file is shared by every busfactory mcp under the name, so the re-ask can come from
     // another process. The keyboard has to see the one it would attach.
     let again = a
-        .request_attach("probe", None, &[], (Some(999), Some("/work/b"), None), &[], Some(&claim), t + Duration::from_secs(5))
+        .request_attach("probe", None, &[], (Some(999), Some("/work/b"), None, None), &[], Some(&claim), t + Duration::from_secs(5))
         .unwrap();
     assert_eq!(again["status"], "pending", "{again}");
     let banner = a.banner().unwrap();

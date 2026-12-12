@@ -353,3 +353,22 @@ fn the_new_tools_need_their_flag_and_exact_arguments() {
     assert!(call(&s, "step_tool_call", json!({"token": "st-1"})).is_err());
     assert!(call(&s, "step_ack", json!({"token": "st-1", "extra": 1})).is_err());
 }
+
+#[test]
+fn j532_busfactory_attach_takes_a_capacity_and_forwards_it() {
+    let (s, _h, fake) = server(&["attach"], Redactor::new());
+    call(&s, "busfactory_attach", json!({"capacity": 4})).unwrap();
+    let sent = fake.sent.lock().unwrap();
+    let ask = sent.iter().find(|r| r["op"] == "attach").unwrap();
+    assert_eq!(ask["capacity"], 4, "{ask}");
+    let tool = s.tools().into_iter().find(|t| t.name == "busfactory_attach").unwrap();
+    assert!(tool.input_schema["properties"]["capacity"].is_object(), "{:?}", tool.input_schema);
+}
+
+#[test]
+fn j532_a_capacity_that_is_not_a_positive_whole_number_is_refused() {
+    let (s, _h, _fake) = server(&["attach"], Redactor::new());
+    for bad in [json!(0), json!(-1), json!("many"), json!(2.5)] {
+        assert!(call(&s, "busfactory_attach", json!({"capacity": bad})).is_err(), "{bad}");
+    }
+}

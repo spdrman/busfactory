@@ -58,6 +58,8 @@ pub struct Control {
     pub present: bool,
     pub attach: bool,
     pub permission: bool,
+    /// The most steps one attached session may declare it holds at once (#532); 16 without it.
+    pub attach_capacity_max: Option<usize>,
     /// What `/mcp allow <cap>` has on for every client from the start (docs/MCP.md).
     pub mcp_allow: Vec<String>,
 }

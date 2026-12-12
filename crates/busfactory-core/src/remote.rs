@@ -39,6 +39,8 @@ pub enum Ask {
         /// The model the session says it runs on. It only routes steps (`attach_to = "model:..."`),
         /// it never grants anything (#479).
         model: Option<String>,
+        /// How many steps the session holds at once, one when it says none (#532). The config caps it.
+        capacity: Option<usize>,
         /// The claim the first "pending" answer gave this client (#492): it proves the process
         /// that comes back after its connection closed is the one that asked.
         claim: Option<String>,

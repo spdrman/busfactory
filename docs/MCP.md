@@ -292,7 +292,7 @@ An agent session that is already open (Claude Code, say) can attach to a live bu
 experimental: the pull leg only. #353 adds `runtime = "attached"` to workflows (below) and a live check against Claude
 Code (`docs/spikes/353-attached-claude-code.md`).
 
-**Attaching.** The agent calls `busfactory_attach {label?, lineage?, model?}`. The session needs `--control-attach`. The screen
+**Attaching.** The agent calls `busfactory_attach {label?, lineage?, model?, capacity?}`. The session needs `--control-attach`. The screen
 logs `<client> wants to attach (pid, cwd), code 7Q2K`; the tool's answer does not carry it, so the user reads it off the screen. Only a typed
 `/attach accept 7Q2K` at the busfactory keyboard attaches it (60 s, then nothing changed); `/attach deny` refuses. A client has
 no way to send that line: `session_command` goes through the prompt's parser, which has no `/attach`. One agent holds a
@@ -331,7 +331,7 @@ failed step with the reason. Cancelling the workflow cancels the step and queues
 one at a time like every step here, and it carries the same `mcp` tag and audit lines as a keyboard-queued one.
 
 **A pool of attached sessions (#479).** Every session the keyboard accepts is registered in a pool, by its client name, with the
-directory it attached from, the model it declared and a capacity of 1 (one step at a time per session). The attach request takes
+directory it attached from, the model it declared and its capacity (#532, below), 1 when it declares none. The attach request takes
 an optional `model` (`busfactory_attach {model}`): what the client says it runs on. The accept prompt shows it as declared by the
 client, and it only routes steps (`attach_to = "model:opus"`), it never grants anything. A revoke, a disconnect or
 `/attach control attach off` takes the session out of the pool.
@@ -377,9 +377,14 @@ The queue (each attached step, its state, the session it is on, its attempts) is
 `attached_queue` and in `/attach status` as `queue`; the run screen does not draw it, and `busfactory mcp` cannot start the run (`workflow_run`
 refuses attached steps, the pool is started from the session side). The rows of finished steps are dropped when the next workflow with
 attached steps starts.
+
+**Capacity: one session, several steps (#532).** `busfactory_attach {capacity: N}` says how many steps the session holds at once, for instance by running each as a sub-agent. The accept prompt shows it (`capacity 5`), and when the config caps it lower it says so (`capacity 2, asked for 5, capped by the config`). The cap is `[control] attach_capacity_max` in the user config (16 without it); 0 is refused. Without `capacity` a session holds one step, as before. `next_step` still returns one step per call: a session with capacity 3 calls it three times and gets three different steps, and each `step_result` carries its own token and frees one slot. busfactory queues no more than N open steps (queued or pulled) for a session; the next waits for a slot, and `/attach step` says `busy` when every slot is taken. `/attach cancel` ends the oldest open step, so repeat it to cancel more. The run cap (`max_concurrent_runs`) still bounds the attached steps running at once across all sessions.
+
+**Fan-out through attached sessions.** Two things set how wide a workflow runs: the lanes the scheduler starts (`[limits] max_parallel`, one when the workflow names none, so a ten-lane workflow runs lane by lane until you raise it) and the slots the attached sessions offer. A workflow with ten parallel attached lanes needs `max_parallel = 10` and either one session with `capacity: 10` or several that add up to it; `workflow plan` prints how many it needs against what is attached now and how many are short. A workflow with no routes runs its steps in sequence whatever the capacity. If you would rather keep capacity at 1, do the fan-out inside one step: the step's prompt tells the agent to split its own work into sub-agents. busfactory then journals one step, not the sub-agents, and cannot cancel them one by one, which is why a capacity is the better way.
+
 `busfactory workflow plan --dry-run` prints `attached sessions: needs N ... at its widest point, M attached now` (and says how
-many are short) and puts `attached_sessions {needed, available}` in the JSON. `available` is how many sessions are attached to the live session: the plan asks it over its control socket
-(`--session <id>`, or the only live one; the status answer carries `attached_sessions`, and `/attach status` lists the pool's sessions), and `--attached-now N` overrides that. With no
+many are short) and puts `attached_sessions {needed, available}` in the JSON. `available` is how many steps the attached sessions can hold at once, the sum of their capacities (#532): the plan asks it over its control socket
+(`--session <id>`, or the only live one; the status answer carries `attached_capacity` (and `attached_sessions`, how many sessions there are), and `/attach status` lists the pool's sessions), and `--attached-now N` overrides that. With no
 live session it is not known. The width (`widest`) counts the attached steps that sit at the same depth of the routes, and `needed` is the smaller of
 that and `max_parallel` (one when the workflow names none), because the run takes that many lanes at a time; the printed plan says both when they differ.
 `needed` is part of the plan hash, so a plan saved before this change for a workflow with an attached step no longer

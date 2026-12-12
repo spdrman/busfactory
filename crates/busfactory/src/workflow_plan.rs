@@ -432,7 +432,7 @@ fn attached_in_live_session(session: Option<&str>) -> Option<usize> {
         let _ = session;
         None
     };
-    asked?["attached_sessions"].as_u64().map(|n| n as usize)
+    asked?["attached_capacity"].as_u64().map(|n| n as usize)
 }
 
 /// A plan saved with `plan --dry-run --json`. One whose stored hash does not match its content

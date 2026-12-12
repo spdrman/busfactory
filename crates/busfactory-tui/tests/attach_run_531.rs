@@ -41,7 +41,7 @@ fn attach_and_accept(r: &mut Rig) {
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
     call(
         r,
-        Ask::Attach { claim: None, label: None, lineage: vec![], pid: Some(4123), cwd: None, requires: vec![], model: None },
+        Ask::Attach { claim: None, label: None, lineage: vec![], pid: Some(4123), cwd: None, requires: vec![], model: None, capacity: None },
     )
     .unwrap();
     let log = log_text(r);

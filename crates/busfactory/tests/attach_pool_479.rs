@@ -170,7 +170,7 @@ impl SchedulePort for Port {
 fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     let now = Instant::now();
     let asked = att
-        .request_attach(client, None, &[], (Some(4242), Some(cwd), None), &[], None, now)
+        .request_attach(client, None, &[], (Some(4242), Some(cwd), None, None), &[], None, now)
         .unwrap();
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
@@ -601,7 +601,7 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2})));
+                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2, "attached_capacity": 2})));
             }
         }
     });
@@ -632,4 +632,45 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
         "{}",
         stderr(&out)
     );
+}
+
+#[test]
+fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
+    use busfactory_control::{private_dir, runtime_dir, Endpoint};
+    use busfactory_core::remote::{Ask, Remote};
+    let home = xdg_temp();
+    let h = home.path();
+    install(h);
+    let run = tempfile::Builder::new()
+        .prefix("ab")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
+    private_dir(&dir).unwrap();
+    let info = serde_json::json!({"id": "01JCJ532000000000000000001", "cwd": "~/app", "lead": "lead", "model": "sonnet", "started": "2026-11-14T10:00:00Z"});
+    let mut ep = Endpoint::open(&dir, "01JCJ532000000000000000001", &info).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (tx, mut rx) = mpsc::channel::<Remote>(16);
+    rt.spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if let Remote::Call {
+                ask: Ask::Status,
+                reply,
+                ..
+            } = event
+            {
+                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 1, "attached_capacity": 4})));
+            }
+        }
+    });
+    let _guard = rt.enter();
+    ep.serve(tx, Redactor::new()).unwrap();
+    let out = common::command(h)
+        .args(["workflow", "plan", "pool-fanout", "--dry-run"])
+        .env("XDG_RUNTIME_DIR", run.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(text.contains("4 attached now"), "{text}");
+    assert!(!text.contains("short"), "one session that holds four steps is enough: {text}");
 }

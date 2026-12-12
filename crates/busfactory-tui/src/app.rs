@@ -600,6 +600,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     if let Some(pool) = opts.attach_pool.take() {
         ui.attach.set_pool(pool);
     }
+    if let Some(max) = opts.control.attach_capacity_max {
+        ui.attach.set_capacity_max(max.max(1));
+    }
     if let Some(kick) = opts.remote_kick.take() {
         ui.attach.set_kick(kick);
     }

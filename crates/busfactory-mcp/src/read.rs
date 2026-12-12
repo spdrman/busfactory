@@ -728,7 +728,7 @@ impl Server {
         })
     }
 
-    /// Puts how many sessions are attached to the live session (it says so to a status read) into
+    /// Puts how many steps the attached sessions hold at once (a status read says so) into
     /// `attached_sessions.available` of a plan that has attached steps.
     pub(crate) fn attached_now(&self, tool: &str, plan: &mut Value) {
         if !plan["attached_sessions"].is_object() {
@@ -738,7 +738,7 @@ impl Server {
             .session
             .as_ref()
             .and_then(|link| link.call_quick(tool, json!({ "op": "status" })).ok());
-        if let Some(n) = asked.and_then(|a| a["attached_sessions"].as_u64()) {
+        if let Some(n) = asked.and_then(|a| a["attached_capacity"].as_u64()) {
             plan["attached_sessions"]["available"] = n.into();
         }
     }
