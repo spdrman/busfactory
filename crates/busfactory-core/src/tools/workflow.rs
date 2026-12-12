@@ -20,6 +20,7 @@ use crate::orchestrator::{Orchestrator, Waited};
 use crate::run::{result, RunStatus};
 use crate::tool::{Need, Tool, ToolCx, ToolError, ToolOutput};
 use crate::workflow::host::{self, Schedule};
+use crate::workflow::sched::RunState;
 use crate::workflow::Runtime;
 use crate::workflow::{self, GateCall, GateVerdict, HostError, StepHost, StepOutcome};
 
@@ -36,6 +37,8 @@ pub struct RunWorkflow {
     /// The pool the session's attached clients are registered in (#479). With none, an attached
     /// step goes to the one session there is and an attached chain stays on the chain runner.
     pool: Option<Arc<crate::attach_pool::Shared>>,
+    /// The runs started without a lead (#530), oldest first, each with the token that cancels it.
+    runs: std::sync::Mutex<Vec<(LeadlessRun, CancellationToken)>>,
 }
 
 impl RunWorkflow {
@@ -56,30 +59,169 @@ impl RunWorkflow {
             attached,
             schedule,
             pool,
+            runs: std::sync::Mutex::default(),
         }
     }
 
     /// `/workflow run` with no lead running (#530). The workflow's steps all run on the attached
     /// session, so the run hangs under a synthetic root id (no model, no account) instead of a
     /// lead's run. A workflow with a step that runs on busfactory still needs a lead and is refused
-    /// before anything starts. How it ended goes to the session log.
-    pub async fn run_without_lead(&self, name: &str, input: &str, cancel: &CancellationToken) {
-        let tx = self.orch.sender();
-        let said = match self
-            .start(None, &tx, cancel, name.to_owned(), input.to_owned())
-            .await
-        {
-            Ok(out) => Msg::Said { text: out.content },
-            Err(ToolError::Cancelled) => Msg::Said {
-                text: format!("workflow {name} cancelled"),
-            },
-            Err(e) => Msg::IoError {
-                context: format!("workflow {name}"),
-                error: e.to_string(),
-            },
-        };
-        let _ = tx.send(said).await;
+    /// before anything starts. It returns at once with the run's handle (for `cancel_run` and
+    /// `leadless_runs`); how it ended goes to the session log. `session` ends every such run.
+    pub fn run_without_lead(
+        self: &Arc<Self>,
+        name: &str,
+        input: &str,
+        session: &CancellationToken,
+    ) -> RunId {
+        let run = RunId::default();
+        let cancel = session.child_token();
+        self.runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((
+                LeadlessRun {
+                    run,
+                    workflow: name.to_owned(),
+                    state: "running".into(),
+                    journal: None,
+                },
+                cancel.clone(),
+            ));
+        let (me, name, input) = (self.clone(), name.to_owned(), input.to_owned());
+        tokio::spawn(async move {
+            let tx = me.orch.sender();
+            let mut ended = None;
+            let result = me
+                .start(None, &tx, &cancel, name.clone(), input, &mut ended)
+                .await;
+            let (state, said) = match result {
+                Ok(out) => (
+                    ended
+                        .as_ref()
+                        .map_or("finished", |(_, s)| s.as_str())
+                        .to_owned(),
+                    Msg::Said { text: out.content },
+                ),
+                Err(ToolError::Cancelled) => (
+                    "cancelled".to_owned(),
+                    Msg::Said {
+                        text: format!("workflow {name} cancelled"),
+                    },
+                ),
+                Err(e) => (
+                    "failed".to_owned(),
+                    Msg::IoError {
+                        context: format!("workflow {name}"),
+                        error: e.to_string(),
+                    },
+                ),
+            };
+            // A resume that was refused before it started must not leave its grant for the next run.
+            if let Some(schedule) = &me.schedule {
+                schedule
+                    .grants
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take_if(|g| g.workflow == name && g.resume.is_some());
+            }
+            // The listing says it ended before the log does.
+            {
+                let mut runs = me
+                    .runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some((r, _)) = runs.iter_mut().find(|(r, _)| r.run == run) {
+                    r.state = state;
+                    r.journal = ended.map(|(id, _)| id);
+                }
+            }
+            let _ = tx.send(said).await;
+        });
+        run
     }
+
+    /// Cancels a run started by `run_without_lead` or `resume_without_lead`: its steps stop and the
+    /// attached step it holds is interrupted, as `/attach cancel` does. False when no such run is
+    /// still going.
+    pub fn cancel_run(&self, run: RunId) -> bool {
+        let runs = self
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        runs.iter()
+            .find(|(r, _)| r.run == run && r.state == "running")
+            .is_some_and(|(_, cancel)| {
+                cancel.cancel();
+                true
+            })
+    }
+
+    /// The runs started without a lead, oldest first.
+    pub fn leadless_runs(&self) -> Vec<LeadlessRun> {
+        self.runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(r, _)| r.clone())
+            .collect()
+    }
+
+    /// Carries on a run whose session went down from the scheduler's journal `journal` (the id in
+    /// `LeadlessRun::journal`), as a new run with its own handle. Steps the journal records as done
+    /// are not run again. A step that was in flight when the session went down may have happened, so
+    /// `reconcile` says for each such step key whether it did (`true`) or not (`false`, it runs
+    /// again); a run that is not answered for stops there and says which. Refused when there is no
+    /// scheduler, no such journal, the plan changed since, or the run ended for good (completed,
+    /// failed or cancelled, which the scheduler does not carry on).
+    pub fn resume_without_lead(
+        self: &Arc<Self>,
+        journal: uuid::Uuid,
+        reconcile: &[(String, bool)],
+        session: &CancellationToken,
+    ) -> Result<RunId, String> {
+        let schedule = self
+            .schedule
+            .as_ref()
+            .ok_or("this session has no scheduler, so a run cannot be resumed")?;
+        let (name, input) = host::saved(&schedule.root, journal)?;
+        let state = crate::workflow::durable::Run::open(&schedule.root, journal)
+            .map_err(|e| format!("run {journal}: {e}"))?
+            .scheduler()
+            .state();
+        if let Some(over) = [
+            (RunState::Completed, "completed"),
+            (RunState::Failed, "failed"),
+            (RunState::Cancelled, "cancelled"),
+        ]
+        .iter()
+        .find(|(s, _)| *s == state)
+        {
+            return Err(format!(
+                "run {journal} is {} for good: only a run whose session went down is carried on",
+                over.1
+            ));
+        }
+        *schedule
+            .grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(host::Grants {
+            workflow: name.clone(),
+            resume: Some(journal),
+            reconcile: reconcile.to_vec(),
+            ..host::Grants::default()
+        });
+        Ok(self.run_without_lead(&name, &input, session))
+    }
+}
+
+/// One run started without a lead, as the status of the session lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeadlessRun {
+    pub run: RunId,
+    pub workflow: String,
+    pub state: String,
+    pub journal: Option<uuid::Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -357,7 +499,7 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
-        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input)
+        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input, &mut None)
             .await
     }
 }
@@ -372,6 +514,7 @@ impl RunWorkflow {
         cancel: &CancellationToken,
         name: String,
         input: String,
+        ended: &mut Option<(uuid::Uuid, String)>,
     ) -> Result<ToolOutput, ToolError> {
         let i = WorkflowInput { name, input };
         let found = workflow::list(&self.dirs)
@@ -446,6 +589,10 @@ impl RunWorkflow {
                 let done = host::run(&wf, &text, &i.input, schedule, &host, root, cancel)
                     .await
                     .map_err(ToolError::Invalid)?;
+                *ended = Some((
+                    done.run_id,
+                    json!(done.state).as_str().unwrap_or_default().to_owned(),
+                ));
                 let content = done.text(&wf);
                 (done.report, content)
             }
