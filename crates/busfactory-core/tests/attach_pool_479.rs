@@ -307,6 +307,7 @@ fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_reque
             prompt: "p".into(),
             within: STEP_WITHIN,
             session: Some("a".into()),
+            about: None,
             reply,
         },
         now,

@@ -371,8 +371,14 @@ pub fn terminal_events<G: Graph>(
                             flow.scroll = None;
                             continue;
                         }
+                        KeyCode::Char('t') if key.ctrl && keys => {
+                            flow.timeline = !flow.timeline;
+                            flow.routing &= !flow.timeline;
+                            continue;
+                        }
                         KeyCode::Char('r') if key.ctrl && keys => {
                             flow.routing = !flow.routing;
+                            flow.timeline &= !flow.routing;
                             flow.scroll = None;
                             continue;
                         }

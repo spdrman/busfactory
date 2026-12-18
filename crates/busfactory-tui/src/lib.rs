@@ -27,6 +27,7 @@ pub mod sessions {
     pub enum Setup {}
 }
 pub mod theme;
+pub mod timeline;
 pub mod transcript;
 pub mod ui;
 pub mod view;
