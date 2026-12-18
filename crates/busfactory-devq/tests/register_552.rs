@@ -248,3 +248,68 @@ fn j552_register_and_session_parse_on_run_and_submit() {
         assert_eq!(job.register, Some(RegisterMode::Optional));
     }
 }
+
+fn free_for(rig: &Rig, client: &str) -> bool {
+    (0..60).any(|_| {
+        let other = Link::new(rig.dir.clone(), None);
+        let taken = busfactory_mcp::SessionLink::call(&other, client, json!({"op": "transcript", "limit": 1})).is_ok();
+        if !taken {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        taken
+    })
+}
+
+#[test]
+fn j552_the_check_before_the_submit_leaves_the_session_free_for_other_clients() {
+    let rig = rig(true);
+    let pending = busfactory_devq::register::before(&job(&rig, Some(RegisterMode::Required)), &rig.dir).unwrap();
+    assert!(free_for(&rig, "claude-b"), "the check still holds the session");
+    drop(pending);
+}
+
+#[test]
+fn j552_a_register_leaves_the_session_free_while_the_job_goes_on() {
+    let rig = rig(true);
+    let pending = busfactory_devq::register::before(&job(&rig, Some(RegisterMode::Required)), &rig.dir).unwrap();
+    let reply: busfactory_devq_core::api::SubmitResponse = serde_json::from_value(json!({
+        "job_id": "019a0000-0000-7000-8000-000000000001",
+        "attempt_id": "019b0000-0000-7000-8000-000000000001",
+        "state": "queued",
+        "snapshot": null,
+        "deduplicated": false
+    }))
+    .unwrap();
+    assert_eq!(pending.after(&reply, "/work/app"), Ok(true));
+    assert_eq!(rig.seen.lock().unwrap().len(), 1);
+    assert!(free_for(&rig, "claude-b"), "the register still holds the session");
+}
+
+#[test]
+fn j552_a_session_with_another_register_in_flight_is_busy() {
+    let rig = rig(true);
+    let other = Link::new(rig.dir.clone(), None);
+    busfactory_mcp::SessionLink::call(&other, "busfactory-devq", json!({"op": "transcript", "limit": 1})).unwrap();
+    let (code, fake) = submit(&rig, Some(RegisterMode::Required), false);
+    assert_eq!(code, busfactory_devq_core::outcome::exit::SESSION_BUSY);
+    assert_eq!(jobs(&fake), 0);
+}
+
+#[test]
+fn j552_the_help_of_each_flag_is_its_own() {
+    use clap::CommandFactory;
+    let cli = busfactory_devq::cli::DevqCli::command();
+    for verb in ["run", "submit"] {
+        let sub = cli.find_subcommand(verb).unwrap();
+        let help = |id: &str| {
+            sub.get_arguments()
+                .find(|a| a.get_id() == id)
+                .and_then(|a| a.get_help())
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        };
+        assert!(help("argv").contains("The command, after"), "{verb} argv: {}", help("argv"));
+        assert!(help("register").contains("busfactory session"), "{verb} register: {}", help("register"));
+        assert!(help("session").contains("--register"), "{verb} session: {}", help("session"));
+    }
+}
