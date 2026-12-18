@@ -12,7 +12,9 @@ use ratatui::layout::Rect;
 const HOUR: u64 = 3_600_000;
 const NOW: u64 = 100 * HOUR;
 
-struct Answers(Box<dyn Fn(&Host, &str) -> Result<String, String> + Send + Sync>);
+type Reply = dyn Fn(&Host, &str) -> Result<String, String> + Send + Sync;
+
+struct Answers(Box<Reply>);
 
 impl Runner for Answers {
     fn run(&self, host: &Host, script: &str) -> Result<String, String> {

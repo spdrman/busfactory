@@ -361,9 +361,10 @@ pub fn scan(
     now_ms: u64,
     sessions: &[(String, String)],
 ) -> Result<Vec<Row>, String> {
-    let mut known = sessions.to_vec();
+    let mut known = Vec::new();
     let mut rows = match &host.ssh {
         None => {
+            known.extend_from_slice(sessions);
             known.extend(process_sessions(runner, host));
             let cwds: Vec<String> = known.iter().map(|s| s.1.clone()).collect();
             scan_local(host, now_ms, &cwds)?

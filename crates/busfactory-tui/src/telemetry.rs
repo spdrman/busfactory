@@ -60,6 +60,7 @@ pub struct Telemetry {
     pub rows: Vec<Row>,
     pub log: Vec<Deletion>,
     baseline: BTreeSet<(String, String)>,
+    kept: BTreeSet<(String, String)>,
 }
 
 pub fn plain_path(path: &str) -> bool {
@@ -110,7 +111,11 @@ impl Telemetry {
                         old.session = row.session;
                     }
                 }
-                None => self.rows.push(row),
+                None => {
+                    let retained =
+                        row.retained || self.kept.contains(&(row.host.clone(), row.path.clone()));
+                    self.rows.push(Row { retained, ..row });
+                }
             }
         }
     }
@@ -182,6 +187,13 @@ impl Telemetry {
         for r in &mut self.rows {
             if keys.iter().any(|(h, p)| *h == r.host && *p == r.path) {
                 r.retained = retained;
+            }
+        }
+        for key in keys {
+            if retained {
+                self.kept.insert(key.clone());
+            } else {
+                self.kept.remove(key);
             }
         }
     }

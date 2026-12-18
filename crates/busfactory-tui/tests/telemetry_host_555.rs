@@ -371,7 +371,7 @@ fn an_idle_worktree_is_copied_verified_and_only_then_removed() {
     let moved = move_worktree(&row("mac", &path, Kind::Worktree), &local(&dir.path().join("workspace")), &nas(), &fake, &mut calls).unwrap();
     assert_eq!(moved.dest, "/volume1/worktrees/pv-wt/zo-1");
     assert_eq!(moved.entries, 5);
-    assert_eq!(calls.0, [path.clone()]);
+    assert_eq!(calls.0, std::slice::from_ref(&path));
     let scripts = fake.scripts();
     let transfer = scripts.iter().position(|s| s.contains("tar -C") && s.contains("tar -x")).unwrap();
     let verify = scripts.iter().position(|s| s.contains("find ")).unwrap();
