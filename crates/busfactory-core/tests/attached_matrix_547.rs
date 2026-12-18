@@ -180,3 +180,137 @@ fn the_step_end_line_for_the_run_output_carries_the_counts_or_not_reported() {
     let line = a.steps().iter().find(|s| s.token == token).unwrap().telemetry_line();
     assert_eq!(line, "tool calls 1, tokens 7 in, 3 out, cost not reported");
 }
+
+const LANES: &str = r#"name = "lanes"
+description = "three attached lanes"
+
+[[step]]
+id = "start"
+agent = "plan"
+runtime = "attached"
+requires = ["repo_read"]
+prompt = "Plan: {{input}}"
+
+[[step]]
+id = "l1"
+agent = "explore"
+runtime = "attached"
+requires = ["repo_read"]
+prompt = "One: {{steps.start.summary}}"
+
+[[step]]
+id = "l2"
+agent = "explore"
+runtime = "attached"
+requires = ["repo_read"]
+prompt = "Two: {{steps.start.summary}}"
+
+[[step]]
+id = "l3"
+agent = "explore"
+runtime = "attached"
+requires = ["repo_read"]
+prompt = "Three: {{steps.start.summary}}"
+
+[[step]]
+id = "join"
+agent = "plan"
+runtime = "attached"
+requires = ["repo_read"]
+prompt = "Join: {{steps.l1.summary}} {{steps.l2.summary}} {{steps.l3.summary}}"
+
+[limits]
+max_parallel = 4
+
+[[route]]
+from = "start"
+to = "l1"
+
+[[route]]
+from = "start"
+to = "l2"
+
+[[route]]
+from = "start"
+to = "l3"
+
+[[route]]
+from = "l1"
+to = "join"
+
+[[route]]
+from = "l2"
+to = "join"
+
+[[route]]
+from = "l3"
+to = "join"
+"#;
+
+fn lane_rows() -> Vec<Value> {
+    let now = Instant::now();
+    let mut a = Attachments::new(true, true);
+    let out = a
+        .request_attach("claude-a", None, &[], (None, None, None, None), &[], None, now)
+        .unwrap();
+    a.accept(out["code"].as_str().unwrap(), now).unwrap();
+    for (step, agent) in [("start", "plan"), ("l1", "explore"), ("l2", "explore"), ("l3", "explore"), ("join", "plan")] {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        std::mem::forget(rx);
+        a.handle(
+            busfactory_core::attach::Dispatch::Step {
+                name: agent.into(),
+                prompt: "go".into(),
+                within: Duration::from_secs(60),
+                session: None,
+                about: Some(busfactory_core::attach::About { run: "r".into(), workflow: "lanes".into(), step: step.into() }),
+                reply,
+            },
+            now,
+        );
+        let token = a.steps().last().unwrap().token.clone();
+        a.next_step("claude-a", now).unwrap();
+        if step == "l1" {
+            a.tool_call("claude-a", &token, "Read", now).unwrap();
+            let usage = Reported { input_tokens: Some(1200), output_tokens: Some(340), model: None };
+            a.report_usage("claude-a", &token, &usage, now).unwrap();
+        }
+        a.step_result("claude-a", &token, "done", "ok", now).unwrap();
+    }
+    a.steps().iter().map(|s| s.row()).collect()
+}
+
+#[test]
+fn lanes_that_reported_nothing_are_not_counted_as_zero_in_the_collapsed_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
+    let wf = Workflow::parse("lanes", LANES).unwrap();
+    let plan = compile(&wf, LANES, &agents, &Redactor::new()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut run = Run::create(root.path(), &plan).unwrap();
+    let done = || Outcome::Completed { artifact_valid: true };
+    for step in ["start", "l1", "l2", "l3", "join"] {
+        run.apply(Input::SetAccount { step: step.into(), provider: "anthropic".into(), account: "main".into() }).unwrap();
+    }
+    run.apply(Input::Advance).unwrap();
+    run.apply(Input::Report { step: "start".into(), outcome: done() }).unwrap();
+    run.apply(Input::Advance).unwrap();
+    for lane in ["l1", "l2", "l3"] {
+        run.apply(Input::Report { step: lane.into(), outcome: done() }).unwrap();
+    }
+    run.apply(Input::Advance).unwrap();
+    run.apply(Input::Report { step: "join".into(), outcome: done() }).unwrap();
+    let seen = peek(root.path(), run.run_id()).unwrap();
+    let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &lane_rows());
+    let opened = m.render(true);
+    let at = |step: &str| opened.iter().position(|l| l == step).unwrap();
+    assert!(opened[at("l1") + 2].contains("tool calls 1, tokens 1200 in, 340 out"), "{opened:?}");
+    let collapsed = m.render(false);
+    let group = collapsed.iter().position(|l| l.contains("Ctrl+O opens")).unwrap();
+    assert!(collapsed[group + 1].contains("3x"), "{collapsed:?}");
+    assert_eq!(
+        collapsed[group + 2].trim(),
+        "tool calls not reported, tokens not reported, cost not reported",
+        "{collapsed:?}"
+    );
+}

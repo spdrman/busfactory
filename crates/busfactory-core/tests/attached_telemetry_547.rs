@@ -104,3 +104,28 @@ fn usage_from_someone_else_or_for_a_closed_step_is_refused() {
     a.step_result("claude-code", &token, "done", "ok", now).unwrap();
     assert!(a.report_usage("claude-code", &token, &usage(1, 1, "m"), now).is_err());
 }
+
+#[test]
+fn a_result_that_sends_no_usage_keeps_what_the_ack_reported() {
+    let now = Instant::now();
+    let (mut a, token) = pulled(now);
+    a.report_usage("claude-code", &token, &usage(1200, 340, "sonnet-x"), now).unwrap();
+    a.step_ack("claude-code", &token, now).unwrap();
+    a.report_usage("claude-code", &token, &Reported::default(), now).unwrap();
+    let ev = a.step_result("claude-code", &token, "done", "ok", now).unwrap()["evidence"].clone();
+    assert_eq!(ev["tokens"]["total"], 1540, "{ev}");
+    assert_eq!(ev["model"]["value"], "sonnet-x", "{ev}");
+}
+
+#[test]
+fn a_model_sent_with_the_ack_and_tokens_sent_with_the_result_are_both_kept() {
+    let now = Instant::now();
+    let (mut a, token) = pulled(now);
+    let model_only = Reported { input_tokens: None, output_tokens: None, model: Some("sonnet-x".into()) };
+    a.report_usage("claude-code", &token, &model_only, now).unwrap();
+    let tokens_only = Reported { input_tokens: Some(70), output_tokens: Some(30), model: None };
+    a.report_usage("claude-code", &token, &tokens_only, now).unwrap();
+    let ev = a.step_result("claude-code", &token, "done", "ok", now).unwrap()["evidence"].clone();
+    assert_eq!(ev["tokens"]["total"], 100, "{ev}");
+    assert_eq!(ev["model"]["value"], "sonnet-x", "{ev}");
+}

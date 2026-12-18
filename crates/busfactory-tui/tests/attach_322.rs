@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use busfactory_core::attach::Attachments;
+use busfactory_core::attach::{Attachments, Reported};
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_str, get};
 use busfactory_graph::Graph;
@@ -505,4 +505,37 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
     )
     .unwrap_err();
     assert!(why.contains("not attached"), "{why}");
+}
+
+#[test]
+fn usage_sent_with_the_ack_survives_a_result_that_sends_none() {
+    let mut r = rig(true, false);
+    attached(&mut r);
+    type_line(&mut r, "/attach step review the diff in ~/work/app").unwrap();
+    let step = call(&mut r, Ask::NextStep).unwrap();
+    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    call(
+        &mut r,
+        Ask::StepAck {
+            token: token.clone(),
+            usage: Reported {
+                input_tokens: Some(900),
+                output_tokens: Some(100),
+                model: Some("m-ack".into()),
+            },
+        },
+    )
+    .unwrap();
+    let done = call(
+        &mut r,
+        Ask::StepResult {
+            token,
+            status: "done".into(),
+            summary: "ok".into(),
+            usage: Reported::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(done["evidence"]["tokens"]["total"], 1000, "{done}");
+    assert_eq!(done["evidence"]["model"]["value"], "m-ack", "{done}");
 }
