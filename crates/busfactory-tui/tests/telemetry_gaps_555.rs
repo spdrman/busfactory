@@ -259,3 +259,47 @@ fn a_new_dry_run_starts_at_the_top() {
     s.key(press('o'));
     assert_eq!(s.plan_cursor, 0);
 }
+
+#[test]
+fn a_retained_row_that_misses_one_scan_comes_back_retained_and_stays_out_of_the_dry_run() {
+    let mut t = Telemetry::default();
+    let mut box_row = row("mac", "keepme", 7, None);
+    box_row.kind = Kind::DockerContainer;
+    t.scan(vec![box_row.clone(), row("mac", "/w/a", 1, None)]);
+    t.set_retained(&[("mac".to_owned(), "keepme".to_owned())], true);
+    t.sync(&["mac".to_owned()], vec![row("mac", "/w/a", 1, None)]);
+    t.sync(&["mac".to_owned()], vec![box_row, row("mac", "/w/a", 1, None)]);
+    let back = t.rows.iter().find(|r| r.path == "keepme").unwrap();
+    assert!(back.retained);
+    assert!(t.dry_run(NOW, true).iter().all(|p| p.path != "keepme"));
+}
+
+#[test]
+fn a_retained_row_stays_retained_on_screen_when_docker_drops_out_of_one_rescan() {
+    let mut s = TelemetryScreen::default();
+    s.tick(NOW);
+    let mut volume = row("mac", "keepvol", 9, None);
+    volume.kind = Kind::DockerVolume;
+    s.apply(Update::Scanned(vec![volume.clone(), row("mac", "/w/a", 1, None)]));
+    s.key(press(' '));
+    assert!(s.t.rows.iter().find(|r| r.path == "keepvol").unwrap().retained);
+    s.apply(Update::Scanned(vec![row("mac", "/w/a", 1, None)]));
+    s.apply(Update::Scanned(vec![volume, row("mac", "/w/a", 1, None)]));
+    s.key(press('d'));
+    let plan = s.plan.clone().unwrap();
+    assert!(plan.iter().all(|p| p.path != "keepvol"));
+    assert!(plan.iter().any(|p| p.path == "/w/a"));
+}
+
+#[test]
+fn a_remote_row_is_not_claimed_by_a_local_session_on_the_same_path() {
+    let far = Host { name: "far".into(), ssh: Some("x@y".into()), roots: vec!["/w".into()] };
+    let runner = Answers(Box::new(|_, s| {
+        Ok(if s.contains("ROOT=") { "ROOT=/w\na\t1\t0\t0\td\t-\n".to_owned() } else { String::new() })
+    }));
+    let own = vec![("busfactory:1".to_owned(), "/w/a".to_owned())];
+    let rows = scan(&far, &runner, 0, &own).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].path, "/w/a");
+    assert_eq!(rows[0].session, None);
+}
