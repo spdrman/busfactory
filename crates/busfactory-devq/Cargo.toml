@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 busfactory-devq-core.workspace = true
 busfactory-control.workspace = true
+busfactory-mcp.workspace = true
 async-trait = "0.1"
 base64 = "0.22"
 bollard = "0.22"
@@ -48,7 +49,6 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 
 [dev-dependencies]
 busfactory-core.workspace = true
-busfactory-mcp.workspace = true
 rcgen = "0.13"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs", "process", "signal", "test-util"] }
