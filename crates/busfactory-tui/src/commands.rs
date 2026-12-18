@@ -910,6 +910,12 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
             Command::WorkflowFile(WorkflowFile::Pin(rest.to_owned())),
         ),
         "unpin" => command(out, Command::WorkflowFile(WorkflowFile::Unpin)),
+        "timeline" => command(
+            out,
+            Command::WorkflowFile(WorkflowFile::Timeline(
+                Some(rest.to_owned()).filter(|r| !r.is_empty()),
+            )),
+        ),
         "save" => {
             let (mut name, mut user, mut force) = (None, false, false);
             for word in rest.split_whitespace() {

@@ -646,6 +646,7 @@ pub enum WorkflowFile {
     Pin(String),
     /// `/workflow unpin`.
     Unpin,
+    Timeline(Option<String>),
     /// Writes `model:workflow:draft` as `name`, in the user's directory with `user`.
     Save {
         name: String,

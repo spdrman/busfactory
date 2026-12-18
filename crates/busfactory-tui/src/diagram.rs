@@ -568,6 +568,24 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
     if area.height < 4 || area.width < 2 * GUTTER + 20 {
         return;
     }
+    if let Some(chart) = view.chart.as_ref().filter(|_| view.timeline) {
+        let head = Rect { height: 1, ..area };
+        let about = format!(
+            "workflow {} {} timeline {} Ctrl+T diagram",
+            view.name,
+            th.g("·"),
+            th.g("·")
+        );
+        widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+        let body = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width - 2,
+            height: area.height - 1,
+        };
+        crate::timeline::draw(buf, body, chart, th);
+        return;
+    }
     if view.routing {
         if let Some(matrix) = &view.matrix {
             routing_matrix(buf, area, view, matrix, th);
