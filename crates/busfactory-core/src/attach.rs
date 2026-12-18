@@ -75,9 +75,16 @@ impl StepState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct About {
+    pub run: String,
+    pub workflow: String,
+}
+
 /// One step busfactory asked the attached session to carry out.
 #[derive(Clone, Debug)]
 pub struct Step {
+    pub about: Option<About>,
     pub token: String,
     /// The client whose session the step was queued for.
     pub client: String,
@@ -252,6 +259,7 @@ pub enum Dispatch {
         within: Duration,
         /// The pool session the step was placed on; `None` takes the first one that is free.
         session: Option<String>,
+        about: Option<About>,
         reply: tokio::sync::oneshot::Sender<Result<StepEnd, String>>,
     },
 }
@@ -385,9 +393,13 @@ impl Attachments {
                 prompt,
                 within,
                 session,
+                about,
                 reply,
             } => match self.dispatch(session.as_deref(), &name, &prompt, within, now) {
                 Ok(token) => {
+                    if let Some(step) = self.steps.iter_mut().find(|s| s.token == token) {
+                        step.about = about;
+                    }
                     self.waiting.push((token.clone(), reply));
                     Some(format!(
                         "workflow step {token} ({}) queued for the attached session",
@@ -923,6 +935,7 @@ impl Attachments {
         }
         let token = format!("st-{}", Ulid::new());
         self.steps.push(Step {
+            about: None,
             token: token.clone(),
             client,
             name: clean(name, 40, false),
@@ -979,9 +992,97 @@ impl Attachments {
         s.state = StepState::Delivered;
         s.delivered = Some(now);
         let secs = s.deadline.saturating_duration_since(now).as_secs();
-        Ok(json!({"step": {
+        let mut step = json!({
             "token": s.token, "name": s.name, "prompt": s.prompt, "deadline_secs": secs, "lineage": [lineage],
-        }}))
+        });
+        let (token, about) = (s.token.clone(), s.about.clone());
+        let status = self.tree(Some(client));
+        if let Some(about) = about {
+            let lane = status
+                .as_array()
+                .and_then(|runs| runs.iter().find(|r| r["run"] == about.run))
+                .and_then(|r| r["lanes"].as_array())
+                .and_then(|lanes| lanes.iter().find(|l| l["sub_agents"].as_array().is_some_and(|a| a.iter().any(|x| x["token"] == token))))
+                .map_or(0, |l| l["lane"].as_u64().unwrap_or(0));
+            step["run"] = json!(about.run);
+            step["workflow"] = json!(about.workflow);
+            step["lane"] = json!(lane);
+            step["model"] = json!(self.model_of(client));
+        }
+        Ok(json!({"step": step, "status": status}))
+    }
+
+    fn model_of(&self, client: &str) -> String {
+        self.pool.with(|p| p.sessions().iter().find(|s| s.name == client).map(|s| s.model.clone()).unwrap_or_default())
+    }
+
+    pub fn tree(&self, client: Option<&str>) -> Value {
+        let mut runs: Vec<(&About, Vec<&Step>)> = Vec::new();
+        for s in &self.steps {
+            let Some(about) = &s.about else { continue };
+            if client.is_some_and(|c| s.client != c) {
+                continue;
+            }
+            match runs.iter_mut().find(|(a, _)| a.run == about.run) {
+                Some((_, steps)) => steps.push(s),
+                None => runs.push((about, vec![s])),
+            }
+        }
+        Value::Array(
+            runs.into_iter()
+                .map(|(about, steps)| {
+                    let mut sessions: Vec<&str> = Vec::new();
+                    for s in &steps {
+                        if !sessions.contains(&s.client.as_str()) {
+                            sessions.push(&s.client);
+                        }
+                    }
+                    let lanes: Vec<Value> = sessions
+                        .iter()
+                        .enumerate()
+                        .map(|(lane, session)| {
+                            let subs: Vec<Value> = steps
+                                .iter()
+                                .filter(|s| s.client == *session)
+                                .map(|s| json!({"token": s.token, "step": s.name, "state": s.state.as_str()}))
+                                .collect();
+                            json!({"lane": lane, "session": session, "model": self.model_of(session), "sub_agents": subs})
+                        })
+                        .collect();
+                    json!({"run": about.run, "workflow": about.workflow, "lanes": lanes})
+                })
+                .collect(),
+        )
+    }
+
+    pub fn tree_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for run in self.tree(None).as_array().into_iter().flatten() {
+            let lanes = run["lanes"].as_array().cloned().unwrap_or_default();
+            let sessions: Vec<&str> = lanes.iter().filter_map(|l| l["session"].as_str()).collect();
+            lines.push(format!(
+                "run {} ({}) on {}",
+                run["run"].as_str().unwrap_or_default(),
+                run["workflow"].as_str().unwrap_or_default(),
+                sessions.join(", ")
+            ));
+            for lane in &lanes {
+                let session = lane["session"].as_str().unwrap_or_default();
+                lines.push(format!(
+                    "  lane {} {session} ({})",
+                    lane["lane"],
+                    lane["model"].as_str().unwrap_or_default()
+                ));
+                for sub in lane["sub_agents"].as_array().into_iter().flatten() {
+                    lines.push(format!(
+                        "    {} [{}] {session}",
+                        sub["step"].as_str().unwrap_or_default(),
+                        sub["state"].as_str().unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        lines
     }
 
     /// The attached session answers. `status` is `done`, `declined` or `failed`.
@@ -1345,6 +1446,7 @@ impl Attachments {
             "requires": self.attachments.first().map(|a| &a.requires),
             "sessions": self.attachments.iter().map(|a| json!({"id": a.id, "client": a.client})).collect::<Vec<_>>(),
             "queue": self.queue(),
+            "tree": self.tree(None),
             // The pool's view of the same sessions: where each one works, on what model, and how many steps it takes.
             "pool": self.pool.with(|p| p.sessions().iter().map(|s| json!({"name": s.name, "cwd": s.cwd, "model": s.model, "capacity": s.capacity})).collect::<Vec<_>>()),
             "waiting": self.pending.as_ref().map(|p| p.client.as_str()),

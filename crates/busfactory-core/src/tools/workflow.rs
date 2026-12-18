@@ -105,7 +105,7 @@ impl RunWorkflow {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
-                .start(None, &tx, &cancel, name.clone(), input, &mut ended, own)
+                .start(None, run, &tx, &cancel, name.clone(), input, &mut ended, own)
                 .await;
             let (state, said) = match result {
                 Ok(out) => (
@@ -239,6 +239,8 @@ struct WorkflowInput {
 struct Host<'a> {
     tool: &'a RunWorkflow,
     parent: RunId,
+    shown: RunId,
+    workflow: &'a str,
     tx: &'a tokio::sync::mpsc::Sender<Msg>,
     cancel: &'a CancellationToken,
 }
@@ -313,6 +315,10 @@ impl Host<'_> {
             prompt,
             within: STEP_WITHIN,
             session,
+            about: Some(crate::attach::About {
+                run: self.shown.to_string(),
+                workflow: self.workflow.to_owned(),
+            }),
             reply,
         };
         to.send(ask)
@@ -502,7 +508,7 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
-        self.start(Some(cx.run), &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
+        self.start(Some(cx.run), cx.run, &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
             .await
     }
 }
@@ -514,6 +520,7 @@ impl RunWorkflow {
     async fn start(
         &self,
         parent: Option<RunId>,
+        shown: RunId,
         tx: &tokio::sync::mpsc::Sender<Msg>,
         cancel: &CancellationToken,
         name: String,
@@ -586,6 +593,8 @@ impl RunWorkflow {
         let host = Host {
             tool: self,
             parent: root,
+            shown,
+            workflow: &wf.name,
             tx,
             cancel,
         };

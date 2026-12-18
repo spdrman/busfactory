@@ -957,6 +957,7 @@ fn attached<G: Graph>(
                 _ => Ok(json!({
                     "runs": runs,
                     "queue": ui.attach.queue(),
+                    "tree": ui.attach.tree(None),
                     "attached_sessions": ui.attach.status()["sessions"],
                     "pool": ui.attach.status()["pool"],
                 })),
@@ -1292,6 +1293,7 @@ pub fn keyboard<G: Graph>(
             let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
+        "tree" => Ok(ui.attach.tree_lines().join("\n")),
         "control" => {
             let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
             match (flag, state) {

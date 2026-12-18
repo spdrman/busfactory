@@ -36,7 +36,7 @@ fn log_text(r: &Rig) -> String {
         .join("\n")
 }
 
-fn keyboard(r: &mut Rig, line: &str) -> Result<String, String> {
+fn keyboard(r: &mut Rig, line: &str) -> String {
     remote::keyboard(line, &mut r.app, &mut r.ui, std::time::Instant::now(), &mut |app, m| app.step(m))
         .unwrap()
         .unwrap()
@@ -61,7 +61,7 @@ fn attached(r: &mut Rig) {
     .unwrap();
     let log = log_text(r);
     let at = log.rfind("code ").unwrap() + 5;
-    keyboard(r, &format!("/attach accept {}", &log[at..at + 4])).unwrap();
+    keyboard(r, &format!("/attach accept {}", &log[at..at + 4]));
     r.settle();
 }
 
@@ -92,7 +92,7 @@ fn j548_the_status_answer_and_the_keyboard_show_a_lane_with_three_sub_agents() {
     assert_eq!(subs.len(), 3);
     assert_eq!(status["tree"][0]["run"], "run-01A");
 
-    let shown = keyboard(&mut r, "/attach tree").unwrap();
+    let shown = keyboard(&mut r, "/attach tree");
     let lines: Vec<_> = shown.lines().collect();
     assert_eq!(lines.len(), 5, "{shown}");
     assert!(lines.iter().all(|l| l.contains("editor")), "{shown}");
