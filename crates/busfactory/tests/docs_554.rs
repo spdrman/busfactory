@@ -21,6 +21,7 @@ fn agents_doc_tells_an_agent_to_register_from_the_shell() {
         "no live session",
         "--register=optional",
         "`registered`",
+        "exits 210 (no live session), 211 (another client controls it) or 212 (it refused the connection)",
     ] {
         assert!(text.contains(needle), "AGENTS.md lacks {needle}");
     }
