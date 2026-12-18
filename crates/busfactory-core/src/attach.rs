@@ -153,6 +153,20 @@ impl Step {
         json!({"visibility": "reported", "quality": "reported", "source": "step_ack or step_result, reported by the session", "input": input, "output": output, "total": total})
     }
 
+    pub fn telemetry_line(&self) -> String {
+        let calls = if self.call_count == 0 { "tool calls not reported".to_owned() } else { format!("tool calls {}", self.call_count) };
+        let r = self.reported.as_ref();
+        let tokens = match (r.and_then(|r| r.input_tokens), r.and_then(|r| r.output_tokens)) {
+            (None, None) => "tokens not reported".to_owned(),
+            (i, o) => format!(
+                "tokens {}, {}",
+                i.map_or("input not reported".to_owned(), |n| format!("{n} in")),
+                o.map_or("output not reported".to_owned(), |n| format!("{n} out"))
+            ),
+        };
+        format!("{calls}, {tokens}, cost not reported")
+    }
+
     pub fn row(&self) -> Value {
         let tool_calls = if self.call_count == 0 { json!("not reported") } else { json!(self.call_count) };
         let tokens = match self.reported.as_ref().filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some()) {
@@ -289,6 +303,7 @@ pub struct StepEnd {
     pub token: String,
     pub state: StepState,
     pub summary: String,
+    pub telemetry: String,
 }
 
 pub struct Attachments {
@@ -452,6 +467,7 @@ impl Attachments {
                 token: step.token.clone(),
                 state: step.state,
                 summary: step.summary.clone(),
+                telemetry: step.telemetry_line(),
             };
             let _ = self.waiting.remove(i).1.send(Ok(end));
         }
