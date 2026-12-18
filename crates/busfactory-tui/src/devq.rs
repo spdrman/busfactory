@@ -149,6 +149,7 @@ pub struct Devq {
     detail: Option<Detail>,
     watches: u32,
     registered: Jobs,
+    cleared: Vec<JobId>,
     /// Goes up with every change, so the draw gate knows the frame is old.
     rev: u64,
 }
@@ -180,6 +181,10 @@ impl Devq {
     }
 
     /// Moves the clock the ages are measured against.
+    pub fn take_cleared(&mut self) -> Vec<JobId> {
+        std::mem::take(&mut self.cleared)
+    }
+
     pub fn tick(&mut self, now_ms: u64) {
         // Ages are shown in seconds.
         if now_ms / 1000 != self.now_ms / 1000 {
@@ -428,7 +433,10 @@ impl Devq {
                     return Some(Effect::Watch(Some(watch)));
                 }
             }
-            KeyCode::Char('c') => self.registered.clear_ended(),
+            KeyCode::Char('c') => {
+                let ended = self.registered.clear_ended();
+                self.cleared.extend(ended);
+            }
             KeyCode::Char('r') => return Some(Effect::Refresh),
             _ => {}
         }

@@ -411,6 +411,13 @@ pub fn terminal_events<G: Graph>(
                         Some(effect) => done.devq.push(effect),
                         None => {}
                     }
+                    let cleared = ui.devq.take_cleared();
+                    if !cleared.is_empty() {
+                        ui.devq_jobs.retain(|job, _| {
+                            !job.parse::<busfactory_devq_core::JobId>()
+                                .is_ok_and(|id| cleared.contains(&id))
+                        });
+                    }
                     continue;
                 }
                 input.key(key, &cx, &ui.keys, &ui.drawn, &mut ui.prompt)

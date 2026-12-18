@@ -77,8 +77,12 @@ impl Jobs {
         }
     }
 
-    pub fn clear_ended(&mut self) {
-        self.rows.retain(|r| !r.state.is_settled());
+    pub fn clear_ended(&mut self) -> Vec<JobId> {
+        let (ended, open) = std::mem::take(&mut self.rows)
+            .into_iter()
+            .partition(|r| r.state.is_settled());
+        self.rows = open;
+        ended.into_iter().map(|r: Row| r.entry.job).collect()
     }
 }
 
