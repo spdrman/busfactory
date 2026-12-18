@@ -477,6 +477,36 @@ fn time_in_state(since_ms: u64) -> Option<String> {
     })
 }
 
+fn routing_matrix(
+    buf: &mut Buffer,
+    area: Rect,
+    view: &FlowView,
+    matrix: &busfactory_core::workflow::matrix::Matrix,
+    th: &Theme,
+) {
+    let lines = matrix.render(view.expanded);
+    let fit = usize::from(area.height.saturating_sub(1)).max(1);
+    let first = view.scroll.unwrap_or(0).min(lines.len().saturating_sub(fit));
+    view.drawn.set((first, lines.len(), fit));
+    let head = Rect { height: 1, ..area };
+    let about = format!(
+        "workflow {} {} routing matrix {} Ctrl+R diagram",
+        view.name,
+        th.g("·"),
+        th.g("·")
+    );
+    widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+    for (y, line) in lines.iter().skip(first).take(fit).enumerate() {
+        let cleaned = busfactory_core::attach::clean(line, 400, false);
+        let style = if line.starts_with(' ') || line.starts_with("pool:") {
+            Style::new().fg(th.dim_text)
+        } else {
+            Style::new().fg(th.fg)
+        };
+        widgets::put(buf, area, 1, y as u16 + 1, &cleaned, style);
+    }
+}
+
 /// The loaded workflow in the centre column (#518): its steps as boxes in rows by how far they are
 /// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
 /// own diagram. Rows that do not fit are scrolled to, never cut.
@@ -559,6 +589,30 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
 
     if area.height < 4 || area.width < 2 * GUTTER + 20 {
         return;
+    }
+    if let Some(chart) = view.chart.as_ref().filter(|_| view.timeline) {
+        let head = Rect { height: 1, ..area };
+        let about = format!(
+            "workflow {} {} timeline {} Ctrl+T diagram",
+            view.name,
+            th.g("·"),
+            th.g("·")
+        );
+        widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+        let body = Rect {
+            x: area.x + 1,
+            y: area.y + 1,
+            width: area.width - 2,
+            height: area.height - 1,
+        };
+        crate::timeline::draw(buf, body, chart, th);
+        return;
+    }
+    if view.routing {
+        if let Some(matrix) = &view.matrix {
+            routing_matrix(buf, area, view, matrix, th);
+            return;
+        }
     }
     let inner_w = i32::from(area.width - 2 * GUTTER);
     let per_row = usize::try_from((inner_w + 2) / 20).unwrap_or(1).clamp(1, 4);

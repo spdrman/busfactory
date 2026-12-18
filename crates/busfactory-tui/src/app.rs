@@ -371,6 +371,17 @@ pub fn terminal_events<G: Graph>(
                             flow.scroll = None;
                             continue;
                         }
+                        KeyCode::Char('t') if key.ctrl && keys => {
+                            flow.timeline = !flow.timeline;
+                            flow.routing &= !flow.timeline;
+                            continue;
+                        }
+                        KeyCode::Char('r') if key.ctrl && keys => {
+                            flow.routing = !flow.routing;
+                            flow.timeline &= !flow.routing;
+                            flow.scroll = None;
+                            continue;
+                        }
                         KeyCode::PageUp | KeyCode::PageDown if keys => {
                             flow.page(key.code == KeyCode::PageDown);
                             continue;
@@ -410,6 +421,13 @@ pub fn terminal_events<G: Graph>(
                         }
                         Some(effect) => done.devq.push(effect),
                         None => {}
+                    }
+                    let cleared = ui.devq.take_cleared();
+                    if !cleared.is_empty() {
+                        ui.devq_jobs.retain(|job, _| {
+                            !job.parse::<busfactory_devq_core::JobId>()
+                                .is_ok_and(|id| cleared.contains(&id))
+                        });
                     }
                     continue;
                 }
@@ -799,6 +817,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             Some(r) = next_remote => {
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 crate::remote::handle(&mut app, &mut ui, r, opts.remote_permission, &mut step)?;
+                for entry in ui.take_devq_registered() {
+                    match &devq {
+                        Some(link) => link.register(entry),
+                        None => ui.devq.apply(crate::devq::Update::Registered(entry)),
+                    }
+                }
             }
             Some(ask) = next_step => {
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);

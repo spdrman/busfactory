@@ -22,6 +22,7 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
+use crate::devq_jobs::{self, Entry, Jobs};
 pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
@@ -63,6 +64,8 @@ pub enum Update {
     },
     /// What a cancel or a retry came to.
     Acted(JobId, Result<String, DevqError>),
+    Registered(Entry),
+    Followed(JobId, Result<Box<JobStatus>, DevqError>),
 }
 
 /// What a key asks of the loop.
@@ -145,6 +148,8 @@ pub struct Devq {
     /// The job that is open, over the lists.
     detail: Option<Detail>,
     watches: u32,
+    registered: Jobs,
+    cleared: Vec<JobId>,
     /// Goes up with every change, so the draw gate knows the frame is old.
     rev: u64,
 }
@@ -176,6 +181,10 @@ impl Devq {
     }
 
     /// Moves the clock the ages are measured against.
+    pub fn take_cleared(&mut self) -> Vec<JobId> {
+        std::mem::take(&mut self.cleared)
+    }
+
     pub fn tick(&mut self, now_ms: u64) {
         // Ages are shown in seconds.
         if now_ms / 1000 != self.now_ms / 1000 {
@@ -204,6 +213,13 @@ impl Devq {
                 if let Some(d) = open.filter(|d| d.job == job && d.generation == generation) {
                     d.apply(result.map(|v| *v));
                 }
+            }
+            Update::Registered(entry) => {
+                self.registered.register(entry, self.now_ms);
+            }
+            Update::Followed(job, result) => {
+                let seen = result.map(|s| (s.state, s.reason));
+                self.registered.observe(job, seen, self.now_ms);
             }
             Update::Acted(job, result) => {
                 if let Some(d) = self.detail.as_mut().filter(|d| d.job == job) {
@@ -417,6 +433,10 @@ impl Devq {
                     return Some(Effect::Watch(Some(watch)));
                 }
             }
+            KeyCode::Char('c') => {
+                let ended = self.registered.clear_ended();
+                self.cleared.extend(ended);
+            }
             KeyCode::Char('r') => return Some(Effect::Refresh),
             _ => {}
         }
@@ -575,6 +595,7 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
         devq_detail::render(buf, &mut body, &mut bottom, open, &worker, d.pool_now(), th);
         return;
     }
+    devq_jobs::render(buf, &mut body, &d.registered, d.now_ms, th);
     if d.pool.is_some() {
         summary(buf, &mut body, d, th);
         workers(buf, &mut body, d, th);
@@ -592,7 +613,7 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
     bottom.line(buf, keys, dim);
 }
 
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "Enter             open the selected job: output, artifacts, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the workers",
     "PgUp/PgDn, g/G    a page, the first, the last",
@@ -601,6 +622,7 @@ const HELP: [&str; 10] = [
     "f                 show: all, waiting, running, settled",
     "/                 filter jobs by any word in their row",
     "r                 ask the pool again now",
+    "c                 clear the shell jobs that have ended",
     "?                 this help",
     "Esc or q          close the screen; jobs go on",
 ];
@@ -891,6 +913,8 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
 /// The I/O side of the screen. Dropping it stops the task; no job is touched.
 pub struct Link {
     pub updates: mpsc::Receiver<Update>,
+    client: Arc<dyn DevqClient>,
+    registrations: mpsc::Sender<Update>,
     requests: mpsc::UnboundedSender<Effect>,
     open: watch::Sender<bool>,
 }
@@ -900,6 +924,12 @@ impl Link {
     pub fn set_open(&self, open: bool) {
         self.open
             .send_if_modified(|v| std::mem::replace(v, open) != open);
+    }
+
+    pub fn register(&self, entry: Entry) {
+        let job = entry.job;
+        let _ = self.registrations.try_send(Update::Registered(entry));
+        devq_jobs::follow(self.client.clone(), job, self.registrations.clone());
     }
 
     /// Never waits and never drops: what is sent is what a person's keys asked for.
@@ -1001,7 +1031,9 @@ async fn act(
 
 /// Starts the I/O task, closed. Call it inside a tokio runtime.
 pub fn spawn(client: Arc<dyn DevqClient>, every: Duration) -> Link {
-    let (updates_tx, updates) = mpsc::channel(8);
+    let (updates_tx, updates) = mpsc::channel(64);
+    let registrations = updates_tx.clone();
+    let followed = client.clone();
     let (requests, mut requests_rx) = mpsc::unbounded_channel();
     let (open, mut open_rx) = watch::channel(false);
     tokio::spawn(async move {
@@ -1051,6 +1083,8 @@ pub fn spawn(client: Arc<dyn DevqClient>, every: Duration) -> Link {
     });
     Link {
         updates,
+        client: followed,
+        registrations,
         requests,
         open,
     }

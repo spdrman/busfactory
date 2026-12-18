@@ -100,6 +100,7 @@ fn step_ask(
             prompt: prompt.into(),
             within: Duration::from_secs(60),
             session: None,
+            about: None,
             reply,
         },
         rx,

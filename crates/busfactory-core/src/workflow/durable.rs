@@ -186,7 +186,7 @@ fn records(path: &Path, file: &mut File) -> Result<(Vec<Record>, u64), DurableEr
 }
 
 /// Applies one input to the scheduler, the same way live and on replay.
-fn step(s: &mut Scheduler, input: &Input) -> Result<Vec<Action>, String> {
+pub(super) fn step(s: &mut Scheduler, input: &Input) -> Result<Vec<Action>, String> {
     Ok(match input {
         Input::Begin { spent_handoffs, .. } => {
             s.spent_handoffs.extend(spent_handoffs.iter().cloned());

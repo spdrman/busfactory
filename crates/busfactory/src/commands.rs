@@ -143,6 +143,11 @@ pub fn init(g: &Global) -> Result<u8, BusfactoryError> {
         std::fs::write(&path, text)?;
         wrote.push(path);
     }
+    if !g.json {
+        eprintln!(
+            "with a busfactory session open, agents tell it about devq jobs with `busfactory --devq run --register` (docs/devq/AGENTS.md)"
+        );
+    }
     if g.json {
         println!("{}", json!({ "workflows": wrote }));
     } else if wrote.is_empty() {

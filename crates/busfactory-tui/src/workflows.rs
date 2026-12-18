@@ -60,6 +60,34 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 ui.flow = ui.over.take();
             }
         }
+        Msg::Command(Command::WorkflowFile(WorkflowFile::Timeline(run))) => {
+            let toast = |ui: &mut Ui, said: &str| {
+                ui.toast = Some((said.to_owned(), std::time::Instant::now()));
+            };
+            if let Some(run) = run {
+                let Some((plan, seen)) = ui
+                    .journals
+                    .as_deref()
+                    .and_then(|root| workflow::durable::watch(root, run))
+                else {
+                    return toast(ui, &format!("no run {run} to draw a timeline of"));
+                };
+                let mut flow = workflow::distribution::flow(&plan, Some(&seen));
+                flow["run"] = seen["run_id"].clone();
+                let over = ui.flow.as_ref().is_some_and(|f| f.pinned);
+                ui.open_flow(&flow, None);
+                if let Some(f) = if over { ui.over.as_mut() } else { ui.flow.as_mut() } {
+                    f.timeline = true;
+                    f.routing = false;
+                }
+            } else if let Some(f) = ui.flow.as_mut() {
+                f.timeline = true;
+                f.routing = false;
+            } else {
+                return toast(ui, "no workflow is drawn, give a run: /workflow timeline <run>");
+            }
+            ui.refresh_flow();
+        }
         Msg::Command(Command::WorkflowFile(
             op @ (WorkflowFile::Show(words) | WorkflowFile::Pin(words)),
         )) => {
@@ -148,8 +176,7 @@ pub fn apply<G: Graph>(
     let roster = roster(app);
     match op {
         WorkflowFile::List => vec![loaded(None, None), open(Screen::Workflows)],
-        // Drawn by `follow`, which has the screen; nothing to load.
-        WorkflowFile::Pin(_) | WorkflowFile::Unpin => Vec::new(),
+        WorkflowFile::Pin(_) | WorkflowFile::Unpin | WorkflowFile::Timeline(_) => Vec::new(),
         WorkflowFile::Show(words) => {
             let name = &words.split_whitespace().next().unwrap_or_default().to_owned();
             let Some(found) = workflow::list(&files.dirs)

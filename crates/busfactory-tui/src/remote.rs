@@ -34,6 +34,7 @@ use crate::ui::Ui;
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
+const DEVQ_JOBS_MAX: usize = 256;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,7 +91,11 @@ fn effect(m: &Msg) -> Effect {
             }
             // The loop answers these with a screen.
             Command::WorkflowFile(
-                WorkflowFile::List | WorkflowFile::Show(_) | WorkflowFile::Pin(_) | WorkflowFile::Unpin,
+                WorkflowFile::List
+                | WorkflowFile::Show(_)
+                | WorkflowFile::Pin(_)
+                | WorkflowFile::Unpin
+                | WorkflowFile::Timeline(_),
             )
             | Command::Runs(_)
             | Command::Sessions(_) => Effect::Keys,
@@ -299,6 +304,7 @@ pub fn msgs(
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
+        | Ask::DevqRegister { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -745,6 +751,57 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
+                Ask::DevqRegister {
+                    job,
+                    attempt,
+                    submitter,
+                    profile,
+                    argv,
+                    workspace,
+                } => {
+                    if let Some(entry) = ui.devq_jobs.get(job) {
+                        Ok(json!({"accepted": true, "duplicate": true, "entry": entry}))
+                    } else if ui.devq_jobs.len() >= DEVQ_JOBS_MAX {
+                        let why = format!(
+                            "the session tracks at most {DEVQ_JOBS_MAX} devq jobs, so this one was not registered"
+                        );
+                        step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?;
+                        Err(why)
+                    } else {
+                        let entry = json!({
+                            "job": job,
+                            "attempt": attempt,
+                            "submitter": submitter,
+                            "profile": profile,
+                            "argv": argv,
+                            "workspace": workspace,
+                        });
+                        ui.devq_jobs.insert(job.clone(), entry.clone());
+                        if let (Ok(job), Ok(attempt)) = (job.parse(), attempt.parse()) {
+                            ui.devq_registered.push(crate::devq_jobs::Entry {
+                                job,
+                                attempt,
+                                origin: submitter.clone(),
+                                profile: profile.clone(),
+                                argv: argv.clone(),
+                                workspace: workspace.clone(),
+                            });
+                        }
+                        note_row(
+                            app,
+                            step,
+                            &name,
+                            format!("devq: registered job {}", short(job, 40)),
+                        )?;
+                        Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
+                    }
+                }
                 Ask::Status => {
                     let mut out = status(app, ui.remote.as_deref(), &ui.attach);
                     // A send waits only while the lead is at work (#494).
@@ -752,6 +809,16 @@ pub fn handle<G: Graph>(
                         ui.queued.clear();
                     }
                     out["queued"] = Json::Array(ui.queued.clone());
+                    out["devq_jobs"] = Json::Array(
+                        ui.devq_jobs
+                            .values()
+                            .map(|e| {
+                                let mut row = e.clone();
+                                row["tag"] = json!("devq");
+                                row
+                            })
+                            .collect(),
+                    );
                     Ok(out)
                 }
                 Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
@@ -957,6 +1024,7 @@ fn attached<G: Graph>(
                 _ => Ok(json!({
                     "runs": runs,
                     "queue": ui.attach.queue(),
+                    "tree": ui.attach.tree(None),
                     "attached_sessions": ui.attach.status()["sessions"],
                     "pool": ui.attach.status()["pool"],
                 })),
@@ -1292,6 +1360,7 @@ pub fn keyboard<G: Graph>(
             let _ = row(app, step, who.as_deref(), said.clone());
         }),
         "status" => Ok(ui.attach.status().to_string()),
+        "tree" => Ok(ui.attach.tree_lines().join("\n")),
         "control" => {
             let (flag, state) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(f, s)| (f, s.trim()));
             match (flag, state) {
