@@ -1,6 +1,3 @@
-//! #553: the devq screen lists the jobs shell clients registered, follows each one itself, and keeps
-//! an ended job's row until it is cleared (snapshot: tests/snapshots/devq_553_*.txt).
-
 mod common;
 
 use std::sync::Arc;
@@ -196,4 +193,59 @@ fn a_registered_job_is_followed_to_its_end_with_nobody_else_connected() {
         assert_eq!(seen.first(), Some(&JobState::Queued));
         assert_eq!(seen.last(), Some(&JobState::Succeeded));
     });
+}
+
+fn press(r: &mut Rig, code: K) {
+    busfactory_tui::app::terminal_events(
+        vec![crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ))],
+        &mut r.app,
+        &mut r.ui,
+        &mut r.input,
+        &mut busfactory_tui::app::CtrlC::default(),
+        false,
+        std::time::Instant::now(),
+        &mut |app, m| app.step(m),
+    )
+    .unwrap();
+    r.settle();
+}
+
+fn told(r: &mut Rig, n: u32) -> Result<serde_json::Value, String> {
+    let e = entry(n, "claude-code", "unit-test", &["cargo", "test"]);
+    let (reply, mut rx) = tokio::sync::oneshot::channel();
+    let ask = busfactory_core::remote::Ask::DevqRegister {
+        job: e.job.to_string(),
+        attempt: e.attempt.to_string(),
+        submitter: e.origin,
+        profile: e.profile,
+        argv: e.argv,
+        workspace: e.workspace,
+    };
+    let call = busfactory_core::remote::Remote::Call {
+        client: "editor".into(),
+        ask,
+        reply,
+    };
+    busfactory_tui::remote::handle(&mut r.app, &mut r.ui, call, false, &mut |app, m| app.step(m)).unwrap();
+    rx.try_recv().unwrap()
+}
+
+#[test]
+fn clearing_the_ended_jobs_frees_their_place_in_the_session_table() {
+    let mut r = open((110, 32));
+    for n in 0..256 {
+        told(&mut r, n).unwrap();
+    }
+    for e in r.ui.take_devq_registered() {
+        r.ui.devq.apply(Update::Registered(e.clone()));
+        r.ui.devq.apply(Update::Followed(e.job, Ok(Box::new(status_of(&e, JobState::Succeeded, None)))));
+    }
+    assert!(told(&mut r, 300).is_err(), "the table is full");
+    press(&mut r, K::Char('c'));
+    assert!(!r.text().contains("shell jobs"), "{}", r.text());
+    assert!(r.ui.devq_jobs.is_empty(), "{:?}", r.ui.devq_jobs.keys().collect::<Vec<_>>());
+    assert_eq!(told(&mut r, 300).unwrap()["accepted"], true);
 }
