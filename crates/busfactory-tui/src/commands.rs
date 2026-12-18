@@ -418,6 +418,21 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
+        name: "telemetry",
+        args: "",
+        help: "net-new files and dirs per host: retain, dry run, delete",
+        asks: "",
+        label: "",
+        hint: "",
+        scope: Scope::Global,
+        needs: 0,
+        surfaces: at(37, 0, 0),
+        run: |c, out| match c.args.is_empty() {
+            true => command(out, Command::OpenScreen(Screen::Telemetry)),
+            false => Err(format!("/{} takes no argument", c.name)),
+        },
+    },
+    Spec {
         name: "mcp",
         args: "allow <cap> [client] | deny <cap> [client] | status | save | lock | unlock",
         help: "what MCP clients may do, at the keyboard only (a client cannot send it)",
@@ -1856,7 +1871,7 @@ mod tests {
         })
         .iter()
         .any(|(n, _)| n == "/fix"));
-        assert_eq!(slash_offered(&env).len(), 24);
+        assert_eq!(slash_offered(&env).len(), 25);
         let spec = find("open").unwrap();
         assert_eq!(env.unmet(spec, None).as_deref(), Some("no run yet"));
     }
@@ -1905,6 +1920,14 @@ mod tests {
             Sent::Login(p, _) => format!("LOGIN {p}"),
             Sent::Bad(why) => format!("BAD {why}"),
         }
+    }
+
+    #[test]
+    fn telemetry_opens_its_screen_and_takes_no_argument_555() {
+        let s = session();
+        let e = env(&s);
+        assert_eq!(sent("/telemetry", &e), "Command(OpenScreen(Telemetry))");
+        assert!(sent("/telemetry now", &e).starts_with("BAD"));
     }
 
     #[test]

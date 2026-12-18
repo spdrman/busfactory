@@ -382,6 +382,7 @@ impl Context {
             Some("workflows") => Ctx::Workflows,
             Some("runs") => Ctx::Runs,
             Some("devq") => Ctx::Devq,
+            Some("telemetry") => Ctx::Telemetry,
             Some(m) if m.starts_with("models:") => Ctx::Models,
             Some("outcome") => Ctx::Outcome,
             Some(m) if m.starts_with("confirm:") => Ctx::Confirm,
@@ -2217,6 +2218,7 @@ impl Input {
                 }
             }
             OpenCost => out.msgs.push(cmd(Command::OpenScreen(Screen::Cost))),
+            OpenTelemetry => out.msgs.push(cmd(Command::OpenScreen(Screen::Telemetry))),
             CloseModal if cx.menu.is_some() => out.msgs.push(ui(UiIntent::CloseMenu)),
             CloseModal => out.msgs.push(cmd(Command::CloseModal)),
             PickMenuItem => {

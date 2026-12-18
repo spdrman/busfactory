@@ -1,17 +1,17 @@
   ┌ help · key map · any key closes ─────────────────────────────────────────┐
-──│Tab         next pane                 y           allow this call         │──
-  │Shift+Tab   previous pane             n           deny this call          │ad
-  │Enter       send the prompt           a           always allow this tool  │
-  │Enter       open run transcript       e           edit input, then allow  │
-  │Up k        up / scroll               :           command palette         │
-  │Down j      down / scroll             /           filter / search         │
-  │Left h      previous card             f           follow newest           │
-  │Right l     next card                 [           step time back          │
-  │x           stop or dismiss run       ]           step time forward       │
-  │r           retry failed run          A           agents screen           │
-  │M m         message the run           K           accounts screen         │
-  │m           context menu              i           run status              │
-  │Space       show tooltip              $           session cost            │
+──│Tab         next pane                 n           deny this call          │──
+  │Shift+Tab   previous pane             a           always allow this tool  │ad
+  │Enter       send the prompt           e           edit input, then allow  │
+  │Enter       open run transcript       :           command palette         │
+  │Up k        up / scroll               /           filter / search         │
+  │Down j      down / scroll             f           follow newest           │
+  │Left h      previous card             [           step time back          │
+  │Right l     next card                 ]           step time forward       │
+  │x           stop or dismiss run       A           agents screen           │
+  │r           retry failed run          K           accounts screen         │
+  │M m         message the run           i           run status              │
+  │m           context menu              $           session cost            │
+  │Space       show tooltip              T           net-new telemetry       │
   │Enter       pick menu item            ?           this help               │
   │R           resume partial run        Ctrl+c      cancel run, twice quits │
   │b           background / foreground   q           quit                    │
@@ -20,5 +20,5 @@
 │ │a           advisor rail              Tab         next tool call          │ │
 │ │Enter       show last advice          Shift+Tab   previous tool call      │ █
 └─│p           oldest permission         c           compact the run         │─┘
- ~└──────────────────────────────────────────────────────────────────────────┘
- haiku [swarming]  subagents [2/3]  opus [reading]  router [ 1,314 forks]
+ ~│y           allow this call                                               │
+ h└──────────────────────────────────────────────────────────────────────────┘

@@ -469,6 +469,7 @@ pub enum Screen {
     Runs,
     /// `/devq` (#421): the devq pool's workers and queue. The terminal loop holds its state.
     Devq,
+    Telemetry,
 }
 
 /// What `Command::SetModel` changes: the lead's model, a seat's, or one run's.
