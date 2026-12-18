@@ -41,6 +41,7 @@ pub enum Effect {
 pub enum Update {
     Scanned(Vec<Row>),
     Baselined(Vec<Row>),
+    Emptied(Vec<String>),
     Deleted(Box<Telemetry>),
     Moved {
         host: String,
@@ -56,6 +57,7 @@ pub struct TelemetryScreen {
     pub filter: Filter,
     pub cursor: usize,
     pub plan: Option<Vec<Planned>>,
+    pub plan_cursor: usize,
     pub include_in_flight: bool,
     pub status: String,
     pub busy: bool,
@@ -90,6 +92,7 @@ impl TelemetryScreen {
         let total: u64 = plan.iter().map(|p| p.bytes).sum();
         self.status = format!("dry run: {} rows, {}", plan.len(), gb(total));
         self.plan = Some(plan);
+        self.plan_cursor = 0;
     }
 
     fn begin(&mut self, what: &str) {
@@ -102,7 +105,10 @@ impl TelemetryScreen {
         self.busy = false;
         match update {
             Update::Scanned(rows) => {
-                self.t.scan(rows);
+                let mut hosts: Vec<String> = rows.iter().map(|r| r.host.clone()).collect();
+                hosts.sort();
+                hosts.dedup();
+                self.t.sync(&hosts, rows);
                 self.status = format!("{} net new rows", self.t.rows.len());
             }
             Update::Baselined(rows) => {
@@ -147,6 +153,10 @@ impl TelemetryScreen {
                     self.status = e;
                 }
             },
+            Update::Emptied(hosts) => {
+                self.t.sync(&hosts, Vec::new());
+                self.status = format!("{} net new rows", self.t.rows.len());
+            }
             Update::Failed(why) => self.status = why,
         }
         let shown = self.t.visible(&self.filter, self.now_ms).len();
@@ -215,6 +225,20 @@ impl TelemetryScreen {
                 };
                 self.cursor = 0;
             }
+            KeyCode::Char('S') => {
+                let mut sessions: Vec<String> =
+                    self.t.rows.iter().filter_map(|r| r.session.clone()).collect();
+                sessions.sort();
+                sessions.dedup();
+                self.filter.session = match &self.filter.session {
+                    None => sessions.first().cloned(),
+                    Some(s) => sessions
+                        .iter()
+                        .position(|x| x == s)
+                        .and_then(|i| sessions.get(i + 1).cloned()),
+                };
+                self.cursor = 0;
+            }
             KeyCode::Char('d') => self.replan(),
             KeyCode::Char('m') => {
                 let now = self.now_ms;
@@ -243,7 +267,12 @@ impl TelemetryScreen {
     }
 
     fn plan_key(&mut self, code: KeyCode) -> Option<Effect> {
+        let last = self.plan.as_ref().map_or(0, |p| p.len().saturating_sub(1));
         match code {
+            KeyCode::Up | KeyCode::Char('k') => self.plan_cursor = self.plan_cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => self.plan_cursor = (self.plan_cursor + 1).min(last),
+            KeyCode::PageUp => self.plan_cursor = self.plan_cursor.saturating_sub(10),
+            KeyCode::PageDown => self.plan_cursor = (self.plan_cursor + 10).min(last),
             KeyCode::Char('y') | KeyCode::Enter => {
                 let plan = self.plan.clone().filter(|p| !p.is_empty())?;
                 self.plan = None;
@@ -296,11 +325,16 @@ pub fn render(buf: &mut Buffer, full: Rect, s: &TelemetryScreen) {
                 ),
                 Style::default().add_modifier(Modifier::BOLD),
             );
-            for p in plan.iter().take(room.saturating_sub(1)) {
-                put(buf, format!("{} {} {}", p.host, gb(p.bytes), p.path), plain);
+            let window = room.saturating_sub(2);
+            let start = if s.plan_cursor < window { 0 } else { s.plan_cursor + 1 - window };
+            for (i, p) in plan.iter().enumerate().skip(start).take(window) {
+                let mark = if i == s.plan_cursor { "> " } else { "  " };
+                let style = if i == s.plan_cursor { Style::default().add_modifier(Modifier::REVERSED) } else { plain };
+                put(buf, format!("{mark}{} {} {}", p.host, gb(p.bytes), p.path), style);
             }
+            put(buf, format!("row {} of {}", s.plan_cursor + 1, plan.len()), plain);
             let note = if s.include_in_flight { "in flight rows included" } else { "in flight rows skipped" };
-            put(buf, format!("{note}. y to delete  o toggle in flight  esc to cancel"), plain);
+            put(buf, format!("{note}. y to delete  o toggle in flight  up/down/page scroll  esc to cancel"), plain);
         }
         None => {
             let rows = s.t.visible(&s.filter, s.now_ms);
@@ -317,7 +351,7 @@ pub fn render(buf: &mut Buffer, full: Rect, s: &TelemetryScreen) {
     }
     let footer = [
         s.status.clone(),
-        "space retain  a all  u none  d dry run  m move worktree  s scan  b baseline  h host  t kind  q close".to_owned(),
+        "space retain  a all  u none  d dry run  m move worktree  s scan  b baseline  h host  t kind  S session  q close".to_owned(),
     ];
     for (i, (text, style)) in lines.into_iter().enumerate() {
         if i + 2 < full.height as usize {
@@ -349,12 +383,12 @@ pub fn baseline_file() -> Option<std::path::PathBuf> {
     Some(state.join("busfactory/telemetry-baseline.tsv"))
 }
 
-pub fn session_dirs(project: Option<&std::path::Path>) -> Vec<String> {
+pub fn own_sessions(project: Option<&std::path::Path>) -> Vec<(String, String)> {
     std::env::current_dir()
         .ok()
         .into_iter()
         .chain(project.map(std::path::Path::to_path_buf))
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| (format!("busfactory:{}", std::process::id()), p.to_string_lossy().into_owned()))
         .collect()
 }
 
@@ -372,14 +406,14 @@ impl Link {
 fn scan_all(
     hosts: &[Host],
     runner: &dyn Runner,
-    cwds: &[String],
-) -> (Vec<Row>, Vec<(String, String)>, usize) {
+    cwds: &[(String, String)],
+) -> (Vec<Row>, Vec<(String, String)>, Vec<String>) {
     let now = now_ms();
-    let (mut rows, mut errors, mut ok) = (Vec::new(), Vec::new(), 0);
+    let (mut rows, mut errors, mut ok) = (Vec::new(), Vec::new(), Vec::new());
     for h in hosts {
         match scan(h, runner, now, cwds) {
             Ok(r) => {
-                ok += 1;
+                ok.push(h.name.clone());
                 rows.extend(r);
             }
             Err(e) => errors.push((h.name.clone(), e)),
@@ -388,15 +422,23 @@ fn scan_all(
     (rows, errors, ok)
 }
 
-fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> Vec<Update> {
+fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[(String, String)]) -> Vec<Update> {
     match effect {
         Effect::Close => Vec::new(),
         Effect::Scan | Effect::ResetBaseline => {
             let baseline = matches!(effect, Effect::ResetBaseline);
             let (rows, errors, ok) = scan_all(hosts, runner, cwds);
             let mut out = Vec::new();
-            if ok > 0 || errors.is_empty() {
+            if !ok.is_empty() || errors.is_empty() {
+                let empty: Vec<String> = ok
+                    .iter()
+                    .filter(|h| !rows.iter().any(|r| &r.host == *h))
+                    .cloned()
+                    .collect();
                 out.push(if baseline { Update::Baselined(rows) } else { Update::Scanned(rows) });
+                if !baseline && !empty.is_empty() {
+                    out.push(Update::Emptied(empty));
+                }
             }
             if !errors.is_empty() {
                 let said: Vec<String> = errors.iter().map(|(h, e)| format!("{h}: {e}")).collect();
@@ -406,8 +448,8 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> 
         }
         Effect::Delete { snapshot, plan, include_in_flight } => {
             let mut t = *snapshot;
-            let (rows, errors, _) = scan_all(hosts, runner, cwds);
-            t.scan(rows);
+            let (rows, errors, ok) = scan_all(hosts, runner, cwds);
+            t.sync(&ok, rows);
             let unchecked = |host: &str| errors.iter().find(|(h, _)| h == host).map(|(_, e)| e);
             for r in &mut t.rows {
                 if plan.iter().any(|p| p.host == r.host && p.path == r.path) {
@@ -452,7 +494,7 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> 
     }
 }
 
-pub fn spawn(hosts: Vec<Host>, runner: Arc<dyn Runner>, cwds: Vec<String>) -> Link {
+pub fn spawn(hosts: Vec<Host>, runner: Arc<dyn Runner>, cwds: Vec<(String, String)>) -> Link {
     let (updates_tx, updates) = mpsc::unbounded_channel();
     let (requests, mut requests_rx) = mpsc::unbounded_channel::<Effect>();
     let (hosts, cwds) = (Arc::new(hosts), Arc::new(cwds));

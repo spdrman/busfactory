@@ -656,7 +656,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut telemetry = crate::telemetry_screen::spawn(
         crate::telemetry_screen::configured_hosts(),
         std::sync::Arc::new(crate::telemetry_host::Shell),
-        crate::telemetry_screen::session_dirs(ui.project.as_deref()),
+        crate::telemetry_screen::own_sessions(ui.project.as_deref()),
     );
     let mut devq = None;
     let mut devq_open = false;

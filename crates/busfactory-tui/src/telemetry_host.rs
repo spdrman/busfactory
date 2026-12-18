@@ -359,13 +359,14 @@ pub fn scan(
     host: &Host,
     runner: &dyn Runner,
     now_ms: u64,
-    cwds: &[String],
+    sessions: &[(String, String)],
 ) -> Result<Vec<Row>, String> {
+    let mut known = sessions.to_vec();
     let mut rows = match &host.ssh {
         None => {
-            let mut all = cwds.to_vec();
-            all.extend(process_cwds(runner, host));
-            scan_local(host, now_ms, &all)?
+            known.extend(process_sessions(runner, host));
+            let cwds: Vec<String> = known.iter().map(|s| s.1.clone()).collect();
+            scan_local(host, now_ms, &cwds)?
         }
         Some(_) => {
             let root = host.roots.first().ok_or("no root to scan")?;
@@ -373,6 +374,13 @@ pub fn scan(
             parse_remote_scan(&host.name, &text)
         }
     };
+    for r in rows.iter_mut().filter(|r| r.session.is_none()) {
+        r.session = known
+            .iter()
+            .filter(|(_, cwd)| within(cwd, &r.path))
+            .max_by_key(|(_, cwd)| cwd.len())
+            .map(|(id, _)| id.clone());
+    }
     if let Ok(text) = runner.run(host, &docker_script()) {
         let mounts: Vec<&str> = text
             .lines()
@@ -398,14 +406,27 @@ fn within(path: &str, dir: &str) -> bool {
     path == dir || path.starts_with(&format!("{dir}/"))
 }
 
+fn process_sessions(runner: &dyn Runner, host: &Host) -> Vec<(String, String)> {
+    let text = runner
+        .run(host, "lsof -a -d cwd -Fpcn 2>/dev/null; true")
+        .unwrap_or_default();
+    let (mut pid, mut cmd, mut out) = (String::new(), String::new(), Vec::new());
+    for l in text.lines() {
+        if let Some(p) = l.strip_prefix('p') {
+            pid = p.to_owned();
+            cmd.clear();
+        } else if let Some(c) = l.strip_prefix('c') {
+            cmd = c.to_owned();
+        } else if let Some(n) = l.strip_prefix('n') {
+            let id = if cmd.is_empty() { pid.clone() } else { format!("{cmd}:{pid}") };
+            out.push((id, n.to_owned()));
+        }
+    }
+    out
+}
+
 fn process_cwds(runner: &dyn Runner, host: &Host) -> Vec<String> {
-    runner
-        .run(host, "lsof -a -d cwd -Fn 2>/dev/null; true")
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.strip_prefix('n'))
-        .map(str::to_owned)
-        .collect()
+    process_sessions(runner, host).into_iter().map(|s| s.1).collect()
 }
 
 fn docker_name_ok(name: &str) -> bool {

@@ -106,10 +106,23 @@ impl Telemetry {
                     old.touched_ms = row.touched_ms;
                     old.session_cwd = row.session_cwd;
                     old.container_in_use = row.container_in_use;
+                    if old.session.is_none() {
+                        old.session = row.session;
+                    }
                 }
                 None => self.rows.push(row),
             }
         }
+    }
+
+    pub fn sync(&mut self, hosts: &[String], found: Vec<Row>) {
+        let keys: BTreeSet<(String, String)> = found
+            .iter()
+            .map(|r| (r.host.clone(), r.path.clone()))
+            .collect();
+        self.scan(found);
+        self.rows
+            .retain(|r| !hosts.contains(&r.host) || keys.contains(&(r.host.clone(), r.path.clone())));
     }
 
     pub fn baseline_text(&self) -> String {
@@ -245,12 +258,14 @@ pub fn line(r: &Row, now_ms: u64) -> String {
     if let Some(e) = &r.error {
         flags.push(format!("error: {e}"));
     }
+    let session = r.session.as_ref().map_or(String::new(), |s| format!(" [{s}]"));
     format!(
-        "{} {:?} {} {} {}",
+        "{} {:?} {} {}{} {}",
         r.host,
         r.kind,
         gb(r.bytes),
         r.path,
+        session,
         flags.join(", ")
     )
 }
