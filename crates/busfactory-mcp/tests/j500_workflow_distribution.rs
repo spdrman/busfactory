@@ -49,6 +49,7 @@ impl SessionLink for Fake {
             Some("status") => {
                 Ok(json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}))
             }
+            Some("attached_run_status") => Err("no run".into()),
             _ => {
                 self.sent.lock().unwrap().push(request);
                 Ok(json!({"accepted": true}))

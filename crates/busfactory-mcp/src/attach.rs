@@ -389,9 +389,6 @@ impl Server {
                     }
                 };
                 use busfactory_core::workflow::distribution::{distribution, flow, panel};
-                // With `run` the plan is the one the run was pinned to and the panel carries each
-                // step's state; the run has to be a scheduled run of this server and of that workflow.
-                // `diagram` is what the screen draws in the centre column (#518).
                 let (view, numbers, mut diagram) = match m.get("run").and_then(Value::as_str) {
                     None => match self.compiled(name, m)? {
                         Ok(plan) => (
@@ -401,38 +398,69 @@ impl Server {
                         ),
                         Err(refused) => return Ok(refused),
                     },
-                    Some(id) => {
-                        let body = self
-                            .runs
-                            .as_ref()
-                            .and_then(|runs| runs.body(id, &self.redactor));
-                        let Some(mut body) = body else {
-                            return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
-                        };
-                        let Some(plan) = self.pinned_plan(&body, name) else {
-                            return Ok(self.fail("that run has no step view: only a run on the scheduler does, see run_status"));
-                        };
-                        if plan["workflow"]["name"] != m["name"] {
-                            return Ok(self.fail(format!(
-                                "run {id} is a run of {}, not of {}",
-                                plan["workflow"]["name"]
-                                    .as_str()
-                                    .unwrap_or("another workflow"),
-                                m["name"].as_str().unwrap_or("that workflow")
-                            )));
+                    Some(id) => match self
+                        .runs
+                        .as_ref()
+                        .and_then(|runs| runs.body(id, &self.redactor))
+                    {
+                        None => {
+                            let row = self
+                                .session
+                                .as_ref()
+                                .and_then(|link| {
+                                    link.call_quick(
+                                        name,
+                                        json!({ "op": "attached_run_status", "run": id }),
+                                    )
+                                    .ok()
+                                })
+                                .map(|answer| answer["runs"][0].clone())
+                                .filter(|row| row["run"] == id);
+                            let Some(row) = row else {
+                                return Ok(self.fail("no run with that handle (it is unknown, or from another server process)"));
+                            };
+                            if row["workflow"] != m["name"] {
+                                return Ok(self.fail(format!(
+                                    "run {id} is a run of {}, not of {}",
+                                    row["workflow"].as_str().unwrap_or("another workflow"),
+                                    m["name"].as_str().unwrap_or("that workflow")
+                                )));
+                            }
+                            match self.compiled(name, m)? {
+                                Ok(plan) => {
+                                    let mut diagram = flow(&plan, None);
+                                    diagram["run"] = row["journal"].clone();
+                                    diagram["state"] = row["state"].clone();
+                                    (panel(&plan, None), plan["distribution"].clone(), diagram)
+                                }
+                                Err(refused) => return Ok(refused),
+                            }
                         }
-                        self.place_steps(name, &mut body["scheduler"], &plan);
-                        let mut diagram = flow(&plan, Some(&body["scheduler"]));
-                        diagram["run"] = body["scheduler"]["run_id"].clone();
-                        (
-                            panel(&plan, Some(&body["scheduler"])),
-                            distribution(&plan),
-                            diagram,
-                        )
-                    }
+                        Some(mut body) => {
+                            let Some(plan) = self.pinned_plan(&body, name) else {
+                                return Ok(self.fail("that run has no step view: only a run on the scheduler does, see run_status"));
+                            };
+                            if plan["workflow"]["name"] != m["name"] {
+                                return Ok(self.fail(format!(
+                                    "run {id} is a run of {}, not of {}",
+                                    plan["workflow"]["name"]
+                                        .as_str()
+                                        .unwrap_or("another workflow"),
+                                    m["name"].as_str().unwrap_or("that workflow")
+                                )));
+                            }
+                            self.place_steps(name, &mut body["scheduler"], &plan);
+                            let mut diagram = flow(&plan, Some(&body["scheduler"]));
+                            diagram["run"] = body["scheduler"]["run_id"].clone();
+                            (
+                                panel(&plan, Some(&body["scheduler"])),
+                                distribution(&plan),
+                                diagram,
+                            )
+                        }
+                    },
                 };
                 shown = Some(numbers);
-                // Pinned, the screen keeps the diagram through Esc until the user unpins it (#528).
                 diagram["pin"] = pin.into();
                 self.redactor.redact_json(&mut diagram);
                 let cell = |v: &Value| self.redactor.redact(v.as_str().unwrap_or("")).into_owned();

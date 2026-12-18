@@ -366,7 +366,7 @@ async fn j518_a_live_run_shows_each_step_changing_and_the_session_it_is_on() {
         text.contains("lane-a to lane-d: 4 steps, 4 at once"),
         "{text}"
     );
-    assert!(text.contains("● 4 running"), "{text}");
+    assert!(text.contains("● 2 running, ◌ 2 queued"), "{text}");
 
     done(&mut r, "claude-a", &first);
     done(&mut r, "claude-b", &second);

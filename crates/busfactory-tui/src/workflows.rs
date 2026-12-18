@@ -89,8 +89,11 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
             ui.refresh_flow();
         }
         Msg::Command(Command::WorkflowFile(
-            op @ (WorkflowFile::Show(name) | WorkflowFile::Pin(name)),
+            op @ (WorkflowFile::Show(words) | WorkflowFile::Pin(words)),
         )) => {
+            let (name, run) = words
+                .split_once(' ')
+                .map_or((words.as_str(), None), |(name, run)| (name, Some(run.trim())));
             let Some(plan) = found(name).and_then(|w| w.text).and_then(|text| {
                 workflow::distribution::plan_with_roster(&text, name, &roster(app))
             }) else {
@@ -116,6 +119,24 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 f.redactor.redact_json(&mut flow);
             }
             flow["pin"] = matches!(op, WorkflowFile::Pin(_)).into();
+            if let Some(run) = run {
+                let journal = ui
+                    .leadless
+                    .as_ref()
+                    .and_then(|(tool, _)| {
+                        tool.leadless_runs()
+                            .into_iter()
+                            .find(|r| r.run.to_string() == run)
+                    })
+                    .and_then(|r| ui.journal_of(&r))
+                    .or_else(|| uuid::Uuid::parse_str(run).ok().map(|j| j.to_string()));
+                let Some(journal) = journal else {
+                    let said = format!("no run {run} to follow");
+                    ui.toast = Some((said, std::time::Instant::now()));
+                    return;
+                };
+                flow["run"] = journal.into();
+            }
             ui.open_flow(&flow, None);
         }
         Msg::Command(Command::Workflow { name, .. }) if scheduled(name) => {
@@ -155,9 +176,9 @@ pub fn apply<G: Graph>(
     let roster = roster(app);
     match op {
         WorkflowFile::List => vec![loaded(None, None), open(Screen::Workflows)],
-        // Drawn by `follow`, which has the screen; nothing to load.
         WorkflowFile::Pin(_) | WorkflowFile::Unpin | WorkflowFile::Timeline(_) => Vec::new(),
-        WorkflowFile::Show(name) => {
+        WorkflowFile::Show(words) => {
+            let name = &words.split_whitespace().next().unwrap_or_default().to_owned();
             let Some(found) = workflow::list(&files.dirs)
                 .into_iter()
                 .find(|f| f.name == *name)

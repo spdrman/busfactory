@@ -18,6 +18,8 @@ pub struct Step {
     pub status: Option<String>,
     /// The attached session a running step is on.
     pub session: Option<String>,
+    pub since_ms: Option<u64>,
+    pub attempts: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +86,8 @@ impl FlowView {
                 model: word(&s["model"]).unwrap_or_default(),
                 status: word(&s["status"]),
                 session: word(&s["session"]),
+                since_ms: s["since_ms"].as_u64(),
+                attempts: s["attempts"].as_u64().map_or(0, |n| n.min(9999) as u32),
             })
             .collect();
         let at = |v: &Value| {
@@ -152,6 +156,14 @@ impl FlowView {
 }
 
 impl Ui {
+    pub fn journal_of(&self, run: &busfactory_core::tools::LeadlessRun) -> Option<String> {
+        if let Some(journal) = run.journal {
+            return Some(journal.to_string());
+        }
+        let (root, project) = self.journals.as_deref().zip(self.project.as_deref())?;
+        durable::live_run(root, project, &run.workflow).filter(|_| run.state == "running")
+    }
+
     /// Draws `flow` (`distribution::flow`) in the centre column until Esc.
     pub fn open_flow(&mut self, flow: &Value, client: Option<String>) {
         let Some(view) = FlowView::parse(flow) else {
