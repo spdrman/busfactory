@@ -78,9 +78,11 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 ui.open_flow(&flow, None);
                 if let Some(f) = if over { ui.over.as_mut() } else { ui.flow.as_mut() } {
                     f.timeline = true;
+                    f.routing = false;
                 }
             } else if let Some(f) = ui.flow.as_mut() {
                 f.timeline = true;
+                f.routing = false;
             } else {
                 return toast(ui, "no workflow is drawn, give a run: /workflow timeline <run>");
             }

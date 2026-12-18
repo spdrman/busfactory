@@ -247,7 +247,7 @@ pub fn build(plan: &Value, records: &[Record], now_ms: Option<u64>) -> Result<Ti
         .values()
         .flat_map(|t| &t.segments)
         .filter(|s| s.kind == Kind::Run)
-        .map(|s| s.end_ms - s.start_ms)
+        .map(|s| s.end_ms.saturating_sub(s.start_ms))
         .sum();
     let widest = super::distribution::distribution(plan)["widest_level"]["steps"]
         .as_u64()
