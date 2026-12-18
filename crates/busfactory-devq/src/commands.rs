@@ -114,7 +114,11 @@ async fn act(
             let registered = match pending.after(&reply, &workspace) {
                 Ok(registered) => registered,
                 Err(code) => {
-                    say(&reply.job_id.to_string());
+                    if json {
+                        say_json(&register::with_registered(&reply, false));
+                    } else {
+                        say(&reply.job_id.to_string());
+                    }
                     return Ok(code);
                 }
             };
@@ -692,6 +696,9 @@ async fn run_job(
         Ok(registered) => registered,
         Err(code) => {
             eprintln!("devq: job {id}");
+            if json {
+                say_json(&register::with_registered(&reply, false));
+            }
             return Ok(code);
         }
     };
