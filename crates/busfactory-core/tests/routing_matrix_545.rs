@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use busfactory_core::agent::discover::discover;
 use busfactory_core::workflow::compile::{compile, plan_hash};
-use busfactory_core::workflow::durable::{peek, Input, Run};
+use busfactory_core::workflow::durable::{peek, Input, Peek, Run};
 use busfactory_core::workflow::matrix::routing;
 use busfactory_core::workflow::sched::{Action, Outcome};
 use busfactory_core::workflow::Workflow;
@@ -84,11 +84,18 @@ fn finished_run(root: &std::path::Path) -> (uuid::Uuid, Value) {
     (run.run_id(), plan)
 }
 
+fn on_one_clock(mut seen: Peek) -> Peek {
+    for record in &mut seen.records {
+        record.at_unix_ms = 1_000_000;
+    }
+    seen
+}
+
 #[test]
 fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_both() {
     let root = tempfile::tempdir().unwrap();
     let (id, plan) = finished_run(root.path());
-    let seen = peek(root.path(), id).unwrap();
+    let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[]);
     let text = m.render(false).join("\n");
     assert!(text.starts_with("routing matrix: fan (completed)"), "{text}");
@@ -112,7 +119,7 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
 fn opening_the_fan_out_lists_each_lane_and_only_the_retried_one_has_a_rerun() {
     let root = tempfile::tempdir().unwrap();
     let (id, plan) = finished_run(root.path());
-    let seen = peek(root.path(), id).unwrap();
+    let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[]);
     let lines = m.render(true);
     let at = |step: &str| lines.iter().position(|l| l == step).unwrap();
@@ -126,7 +133,7 @@ fn opening_the_fan_out_lists_each_lane_and_only_the_retried_one_has_a_rerun() {
 fn attached_steps_name_their_session_and_the_pool_strip_shows_what_is_in_use() {
     let root = tempfile::tempdir().unwrap();
     let (id, plan) = finished_run(root.path());
-    let seen = peek(root.path(), id).unwrap();
+    let seen = on_one_clock(peek(root.path(), id).unwrap());
     let sessions = BTreeMap::from([("join".to_owned(), "claude-a".to_owned())]);
     let pool = [json!({"name": "claude-a", "capacity": 4}), json!({"name": "claude-b", "capacity": 2})];
     let queue = [json!({"step": "plan", "state": "running", "session": "claude-a"})];
