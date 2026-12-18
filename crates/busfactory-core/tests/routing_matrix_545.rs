@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use busfactory_core::agent::discover::discover;
-use busfactory_core::workflow::compile::compile;
+use busfactory_core::workflow::compile::{compile, plan_hash};
 use busfactory_core::workflow::durable::{peek, Input, Run};
 use busfactory_core::workflow::matrix::routing;
 use busfactory_core::workflow::sched::{Action, Outcome};
@@ -9,39 +9,7 @@ use busfactory_core::workflow::Workflow;
 use busfactory_core::Redactor;
 use serde_json::{json, Value};
 
-const FAN: &str = r#"
-name = "fan"
-description = "one planner, three lanes, a join"
-
-[[step]]
-id = "start"
-agent = "plan"
-prompt = "Plan: {{input}}"
-
-[[step]]
-id = "l1"
-agent = "explore"
-requires = ["repo_read"]
-prompt = "One: {{steps.start.summary}}"
-
-[[step]]
-id = "l2"
-agent = "explore"
-requires = ["repo_read"]
-on_fail = "retry:1"
-prompt = "Two: {{steps.start.summary}}"
-
-[[step]]
-id = "l3"
-agent = "explore"
-requires = ["repo_read"]
-prompt = "Three: {{steps.start.summary}}"
-
-[[step]]
-id = "join"
-agent = "plan"
-prompt = "Join: {{steps.l1.summary}} {{steps.l2.summary}} {{steps.l3.summary}}"
-"#;
+const FAN: &str = include_str!("../../../fixtures/workflows/routing/fan-545.toml");
 
 fn plan() -> Value {
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +19,7 @@ fn plan() -> Value {
     let decisions = plan["jev"]["decisions"].as_array_mut().unwrap();
     let l3 = decisions.iter_mut().find(|d| d["step"] == "l3").unwrap();
     l3["request"]["candidates"] = json!(["cli.claude", "busfactory"]);
+    plan["plan_hash"] = json!(plan_hash(&plan));
     plan
 }
 
@@ -94,7 +63,6 @@ fn finished_run(root: &std::path::Path) -> (uuid::Uuid, Value) {
     let plan = plan();
     let mut run = Run::create(root, &plan).unwrap();
     accounts(&mut run, &["start", "l1", "l2", "l3", "join"]);
-    run.apply(Input::CapParallel { n: 4 }).unwrap();
     assert_eq!(starts(&mut run), ["start"]);
     report(&mut run, "start", done());
     let lanes = starts(&mut run);
@@ -129,10 +97,14 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
         "{text}"
     );
     assert!(
-        text.contains("explore · unset · busfactory: 2x, under 1s, tokens not reported, cost not reported, 1 rerun"),
+        text.contains("explore · inherit · busfactory: 3x, under 1s, 1 rerun"),
         "{text}"
     );
-    assert!(text.contains("~ routed"), "{text}");
+    assert!(
+        text.contains("explore · inherit · cli.claude: 1x, under 1s, ~ routed"),
+        "{text}"
+    );
+    assert!(text.contains("    tokens not reported, cost not reported"), "{text}");
     assert!(!text.contains("tokens 0") && !text.contains("cost 0"), "{text}");
 }
 

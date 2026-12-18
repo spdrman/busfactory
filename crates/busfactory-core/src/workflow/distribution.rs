@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 /// The step graph of a plan: keys in plan order, the steps each one hands over to (sequence and
 /// route edges, never a loop or retry back edge), and how many earlier steps each one waits for.
-fn shape(plan: &Value) -> (Vec<&str>, Vec<Vec<usize>>, Vec<usize>) {
+pub(super) fn shape(plan: &Value) -> (Vec<&str>, Vec<Vec<usize>>, Vec<usize>) {
     let keys: Vec<&str> = plan["steps"]
         .as_array()
         .map_or(&[][..], Vec::as_slice)
@@ -163,7 +163,7 @@ pub fn distribution(plan: &Value) -> Value {
 /// The lanes a fan-out splits into: each head with the steps that follow it one by one (a step
 /// with one successor, which has no other predecessor). Three heads or more make a group, which is
 /// a list of lanes of step indexes.
-fn lanes(plan: &Value) -> Vec<Vec<Vec<usize>>> {
+pub(super) fn lanes(plan: &Value) -> Vec<Vec<Vec<usize>>> {
     let (keys, next, waits) = shape(plan);
     let mut taken = BTreeSet::new();
     let mut groups = Vec::new();
