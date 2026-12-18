@@ -22,7 +22,10 @@ pub struct Pending {
 fn exit_for(why: &str) -> u8 {
     if why.starts_with("no live ") || why.contains("live sessions, so the server will not guess") {
         exit::NO_SESSION
-    } else if why.starts_with("refused: another client") {
+    } else if why.starts_with("refused: another client")
+        || why.starts_with("refused: a client named")
+        || why.contains("clients are connected, the most this session takes")
+    {
         exit::SESSION_BUSY
     } else {
         exit::SESSION_REFUSED
@@ -44,12 +47,13 @@ pub fn before(job: &JobArgs, sessions: &Path) -> Result<Pending, u8> {
     let Some(mode) = job.register else {
         return Ok(pending);
     };
-    let link = Link::new(sessions.to_owned(), job.session.clone());
-    let reached = link
+    let probe = Link::new(sessions.to_owned(), job.session.clone());
+    let reached = probe
         .target()
-        .and_then(|_| link.call(CLIENT, json!({"op": "transcript", "limit": 1})));
+        .and_then(|_| probe.call(CLIENT, json!({"op": "transcript", "limit": 1})));
+    drop(probe);
     match (reached, mode) {
-        (Ok(_), _) => pending.link = Some(link),
+        (Ok(_), _) => pending.link = Some(Link::new(sessions.to_owned(), job.session.clone())),
         (Err(why), RegisterMode::Optional) => {
             eprintln!("devq: the session was not told: {why}");
         }
@@ -62,8 +66,8 @@ pub fn before(job: &JobArgs, sessions: &Path) -> Result<Pending, u8> {
 }
 
 impl Pending {
-    pub fn after(&self, reply: &SubmitResponse, workspace: &str) -> Result<bool, u8> {
-        let Some(link) = &self.link else {
+    pub fn after(self, reply: &SubmitResponse, workspace: &str) -> Result<bool, u8> {
+        let Some(link) = self.link else {
             return Ok(false);
         };
         let told = link.call(

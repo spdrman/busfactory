@@ -149,17 +149,23 @@ pub struct JobArgs {
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]
     pub agent: Option<String>,
-    /// The command, after `--`; it runs without a shell
     #[arg(
         long,
         value_name = "MODE",
         num_args = 0..=1,
         require_equals = true,
-        default_missing_value = "required"
+        default_missing_value = "required",
+        help = "Tell the open busfactory session about the job; with no session nothing is submitted, unless =optional"
     )]
     pub register: Option<RegisterMode>,
-    #[arg(long, value_name = "ID", requires = "register")]
+    #[arg(
+        long,
+        value_name = "ID",
+        requires = "register",
+        help = "The session --register tells (default: the only live one of this user)"
+    )]
     pub session: Option<String>,
+    /// The command, after `--`; it runs without a shell
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub argv: Vec<String>,
 }
