@@ -221,7 +221,8 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal.clone()));
     r.ui.refresh_flow();
     r.settle();
-    assert!(r.text().contains("◌ queued"), "{}", r.text());
+    let text = r.text();
+    assert!(text.contains("◌ 4 queued") && !text.contains("✓ done"), "{text}");
 
     let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
     r.ui.refresh_flow();
@@ -229,7 +230,13 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     assert!(r.text().contains("● running on claude-a"), "{}", r.text());
 
     done(&mut r, "claude-a", &split);
-    for _ in 0..4 {
+    let lane = pull(&mut r, &mut rx, "claude-a").await.expect("a lane");
+    r.ui.refresh_flow();
+    r.settle();
+    let text = r.text();
+    assert!(text.contains("✓ done") && text.contains("● "), "{text}");
+    done(&mut r, "claude-a", &lane);
+    for _ in 0..3 {
         let token = pull(&mut r, &mut rx, "claude-a").await.expect("a lane");
         done(&mut r, "claude-a", &token);
     }
