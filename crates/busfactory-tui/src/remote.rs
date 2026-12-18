@@ -949,7 +949,7 @@ fn attached<G: Graph>(
                 tool.leadless_runs()
                     .iter()
                     .filter(|r| run.as_ref().is_none_or(|want| *want == r.run.to_string()))
-                    .map(|r| json!({"run": r.run.to_string(), "workflow": r.workflow, "state": r.state, "journal": r.journal.map(|j| j.to_string())}))
+                    .map(|r| json!({"run": r.run.to_string(), "workflow": r.workflow, "state": r.state, "journal": ui.journal_of(r)}))
                     .collect()
             });
             match (run, runs.is_empty()) {

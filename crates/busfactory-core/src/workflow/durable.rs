@@ -262,6 +262,7 @@ fn replay(
     run_id: Uuid,
     attempt_id: Uuid,
     sched: &mut Scheduler,
+    after: &mut dyn FnMut(&Scheduler, &Record),
 ) -> Result<String, DurableError> {
     let mut chain_now = String::new();
     for (i, r) in recs.iter().enumerate() {
@@ -291,6 +292,7 @@ fn replay(
                 "replaying it does not give the decisions recorded (edited, or another build)",
             ));
         }
+        after(sched, r);
     }
     Ok(chain_now)
 }
@@ -302,6 +304,7 @@ pub struct Peek {
     pub records: Vec<Record>,
     /// A process holds the run.
     pub live: bool,
+    pub since: std::collections::BTreeMap<String, u64>,
 }
 
 /// Reads run `run_id` without changing it: nothing is written, truncated or marked interrupted,
@@ -325,11 +328,21 @@ pub fn peek(root: &Path, run_id: Uuid) -> Result<Peek, DurableError> {
             continue;
         }
         let path = dir.join(format!("{attempt_id}.jsonl"));
-        replay(&path, &records, run_id, attempt_id, &mut scheduler)?;
+        let mut since = std::collections::BTreeMap::new();
+        let mut last: std::collections::BTreeMap<String, Status> = std::collections::BTreeMap::new();
+        replay(&path, &records, run_id, attempt_id, &mut scheduler, &mut |sched, r| {
+            for (key, status) in sched.steps() {
+                if last.get(key) != Some(status) {
+                    last.insert(key.to_owned(), status.clone());
+                    since.insert(key.to_owned(), r.at_unix_ms);
+                }
+            }
+        })?;
         return Ok(Peek {
             scheduler,
             records,
             live,
+            since,
         });
     }
     Err(journal_error(&dir, "no attempt has begun"))
@@ -364,6 +377,8 @@ impl Peek {
                     "agent": planned.map_or(Value::Null, |p| p["agent"].clone()),
                     "parent": planned.map_or(Value::Null, |p| p["parent"].clone()),
                     "status": label,
+                    "attempts": sched.attempts(key),
+                    "since_ms": self.since.get(key),
                 });
                 if *status == Status::WaitingApproval {
                     row["held_for"] = serde_json::json!(sched.pending(key));
@@ -569,7 +584,7 @@ impl Run {
             journal.set_len(len)?;
             journal.sync_all()?;
         }
-        let chain_now = replay(&path, &recs, run_id, attempt_id, &mut sched)?;
+        let chain_now = replay(&path, &recs, run_id, attempt_id, &mut sched, &mut |_, _| {})?;
         let mut run = Run {
             dir,
             run_id,

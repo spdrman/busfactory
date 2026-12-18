@@ -464,6 +464,19 @@ struct Unit {
     w: i32,
 }
 
+fn time_in_state(since_ms: u64) -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    let secs = now.saturating_sub(since_ms) / 1000;
+    Some(match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    })
+}
+
 /// The loaded workflow in the centre column (#518): its steps as boxes in rows by how far they are
 /// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
 /// own diagram. Rows that do not fit are scrolled to, never cut.
@@ -488,11 +501,17 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
         if let [m] = u.members[..] {
             let step = &view.steps[m];
             let s = status(m);
-            let foot = match (&step.session, s) {
+            let mut foot = match (&step.session, s) {
                 (_, "") => String::new(),
                 (Some(session), _) => format!("{s} on {session}"),
                 (None, _) => s.to_owned(),
             };
+            if let Some(ago) = step.since_ms.filter(|_| !foot.is_empty()).and_then(time_in_state) {
+                foot = format!("{foot} · {ago}");
+            }
+            if step.attempts > 1 && !foot.is_empty() {
+                foot = format!("{foot} · retried {}", step.attempts - 1);
+            }
             return StepBox {
                 title: format!("{mark}{}", step.key),
                 line: format!("{} · {}", step.agent, step.model),
