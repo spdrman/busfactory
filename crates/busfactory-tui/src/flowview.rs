@@ -273,7 +273,10 @@ impl Ui {
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at))
+            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at)).map(|mut chart| {
+                chart.attach_telemetry(&plan, &reports);
+                chart
+            })
         } else {
             old.chart.take()
         };

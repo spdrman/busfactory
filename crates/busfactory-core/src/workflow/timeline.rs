@@ -30,6 +30,7 @@ pub struct Row {
     pub step: String,
     pub critical: bool,
     pub segments: Vec<Segment>,
+    pub telemetry: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -44,6 +45,26 @@ pub struct Totals {
 pub struct Timeline {
     pub rows: Vec<Row>,
     pub totals: Totals,
+}
+
+impl Timeline {
+    pub fn attach_telemetry(&mut self, plan: &Value, reports: &[Value]) {
+        let mut unclaimed: Vec<&Value> = reports.iter().collect();
+        for row in &mut self.rows {
+            let Some(agent) = plan["steps"]
+                .as_array()
+                .and_then(|all| all.iter().find(|p| p["key"] == row.step.as_str() && p["runtime"] == "attached"))
+                .map(|p| p["agent"].as_str().unwrap_or_default())
+            else {
+                continue;
+            };
+            let report = unclaimed
+                .iter()
+                .position(|r| r["name"] == agent)
+                .map(|at| unclaimed.remove(at));
+            row.telemetry = Some(crate::attach::telemetry_text(report.unwrap_or(&Value::Null)));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -258,6 +279,7 @@ pub fn build(plan: &Value, records: &[Record], now_ms: Option<u64>) -> Result<Ti
             step: k.clone(),
             critical: critical.contains(&k.as_str()),
             segments: tracks.remove(k).map(|t| t.segments).unwrap_or_default(),
+            telemetry: None,
         })
         .collect();
     Ok(Timeline {

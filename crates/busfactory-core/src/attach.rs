@@ -88,6 +88,19 @@ pub struct About {
     pub workflow: String,
 }
 
+pub fn telemetry_text(row: &Value) -> String {
+    let calls = row["tool_calls"].as_u64().map_or("tool calls not reported".to_owned(), |n| format!("tool calls {n}"));
+    let tokens = match (row["tokens"]["input"].as_u64(), row["tokens"]["output"].as_u64()) {
+        (None, None) => "tokens not reported".to_owned(),
+        (i, o) => format!(
+            "tokens {}, {}",
+            i.map_or("input not reported".to_owned(), |n| format!("{n} in")),
+            o.map_or("output not reported".to_owned(), |n| format!("{n} out"))
+        ),
+    };
+    format!("{calls}, {tokens}, cost not reported")
+}
+
 /// One step busfactory asked the attached session to carry out.
 #[derive(Clone, Debug)]
 pub struct Step {
@@ -161,17 +174,7 @@ impl Step {
     }
 
     pub fn telemetry_line(&self) -> String {
-        let calls = if self.call_count == 0 { "tool calls not reported".to_owned() } else { format!("tool calls {}", self.call_count) };
-        let r = self.reported.as_ref();
-        let tokens = match (r.and_then(|r| r.input_tokens), r.and_then(|r| r.output_tokens)) {
-            (None, None) => "tokens not reported".to_owned(),
-            (i, o) => format!(
-                "tokens {}, {}",
-                i.map_or("input not reported".to_owned(), |n| format!("{n} in")),
-                o.map_or("output not reported".to_owned(), |n| format!("{n} out"))
-            ),
-        };
-        format!("{calls}, {tokens}, cost not reported")
+        telemetry_text(&self.row())
     }
 
     pub fn row(&self) -> Value {

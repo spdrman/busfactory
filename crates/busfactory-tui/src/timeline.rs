@@ -53,6 +53,15 @@ pub fn draw(buf: &mut Buffer, area: Rect, tl: &Timeline, th: &Theme) {
             }
         }
     }
+    let mut y = area.y + tl.rows.len().min(usize::from(area.height - 2)) as u16;
+    for row in tl.rows.iter().filter(|r| r.telemetry.is_some()) {
+        if y >= area.bottom() - 2 {
+            break;
+        }
+        let text = format!("  {}: {}", row.step, row.telemetry.as_deref().unwrap_or_default());
+        buf.set_string(area.x, y, text, Style::new().fg(th.dim_text));
+        y += 1;
+    }
     let t = &tl.totals;
     let legend = format!(
         "░ queued  ▒ held  █ run  ▓ retry  {} critical path",
