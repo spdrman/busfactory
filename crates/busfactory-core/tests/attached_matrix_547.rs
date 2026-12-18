@@ -139,6 +139,7 @@ fn two_attached_steps_of_one_agent_keep_their_own_numbers_by_step_id() {
     let root = tempfile::tempdir().unwrap();
     let mut run = Run::create(root.path(), &plan).unwrap();
     for step in ["first", "second"] {
+        run.apply(Input::SetAccount { step: step.into(), provider: "anthropic".into(), account: "main".into() }).unwrap();
         run.apply(Input::Advance).unwrap();
         run.apply(Input::Report { step: step.into(), outcome: Outcome::Completed { artifact_valid: true } }).unwrap();
     }
