@@ -34,6 +34,7 @@ use crate::ui::Ui;
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
+const DEVQ_JOBS_MAX: usize = 256;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -744,6 +745,47 @@ pub fn handle<G: Graph>(
                             )?;
                             Err(why)
                         }
+                    }
+                }
+                Ask::DevqRegister {
+                    job,
+                    attempt,
+                    submitter,
+                    profile,
+                    argv,
+                    workspace,
+                } => {
+                    if let Some(entry) = ui.devq_jobs.get(job) {
+                        Ok(json!({"accepted": true, "duplicate": true, "entry": entry}))
+                    } else if ui.devq_jobs.len() >= DEVQ_JOBS_MAX {
+                        let why = format!(
+                            "the session tracks at most {DEVQ_JOBS_MAX} devq jobs, so this one was not registered"
+                        );
+                        step(
+                            app,
+                            Msg::Client {
+                                name: name.clone(),
+                                event: ClientEvent::Refused(why.clone()),
+                            },
+                        )?;
+                        Err(why)
+                    } else {
+                        let entry = json!({
+                            "job": job,
+                            "attempt": attempt,
+                            "submitter": submitter,
+                            "profile": profile,
+                            "argv": argv,
+                            "workspace": workspace,
+                        });
+                        ui.devq_jobs.insert(job.clone(), entry.clone());
+                        note_row(
+                            app,
+                            step,
+                            &name,
+                            format!("registered devq job {}", short(job, 40)),
+                        )?;
+                        Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
                     }
                 }
                 Ask::Status => {
