@@ -221,6 +221,12 @@ async fn examine(config: &DevqConfig) -> Report {
         });
     }
 
+    checks.push(check(
+        "register",
+        Verdict::Ok,
+        "agents on this machine run `busfactory --devq run --register` to tell an open session about a job",
+    ));
+
     Report {
         ok: checks.iter().all(|c| c.verdict != Verdict::Fail),
         checks,
