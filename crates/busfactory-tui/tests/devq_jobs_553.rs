@@ -33,7 +33,7 @@ fn entry(n: u32, origin: &str, profile: &str, argv: &[&str]) -> Entry {
 fn status_of(e: &Entry, state: JobState, reason: Option<&str>) -> JobStatus {
     let client = FakeClient::default();
     let request = DevqConfig::default()
-        .request(JobSpec { argv: e.argv.clone(), ..JobSpec::default() })
+        .request(JobSpec { argv: e.argv.clone(), cpu: Some("2".into()), memory: Some("4GiB".into()), ..JobSpec::default() })
         .unwrap();
     let mut status = submitted_status(&client, request);
     status.id = e.job;
@@ -152,13 +152,26 @@ fn a_lost_coordinator_is_said_on_the_row_and_the_state_stays() {
     assert!(text.contains("running") && text.contains("pool unreachable"), "{text}");
 }
 
+async fn next_state(link: &mut busfactory_tui::devq::Link) -> JobState {
+    let fut = async {
+        loop {
+            match link.updates.recv().await {
+                Some(Update::Followed(_, Ok(s))) => return s.state,
+                Some(_) => continue,
+                None => panic!("the follower stopped"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), fut).await.unwrap()
+}
+
 #[test]
 fn a_registered_job_is_followed_to_its_end_with_nobody_else_connected() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     rt.block_on(async {
         let client = Arc::new(FakeClient::default());
         let request = DevqConfig::default()
-            .request(JobSpec { argv: vec!["cargo".into(), "test".into()], ..JobSpec::default() })
+            .request(JobSpec { argv: vec!["cargo".into(), "test".into()], cpu: Some("2".into()), memory: Some("4GiB".into()), ..JobSpec::default() })
             .unwrap();
         let sub = client.submit(&request).await.unwrap();
         let mut e = entry(9, "short-lived-shell", "unit-test", &["cargo", "test"]);
@@ -169,36 +182,16 @@ fn a_registered_job_is_followed_to_its_end_with_nobody_else_connected() {
         link.register(e.clone());
         drop(e);
 
-        let mut seen = Vec::new();
-        let mut next = |link: &mut busfactory_tui::devq::Link| {
-            let fut = async {
-                loop {
-                    match link.updates.recv().await {
-                        Some(Update::Followed(_, Ok(s))) => return s.state,
-                        Some(_) => continue,
-                        None => panic!("the follower stopped"),
-                    }
-                }
-            };
-            tokio::time::timeout(Duration::from_secs(10), fut)
-        };
-        seen.push(next(&mut link).await.unwrap());
+        let mut seen = vec![next_state(&mut link).await];
         client.set_state(sub.job_id, JobState::Submitted, None).unwrap();
         client.set_state(sub.job_id, JobState::Running, None).unwrap();
-        loop {
-            let s = next(&mut link).await.unwrap();
-            seen.push(s);
-            if s == JobState::Running {
-                break;
-            }
+        while seen.last() != Some(&JobState::Running) {
+            seen.push(next_state(&mut link).await);
         }
+        client.set_state(sub.job_id, JobState::Collecting, None).unwrap();
         client.set_state(sub.job_id, JobState::Succeeded, None).unwrap();
-        loop {
-            let s = next(&mut link).await.unwrap();
-            seen.push(s);
-            if s == JobState::Succeeded {
-                break;
-            }
+        while seen.last() != Some(&JobState::Succeeded) {
+            seen.push(next_state(&mut link).await);
         }
         assert_eq!(seen.first(), Some(&JobState::Queued));
         assert_eq!(seen.last(), Some(&JobState::Succeeded));
