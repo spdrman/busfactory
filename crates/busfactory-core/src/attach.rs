@@ -1331,10 +1331,16 @@ impl Attachments {
         if !s.state.open() {
             return Err(format!("refused: step {} is {}", s.token, s.state.as_str()));
         }
+        let before = s.reported.take().unwrap_or_default();
         s.reported = Some(Reported {
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            model: usage.model.as_deref().map(|m| clean(m, 80, false)).filter(|m| !m.is_empty()),
+            input_tokens: usage.input_tokens.or(before.input_tokens),
+            output_tokens: usage.output_tokens.or(before.output_tokens),
+            model: usage
+                .model
+                .as_deref()
+                .map(|m| clean(m, 80, false))
+                .filter(|m| !m.is_empty())
+                .or(before.model),
         });
         Ok(json!({"token": s.token, "usage": "recorded"}))
     }

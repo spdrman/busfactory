@@ -314,8 +314,6 @@ fn strings(v: Option<&Value>) -> Vec<String> {
     })
 }
 
-/// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
-/// slot. Attaching, the capabilities read, resuming and the step calls never take the slot.
 fn reported(v: &Value) -> busfactory_core::attach::Reported {
     let count = |k: &str| v.get(k).and_then(Value::as_u64);
     busfactory_core::attach::Reported {
@@ -325,6 +323,8 @@ fn reported(v: &Value) -> busfactory_core::attach::Reported {
     }
 }
 
+/// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
+/// slot. Attaching, the capabilities read, resuming and the step calls never take the slot.
 fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
     let field = |k: &str| {
         v.get(k)

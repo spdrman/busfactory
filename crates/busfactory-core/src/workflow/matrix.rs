@@ -153,13 +153,14 @@ pub fn routing(
                 cell.reruns += u64::from(cell.runs > 1);
                 cell.moved |= a.moved;
                 if a.attached {
+                    let first = !cell.attached;
                     cell.attached = true;
                     let report = a.report.as_ref();
                     let calls = report.and_then(|r| r["tool_calls"].as_u64());
                     let tokens = report.map(|r| &r["tokens"]);
-                    cell.tool_calls = add(cell.tool_calls, calls);
-                    cell.input_tokens = add(cell.input_tokens, tokens.and_then(|t| t["input"].as_u64()));
-                    cell.output_tokens = add(cell.output_tokens, tokens.and_then(|t| t["output"].as_u64()));
+                    cell.tool_calls = add(first, cell.tool_calls, calls);
+                    cell.input_tokens = add(first, cell.input_tokens, tokens.and_then(|t| t["input"].as_u64()));
+                    cell.output_tokens = add(first, cell.output_tokens, tokens.and_then(|t| t["output"].as_u64()));
                 }
                 if let Some(end) = a.ended {
                     cell.finished += 1;
@@ -215,10 +216,11 @@ pub fn routing(
     }
 }
 
-fn add(sum: Option<u64>, more: Option<u64>) -> Option<u64> {
-    match (sum, more) {
-        (Some(a), Some(b)) => Some(a.saturating_add(b)),
-        (a, b) => a.or(b),
+fn add(first: bool, sum: Option<u64>, more: Option<u64>) -> Option<u64> {
+    if first {
+        more
+    } else {
+        sum.zip(more).map(|(a, b)| a.saturating_add(b))
     }
 }
 
@@ -291,10 +293,13 @@ impl Matrix {
                             sum.millis += cell.millis;
                             sum.reruns += cell.reruns;
                             sum.moved |= cell.moved;
-                            sum.attached |= cell.attached;
-                            sum.tool_calls = add(sum.tool_calls, cell.tool_calls);
-                            sum.input_tokens = add(sum.input_tokens, cell.input_tokens);
-                            sum.output_tokens = add(sum.output_tokens, cell.output_tokens);
+                            if cell.attached {
+                                let first = !sum.attached;
+                                sum.attached = true;
+                                sum.tool_calls = add(first, sum.tool_calls, cell.tool_calls);
+                                sum.input_tokens = add(first, sum.input_tokens, cell.input_tokens);
+                                sum.output_tokens = add(first, sum.output_tokens, cell.output_tokens);
+                            }
                         }
                     }
                     let label = format!("{} ({count} rows, Ctrl+O opens)", self.groups[g]);
