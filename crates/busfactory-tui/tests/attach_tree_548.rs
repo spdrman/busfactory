@@ -91,6 +91,7 @@ fn j548_the_status_answer_and_the_keyboard_show_a_lane_with_three_sub_agents() {
     let subs = status["tree"][0]["lanes"][0]["sub_agents"].as_array().unwrap();
     assert_eq!(subs.len(), 3);
     assert_eq!(status["tree"][0]["run"], "run-01A");
+    assert_eq!(subs[0]["agent"], "scan");
 
     let shown = keyboard(&mut r, "/attach tree");
     let lines: Vec<_> = shown.lines().collect();
@@ -100,5 +101,6 @@ fn j548_the_status_answer_and_the_keyboard_show_a_lane_with_three_sub_agents() {
 
     let pulled = call(&mut r, Ask::NextStep).unwrap();
     assert_eq!(pulled["step"]["run"], "run-01A");
+    assert_eq!(pulled["step"]["agent"], "scan");
     assert_eq!(pulled["status"][0]["lanes"][0]["sub_agents"].as_array().unwrap().len(), 3);
 }

@@ -53,6 +53,8 @@ fn j548_a_lane_with_three_sub_agents_is_in_the_tree() {
     let subs = lanes[0]["sub_agents"].as_array().unwrap();
     let names: Vec<_> = subs.iter().map(|s| s["step"].as_str().unwrap()).collect();
     assert_eq!(names, ["scan", "lint", "types"]);
+    let agents: Vec<_> = subs.iter().map(|s| s["agent"].as_str().unwrap()).collect();
+    assert_eq!(agents, ["scan", "lint", "types"]);
     assert!(subs.iter().all(|s| s["state"] == "queued"));
 }
 
@@ -68,6 +70,7 @@ fn j548_next_step_carries_the_tree_with_the_step_it_hands_out() {
     assert_eq!(out["step"]["run"], "run-01A");
     assert_eq!(out["step"]["workflow"], "review");
     assert_eq!(out["step"]["lane"], 0);
+    assert_eq!(out["step"]["agent"], "scan");
     assert_eq!(out["step"]["model"], "opus-test");
     let subs = out["status"][0]["lanes"][0]["sub_agents"].as_array().unwrap();
     let states: Vec<_> = subs.iter().map(|s| s["state"].as_str().unwrap()).collect();
@@ -86,6 +89,7 @@ fn j548_the_status_answer_and_the_lines_are_the_same_tree() {
     assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(lines[0].contains("run-01A") && lines[0].contains("review"), "{lines:?}");
     assert!(lines.iter().all(|l| l.contains("claude-code")), "{lines:?}");
+    assert!(lines.iter().filter(|l| l.contains("agent scan") || l.contains("agent lint") || l.contains("agent types")).count() == 3, "{lines:?}");
     assert!(lines.iter().filter(|l| l.contains("scan") || l.contains("lint") || l.contains("types")).count() == 3);
 }
 
