@@ -1020,6 +1020,8 @@ pub struct Ui {
     pub popup_note: String,
     /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
     pub mcp: busfactory_core::mcp_caps::Policy,
+    pub devq_jobs: std::collections::BTreeMap<String, serde_json::Value>,
+    pub devq_registered: Vec<crate::devq_jobs::Entry>,
     /// Where `/attach control save` and `/mcp save` write (#516).
     pub config_file: Option<std::path::PathBuf>,
     /// A client's change, shown for a few seconds. Set when it is made.
@@ -1059,6 +1061,10 @@ struct State {
 }
 
 impl Ui {
+    pub fn take_devq_registered(&mut self) -> Vec<crate::devq_jobs::Entry> {
+        std::mem::take(&mut self.devq_registered)
+    }
+
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
@@ -1089,6 +1095,8 @@ impl Ui {
             popup_typed: String::new(),
             popup_note: String::new(),
             mcp: busfactory_core::mcp_caps::Policy::default(),
+            devq_jobs: std::collections::BTreeMap::new(),
+            devq_registered: Vec::new(),
             toast: None,
             animating: true,
             seen: 0,

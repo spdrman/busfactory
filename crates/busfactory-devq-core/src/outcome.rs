@@ -21,6 +21,9 @@ pub mod exit {
     pub const NOT_BUILT: u8 = 208;
     /// `wait` gave up first. The job goes on; this says nothing about how it will end.
     pub const WAIT_EXPIRED: u8 = 209;
+    pub const NO_SESSION: u8 = 210;
+    pub const SESSION_BUSY: u8 = 211;
+    pub const SESSION_REFUSED: u8 = 212;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

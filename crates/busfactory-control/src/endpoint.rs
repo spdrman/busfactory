@@ -459,6 +459,30 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             let change = action != "list";
             (Ask::Tool { request: v.clone() }, change, true)
         }
+        "devq_register" => {
+            let job = field("job")?;
+            if job.is_empty() {
+                return Err("devq_register: the job id is empty".into());
+            }
+            let argv = v
+                .get("argv")
+                .and_then(Value::as_array)
+                .filter(|a| a.iter().all(Value::is_string))
+                .map(|a| strings(Some(&Value::Array(a.clone()))))
+                .ok_or("missing string array field \"argv\"")?;
+            (
+                Ask::DevqRegister {
+                    job,
+                    attempt: field("attempt")?,
+                    submitter: field("submitter")?,
+                    profile: field("profile")?,
+                    argv,
+                    workspace: field("workspace")?,
+                },
+                true,
+                true,
+            )
+        }
         "present" => (
             Ask::Present {
                 claim: v.get("claim").and_then(Value::as_str).map(str::to_owned),
@@ -476,7 +500,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool, devq_register or present".into(),
             )
         }
     })

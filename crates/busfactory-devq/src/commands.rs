@@ -22,6 +22,7 @@ use serde::Serialize;
 
 use crate::cli::{Action, ArtifactsAction, JobArgs};
 use crate::client::{download_artifact, HttpClient};
+use crate::register;
 
 /// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart,
 /// and how long an upload waits for a free slot.
@@ -65,6 +66,18 @@ fn failed(error: &DevqError, json: bool) -> u8 {
     }
 }
 
+pub async fn run_with(
+    action: Action,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+    json: bool,
+    sessions: &Path,
+) -> u8 {
+    act(action, config, client, json, sessions)
+        .await
+        .unwrap_or_else(|e| failed(&e, json))
+}
+
 /// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
     let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
@@ -74,7 +87,7 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json).await
+            act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -85,16 +98,32 @@ async fn act(
     config: &DevqConfig,
     client: &dyn DevqClient,
     json: bool,
+    sessions: &Path,
 ) -> Result<u8, DevqError> {
     match action {
         Action::Run {
             job,
             cancel_on_interrupt,
-        } => return run_job(job, cancel_on_interrupt, config, client, json).await,
+        } => return run_job(job, cancel_on_interrupt, config, client, json, sessions).await,
         Action::Submit(job) => {
-            let reply = send(job, config, client).await?;
+            let pending = match register::before(&job, sessions) {
+                Ok(pending) => pending,
+                Err(code) => return Ok(code),
+            };
+            let (reply, workspace) = send(job, config, client).await?;
+            let registered = match pending.after(&reply, &workspace) {
+                Ok(registered) => registered,
+                Err(code) => {
+                    if json {
+                        say_json(&register::with_registered(&reply, false));
+                    } else {
+                        say(&reply.job_id.to_string());
+                    }
+                    return Ok(code);
+                }
+            };
             if json {
-                say_json(&reply);
+                say_json(&register::with_registered(&reply, registered));
             } else {
                 say(&reply.job_id.to_string());
             }
@@ -480,7 +509,7 @@ async fn send(
     job: JobArgs,
     config: &DevqConfig,
     client: &dyn DevqClient,
-) -> Result<SubmitResponse, DevqError> {
+) -> Result<(SubmitResponse, String), DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -499,6 +528,7 @@ async fn send(
             )
         })?;
     let root = workspace(config, &here, job.workspace.as_deref())?;
+    let shown = root.as_deref().unwrap_or(&here).display().to_string();
     // Standing in a subdirectory of what is sent, the command starts there too.
     let under = root
         .as_deref()
@@ -535,14 +565,15 @@ async fn send(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
         ),
     }
-    client.submit(&request).await.inspect_err(|e| {
+    let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
                 request.idempotency_key
             );
         }
-    })
+    })?;
+    Ok((reply, shown))
 }
 
 /// Where a log page goes.
@@ -653,8 +684,24 @@ async fn run_job(
     config: &DevqConfig,
     client: &dyn DevqClient,
     json: bool,
+    sessions: &Path,
 ) -> Result<u8, DevqError> {
-    let id = send(job, config, client).await?.job_id;
+    let pending = match register::before(&job, sessions) {
+        Ok(pending) => pending,
+        Err(code) => return Ok(code),
+    };
+    let (reply, workspace) = send(job, config, client).await?;
+    let id = reply.job_id;
+    let registered = match pending.after(&reply, &workspace) {
+        Ok(registered) => registered,
+        Err(code) => {
+            eprintln!("devq: job {id}");
+            if json {
+                say_json(&register::with_registered(&reply, false));
+            }
+            return Ok(code);
+        }
+    };
     let to = if json { To::Stderr } else { To::Streams };
     let followed = async {
         // Said from in here, after the select below has started listening for Ctrl-C.
@@ -664,7 +711,7 @@ async fn run_job(
     };
     let finished = |waited: &WaitResponse| {
         if json {
-            say_json(waited);
+            say_json(&register::with_registered(waited, registered));
         }
         let outcome = waited.job.attempt.outcome.as_ref();
         let code = outcome.map_or(exit::UNKNOWN, |o| o.exit_code());
