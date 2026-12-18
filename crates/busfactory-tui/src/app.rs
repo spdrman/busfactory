@@ -799,6 +799,12 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             Some(r) = next_remote => {
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 crate::remote::handle(&mut app, &mut ui, r, opts.remote_permission, &mut step)?;
+                for entry in ui.take_devq_registered() {
+                    match &devq {
+                        Some(link) => link.register(entry),
+                        None => ui.devq.apply(crate::devq::Update::Registered(entry)),
+                    }
+                }
             }
             Some(ask) = next_step => {
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);

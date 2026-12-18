@@ -5,8 +5,8 @@ use busfactory_tui::{remote, Theme};
 use common::*;
 use serde_json::{json, Value as Json};
 
-const JOB: &str = "019a0000000070008000000000000001";
-const ATTEMPT: &str = "019b0000000070008000000000000001";
+const JOB: &str = "019a0000-0000-7000-8000-000000000001";
+const ATTEMPT: &str = "019b0000-0000-7000-8000-000000000001";
 
 fn rig() -> Rig {
     Rig::new(session(), (120, 40), Theme::recording())

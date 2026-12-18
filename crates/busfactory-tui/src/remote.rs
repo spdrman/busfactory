@@ -779,11 +779,21 @@ pub fn handle<G: Graph>(
                             "workspace": workspace,
                         });
                         ui.devq_jobs.insert(job.clone(), entry.clone());
+                        if let (Ok(job), Ok(attempt)) = (job.parse(), attempt.parse()) {
+                            ui.devq_registered.push(crate::devq_jobs::Entry {
+                                job,
+                                attempt,
+                                origin: submitter.clone(),
+                                profile: profile.clone(),
+                                argv: argv.clone(),
+                                workspace: workspace.clone(),
+                            });
+                        }
                         note_row(
                             app,
                             step,
                             &name,
-                            format!("registered devq job {}", short(job, 40)),
+                            format!("devq: registered job {}", short(job, 40)),
                         )?;
                         Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
                     }
@@ -795,6 +805,16 @@ pub fn handle<G: Graph>(
                         ui.queued.clear();
                     }
                     out["queued"] = Json::Array(ui.queued.clone());
+                    out["devq_jobs"] = Json::Array(
+                        ui.devq_jobs
+                            .values()
+                            .map(|e| {
+                                let mut row = e.clone();
+                                row["tag"] = json!("devq");
+                                row
+                            })
+                            .collect(),
+                    );
                     Ok(out)
                 }
                 Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
