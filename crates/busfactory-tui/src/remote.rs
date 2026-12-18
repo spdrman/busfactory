@@ -299,6 +299,7 @@ pub fn msgs(
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
+        | Ask::DevqRegister { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
