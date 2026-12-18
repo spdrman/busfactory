@@ -57,7 +57,7 @@ pub trait Remover {
     fn remove(&mut self, host: &str, path: &str, kind: Kind) -> Result<(), String>;
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Telemetry {
     pub rows: Vec<Row>,
     pub log: Vec<Deletion>,

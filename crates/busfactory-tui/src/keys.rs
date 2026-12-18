@@ -111,6 +111,7 @@ pub enum Ctx {
     Runs,
     /// The devq screen (#421). It reads its own keys, see `devq::Devq::key`.
     Devq,
+    Telemetry,
     Outcome,
     Confirm,
 }
@@ -558,6 +559,7 @@ fn ctx_name(c: Ctx) -> &'static str {
         Ctx::Workflows => "workflows",
         Ctx::Runs => "runs",
         Ctx::Devq => "devq",
+        Ctx::Telemetry => "telemetry",
         Ctx::Outcome => "outcome",
         Ctx::Confirm => "confirm",
     }

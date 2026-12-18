@@ -1902,6 +1902,14 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_opens_its_screen_and_takes_no_argument_555() {
+        let s = session();
+        let e = env(&s);
+        assert_eq!(sent("/telemetry", &e), "Command(OpenScreen(Telemetry))");
+        assert!(sent("/telemetry now", &e).starts_with("BAD"));
+    }
+
+    #[test]
     fn every_run_command_resolves_the_target_the_same_way() {
         let s = session();
         let (lead, grep, search) = (s.runs[0].0, s.runs[1].0, s.runs[2].0);

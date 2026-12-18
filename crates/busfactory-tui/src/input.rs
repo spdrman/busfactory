@@ -382,6 +382,7 @@ impl Context {
             Some("workflows") => Ctx::Workflows,
             Some("runs") => Ctx::Runs,
             Some("devq") => Ctx::Devq,
+            Some("telemetry") => Ctx::Telemetry,
             Some(m) if m.starts_with("models:") => Ctx::Models,
             Some("outcome") => Ctx::Outcome,
             Some(m) if m.starts_with("confirm:") => Ctx::Confirm,

@@ -75,7 +75,8 @@ fn effect(m: &Msg) -> Effect {
                 | Screen::WorkflowShow
                 | Screen::Runs
                 // Its letter keys act on jobs (#421, #422).
-                | Screen::Devq => Effect::Keys,
+                | Screen::Devq
+                | Screen::Telemetry => Effect::Keys,
             },
             Command::Clear => Effect::Confirms,
             Command::WorkflowFile(WorkflowFile::Save { .. })
