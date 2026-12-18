@@ -371,6 +371,11 @@ pub fn terminal_events<G: Graph>(
                             flow.scroll = None;
                             continue;
                         }
+                        KeyCode::Char('r') if key.ctrl && keys => {
+                            flow.routing = !flow.routing;
+                            flow.scroll = None;
+                            continue;
+                        }
                         KeyCode::PageUp | KeyCode::PageDown if keys => {
                             flow.page(key.code == KeyCode::PageDown);
                             continue;
