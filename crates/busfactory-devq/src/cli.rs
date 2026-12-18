@@ -150,8 +150,24 @@ pub struct JobArgs {
     #[arg(long, value_name = "NAME")]
     pub agent: Option<String>,
     /// The command, after `--`; it runs without a shell
+    #[arg(
+        long,
+        value_name = "MODE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "required"
+    )]
+    pub register: Option<RegisterMode>,
+    #[arg(long, value_name = "ID", requires = "register")]
+    pub session: Option<String>,
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub argv: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum RegisterMode {
+    Required,
+    Optional,
 }
 
 /// Parses what follows `--devq`. Help and usage errors print and exit here (0 or 2), as clap does

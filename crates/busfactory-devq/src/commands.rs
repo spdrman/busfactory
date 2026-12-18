@@ -65,6 +65,18 @@ fn failed(error: &DevqError, json: bool) -> u8 {
     }
 }
 
+pub async fn run_with(
+    action: Action,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+    json: bool,
+    sessions: &Path,
+) -> u8 {
+    act(action, config, client, json, sessions)
+        .await
+        .unwrap_or_else(|e| failed(&e, json))
+}
+
 /// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
     let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
@@ -74,7 +86,7 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json).await
+            act(action, &config, &client, json, &sessions()).await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -85,7 +97,9 @@ async fn act(
     config: &DevqConfig,
     client: &dyn DevqClient,
     json: bool,
+    sessions: &Path,
 ) -> Result<u8, DevqError> {
+    let _ = sessions;
     match action {
         Action::Run {
             job,
@@ -472,6 +486,10 @@ pub async fn stage_workspace(
         }
     );
     Ok(staged.digest)
+}
+
+fn sessions() -> PathBuf {
+    busfactory_control::default_runtime_dir()
 }
 
 /// What `run` and `submit` share: check the request, send the source, submit. A failed upload
