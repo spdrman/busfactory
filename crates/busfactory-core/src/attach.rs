@@ -1020,9 +1020,6 @@ impl Attachments {
         let mut runs: Vec<(&About, Vec<&Step>)> = Vec::new();
         for s in &self.steps {
             let Some(about) = &s.about else { continue };
-            if client.is_some_and(|c| s.client != c) {
-                continue;
-            }
             match runs.iter_mut().find(|(a, _)| a.run == about.run) {
                 Some((_, steps)) => steps.push(s),
                 None => runs.push((about, vec![s])),
@@ -1030,7 +1027,7 @@ impl Attachments {
         }
         Value::Array(
             runs.into_iter()
-                .map(|(about, steps)| {
+                .filter_map(|(about, steps)| {
                     let mut sessions: Vec<&str> = Vec::new();
                     for s in &steps {
                         if !sessions.contains(&s.client.as_str()) {
@@ -1040,6 +1037,7 @@ impl Attachments {
                     let lanes: Vec<Value> = sessions
                         .iter()
                         .enumerate()
+                        .filter(|(_, session)| client.is_none_or(|c| c == **session))
                         .map(|(lane, session)| {
                             let subs: Vec<Value> = steps
                                 .iter()
@@ -1049,7 +1047,7 @@ impl Attachments {
                             json!({"lane": lane, "session": session, "model": self.model_of(session), "sub_agents": subs})
                         })
                         .collect();
-                    json!({"run": about.run, "workflow": about.workflow, "lanes": lanes})
+                    (!lanes.is_empty()).then(|| json!({"run": about.run, "workflow": about.workflow, "lanes": lanes}))
                 })
                 .collect(),
         )
