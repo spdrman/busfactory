@@ -251,10 +251,10 @@ async fn the_io_task_scans_and_deletes_only_what_the_plan_lists_in_temp_dirs() {
     s.apply(Update::Scanned(rows));
     let key = |name: &str| (String::from("mac"), ws.join(name).to_string_lossy().into_owned());
     s.t.set_retained(&[key("kept")], true);
-    let mut plan = s.t.dry_run(u64::MAX / 4, false);
+    let mut plan = s.t.dry_run(u64::MAX / 4, true);
     plan.retain(|p| p.path != key("unlisted").1);
     assert_eq!(plan.len(), 1);
-    link.send(Effect::Delete { snapshot: Box::new(s.t.clone()), plan, include_in_flight: false });
+    link.send(Effect::Delete { snapshot: Box::new(s.t.clone()), plan, include_in_flight: true });
     let Update::Deleted(after) = next(&mut link).await else {
         panic!("expected a pass");
     };

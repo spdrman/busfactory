@@ -2218,6 +2218,7 @@ impl Input {
                 }
             }
             OpenCost => out.msgs.push(cmd(Command::OpenScreen(Screen::Cost))),
+            OpenTelemetry => out.msgs.push(cmd(Command::OpenScreen(Screen::Telemetry))),
             CloseModal if cx.menu.is_some() => out.msgs.push(ui(UiIntent::CloseMenu)),
             CloseModal => out.msgs.push(cmd(Command::CloseModal)),
             PickMenuItem => {

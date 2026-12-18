@@ -222,3 +222,15 @@ fn the_screen_shows_rows_totals_and_flags() {
     assert!(text.contains("retained"));
     assert!(text.contains("mac") && text.contains("nas"));
 }
+
+#[test]
+fn the_baseline_survives_a_round_trip_through_text() {
+    let mut t = Telemetry::default();
+    t.reset_baseline(&[row("mac", "/w/old", Kind::Dir, 5, 50), row("nas", "/w/also old", Kind::Dir, 5, 50)]);
+    let text = t.baseline_text();
+    let mut later = Telemetry::default();
+    later.set_baseline_text(&text);
+    later.scan(vec![row("mac", "/w/old", Kind::Dir, 5, 50), row("nas", "/w/also old", Kind::Dir, 5, 50), row("mac", "/w/new", Kind::Dir, 5, 50)]);
+    assert_eq!(later.rows.len(), 1);
+    assert_eq!(later.rows[0].path, "/w/new");
+}

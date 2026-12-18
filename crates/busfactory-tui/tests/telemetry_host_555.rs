@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use busfactory_tui::telemetry::{Kind, Remover, Row};
 use busfactory_tui::telemetry_host::{
-    default_hosts, hosts_from_env, move_worktree, parse_docker, parse_remote_scan, quote,
+    default_hosts, Shell, hosts_from_env, move_worktree, parse_docker, parse_remote_scan, quote,
     scan, scan_local, Host, HostRemover, Runner,
 };
 
@@ -400,4 +400,12 @@ fn only_worktrees_under_workspace_can_move() {
     assert!(move_worktree(&row("mac", &path, Kind::Dir), &host, &nas(), &fake, &mut calls).is_err());
     assert!(fake.scripts().is_empty());
     assert!(calls.0.is_empty());
+}
+
+#[test]
+fn the_shell_runner_returns_stdout_and_turns_a_failure_into_its_stderr() {
+    let host = Host { name: "mac".into(), ssh: None, roots: Vec::new() };
+    assert_eq!(Shell.run(&host, "printf hi").unwrap(), "hi");
+    assert_eq!(Shell.run(&host, "echo nope >&2; exit 3").unwrap_err(), "nope");
+    assert_eq!(Shell.run(&host, "exit 4").unwrap_err(), "exit 4");
 }

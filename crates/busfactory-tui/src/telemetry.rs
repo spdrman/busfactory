@@ -73,10 +73,6 @@ fn safe(kind: Kind, path: &str) -> bool {
     }
 }
 
-fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
-}
-
 impl Row {
     pub fn in_flight(&self, now_ms: u64) -> bool {
         const RECENT_MS: u64 = 3 * 3_600_000;
@@ -109,6 +105,21 @@ impl Telemetry {
                 None => self.rows.push(row),
             }
         }
+    }
+
+    pub fn baseline_text(&self) -> String {
+        self.baseline
+            .iter()
+            .map(|(h, p)| format!("{h}\t{p}\n"))
+            .collect()
+    }
+
+    pub fn set_baseline_text(&mut self, text: &str) {
+        self.baseline = text
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(h, p)| (h.to_owned(), p.to_owned()))
+            .collect();
     }
 
     pub fn reset_baseline(&mut self, found: &[Row]) {
@@ -214,6 +225,31 @@ impl Telemetry {
     }
 }
 
+pub fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
+pub fn line(r: &Row, now_ms: u64) -> String {
+    let mut flags = Vec::new();
+    if r.retained {
+        flags.push("retained".to_owned());
+    }
+    if r.in_flight(now_ms) {
+        flags.push("in flight".to_owned());
+    }
+    if let Some(e) = &r.error {
+        flags.push(format!("error: {e}"));
+    }
+    format!(
+        "{} {:?} {} {} {}",
+        r.host,
+        r.kind,
+        gb(r.bytes),
+        r.path,
+        flags.join(", ")
+    )
+}
+
 pub fn render(buf: &mut Buffer, area: Rect, t: &Telemetry, filter: &Filter, now_ms: u64) {
     if area.height == 0 {
         return;
@@ -231,28 +267,10 @@ pub fn render(buf: &mut Buffer, area: Rect, t: &Telemetry, filter: &Filter, now_
         .take(area.height as usize - 1)
         .enumerate()
     {
-        let mut flags = Vec::new();
-        if r.retained {
-            flags.push("retained".to_owned());
-        }
-        if r.in_flight(now_ms) {
-            flags.push("in flight".to_owned());
-        }
-        if let Some(e) = &r.error {
-            flags.push(format!("error: {e}"));
-        }
-        let line = format!(
-            "{} {:?} {} {} {}",
-            r.host,
-            r.kind,
-            gb(r.bytes),
-            r.path,
-            flags.join(", ")
-        );
         buf.set_stringn(
             area.x,
             area.y + 1 + i as u16,
-            line,
+            line(r, now_ms),
             area.width as usize,
             ratatui::style::Style::default(),
         );

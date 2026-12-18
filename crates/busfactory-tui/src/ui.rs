@@ -876,8 +876,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             "workflows" => screens::workflows(buf, full, v.workflows, th, &sc.pointer),
             "workflow_show" => screens::workflow_show(buf, full, v.workflows, th, &sc.pointer),
             "runs" => screens::recorded(buf, full, v.workflows, th, &sc.pointer),
-            // Drawn by `Ui::draw`, which holds its state (#421).
-            "devq" => Placed {
+            "devq" | "telemetry" => Placed {
                 area: full,
                 hits: Vec::new(),
             },
@@ -1035,6 +1034,7 @@ pub struct Ui {
     pub draws: u64,
     /// The devq screen's state (#421).
     pub devq: crate::devq::Devq,
+    pub telemetry: crate::telemetry_screen::TelemetryScreen,
 }
 
 /// What a frame was drawn from, to tell whether the next one would differ.
@@ -1056,6 +1056,7 @@ struct State {
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
     devq: u64,
+    telemetry: u64,
 }
 
 impl Ui {
@@ -1097,6 +1098,7 @@ impl Ui {
             last: None,
             draws: 0,
             devq: crate::devq::Devq::default(),
+            telemetry: crate::telemetry_screen::TelemetryScreen::default(),
         }
     }
 
@@ -1169,6 +1171,11 @@ impl Ui {
                 .as_deref()
                 .filter(|m| *m == "devq")
                 .map_or(0, |_| self.devq.rev()),
+            telemetry: chrome
+                .modal
+                .as_deref()
+                .filter(|m| *m == "telemetry")
+                .map_or(0, |_| self.telemetry.rev()),
         };
         if !self.animating {
             state.chrome.tick = chrome.tick / crate::prompt::BLINK_TICKS;
@@ -1202,6 +1209,13 @@ impl Ui {
         term.draw(|f| {
             let buf = f.buffer_mut();
             drawn = Some(render(buf, &scene));
+            if chrome.modal.as_deref() == Some("telemetry") {
+                let full = buf.area;
+                crate::telemetry_screen::render(buf, full, &self.telemetry);
+                if self.theme.ascii {
+                    glyphs::sweep(buf);
+                }
+            }
             if chrome.modal.as_deref() == Some("devq") {
                 let full = buf.area;
                 crate::devq::render(buf, full, &self.devq, &self.theme);

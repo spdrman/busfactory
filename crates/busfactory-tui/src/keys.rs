@@ -52,6 +52,7 @@ actions! {
     OpenAccounts "open_accounts" "accounts screen";
     OpenRunStatus "open_run_status" "run status";
     OpenCost "open_cost" "session cost";
+    OpenTelemetry "open_telemetry" "net-new telemetry";
     OpenHelp "open_help" "this help";
     CancelRun "cancel_run" "cancel run, twice quits";
     Quit "quit" "quit";
@@ -235,6 +236,7 @@ const DEFAULTS: &[(Action, &str, &[Scope])] = &[
     (OpenAccounts, "K", &[Global]),
     (OpenRunStatus, "i", &[Cards, Transcript]),
     (OpenCost, "$", &[Dashboard, Transcript]),
+    (OpenTelemetry, "T", &[Global]),
     (OpenHelp, "?", &[Global]),
     (CancelRun, "ctrl+c", &[Global]),
     (Quit, "q", &[Dashboard]),
@@ -583,7 +585,7 @@ mod tests {
             );
         }
         assert_eq!(map.conflicts(), Vec::<String>::new());
-        assert_eq!(ACTIONS.len(), 42);
+        assert_eq!(ACTIONS.len(), 43);
     }
 
     #[test]
