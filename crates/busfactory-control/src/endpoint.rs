@@ -314,6 +314,15 @@ fn strings(v: Option<&Value>) -> Vec<String> {
     })
 }
 
+fn reported(v: &Value) -> busfactory_core::attach::Reported {
+    let count = |k: &str| v.get(k).and_then(Value::as_u64);
+    busfactory_core::attach::Reported {
+        input_tokens: count("input_tokens"),
+        output_tokens: count("output_tokens"),
+        model: v.get("model").and_then(Value::as_str).map(str::to_owned),
+    }
+}
+
 /// One request line as an `Ask`, whether it changes the session, and whether it needs the controller
 /// slot. Attaching, the capabilities read, resuming and the step calls never take the slot.
 fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
@@ -379,11 +388,12 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 token: field("token")?,
                 status: field("status")?,
                 summary: field("summary")?,
+                usage: reported(&v),
             },
             true,
             false,
         ),
-        "step_ack" => (Ask::StepAck { token: field("token")? }, false, false),
+        "step_ack" => (Ask::StepAck { token: field("token")?, usage: reported(&v) }, false, false),
         "step_tool_call" => (
             Ask::StepToolCall {
                 token: field("token")?,

@@ -13,6 +13,10 @@ pub struct Cell {
     pub millis: u64,
     pub reruns: u64,
     pub moved: bool,
+    pub attached: bool,
+    pub tool_calls: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +48,9 @@ struct Attempt {
     started: u64,
     ended: Option<u64>,
     moved: bool,
+    agent: String,
+    attached: bool,
+    report: Option<Value>,
 }
 
 pub fn routing(
@@ -52,6 +59,7 @@ pub fn routing(
     sessions: &BTreeMap<String, String>,
     pool: &[Value],
     queue: &[Value],
+    reports: &[Value],
 ) -> Matrix {
     let steps = plan["steps"].as_array().map_or(&[][..], Vec::as_slice);
     let planned = |key: &str| steps.iter().find(|s| s["key"] == key);
@@ -91,6 +99,9 @@ pub fn routing(
                 started: record.at_unix_ms,
                 ended: None,
                 moved: step["runtime"].as_str().is_some_and(|r| r != runtime),
+                agent: agent.to_owned(),
+                attached: runtime == "attached",
+                report: None,
             });
         }
         seen = record.events;
@@ -102,6 +113,25 @@ pub fn routing(
                 open.ended = Some(record.at_unix_ms);
             }
         }
+    }
+
+    let mut unclaimed: Vec<&Value> = reports.iter().collect();
+    let mut order: Vec<(u64, String, usize)> = attempts
+        .iter()
+        .flat_map(|(key, all)| {
+            all.iter()
+                .enumerate()
+                .filter(|(_, a)| a.attached)
+                .map(|(i, a)| (a.started, key.clone(), i))
+        })
+        .collect();
+    order.sort();
+    let workflow = plan["workflow"]["name"].as_str().unwrap_or_default();
+    for (_, key, i) in order {
+        let Some(attempt) = attempts.get_mut(&key).and_then(|all| all.get_mut(i)) else {
+            continue;
+        };
+        attempt.report = crate::attach::pick_report(&mut unclaimed, workflow, &key, &attempt.agent).cloned();
     }
 
     let keys = shape(plan).0;
@@ -122,6 +152,16 @@ pub fn routing(
                 cell.runs += 1;
                 cell.reruns += u64::from(cell.runs > 1);
                 cell.moved |= a.moved;
+                if a.attached {
+                    let first = !cell.attached;
+                    cell.attached = true;
+                    let report = a.report.as_ref();
+                    let calls = report.and_then(|r| r["tool_calls"].as_u64());
+                    let tokens = report.map(|r| &r["tokens"]);
+                    cell.tool_calls = add(first, cell.tool_calls, calls);
+                    cell.input_tokens = add(first, cell.input_tokens, tokens.and_then(|t| t["input"].as_u64()));
+                    cell.output_tokens = add(first, cell.output_tokens, tokens.and_then(|t| t["output"].as_u64()));
+                }
                 if let Some(end) = a.ended {
                     cell.finished += 1;
                     cell.millis += end.saturating_sub(a.started);
@@ -176,6 +216,32 @@ pub fn routing(
     }
 }
 
+fn add(first: bool, sum: Option<u64>, more: Option<u64>) -> Option<u64> {
+    if first {
+        more
+    } else {
+        sum.zip(more).map(|(a, b)| a.saturating_add(b))
+    }
+}
+
+fn telemetry(cell: &Cell) -> String {
+    if !cell.attached {
+        return "tokens not reported, cost not reported".to_owned();
+    }
+    let calls = cell
+        .tool_calls
+        .map_or("tool calls not reported".to_owned(), |n| format!("tool calls {n}"));
+    let tokens = match (cell.input_tokens, cell.output_tokens) {
+        (None, None) => "tokens not reported".to_owned(),
+        (i, o) => format!(
+            "tokens {}, {}",
+            i.map_or("input not reported".to_owned(), |n| format!("{n} in")),
+            o.map_or("output not reported".to_owned(), |n| format!("{n} out"))
+        ),
+    };
+    format!("{calls}, {tokens}, cost not reported")
+}
+
 fn spent(millis: u64) -> String {
     match millis {
         0..=999 => "under 1s".to_owned(),
@@ -208,7 +274,7 @@ impl Matrix {
                         text.push_str(", ~ routed");
                     }
                     out.push(text);
-                    out.push("    tokens not reported, cost not reported".to_owned());
+                    out.push(format!("    {}", telemetry(cell)));
                 }
             };
             match row.group {
@@ -227,6 +293,13 @@ impl Matrix {
                             sum.millis += cell.millis;
                             sum.reruns += cell.reruns;
                             sum.moved |= cell.moved;
+                            if cell.attached {
+                                let first = !sum.attached;
+                                sum.attached = true;
+                                sum.tool_calls = add(first, sum.tool_calls, cell.tool_calls);
+                                sum.input_tokens = add(first, sum.input_tokens, cell.input_tokens);
+                                sum.output_tokens = add(first, sum.output_tokens, cell.output_tokens);
+                            }
                         }
                     }
                     let label = format!("{} ({count} rows, Ctrl+O opens)", self.groups[g]);

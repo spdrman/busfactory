@@ -632,8 +632,8 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     });
 
     let mut ui = Ui::new(opts.theme);
-    ui.attach =
-        busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1);
+    ui.attach = busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1)
+        .with_traces(opts.recorded.clone());
     if let Some(pool) = opts.attach_pool.take() {
         ui.attach.set_pool(pool);
     }

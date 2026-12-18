@@ -232,6 +232,13 @@ fn chain(previous: &str, r: &Record, s: &Scheduler, from: usize) -> Result<Strin
     Ok(content_hash(&format!("{previous}\n{head}\n{added}")))
 }
 
+static PINNED_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[doc(hidden)]
+pub fn pin_clock(unix_ms: u64) {
+    PINNED_CLOCK.store(unix_ms, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Every attempt of a run, oldest first. Each one's trace stays readable (`trace`).
 pub fn attempts(root: &Path, run_id: Uuid) -> Result<Vec<Uuid>, DurableError> {
     let mut out: Vec<Uuid> = fs::read_dir(root.join(run_id.to_string()))?
@@ -648,9 +655,12 @@ impl Run {
         let mut r = Record {
             id: Uuid::now_v7(),
             seq: self.seq + 1,
-            at_unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
+            at_unix_ms: match PINNED_CLOCK.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64),
+                pinned => pinned,
+            },
             input,
             events: next.events().len() as u64,
             chain: String::new(),

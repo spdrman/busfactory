@@ -120,7 +120,7 @@ async fn session_loop(
                                 s.most_on_one = s.most_on_one.max(mine);
                             }
                         }),
-                        Ask::StepResult { token, status, summary } => {
+                        Ask::StepResult { token, status, summary, .. } => {
                             seen.lock().unwrap().working.retain(|w| w.1 != token);
                             att.step_result(client, &token, &status, &summary, now)
                         }

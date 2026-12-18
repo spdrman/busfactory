@@ -70,7 +70,7 @@ fn send(r: &mut Rig, name: &str) {
         prompt: format!("do {name}"),
         within: Duration::from_secs(60),
         session: None,
-        about: Some(About { run: "run-01A".into(), workflow: "review".into() }),
+        about: Some(About { run: "run-01A".into(), workflow: "review".into(), step: "s".into() }),
         reply,
     };
     remote::workflow_step(&mut r.app, &mut r.ui, d, &mut |app, m| app.step(m)).unwrap();

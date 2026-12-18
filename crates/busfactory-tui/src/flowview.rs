@@ -250,7 +250,9 @@ impl Ui {
             }
         }
         let queue = self.attach.queue();
-        let pool = self.attach.status()["pool"].clone();
+        let status = self.attach.status();
+        let pool = status["pool"].clone();
+        let reports = self.attach.steps().iter().map(busfactory_core::attach::Step::row).collect::<Vec<_>>();
         let old = self.flow.as_mut()?;
         let (plan, mut seen) = durable::watch(&root, old.run.as_deref()?)?;
         if let Some(rows) = seen["steps"].as_array_mut() {
@@ -271,7 +273,7 @@ impl Ui {
             .and_then(|id| durable::peek(&root, id).ok())
             .map(|peeked| {
                 let rows = |v: &Value| v.as_array().cloned().unwrap_or_default();
-                routing(&plan, &peeked, &sessions, &rows(&pool), &rows(&queue))
+                routing(&plan, &peeked, &sessions, &rows(&pool), &rows(&queue), &reports)
             });
         let mut now = FlowView::parse(&distribution::flow(&plan, Some(&seen)))?;
         now.run.clone_from(&old.run);
@@ -283,7 +285,10 @@ impl Ui {
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at))
+            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at)).map(|mut chart| {
+                chart.attach_telemetry(&plan, &reports);
+                chart
+            })
         } else {
             old.chart.take()
         };

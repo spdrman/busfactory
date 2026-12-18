@@ -1476,6 +1476,7 @@ pub trait StepHost: Send + Sync {
     async fn run_attached(
         &self,
         _agent: &AgentName,
+        _key: &str,
         _attach_to: Option<&str>,
         _prompt: String,
     ) -> Result<StepOutcome, HostError> {
@@ -1564,7 +1565,7 @@ pub async fn execute(wf: &Workflow, input: &str, host: &dyn StepHost) -> Report 
         };
         let ran = match step.runtime {
             Runtime::Attached => {
-                host.run_attached(&step.agent, step.attach_to.as_deref(), prompt)
+                host.run_attached(&step.agent, &step.key, step.attach_to.as_deref(), prompt)
                     .await
             }
             _ => host.run(&step.agent, step.model.as_deref(), prompt).await,

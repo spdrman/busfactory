@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use busfactory_core::attach::Attachments;
+use busfactory_core::attach::{Attachments, Reported};
 use busfactory_core::remote::{Ask, Remote};
 use busfactory_core::state::value::{as_str, get};
 use busfactory_graph::Graph;
@@ -187,6 +187,7 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
             token: token.clone(),
             status: "done".into(),
             summary: "two findings".into(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -208,7 +209,8 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
         Ask::StepResult {
             token,
             status: "done".into(),
-            summary: "again".into()
+            summary: "again".into(),
+            usage: Default::default(),
         }
     )
     .is_err());
@@ -289,6 +291,7 @@ fn a_step_can_be_cancelled_from_the_keyboard_and_a_late_result_is_refused() {
             token,
             status: "done".into(),
             summary: "late".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();
@@ -399,6 +402,7 @@ fn a_result_with_escape_and_bidi_characters_is_clean_in_the_stored_log() {
             token,
             status: "done".into(),
             summary: "ok\x1b[2J\u{202e}evil\x07".into(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -443,6 +447,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
         &mut r,
         Ask::StepAck {
             token: token.clone(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -471,6 +476,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
             token,
             status: "done".into(),
             summary: "late".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();
@@ -485,6 +491,7 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
         &mut r,
         Ask::StepAck {
             token: "st-1".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();
@@ -498,4 +505,37 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
     )
     .unwrap_err();
     assert!(why.contains("not attached"), "{why}");
+}
+
+#[test]
+fn usage_sent_with_the_ack_survives_a_result_that_sends_none() {
+    let mut r = rig(true, false);
+    attached(&mut r);
+    type_line(&mut r, "/attach step review the diff in ~/work/app").unwrap();
+    let step = call(&mut r, Ask::NextStep).unwrap();
+    let token = step["step"]["token"].as_str().unwrap().to_owned();
+    call(
+        &mut r,
+        Ask::StepAck {
+            token: token.clone(),
+            usage: Reported {
+                input_tokens: Some(900),
+                output_tokens: Some(100),
+                model: Some("m-ack".into()),
+            },
+        },
+    )
+    .unwrap();
+    let done = call(
+        &mut r,
+        Ask::StepResult {
+            token,
+            status: "done".into(),
+            summary: "ok".into(),
+            usage: Reported::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(done["evidence"]["tokens"]["total"], 1000, "{done}");
+    assert_eq!(done["evidence"]["model"]["value"], "m-ack", "{done}");
 }

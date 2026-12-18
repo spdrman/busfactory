@@ -375,7 +375,7 @@ pub async fn run(
                     let prompt = prompt_for(*i, &summaries, &note);
                     let ran: Ran<'_> = Box::pin(async move {
                         steps
-                            .run_attached(&step.agent, step.attach_to.as_deref(), prompt)
+                            .run_attached(&step.agent, &step.key, step.attach_to.as_deref(), prompt)
                             .await
                     });
                     ran

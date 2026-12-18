@@ -130,6 +130,7 @@ fn a_workflow_step_is_pulled_answered_and_the_workflow_hears_it_with_a_tagged_lo
             token,
             status: "done".into(),
             summary: "two findings".into(),
+            usage: Default::default(),
         },
     )
     .unwrap();

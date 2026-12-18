@@ -50,6 +50,7 @@ pub struct Recorded {
     pub plan: Option<Value>,
     /// Why a `plan.json` that is there could not be read.
     pub plan_error: Option<String>,
+    pub attached: Vec<Value>,
 }
 
 /// Opens `path` for reading only when it is a regular file inside its directory: a symbolic link
@@ -73,16 +74,27 @@ pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
 impl Recorded {
     /// Reads `<dir>/events.jsonl` and `<dir>/plan.json` without taking the writer's lock.
     pub fn load(dir: &Path) -> io::Result<Self> {
-        let file = open_regular(&dir.join("events.jsonl"))?;
-        if file.metadata()?.len() > MAX_TRACE_BYTES {
-            return Err(io::Error::other(format!(
-                "the trace is over {} MiB, the most a view reads",
-                MAX_TRACE_BYTES >> 20
-            )));
-        }
         let mut bytes = Vec::new();
-        file.take(MAX_TRACE_BYTES).read_to_end(&mut bytes)?;
+        match open_regular(&dir.join("events.jsonl")) {
+            Ok(file) => {
+                if file.metadata()?.len() > MAX_TRACE_BYTES {
+                    return Err(io::Error::other(format!(
+                        "the trace is over {} MiB, the most a view reads",
+                        MAX_TRACE_BYTES >> 20
+                    )));
+                }
+                file.take(MAX_TRACE_BYTES).read_to_end(&mut bytes)?;
+            }
+            Err(e) if !dir.join("attached.json").is_file() => return Err(e),
+            Err(_) => {}
+        }
         let mut rec = Self::from_bytes(dir, &bytes);
+        if let Ok(f) = open_regular(&dir.join("attached.json")) {
+            let mut b = Vec::new();
+            if f.take(1 << 20).read_to_end(&mut b).is_ok() {
+                rec.attached = serde_json::from_slice(&b).unwrap_or_default();
+            }
+        }
         let plan_path = dir.join("plan.json");
         // `symlink_metadata`: a link (even a dangling one) is something there that must be refused,
         // not an absent plan.
@@ -206,6 +218,7 @@ impl Recorded {
             report,
             plan: None,
             plan_error: None,
+            attached: Vec::new(),
         }
     }
 }
@@ -586,7 +599,11 @@ fn run_dirs(root: &Path) -> Vec<String> {
         // A link to a directory is not a run of this root (`file_type` does not follow it).
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| valid_id(n) && root.join(n).join("events.jsonl").is_file())
+        .filter(|n| {
+            valid_id(n)
+                && (root.join(n).join("events.jsonl").is_file()
+                    || root.join(n).join("attached.json").is_file())
+        })
         .collect();
     out.sort();
     out
@@ -1050,6 +1067,13 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
     header(&mut s, rec, name);
     plan_section(&mut s, rec);
     execution_section(&mut s, &x);
+    if !rec.attached.is_empty() {
+        s.push_str("attached steps (counts reported by the attached session)\n");
+        for row in &rec.attached {
+            let text = |k: &str| clean(row[k].as_str().unwrap_or("?"), 160);
+            let _ = writeln!(s, "  {} ({}) {}: {}", text("step"), text("agent"), text("state"), text("telemetry"));
+        }
+    }
     gaps_section(&mut s, &x.p);
     s
 }
