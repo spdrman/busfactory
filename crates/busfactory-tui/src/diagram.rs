@@ -464,9 +464,6 @@ struct Unit {
     w: i32,
 }
 
-/// The loaded workflow in the centre column (#518): its steps as boxes in rows by how far they are
-/// from the start, its routes as edges, built with the same `Flow` and `Edge` as the dashboard's
-/// own diagram. Rows that do not fit are scrolled to, never cut.
 fn routing_matrix(
     buf: &mut Buffer,
     area: Rect,
