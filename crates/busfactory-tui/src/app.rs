@@ -136,6 +136,7 @@ pub struct Handled {
     pub jobs: Vec<Job>,
     /// What the devq screen's keys asked of its I/O task (#421).
     pub devq: Vec<crate::devq::Effect>,
+    pub telemetry: Vec<crate::telemetry_screen::Effect>,
 }
 
 /// `text` for the terminal to put on the clipboard: an OSC 52 sequence, base64 inside.
@@ -413,6 +414,16 @@ pub fn terminal_events<G: Graph>(
                     step(app, Msg::Command(Command::Quit { force: true }))?;
                     continue;
                 }
+                if cx.keys() == Ctx::Telemetry && !key.ctrl {
+                    match ui.telemetry.key(key) {
+                        Some(crate::telemetry_screen::Effect::Close) => {
+                            step(app, Msg::Command(Command::CloseModal))?
+                        }
+                        Some(effect) => done.telemetry.push(effect),
+                        None => {}
+                    }
+                    continue;
+                }
                 // The devq screen reads its own keys (#421); Ctrl+C keeps its meaning above.
                 if cx.keys() == Ctx::Devq && !key.ctrl {
                     match ui.devq.key(key) {
@@ -655,6 +666,16 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let supported = input::mouse_supported(opts.term.as_deref());
     let mut mode = MouseMode::Off;
     let mut runs = opts.msgs.take();
+    let baseline_file = crate::telemetry_screen::baseline_file();
+    if let Some(text) = baseline_file.as_deref().and_then(|p| std::fs::read_to_string(p).ok()) {
+        ui.telemetry.t.set_baseline_text(&text);
+    }
+    ui.telemetry.tick(crate::telemetry_host::now_ms());
+    let mut telemetry = crate::telemetry_screen::spawn(
+        crate::telemetry_screen::configured_hosts(),
+        std::sync::Arc::new(crate::telemetry_host::Shell),
+        crate::telemetry_screen::own_sessions(ui.project.as_deref()),
+    );
     let mut devq = None;
     let mut devq_open = false;
     match opts.devq.take() {
@@ -799,6 +820,16 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                     ui.prompt.notice = Some(said);
                 }
             }
+            Some(u) = telemetry.updates.recv() => {
+                ui.telemetry.tick(crate::telemetry_host::now_ms());
+                ui.telemetry.apply(u);
+                if let Some(file) = &baseline_file {
+                    if let Some(parent) = file.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(file, ui.telemetry.t.baseline_text());
+                }
+            }
             Some(u) = next_devq => {
                 ui.devq.tick(crate::devq::now_ms());
                 ui.devq.apply(u);
@@ -906,6 +937,10 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             }
         }
         sync(&mut ui, &input);
+        ui.telemetry.tick(crate::telemetry_host::now_ms());
+        for effect in done.telemetry.drain(..) {
+            telemetry.send(effect);
+        }
         ui.devq.tick(crate::devq::now_ms());
         if let Some(link) = &devq {
             link.set_open(Context::read(&app.graph).keys() == Ctx::Devq);

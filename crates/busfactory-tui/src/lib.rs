@@ -26,6 +26,9 @@ pub mod sessions;
 pub mod sessions {
     pub enum Setup {}
 }
+pub mod telemetry;
+pub mod telemetry_host;
+pub mod telemetry_screen;
 pub mod theme;
 pub mod timeline;
 pub mod transcript;

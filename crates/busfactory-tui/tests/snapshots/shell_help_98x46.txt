@@ -10,19 +10,19 @@
  │ │ reads the whole  │                                      ●
  │ │ session, every   │                                      ·
  │ │ tool c┌ help · key map · any key closes ─────────────────────────────────────────┐
- │ │ every │Tab         next pane                 y           allow this call         │
- │ │ last a│Shift+Tab   previous pane             n           deny this call          │
- │ │ » plan│Enter       send the prompt           a           always allow this tool  │
- │ │ calls │Enter       open run transcript       e           edit input, then allow  │
- │ │ tokens│Up k        up / scroll               :           command palette         │
- │ │ silent│Down j      down / scroll             /           filter / search         │
- │ │ routin│Left h      previous card             f           follow newest           │
- │ ◇ same e│Right l     next card                 [           step time back          │
- │ │ never │x           stop or dismiss run       ]           step time forward       │──┐
- │ │ code i│r           retry failed run          A           agents screen           │  │
- │ │ Sonnet│M m         message the run           K           accounts screen         │% │
- │ │ the ad│m           context menu              i           run status              │  │
- │ ◇ before│Space       show tooltip              $           session cost            │  │
+ │ │ every │Tab         next pane                 n           deny this call          │
+ │ │ last a│Shift+Tab   previous pane             a           always allow this tool  │
+ │ │ » plan│Enter       send the prompt           e           edit input, then allow  │
+ │ │ calls │Enter       open run transcript       :           command palette         │
+ │ │ tokens│Up k        up / scroll               /           filter / search         │
+ │ │ silent│Down j      down / scroll             f           follow newest           │
+ │ │ routin│Left h      previous card             [           step time back          │
+ │ ◇ same e│Right l     next card                 ]           step time forward       │
+ │ │ never │x           stop or dismiss run       A           agents screen           │──┐
+ │ │ code i│r           retry failed run          K           accounts screen         │  │
+ │ │ Sonnet│M m         message the run           i           run status              │% │
+ │ │ the ad│m           context menu              $           session cost            │  │
+ │ ◇ before│Space       show tooltip              T           net-new telemetry       │  │
  │         │Enter       pick menu item            ?           this help               │  │
  │         │R           resume partial run        Ctrl+c      cancel run, twice quits │──┘
  │         │b           background / foreground   q           quit                    │
@@ -31,8 +31,8 @@
  │         │a           advisor rail              Tab         next tool call          │
  │         │Enter       show last advice          Shift+Tab   previous tool call      │
  │         │p           oldest permission         c           compact the run         │
- │         └──────────────────────────────────────────────────────────────────────────┘
- └────────────────────┘
+ │         │y           allow this call                                               │
+ └─────────└──────────────────────────────────────────────────────────────────────────┘
 
 ┌ session log ───────────────────────────────────────────────────────────────────────────────────┐
 │ 22:13:20  router     which tool →                                        p=0.94  sharp → code  │

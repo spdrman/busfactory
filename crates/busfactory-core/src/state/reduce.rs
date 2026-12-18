@@ -912,6 +912,7 @@ impl R<'_> {
             Command::OpenScreen(Screen::WorkflowShow) => self.open_modal("workflow_show"),
             Command::OpenScreen(Screen::Runs) => self.open_modal("runs"),
             Command::OpenScreen(Screen::Devq) => self.open_modal("devq"),
+            Command::OpenScreen(Screen::Telemetry) => self.open_modal("telemetry"),
             Command::OpenHelp => self.open_modal("help"),
             Command::LedgerUpdate { section, text } => {
                 if ["goal", "now", "in_progress"].contains(&section.as_str()) {

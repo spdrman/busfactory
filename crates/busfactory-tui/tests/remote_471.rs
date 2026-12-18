@@ -224,6 +224,7 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
         ("sessions", "/sessions", "no MCP tool covers"),
         ("tap", "/tap abc", "no MCP tool covers"),
         ("devq", "/devq", "devq_list"),
+        ("telemetry", "/telemetry", "no MCP tool covers"),
         ("agents", "/agents", ""),
         ("accounts", "/accounts", ""),
         ("login", "/login", "no MCP tool covers"),
