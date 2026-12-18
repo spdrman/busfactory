@@ -1,7 +1,3 @@
-//! #548: what busfactory hands an attached session says which run, workflow, lane and sub-agents
-//! it belongs to: next_step and the status answer carry the tree, and the registry renders the
-//! same tree as lines that name the session on every node.
-
 use std::time::{Duration, Instant};
 
 use busfactory_core::attach::{About, Accepted, Attachments, Dispatch};
@@ -100,4 +96,50 @@ fn j548_steps_without_a_run_are_not_in_the_tree() {
     a.dispatch(None, "step", "by hand", WITHIN, now).unwrap();
     assert_eq!(a.tree(None).as_array().unwrap().len(), 0);
     assert!(a.tree_lines().is_empty());
+}
+
+#[test]
+fn j548_a_second_session_is_told_the_lane_the_busfactory_side_shows_for_it() {
+    use std::sync::Arc;
+    let now = Instant::now();
+    let pool = Arc::new(busfactory_core::attach_pool::Shared::new(8));
+    let mut a = Attachments::new(true, false);
+    a.set_pool(pool);
+    for c in ["a", "b"] {
+        let asked = a
+            .request_attach(c, None, &[], (None, Some("/w"), Some("opus-test"), None), &[], None, now)
+            .unwrap();
+        a.accept(asked["code"].as_str().unwrap(), now).unwrap();
+    }
+    for (name, session) in [("scan", "a"), ("lint", "b")] {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        std::mem::forget(rx);
+        a.handle(
+            Dispatch::Step {
+                name: name.into(),
+                prompt: format!("do {name}"),
+                within: WITHIN,
+                session: Some(session.into()),
+                about: Some(About { run: "run-01A".into(), workflow: "review".into() }),
+                reply,
+            },
+            now,
+        );
+    }
+    let shown = a.tree(None);
+    let lane_of_b = shown[0]["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["session"] == "b")
+        .unwrap()["lane"]
+        .clone();
+    assert_eq!(lane_of_b, 1, "{shown}");
+    let out = a.next_step("b", now).unwrap();
+    assert_eq!(out["step"]["name"], "lint");
+    assert_eq!(out["step"]["lane"], lane_of_b, "{out}");
+    let lanes = out["status"][0]["lanes"].as_array().unwrap();
+    assert_eq!(lanes.len(), 1, "a session sees only its own lane: {out}");
+    assert_eq!(lanes[0]["session"], "b");
+    assert_eq!(lanes[0]["lane"], lane_of_b, "{out}");
 }

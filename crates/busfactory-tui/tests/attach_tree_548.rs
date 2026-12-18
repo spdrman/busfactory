@@ -1,6 +1,3 @@
-//! #548: the busfactory side shows the same tree an attached session is given: the status answer
-//! carries it and /attach tree prints it with the session's name on each node.
-
 use std::time::Duration;
 
 mod common;
