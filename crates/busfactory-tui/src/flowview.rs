@@ -52,6 +52,8 @@ pub struct FlowView {
     /// The run was seen working, so its end closes the view.
     seen_live: bool,
     pub expanded: bool,
+    pub timeline: bool,
+    pub chart: Option<busfactory_core::workflow::timeline::Timeline>,
     /// Pinned (#528): Esc leaves it, the end of its run leaves it, only `/workflow unpin` closes it.
     pub pinned: bool,
     /// A pinned pane folded to one line (F7).
@@ -244,6 +246,15 @@ impl Ui {
         now.client.clone_from(&old.client);
         now.drawn.clone_from(&old.drawn);
         (now.expanded, now.scroll) = (old.expanded, old.scroll);
+        now.timeline = old.timeline;
+        now.chart = if old.timeline {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            busfactory_core::workflow::timeline::load(&root, old.run.as_deref()?, Some(at))
+        } else {
+            old.chart.take()
+        };
         (now.pinned, now.collapsed, now.focused) = (old.pinned, old.collapsed, old.focused);
         now.seen_live = old.seen_live || live;
         let ended = now.seen_live

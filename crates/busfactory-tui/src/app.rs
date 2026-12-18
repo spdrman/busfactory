@@ -371,6 +371,10 @@ pub fn terminal_events<G: Graph>(
                             flow.scroll = None;
                             continue;
                         }
+                        KeyCode::Char('t') if key.ctrl && keys => {
+                            flow.timeline = !flow.timeline;
+                            continue;
+                        }
                         KeyCode::PageUp | KeyCode::PageDown if keys => {
                             flow.page(key.code == KeyCode::PageDown);
                             continue;

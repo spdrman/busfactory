@@ -646,6 +646,8 @@ pub enum WorkflowFile {
     Pin(String),
     /// `/workflow unpin`.
     Unpin,
+    /// `/workflow timeline [run]`: the Gantt of a run's step spans, of the run given or of the one drawn.
+    Timeline(Option<String>),
     /// Writes `model:workflow:draft` as `name`, in the user's directory with `user`.
     Save {
         name: String,

@@ -90,7 +90,11 @@ fn effect(m: &Msg) -> Effect {
             }
             // The loop answers these with a screen.
             Command::WorkflowFile(
-                WorkflowFile::List | WorkflowFile::Show(_) | WorkflowFile::Pin(_) | WorkflowFile::Unpin,
+                WorkflowFile::List
+                | WorkflowFile::Show(_)
+                | WorkflowFile::Pin(_)
+                | WorkflowFile::Unpin
+                | WorkflowFile::Timeline(_),
             )
             | Command::Runs(_)
             | Command::Sessions(_) => Effect::Keys,
