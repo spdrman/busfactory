@@ -75,6 +75,13 @@ impl StepState {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reported {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub model: Option<String>,
+}
+
 /// One step busfactory asked the attached session to carry out.
 #[derive(Clone, Debug)]
 pub struct Step {
@@ -92,6 +99,7 @@ pub struct Step {
     /// Tool calls the session reported against this step's token, by name (capped), and how many.
     calls: Vec<String>,
     call_count: u32,
+    reported: Option<Reported>,
     pub interrupt: Interrupt,
     ended: Option<Instant>,
     deadline: Instant,
@@ -114,13 +122,17 @@ impl Step {
                 None => unavailable("the session sent no step_ack"),
             },
             "tool_calls": if self.call_count == 0 {
-                unavailable("the session reported none with step_tool_call")
+                unavailable("not reported: the session sent no step_tool_call")
             } else {
                 json!({"visibility": "correlated", "source": "step_tool_call by step token, reported by the session", "count": self.call_count, "names": self.calls})
             },
             "summary": {"visibility": "inferred", "source": "agent reported"},
-            "tokens": {"visibility": "unavailable", "quality": "unknown"},
-            "cost": {"visibility": "unavailable", "quality": "unknown"},
+            "tokens": self.tokens_evidence(),
+            "model": match self.reported.as_ref().and_then(|r| r.model.as_ref()) {
+                Some(m) => json!({"visibility": "reported", "source": "step_ack or step_result, reported by the session", "value": m}),
+                None => unavailable("not reported: the session sent no model"),
+            },
+            "cost": {"visibility": "unavailable", "quality": "unknown", "why": "not reported: busfactory has no price for an attached session"},
         });
         if self.interrupt != Interrupt::None {
             ev["interrupt"] = json!({"visibility": "observed", "source": "busfactory", "shown_to_session": self.interrupt == Interrupt::Seen});
@@ -131,8 +143,23 @@ impl Step {
         ev
     }
 
-    fn row(&self) -> Value {
-        json!({"token": self.token, "name": self.name, "state": self.state.as_str()})
+    fn tokens_evidence(&self) -> Value {
+        let r = self.reported.as_ref();
+        let (input, output) = (r.and_then(|r| r.input_tokens), r.and_then(|r| r.output_tokens));
+        if input.is_none() && output.is_none() {
+            return json!({"visibility": "unavailable", "quality": "unknown", "why": "not reported: the session sent no token counts"});
+        }
+        let total = input.zip(output).map(|(i, o)| i.saturating_add(o));
+        json!({"visibility": "reported", "quality": "reported", "source": "step_ack or step_result, reported by the session", "input": input, "output": output, "total": total})
+    }
+
+    pub fn row(&self) -> Value {
+        let tool_calls = if self.call_count == 0 { json!("not reported") } else { json!(self.call_count) };
+        let tokens = match self.reported.as_ref().filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some()) {
+            Some(r) => json!({"input": r.input_tokens, "output": r.output_tokens}),
+            None => json!("not reported"),
+        };
+        json!({"token": self.token, "name": self.name, "state": self.state.as_str(), "tool_calls": tool_calls, "tokens": tokens})
     }
 }
 
@@ -934,6 +961,7 @@ impl Attachments {
             started: None,
             calls: Vec::new(),
             call_count: 0,
+            reported: None,
             interrupt: Interrupt::None,
             ended: None,
             deadline: now + within,
@@ -1119,6 +1147,27 @@ impl Attachments {
             s.calls.push(clean(name, NAME_MAX, false));
         }
         Ok(json!({"token": s.token, "calls": s.call_count}))
+    }
+
+    pub fn report_usage(
+        &mut self,
+        client: &str,
+        token: &str,
+        usage: &Reported,
+        now: Instant,
+    ) -> Result<Value, String> {
+        self.holds(client)?;
+        self.expire(now);
+        let s = self.step_for_report(client, token)?;
+        if !s.state.open() {
+            return Err(format!("refused: step {} is {}", s.token, s.state.as_str()));
+        }
+        s.reported = Some(Reported {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            model: usage.model.as_deref().map(|m| clean(m, 80, false)).filter(|m| !m.is_empty()),
+        });
+        Ok(json!({"token": s.token, "usage": "recorded"}))
     }
 
     fn step_for_report(&mut self, client: &str, token: &str) -> Result<&mut Step, String> {

@@ -54,9 +54,13 @@ pub enum Ask {
         token: String,
         status: String,
         summary: String,
+        usage: crate::attach::Reported,
     },
     /// The attached session says it began the step it pulled (#346).
-    StepAck { token: String },
+    StepAck {
+        token: String,
+        usage: crate::attach::Reported,
+    },
     /// The attached session reports one tool call (by name) it made for its step (#346).
     StepToolCall { token: String, name: String },
     /// The attached session starts a workflow whose steps all run on it (#531). The run host is the

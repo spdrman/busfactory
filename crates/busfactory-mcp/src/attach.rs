@@ -30,8 +30,19 @@ const TOOLS: [(&str, &str, &str); 11] = [
     ("workflow_show_in_session", "present", "Show a workflow on the busfactory screen as a read-only panel: the tree by parent with fan-out lanes collapsed, the critical path, and how its work is spread over steps, agents, models and runtimes. With run (a scheduled run's id from run_status) it adds each step's state. With pin true the diagram stays on the main screen through Esc and follows the run, until the user types /workflow unpin (default false: Esc closes it, and over a pinned pane it opens above the pane instead of replacing it). The answer carries the same numbers as data. Same rules as session_present."),
 ];
 
+const USAGE_KEYS: [&str; 3] = ["input_tokens", "output_tokens", "model"];
+
+fn with_usage(m: &serde_json::Map<String, Value>, op: &mut Value) {
+    for key in USAGE_KEYS {
+        if let Some(v) = m.get(key).filter(|v| !v.is_null()) {
+            op[key] = v.clone();
+        }
+    }
+}
+
 fn input_schema(tool: &str) -> Value {
     let string = json!({ "type": "string" });
+    let count = json!({ "type": "integer", "minimum": 0 });
     let list = json!({ "type": "array", "items": string });
     let (props, required): (Value, Vec<&str>) = match tool {
         "busfactory_attach" => (
@@ -43,10 +54,13 @@ fn input_schema(tool: &str) -> Value {
             vec![],
         ),
         "step_result" => (
-            json!({ "token": string, "status": { "type": "string", "enum": ["done", "declined", "failed"] }, "summary": string }),
+            json!({ "token": string, "status": { "type": "string", "enum": ["done", "declined", "failed"] }, "summary": string, "input_tokens": count, "output_tokens": count, "model": string }),
             vec!["token", "status", "summary"],
         ),
-        "step_ack" => (json!({ "token": string }), vec!["token"]),
+        "step_ack" => (
+            json!({ "token": string, "input_tokens": count, "output_tokens": count, "model": string }),
+            vec!["token"],
+        ),
         "step_tool_call" => (
             json!({ "token": string, "name": string }),
             vec!["token", "name"],
@@ -264,7 +278,7 @@ impl Server {
                 json!({ "op": "next_step" })
             }
             "step_result" => {
-                let m = arguments(name, args, &["token", "status", "summary"], &[])?;
+                let m = arguments(name, args, &["token", "status", "summary"], &USAGE_KEYS)?;
                 let status = text(name, m, "status")?;
                 if !["done", "declined", "failed"].contains(&status) {
                     return Err(ErrorData::invalid_params(
@@ -279,16 +293,20 @@ impl Server {
                         SESSION_TEXT_MAX / 1024
                     )));
                 }
-                json!({
+                let mut op = json!({
                     "op": "step_result",
                     "token": text(name, m, "token")?,
                     "status": status,
                     "summary": self.redactor.redact(summary),
-                })
+                });
+                with_usage(m, &mut op);
+                op
             }
             "step_ack" => {
-                let m = arguments(name, args, &["token"], &[])?;
-                json!({ "op": "step_ack", "token": text(name, m, "token")? })
+                let m = arguments(name, args, &["token"], &USAGE_KEYS)?;
+                let mut op = json!({ "op": "step_ack", "token": text(name, m, "token")? });
+                with_usage(m, &mut op);
+                op
             }
             "step_tool_call" => {
                 let m = arguments(name, args, &["token", "name"], &[])?;

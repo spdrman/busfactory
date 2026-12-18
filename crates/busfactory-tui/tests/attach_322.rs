@@ -187,6 +187,7 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
             token: token.clone(),
             status: "done".into(),
             summary: "two findings".into(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -208,7 +209,8 @@ fn a_step_goes_out_and_the_result_comes_back_tagged_in_the_log() {
         Ask::StepResult {
             token,
             status: "done".into(),
-            summary: "again".into()
+            summary: "again".into(),
+            usage: Default::default(),
         }
     )
     .is_err());
@@ -289,6 +291,7 @@ fn a_step_can_be_cancelled_from_the_keyboard_and_a_late_result_is_refused() {
             token,
             status: "done".into(),
             summary: "late".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();
@@ -399,6 +402,7 @@ fn a_result_with_escape_and_bidi_characters_is_clean_in_the_stored_log() {
             token,
             status: "done".into(),
             summary: "ok\x1b[2J\u{202e}evil\x07".into(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -443,6 +447,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
         &mut r,
         Ask::StepAck {
             token: token.clone(),
+            usage: Default::default(),
         },
     )
     .unwrap();
@@ -471,6 +476,7 @@ fn a_keyboard_cancel_after_the_pull_reaches_the_session_on_its_next_report() {
             token,
             status: "done".into(),
             summary: "late".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();
@@ -485,6 +491,7 @@ fn a_client_that_does_not_hold_the_attachment_cannot_ack_or_report() {
         &mut r,
         Ask::StepAck {
             token: "st-1".into(),
+            usage: Default::default(),
         },
     )
     .unwrap_err();

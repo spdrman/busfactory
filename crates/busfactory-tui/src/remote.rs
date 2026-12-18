@@ -1050,7 +1050,11 @@ fn attached<G: Graph>(
             token,
             status,
             summary,
-        } => match ui.attach.step_result(client, token, status, summary, now) {
+            usage,
+        } => match {
+            ui.attach.report_usage(client, token, usage, now).ok();
+            ui.attach.step_result(client, token, status, summary, now)
+        } {
             Ok(out) => {
                 let line = format!(
                     "attached ({client}): step {} {}: {}",
@@ -1063,8 +1067,11 @@ fn attached<G: Graph>(
             }
             Err(why) => Err(why),
         },
-        Ask::StepAck { token } => match ui.attach.step_ack(client, token, now) {
+        Ask::StepAck { token, usage } => match ui.attach.step_ack(client, token, now) {
             Ok(out) => {
+                if out["interrupt"] != true {
+                    ui.attach.report_usage(client, token, usage, now).ok();
+                }
                 let what = if out["interrupt"] == true {
                     "interrupt shown to the session"
                 } else {
