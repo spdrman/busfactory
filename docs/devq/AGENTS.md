@@ -103,7 +103,7 @@ busfactory --devq run --register --json --profile unit-test -- cargo test --lock
 
 It takes the same arguments as without it. It finds the only live session of your user on this machine (`--session <id>` picks one), submits the job as usual, then tells the session about it. The `--json` output has the same fields as before plus `registered`, and `job_id` is where you read the job id from.
 
-If there is no live session, the command stops before it submits anything and exits with its own "no live session" code. Report that and stop. Don't run the command locally, and don't drop the flag to get around it. `--register=optional` submits anyway and says on stderr that the session wasn't told, so use it only when the person asked for that.
+If there is no live session, the command stops before it submits anything and exits 210 (no live session), 211 (another client controls it) or 212 (it refused the connection). Report that and stop. Don't run the command locally, and don't drop the flag to get around it. `--register=optional` submits anyway and says on stderr that the session wasn't told, so use it only when the person asked for that.
 
 To give an agent this, paste:
 
