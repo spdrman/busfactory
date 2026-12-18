@@ -96,7 +96,7 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
     let root = tempfile::tempdir().unwrap();
     let (id, plan) = finished_run(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
-    let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[]);
+    let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let text = m.render(false).join("\n");
     assert!(text.starts_with("routing matrix: fan (completed)"), "{text}");
     assert!(
@@ -120,7 +120,7 @@ fn opening_the_fan_out_lists_each_lane_and_only_the_retried_one_has_a_rerun() {
     let root = tempfile::tempdir().unwrap();
     let (id, plan) = finished_run(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
-    let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[]);
+    let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let lines = m.render(true);
     let at = |step: &str| lines.iter().position(|l| l == step).unwrap();
     assert!(lines[at("l2") + 1].contains("2x") && lines[at("l2") + 1].contains("1 rerun"));
@@ -137,7 +137,7 @@ fn attached_steps_name_their_session_and_the_pool_strip_shows_what_is_in_use() {
     let sessions = BTreeMap::from([("join".to_owned(), "claude-a".to_owned())]);
     let pool = [json!({"name": "claude-a", "capacity": 4}), json!({"name": "claude-b", "capacity": 2})];
     let queue = [json!({"step": "plan", "state": "running", "session": "claude-a"})];
-    let m = routing(&plan, &seen, &sessions, &pool, &queue);
+    let m = routing(&plan, &seen, &sessions, &pool, &queue, &[]);
     let text = m.render(true).join("\n");
     assert!(text.contains("pool: claude-a 1/4 in use, claude-b 0/2 in use"), "{text}");
 }
