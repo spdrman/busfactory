@@ -25,6 +25,7 @@ pub mod sessions;
 pub mod sessions {
     pub enum Setup {}
 }
+pub mod telemetry;
 pub mod theme;
 pub mod transcript;
 pub mod ui;
