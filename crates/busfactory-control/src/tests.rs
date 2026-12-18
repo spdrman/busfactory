@@ -265,6 +265,7 @@ mod j476;
 mod j479;
 mod j492;
 mod j551;
+mod j553;
 
 #[test]
 fn one_client_controls_the_session_at_a_time() {
