@@ -79,6 +79,23 @@ fn an_attached_row_gets_its_reported_counts_and_a_plain_row_gets_nothing() {
 }
 
 #[test]
+fn rows_are_matched_by_step_id_so_one_agent_twice_cannot_swap_numbers() {
+    let mut tl = chart();
+    let mut plan = plan();
+    plan["steps"][1]["runtime"] = serde_json::json!("attached");
+    plan["steps"][1]["agent"] = serde_json::json!("explore");
+    let rows = [("write", 5), ("look", 1)].map(|(step, calls)| {
+        let mut r = step_row(None, calls);
+        r["step"] = serde_json::json!(step);
+        r["workflow"] = serde_json::json!("two");
+        r
+    });
+    tl.attach_telemetry(&plan, &rows);
+    assert!(tl.rows[0].telemetry.as_deref().unwrap().starts_with("tool calls 1,"));
+    assert!(tl.rows[1].telemetry.as_deref().unwrap().starts_with("tool calls 5,"));
+}
+
+#[test]
 fn an_attached_row_with_nothing_reported_says_not_reported() {
     let mut tl = chart();
     tl.attach_telemetry(&plan(), &[step_row(None, 0)]);

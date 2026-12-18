@@ -126,13 +126,12 @@ pub fn routing(
         })
         .collect();
     order.sort();
+    let workflow = plan["workflow"]["name"].as_str().unwrap_or_default();
     for (_, key, i) in order {
         let Some(attempt) = attempts.get_mut(&key).and_then(|all| all.get_mut(i)) else {
             continue;
         };
-        if let Some(at) = unclaimed.iter().position(|r| r["name"] == attempt.agent.as_str()) {
-            attempt.report = Some(unclaimed.remove(at).clone());
-        }
+        attempt.report = crate::attach::pick_report(&mut unclaimed, workflow, &key, &attempt.agent).cloned();
     }
 
     let keys = shape(plan).0;

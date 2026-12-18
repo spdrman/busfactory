@@ -35,6 +35,7 @@ fn press(r: &mut Rig, code: K, mods: M) {
 }
 
 fn run_of_the_fan_out(root: &std::path::Path) -> (String, serde_json::Value) {
+    busfactory_core::workflow::durable::pin_clock(1_000_000);
     let dir = tempfile::tempdir().unwrap();
     let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
     let wf = Workflow::parse("fan", FAN).unwrap();

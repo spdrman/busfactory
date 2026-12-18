@@ -50,6 +50,7 @@ pub struct Timeline {
 impl Timeline {
     pub fn attach_telemetry(&mut self, plan: &Value, reports: &[Value]) {
         let mut unclaimed: Vec<&Value> = reports.iter().collect();
+        let workflow = plan["workflow"]["name"].as_str().unwrap_or_default();
         for row in &mut self.rows {
             let Some(agent) = plan["steps"]
                 .as_array()
@@ -58,10 +59,7 @@ impl Timeline {
             else {
                 continue;
             };
-            let report = unclaimed
-                .iter()
-                .position(|r| r["name"] == agent)
-                .map(|at| unclaimed.remove(at));
+            let report = crate::attach::pick_report(&mut unclaimed, workflow, &row.step, agent);
             row.telemetry = Some(crate::attach::telemetry_text(report.unwrap_or(&Value::Null)));
         }
     }

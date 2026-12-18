@@ -203,6 +203,19 @@ async fn a_run_delivers_the_step_to_the_attached_session_and_reports_what_came_b
 }
 
 #[tokio::test]
+async fn the_step_carries_the_workflow_step_id_to_the_attachment() {
+    let (tx, rx) = mpsc::channel(8);
+    let loop_ = session(accepted(), rx, Some(("done", "ok")));
+    let (tool, cx, _dir) = call(ATTACHED, Some(tx));
+    tool.call(&cx, json!({"name": "att", "input": "x"})).await.unwrap();
+    drop(tool);
+    let (att, _) = loop_.await.unwrap();
+    let about = att.steps()[0].about.as_ref().unwrap();
+    assert_eq!(about.step, "explore");
+    assert_eq!(att.steps()[0].row()["step"], "explore");
+}
+
+#[tokio::test]
 async fn a_declined_step_is_a_failed_step_with_the_agents_words() {
     let (tx, rx) = mpsc::channel(8);
     let loop_ = session(accepted(), rx, Some(("declined", "I will not touch that")));

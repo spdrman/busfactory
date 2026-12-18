@@ -86,6 +86,22 @@ pub struct Reported {
 pub struct About {
     pub run: String,
     pub workflow: String,
+    pub step: String,
+}
+
+pub fn pick_report<'a>(unclaimed: &mut Vec<&'a Value>, workflow: &str, key: &str, agent: &str) -> Option<&'a Value> {
+    let by_id = unclaimed
+        .iter()
+        .position(|r| r["step"] == key && r["workflow"] == workflow)
+        .or_else(|| unclaimed.iter().position(|r| r["step"].is_null() && r["name"] == agent))?;
+    Some(unclaimed.remove(by_id))
+}
+
+fn safe_run_name(run: &str) -> bool {
+    !run.is_empty()
+        && run.len() <= 200
+        && !run.starts_with('.')
+        && run.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 pub fn telemetry_text(row: &Value) -> String {
@@ -183,7 +199,12 @@ impl Step {
             Some(r) => json!({"input": r.input_tokens, "output": r.output_tokens}),
             None => json!("not reported"),
         };
-        json!({"token": self.token, "name": self.name, "state": self.state.as_str(), "tool_calls": tool_calls, "tokens": tokens})
+        let mut row = json!({"token": self.token, "name": self.name, "state": self.state.as_str(), "tool_calls": tool_calls, "tokens": tokens});
+        if let Some(about) = &self.about {
+            row["step"] = json!(about.step);
+            row["workflow"] = json!(about.workflow);
+        }
+        row
     }
 }
 
@@ -337,6 +358,7 @@ pub struct Attachments {
     /// The client whose first panel the keyboard allowed.
     presenter: Option<String>,
     steps: Vec<Step>,
+    traces: Option<std::path::PathBuf>,
     /// Workflow steps waiting for their end, by step token.
     waiting: Vec<(
         String,
@@ -403,8 +425,33 @@ impl Attachments {
             capacity_max: 16,
             presenter: None,
             steps: Vec::new(),
+            traces: None,
             waiting: Vec::new(),
         }
+    }
+
+    pub fn with_traces(mut self, traces: Option<std::path::PathBuf>) -> Self {
+        self.traces = traces;
+        self
+    }
+
+    fn record_for_inspect(&self, run: &str) {
+        let Some(root) = self.traces.as_ref().filter(|_| safe_run_name(run)) else {
+            return;
+        };
+        let rows: Vec<Value> = self
+            .steps
+            .iter()
+            .filter_map(|s| {
+                let about = s.about.as_ref().filter(|a| a.run == run)?;
+                Some(json!({"step": about.step, "agent": s.name, "state": s.state.as_str(), "telemetry": s.telemetry_line()}))
+            })
+            .collect();
+        let dir = root.join(run);
+        let written = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(dir.join("attached.json.tmp"), Value::Array(rows).to_string()))
+            .and_then(|()| std::fs::rename(dir.join("attached.json.tmp"), dir.join("attached.json")));
+        drop(written);
     }
 
     /// A workflow run asks for a check or hands over a step. The returned line is for the log.
@@ -1176,7 +1223,12 @@ impl Attachments {
         s.state = state;
         s.summary = clean(summary, SUMMARY_MAX, true);
         s.ended = Some(now);
-        Ok(json!({"token": s.token, "state": s.state.as_str(), "evidence": s.evidence()}))
+        let out = json!({"token": s.token, "state": s.state.as_str(), "evidence": s.evidence()});
+        let run = s.about.as_ref().map(|a| a.run.clone());
+        if let Some(run) = run {
+            self.record_for_inspect(&run);
+        }
+        Ok(out)
     }
 
     /// The keyboard cancels the step in flight. A step the session already pulled is interrupted

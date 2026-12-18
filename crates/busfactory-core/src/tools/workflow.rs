@@ -303,6 +303,7 @@ impl Host<'_> {
         &self,
         session: Option<String>,
         agent: &AgentName,
+        key: &str,
         prompt: String,
     ) -> Result<crate::attach::StepEnd, HostError> {
         use crate::attach::{Dispatch, STEP_WITHIN};
@@ -318,6 +319,7 @@ impl Host<'_> {
             about: Some(crate::attach::About {
                 run: self.shown.to_string(),
                 workflow: self.workflow.to_owned(),
+                step: key.to_owned(),
             }),
             reply,
         };
@@ -389,12 +391,13 @@ impl StepHost for Host<'_> {
     async fn run_attached(
         &self,
         agent: &AgentName,
+        key: &str,
         attach_to: Option<&str>,
         prompt: String,
     ) -> Result<StepOutcome, HostError> {
         use crate::attach::StepState;
         let Some(pool) = &self.tool.pool else {
-            let end = self.ask(None, agent, prompt).await?;
+            let end = self.ask(None, agent, key, prompt).await?;
             return Ok(Self::attached_outcome(agent, end));
         };
         // Queue, wait for a free matching session, hand the step over; a session that dropped
@@ -425,7 +428,7 @@ impl StepHost for Host<'_> {
                         .any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued)
                 })
             };
-            let end = match self.ask(Some(session.clone()), agent, prompt.clone()).await {
+            let end = match self.ask(Some(session.clone()), agent, key, prompt.clone()).await {
                 Ok(end) => end,
                 Err(e) => {
                     // The session went away between being picked and getting the step: the registry

@@ -79,6 +79,77 @@ fn a_silent_attached_step_says_not_reported_in_the_matrix_never_a_zero() {
     assert!(!text.contains("tool calls 0") && !text.contains("tokens 0"), "{text}");
 }
 
+const SAME_AGENT: &str = r#"name = "same"
+description = "two attached steps of one agent"
+
+[[step]]
+id = "first"
+agent = "explore"
+runtime = "attached"
+prompt = "One {{input}}"
+
+[[step]]
+id = "second"
+agent = "explore"
+runtime = "attached"
+prompt = "Two {{steps.first.summary}}"
+
+[[route]]
+from = "first"
+to = "second"
+"#;
+
+fn same_agent_rows() -> Vec<Value> {
+    let now = Instant::now();
+    let mut a = Attachments::new(true, true);
+    let out = a
+        .request_attach("claude-a", None, &[], (None, None, None, None), &[], None, now)
+        .unwrap();
+    a.accept(out["code"].as_str().unwrap(), now).unwrap();
+    for (step, calls) in [("second", 5), ("first", 1)] {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        std::mem::forget(rx);
+        a.handle(
+            busfactory_core::attach::Dispatch::Step {
+                name: "explore".into(),
+                prompt: "go".into(),
+                within: Duration::from_secs(60),
+                session: None,
+                about: Some(busfactory_core::attach::About { run: "r".into(), workflow: "same".into(), step: step.into() }),
+                reply,
+            },
+            now,
+        );
+        let token = a.steps().last().unwrap().token.clone();
+        a.next_step("claude-a", now).unwrap();
+        for _ in 0..calls {
+            a.tool_call("claude-a", &token, "Read", now).unwrap();
+        }
+        a.step_result("claude-a", &token, "done", "ok", now).unwrap();
+    }
+    a.steps().iter().map(|s| s.row()).collect()
+}
+
+#[test]
+fn two_attached_steps_of_one_agent_keep_their_own_numbers_by_step_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = discover(None, dir.path(), None, &[], &[]).unwrap().agents;
+    let wf = Workflow::parse("same", SAME_AGENT).unwrap();
+    let plan = compile(&wf, SAME_AGENT, &agents, &Redactor::new()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut run = Run::create(root.path(), &plan).unwrap();
+    for step in ["first", "second"] {
+        run.apply(Input::Advance).unwrap();
+        run.apply(Input::Report { step: step.into(), outcome: Outcome::Completed { artifact_valid: true } }).unwrap();
+    }
+    let seen = peek(root.path(), run.run_id()).unwrap();
+    let sessions = BTreeMap::new();
+    let lines: Vec<String> = routing(&plan, &seen, &sessions, &[], &[], &same_agent_rows()).render(true);
+    let at = |step: &str| lines.iter().position(|l| l == step).unwrap();
+    assert!(lines[at("first") + 1..at("second")].join("\n").contains("tool calls 1"), "{lines:?}");
+    assert!(lines[at("second") + 1..].join("\n").contains("tool calls 5"), "{lines:?}");
+}
+
 #[test]
 fn an_attached_step_with_no_report_row_at_all_says_not_reported() {
     let text = matrix_lines(&[]);
