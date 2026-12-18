@@ -64,35 +64,113 @@ pub struct Telemetry {
     baseline: BTreeSet<(String, String)>,
 }
 
+fn safe(kind: Kind, path: &str) -> bool {
+    match kind {
+        Kind::File | Kind::Dir | Kind::Worktree => {
+            path.len() > 1 && path.starts_with('/') && !path.split('/').any(|c| c == "..")
+        }
+        _ => !path.is_empty() && !path.contains("..") && !path.contains(char::is_whitespace),
+    }
+}
+
+fn gb(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / 1e9)
+}
+
 impl Row {
     pub fn in_flight(&self, now_ms: u64) -> bool {
-        unimplemented!()
+        const RECENT_MS: u64 = 3 * 3_600_000;
+        self.session_cwd
+            || self.container_in_use
+            || now_ms.saturating_sub(self.touched_ms) < RECENT_MS
     }
 }
 
 impl Telemetry {
     pub fn scan(&mut self, found: Vec<Row>) {
-        unimplemented!()
+        for row in found {
+            let icloud = ["Mobile Documents", "CloudStorage", "iCloud"]
+                .iter()
+                .any(|m| row.path.contains(m));
+            if icloud || self.baseline.contains(&(row.host.clone(), row.path.clone())) {
+                continue;
+            }
+            match self
+                .rows
+                .iter_mut()
+                .find(|r| r.host == row.host && r.path == row.path)
+            {
+                Some(old) => {
+                    old.bytes = row.bytes;
+                    old.touched_ms = row.touched_ms;
+                    old.session_cwd = row.session_cwd;
+                    old.container_in_use = row.container_in_use;
+                }
+                None => self.rows.push(row),
+            }
+        }
     }
 
     pub fn reset_baseline(&mut self, found: &[Row]) {
-        unimplemented!()
+        self.baseline = found
+            .iter()
+            .map(|r| (r.host.clone(), r.path.clone()))
+            .collect();
+        self.rows.clear();
     }
 
     pub fn visible(&self, filter: &Filter, now_ms: u64) -> Vec<&Row> {
-        unimplemented!()
+        let mut rows: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|r| filter.host.as_ref().is_none_or(|h| *h == r.host))
+            .filter(|r| filter.kind.is_none_or(|k| k == r.kind))
+            .filter(|r| {
+                filter
+                    .min_age_ms
+                    .is_none_or(|a| now_ms.saturating_sub(r.created_ms) >= a)
+            })
+            .filter(|r| {
+                filter
+                    .session
+                    .as_ref()
+                    .is_none_or(|s| r.session.as_ref() == Some(s))
+            })
+            .collect();
+        rows.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+        rows
     }
 
     pub fn totals(&self) -> BTreeMap<String, u64> {
-        unimplemented!()
+        let mut totals = BTreeMap::new();
+        for r in &self.rows {
+            *totals.entry(r.host.clone()).or_insert(0) += r.bytes;
+        }
+        totals
     }
 
     pub fn set_retained(&mut self, keys: &[(String, String)], retained: bool) {
-        unimplemented!()
+        for r in &mut self.rows {
+            if keys.iter().any(|(h, p)| *h == r.host && *p == r.path) {
+                r.retained = retained;
+            }
+        }
     }
 
     pub fn dry_run(&self, now_ms: u64, include_in_flight: bool) -> Vec<Planned> {
-        unimplemented!()
+        let mut plan: Vec<Planned> = self
+            .rows
+            .iter()
+            .filter(|r| !r.retained && safe(r.kind, &r.path))
+            .filter(|r| include_in_flight || !r.in_flight(now_ms))
+            .map(|r| Planned {
+                host: r.host.clone(),
+                path: r.path.clone(),
+                bytes: r.bytes,
+            })
+            .collect();
+        plan.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+        plan
     }
 
     pub fn delete_pass(
@@ -102,10 +180,81 @@ impl Telemetry {
         include_in_flight: bool,
         remover: &mut dyn Remover,
     ) -> usize {
-        unimplemented!()
+        let mut removed = 0;
+        for entry in plan {
+            let Some(at) = self
+                .rows
+                .iter()
+                .position(|r| r.host == entry.host && r.path == entry.path)
+            else {
+                continue;
+            };
+            let row = &self.rows[at];
+            if row.retained
+                || !safe(row.kind, &row.path)
+                || (!include_in_flight && row.in_flight(now_ms))
+            {
+                continue;
+            }
+            match remover.remove(&row.host, &row.path, row.kind) {
+                Ok(()) => {
+                    let gone = self.rows.remove(at);
+                    self.log.push(Deletion {
+                        host: gone.host,
+                        path: gone.path,
+                        bytes: gone.bytes,
+                        at_ms: now_ms,
+                    });
+                    removed += 1;
+                }
+                Err(e) => self.rows[at].error = Some(e),
+            }
+        }
+        removed
     }
 }
 
 pub fn render(buf: &mut Buffer, area: Rect, t: &Telemetry, filter: &Filter, now_ms: u64) {
-    unimplemented!()
+    if area.height == 0 {
+        return;
+    }
+    let totals: Vec<String> = t
+        .totals()
+        .iter()
+        .map(|(h, b)| format!("{h} {}", gb(*b)))
+        .collect();
+    let head = format!("Telemetry, net new: {}", totals.join("  "));
+    buf.set_stringn(area.x, area.y, head, area.width as usize, ratatui::style::Style::default());
+    for (i, r) in t
+        .visible(filter, now_ms)
+        .iter()
+        .take(area.height as usize - 1)
+        .enumerate()
+    {
+        let mut flags = Vec::new();
+        if r.retained {
+            flags.push("retained".to_owned());
+        }
+        if r.in_flight(now_ms) {
+            flags.push("in flight".to_owned());
+        }
+        if let Some(e) = &r.error {
+            flags.push(format!("error: {e}"));
+        }
+        let line = format!(
+            "{} {:?} {} {} {}",
+            r.host,
+            r.kind,
+            gb(r.bytes),
+            r.path,
+            flags.join(", ")
+        );
+        buf.set_stringn(
+            area.x,
+            area.y + 1 + i as u16,
+            line,
+            area.width as usize,
+            ratatui::style::Style::default(),
+        );
+    }
 }
