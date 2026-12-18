@@ -1,6 +1,3 @@
-//! #544: a live run's rows say how long each step has been in its state and how often it started,
-//! and an attached step that no session has taken yet reads as queued, not as running.
-
 use busfactory_core::agent::discover::discover;
 use busfactory_core::workflow::compile::compile;
 use busfactory_core::workflow::distribution::{plan_with_roster, place_sessions};

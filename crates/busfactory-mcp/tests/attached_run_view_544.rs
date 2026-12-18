@@ -1,6 +1,3 @@
-//! #544: workflow_show_in_session takes the id of an attached run, which the session (not this
-//! server) holds, and hands the screen the journal to follow so the pinned panel redraws as steps move.
-
 mod common;
 
 use std::fs;

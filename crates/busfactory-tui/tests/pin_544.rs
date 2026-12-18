@@ -1,6 +1,3 @@
-//! #544: the pinned workflow panel follows an attached run by the id the attached tools give, and
-//! redraws as its steps move from queued to held by a session to done.
-
 mod common;
 
 use std::sync::{Arc, Mutex};
