@@ -1,6 +1,12 @@
-use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 
-use super::durable::Record;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::durable::{peek, step, Record};
+use super::sched::{EventKind, Scheduler, Status};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -40,14 +46,235 @@ pub struct Timeline {
     pub totals: Totals,
 }
 
-pub fn build(_plan: &Value, _records: &[Record], _now_ms: Option<u64>) -> Result<Timeline, String> {
+#[derive(Default)]
+struct Track {
+    segments: Vec<Segment>,
+    cursor: Option<u64>,
+    gate: Option<u64>,
+    running: Option<u64>,
+    attempt: u32,
+    finished: Option<u64>,
+}
+
+impl Track {
+    fn push(&mut self, kind: Kind, start_ms: u64, end_ms: u64, failed: bool) {
+        if end_ms > start_ms || kind == Kind::Run {
+            self.segments.push(Segment {
+                kind,
+                attempt: if kind == Kind::Run {
+                    self.attempt
+                } else {
+                    self.attempt + 1
+                },
+                start_ms,
+                end_ms,
+                open: false,
+                failed,
+            });
+        }
+    }
+}
+
+pub fn build(plan: &Value, records: &[Record], now_ms: Option<u64>) -> Result<Timeline, String> {
+    let mut sched = Scheduler::new(plan).map_err(|e| e.join("; "))?;
+    let origin = records.first().map_or(0, |r| r.at_unix_ms);
+    let last = records.last().map_or(0, |r| r.at_unix_ms);
+    let end = now_ms.map_or(last, |n| n.max(last)).saturating_sub(origin);
+    let keys: Vec<String> = plan["steps"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|s| s["key"].as_str().map(str::to_owned))
+        .collect();
+    let preds = |key: &str| -> Vec<&str> {
+        plan["edges"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter(|e| matches!(e["kind"].as_str(), Some("sequence" | "route")))
+            .filter(|e| e["to"] == key)
+            .filter_map(|e| e["from"].as_str())
+            .collect()
+    };
+    let mut tracks: BTreeMap<String, Track> = keys
+        .iter()
+        .map(|k| {
+            let mut t = Track::default();
+            if preds(k).is_empty() {
+                t.cursor = Some(0);
+            }
+            (k.clone(), t)
+        })
+        .collect();
+    for (i, r) in records.iter().enumerate() {
+        let at = r.at_unix_ms.saturating_sub(origin);
+        let before = sched.events().len();
+        step(&mut sched, &r.input).map_err(|e| format!("record {}: {e}", i + 1))?;
+        for e in &sched.events()[before..] {
+            let Some(key) = e.step.as_deref() else {
+                continue;
+            };
+            match e.kind {
+                EventKind::ApprovalRequested => {
+                    if let Some(t) = tracks.get_mut(key) {
+                        if t.gate.is_none() {
+                            if let Some(c) = t.cursor.take() {
+                                t.push(Kind::Queue, c, at, false);
+                            }
+                            t.gate = Some(at);
+                        }
+                    }
+                }
+                EventKind::ApprovalGranted => {
+                    if let Some(t) = tracks.get_mut(key) {
+                        if let Some(g) = t.gate.take() {
+                            t.push(Kind::Gate, g, at, false);
+                            t.cursor = Some(at);
+                        }
+                    }
+                }
+                EventKind::Started => {
+                    if let Some(t) = tracks.get_mut(key) {
+                        if let Some(g) = t.gate.take() {
+                            t.push(Kind::Gate, g, at, false);
+                        } else if let Some(c) = t.cursor.take() {
+                            t.push(Kind::Queue, c, at, false);
+                        }
+                        t.attempt += 1;
+                        t.running = Some(at);
+                    }
+                }
+                EventKind::Finished => {
+                    let failed = e.reason_code == "failed";
+                    if let Some(t) = tracks.get_mut(key) {
+                        if let Some(s) = t.running.take() {
+                            t.push(Kind::Run, s, at, failed);
+                        }
+                        t.finished = Some(at);
+                    }
+                    if !failed {
+                        for (k, t) in &mut tracks {
+                            if t.cursor.is_none()
+                                && t.gate.is_none()
+                                && t.running.is_none()
+                                && preds(k).contains(&key)
+                            {
+                                t.cursor = Some(at);
+                            }
+                        }
+                    }
+                }
+                EventKind::Rerun => {
+                    let again: Vec<&str> = e.detail["steps"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    for k in &again {
+                        let waits = preds(k).iter().any(|p| again.contains(p));
+                        if let Some(t) = tracks.get_mut(*k) {
+                            t.cursor = (!waits).then_some(at);
+                            t.gate = None;
+                            t.finished = None;
+                        }
+                    }
+                }
+                EventKind::Skipped => {
+                    if let Some(t) = tracks.get_mut(key) {
+                        t.cursor = None;
+                        t.gate = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (key, t) in &mut tracks {
+        let status = sched.status(key);
+        if let Some(g) = t.gate.take() {
+            if matches!(status, Some(Status::WaitingApproval)) {
+                t.push(Kind::Gate, g, end, false);
+                if let Some(s) = t.segments.last_mut() {
+                    s.open = true;
+                }
+            }
+        } else if let Some(s) = t.running.take() {
+            t.push(Kind::Run, s, end, false);
+            if let Some(s) = t.segments.last_mut() {
+                s.open = true;
+            }
+        } else if let Some(c) = t.cursor.take() {
+            if matches!(status, Some(Status::Pending | Status::Ready)) {
+                t.push(Kind::Queue, c, end, false);
+                if let Some(s) = t.segments.last_mut() {
+                    s.open = true;
+                }
+            }
+        }
+    }
+    let mut critical: Vec<&str> = Vec::new();
+    let last_done = keys
+        .iter()
+        .filter_map(|k| tracks[k].finished.map(|f| (f, k.as_str())))
+        .max_by_key(|(f, _)| *f);
+    let mut at = last_done.map(|(_, k)| k);
+    while let Some(k) = at {
+        if critical.contains(&k) {
+            break;
+        }
+        critical.push(k);
+        at = preds(k)
+            .into_iter()
+            .filter_map(|p| tracks.get(p).and_then(|t| t.finished).map(|f| (f, p)))
+            .max_by_key(|(f, _)| *f)
+            .map(|(_, p)| p);
+    }
+    let mut edges: Vec<(u64, i32)> = Vec::new();
+    for t in tracks.values() {
+        for s in t.segments.iter().filter(|s| s.kind == Kind::Run) {
+            edges.push((s.start_ms, 1));
+            edges.push((s.end_ms, -1));
+        }
+    }
+    edges.sort_by_key(|&(at, d)| (at, d));
+    let (mut now, mut parallel) = (0i32, 0i32);
+    for (_, d) in edges {
+        now += d;
+        parallel = parallel.max(now);
+    }
+    let step_ms = tracks
+        .values()
+        .flat_map(|t| &t.segments)
+        .filter(|s| s.kind == Kind::Run)
+        .map(|s| s.end_ms - s.start_ms)
+        .sum();
+    let widest = super::distribution::distribution(plan)["widest_level"]["steps"]
+        .as_u64()
+        .unwrap_or(0) as u32;
+    let rows = keys
+        .iter()
+        .map(|k| Row {
+            step: k.clone(),
+            critical: critical.contains(&k.as_str()),
+            segments: tracks.remove(k).map(|t| t.segments).unwrap_or_default(),
+        })
+        .collect();
     Ok(Timeline {
-        rows: Vec::new(),
+        rows,
         totals: Totals {
-            wall_ms: 0,
-            step_ms: 0,
-            parallel: 0,
-            widest: 0,
+            wall_ms: end,
+            step_ms,
+            parallel: parallel.max(0) as u32,
+            widest,
         },
     })
+}
+
+pub fn load(root: &Path, run_id: &str, now_ms: Option<u64>) -> Option<Timeline> {
+    let id = Uuid::parse_str(run_id).ok()?;
+    let seen = peek(root, id).ok()?;
+    let text = fs::read(root.join(id.to_string()).join("plan.json")).ok()?;
+    let plan: Value = serde_json::from_slice(&text).ok()?;
+    build(&plan, &seen.records, now_ms.filter(|_| seen.live)).ok()
 }

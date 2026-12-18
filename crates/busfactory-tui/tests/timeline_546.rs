@@ -75,7 +75,10 @@ fn a_finished_run_draws_gates_queue_retries_and_the_totals() {
     assert_eq!(line(&buf, 1, 4, 34), "          ▒▒░█████      ▒▓▓▓▓▓");
     assert_eq!(buf[(4 + 13, 1)].fg, th.error);
     assert_eq!(buf[(4 + 4, 0)].fg, th.swarm);
-    let totals = line(&buf, 5, 0, 34);
+    let wide = Rect::new(0, 0, 60, 6);
+    let mut roomy = Buffer::empty(wide);
+    draw(&mut roomy, wide, &finished(), &th);
+    let totals = line(&roomy, 5, 0, 60);
     assert!(totals.contains("wall 15.0s"), "{totals}");
     assert!(totals.contains("steps 10.5s"), "{totals}");
     assert!(totals.contains("parallel 1 of 1"), "{totals}");
