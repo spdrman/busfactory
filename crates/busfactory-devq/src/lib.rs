@@ -9,6 +9,7 @@ pub mod commands;
 pub mod coordinator;
 mod doctor;
 pub mod serve;
+pub mod register;
 pub mod server;
 mod store;
 pub mod swarm;

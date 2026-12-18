@@ -686,6 +686,21 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 * A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
 * No tool touches Docker, mounts a host path or asks for privileges.
 
+### Registering a job with the open session (#551)
+
+A shell client that submitted a devq job can tell the open session about it on the control socket with one op, `devq_register {job, attempt, submitter, profile, argv, workspace}` (all required, `job` not empty, `argv` an array of strings). The session keeps the entry in a table keyed by `job` (at most 256) and answers whether it took it. It follows the socket's rules: the same user, the token file, the first-line hello, one controlling client at a time, the line cap, and the per-minute limits, where a register counts as a change like `send`. A second register for the same `job` changes nothing and returns the entry that is already there, so a retried call never lists a job twice.
+
+```json
+{"type": "object", "additionalProperties": false, "required": ["accepted", "duplicate", "entry"],
+ "properties": {
+   "accepted": {"type": "boolean"},
+   "duplicate": {"type": "boolean"},
+   "entry": {"type": "object", "additionalProperties": false,
+     "required": ["job", "attempt", "submitter", "profile", "argv", "workspace"],
+     "properties": {"job": {"type": "string"}, "attempt": {"type": "string"}, "submitter": {"type": "string"},
+       "profile": {"type": "string"}, "argv": {"type": "array", "items": {"type": "string"}}, "workspace": {"type": "string"}}}}}
+```
+
 ## Tools and extensions (`--allow tools`)
 
 `--allow tools` (or `/mcp allow tools` at the keyboard; `tools` is not one a client can switch on for itself) lets a client set up what a session needs without a restart. At the keyboard the same thing is `/tool add tea`, `/tool list`, `/tool remove tea` and `/tool allow tea`. A tool is a command line allow pattern: `tea` stands for `bash(tea *)`, and a full pattern such as `bash(tea issues *)` is taken as written. It is one program, never a glob in the program name, a second command, or a program that runs its arguments (`sh`, `sudo`, `env`...). `--agents a,b` limits it to named agents (all of them otherwise), `--desc` gives it a line of text, `--grants network` names a capability a workflow step may `require` that it grants, and `--save` keeps it in `<config>/live-tools.toml` for the next start. The next run of an agent sees a change with no restart, and `workflow validate` counts the saved tools when it checks `requires`.

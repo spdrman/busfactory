@@ -11,6 +11,8 @@ publish.workspace = true
 # Every dependency of the devq lanes is declared here once, so Cargo.lock only moves with #411.
 [dependencies]
 busfactory-devq-core.workspace = true
+busfactory-control.workspace = true
+busfactory-mcp.workspace = true
 async-trait = "0.1"
 base64 = "0.22"
 bollard = "0.22"
@@ -46,6 +48,7 @@ zstd = "0.13"
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
 [dev-dependencies]
+busfactory-core.workspace = true
 rcgen = "0.13"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs", "process", "signal", "test-util"] }
