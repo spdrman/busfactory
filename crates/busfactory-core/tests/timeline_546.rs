@@ -180,3 +180,11 @@ fn a_step_held_for_a_person_is_an_open_gate_segment() {
     );
     assert!(row(&t, "b").is_empty());
 }
+
+#[test]
+fn a_report_stamped_before_its_start_counts_as_no_time_instead_of_underflowing() {
+    let (plan, mut records) = recorded();
+    records[6].at_unix_ms = 1_000_000 + 1000;
+    let t = build(&plan, &records, None).unwrap();
+    assert_eq!(t.totals.step_ms, 7500);
+}

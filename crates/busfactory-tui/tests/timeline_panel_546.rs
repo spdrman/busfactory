@@ -153,3 +153,45 @@ fn timeline_546_ctrl_t_switches_between_the_diagram_and_the_timeline() {
     press(&mut r, K::Char('t'), M::CONTROL);
     assert!(r.text().contains("parallel"), "{}", r.text());
 }
+
+fn shown(r: &Rig) -> (bool, bool) {
+    let f = r.ui.flow.as_ref().unwrap();
+    (f.timeline, f.routing)
+}
+
+#[test]
+fn timeline_546_ctrl_r_and_ctrl_t_switch_each_other_off() {
+    let (root, run) = journal(true);
+    let id = run.run_id();
+    drop(run);
+    let mut r = rig(&root);
+    command(&mut r, &format!("/workflow timeline {id}"));
+    assert_eq!(shown(&r), (true, false));
+    press(&mut r, K::Char('r'), M::CONTROL);
+    assert_eq!(shown(&r), (false, true));
+    press(&mut r, K::Char('t'), M::CONTROL);
+    assert_eq!(shown(&r), (true, false));
+}
+
+#[test]
+fn timeline_546_the_command_switches_the_matrix_off() {
+    let (root, run) = journal(true);
+    let id = run.run_id();
+    drop(run);
+    let mut r = rig(&root);
+    command(&mut r, &format!("/workflow timeline {id}"));
+    press(&mut r, K::Char('r'), M::CONTROL);
+    assert_eq!(shown(&r), (false, true));
+    command(&mut r, "/workflow timeline");
+    assert_eq!(shown(&r), (true, false));
+}
+
+#[test]
+fn timeline_546_the_command_with_no_run_and_nothing_drawn_says_so() {
+    let (root, _run) = journal(true);
+    let mut r = rig(&root);
+    command(&mut r, "/workflow timeline");
+    let text = r.text();
+    assert!(text.contains("no workflow is drawn"), "{text}");
+    assert!(r.ui.flow.is_none());
+}
