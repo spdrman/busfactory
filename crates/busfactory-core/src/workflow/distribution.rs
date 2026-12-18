@@ -218,6 +218,7 @@ pub fn flow(plan: &Value, run: Option<&Value>) -> Value {
             json!({
                 "key": s["key"], "agent": s["agent"], "model": model,
                 "status": live(&s["key"], "status"), "session": live(&s["key"], "session"),
+                "since_ms": live(&s["key"], "since_ms"), "attempts": live(&s["key"], "attempts"),
             })
         })
         .collect();
@@ -263,16 +264,22 @@ pub fn place_sessions(rows: &mut [Value], plan: &Value, queue: Vec<Value>) {
             .and_then(|all| all.iter().find(|p| p["key"] == row["step"]))
             .is_some_and(|p| p["runtime"] == "attached")
     };
-    let mut held: Vec<Value> = queue
+    let (mut held, mut waiting): (Vec<Value>, Vec<Value>) = queue
         .into_iter()
-        .filter(|q| q["state"] == "running")
-        .collect();
+        .partition(|q| q["state"] == "running");
+    waiting.retain(|q| q["state"] == "queued");
     for row in rows.iter_mut().filter(|r| r["status"] == "running") {
         if !attached(row) {
             continue;
         }
         let at = held.iter().position(|q| q["step"] == row["agent"]);
         row["session"] = at.map_or(Value::Null, |i| held.remove(i)["session"].clone());
+        if row["session"].is_null() {
+            if let Some(i) = waiting.iter().position(|q| q["step"] == row["agent"]) {
+                waiting.remove(i);
+                row["status"] = "queued".into();
+            }
+        }
     }
 }
 

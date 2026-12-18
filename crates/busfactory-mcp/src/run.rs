@@ -210,6 +210,8 @@ pub(crate) fn tools() -> Vec<Tool> {
                     "status": { "type": "string" },
                     "held_for": { "type": "array", "items": { "type": "string" } },
                     "session": { "type": ["string", "null"] },
+                    "attempts": { "type": "integer" },
+                    "since_ms": { "type": ["integer", "null"] },
                 },
                 "required": ["step", "agent", "parent", "status"],
                 "additionalProperties": false,
