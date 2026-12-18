@@ -993,7 +993,7 @@ impl Attachments {
         s.delivered = Some(now);
         let secs = s.deadline.saturating_duration_since(now).as_secs();
         let mut step = json!({
-            "token": s.token, "name": s.name, "prompt": s.prompt, "deadline_secs": secs, "lineage": [lineage],
+            "token": s.token, "name": s.name, "agent": s.name, "prompt": s.prompt, "deadline_secs": secs, "lineage": [lineage],
         });
         let (token, about) = (s.token.clone(), s.about.clone());
         let status = self.tree(Some(client));
@@ -1006,8 +1006,7 @@ impl Attachments {
                 .map_or(0, |l| l["lane"].as_u64().unwrap_or(0));
             step["run"] = json!(about.run);
             step["workflow"] = json!(about.workflow);
-            step["lane"] = json!(lane);
-            step["model"] = json!(self.model_of(client));
+            step["lane"] = json!(lane);            step["model"] = json!(self.model_of(client));
         }
         Ok(json!({"step": step, "status": status}))
     }
@@ -1042,7 +1041,7 @@ impl Attachments {
                             let subs: Vec<Value> = steps
                                 .iter()
                                 .filter(|s| s.client == *session)
-                                .map(|s| json!({"token": s.token, "step": s.name, "state": s.state.as_str()}))
+                                .map(|s| json!({"token": s.token, "step": s.name, "agent": s.name, "state": s.state.as_str()}))
                                 .collect();
                             json!({"lane": lane, "session": session, "model": self.model_of(session), "sub_agents": subs})
                         })
@@ -1073,7 +1072,7 @@ impl Attachments {
                 ));
                 for sub in lane["sub_agents"].as_array().into_iter().flatten() {
                     lines.push(format!(
-                        "    {} [{}] {session}",
+                        "    agent {} [{}] {session}",
                         sub["step"].as_str().unwrap_or_default(),
                         sub["state"].as_str().unwrap_or_default()
                     ));
