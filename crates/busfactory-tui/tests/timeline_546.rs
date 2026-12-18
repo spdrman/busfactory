@@ -27,6 +27,7 @@ fn finished() -> Timeline {
                     seg(Kind::Gate, 2, 9000, 9500, false),
                     seg(Kind::Run, 2, 9500, 12000, false),
                 ],
+                telemetry: None,
             },
             Row {
                 step: "b".into(),
@@ -38,6 +39,7 @@ fn finished() -> Timeline {
                     seg(Kind::Gate, 2, 12000, 12500, false),
                     seg(Kind::Run, 2, 12500, 15000, false),
                 ],
+                telemetry: None,
             },
         ],
         totals: Totals {
@@ -82,6 +84,18 @@ fn a_finished_run_draws_gates_queue_retries_and_the_totals() {
     assert!(totals.contains("wall 15.0s"), "{totals}");
     assert!(totals.contains("steps 10.5s"), "{totals}");
     assert!(totals.contains("parallel 1 of 1"), "{totals}");
+}
+
+#[test]
+fn an_attached_row_draws_its_telemetry_under_the_bars() {
+    let mut tl = finished();
+    tl.rows[0].telemetry = Some("tool calls 2, tokens 5 in, 6 out, cost not reported".into());
+    let area = Rect::new(0, 0, 70, 6);
+    let mut buf = Buffer::empty(area);
+    draw(&mut buf, area, &tl, &Theme::recording());
+    let text = line(&buf, 2, 0, 70);
+    assert!(text.contains("a: tool calls 2, tokens 5 in, 6 out"), "{text}");
+    assert!(!line(&buf, 3, 0, 70).contains("b:"));
 }
 
 #[test]
