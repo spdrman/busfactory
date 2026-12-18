@@ -24,7 +24,13 @@ struct Rig {
     endpoint: Option<Endpoint>,
 }
 
+static STDOUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn rig(live: bool) -> Rig {
+    rig_with(live, false)
+}
+
+fn rig_with(live: bool, fail_register: bool) -> Rig {
     let run = tempfile::Builder::new()
         .prefix("ab")
         .tempdir_in("/tmp")
@@ -46,13 +52,17 @@ fn rig(live: bool) -> Rig {
         rt.spawn(async move {
             while let Some(event) = rx.recv().await {
                 if let Remote::Call { ask, reply, .. } = event {
-                    if let Ask::DevqRegister { job, attempt, submitter, profile, argv, workspace } = ask {
+                    if let Ask::DevqRegister { job, attempt, submitter, profile, argv, workspace } = &ask {
                         log.lock().unwrap().push(json!({
                             "job": job, "attempt": attempt, "submitter": submitter,
                             "profile": profile, "argv": argv, "workspace": workspace
                         }));
                     }
-                    let _ = reply.send(Ok(json!({"registered": true})));
+                    let answer = match (&ask, fail_register) {
+                        (Ask::DevqRegister { .. }, true) => Err("the session lost the job".to_owned()),
+                        _ => Ok(json!({"registered": true})),
+                    };
+                    let _ = reply.send(answer);
                 }
             }
         });
@@ -107,6 +117,7 @@ fn job(rig: &Rig, mode: Option<RegisterMode>) -> JobArgs {
 }
 
 fn submit(rig: &Rig, mode: Option<RegisterMode>, json: bool) -> (u8, FakeClient) {
+    let _held = STDOUT.lock().unwrap_or_else(|e| e.into_inner());
     let (fake, config) = client(rig);
     let code = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -312,4 +323,45 @@ fn j552_the_help_of_each_flag_is_its_own() {
         assert!(help("register").contains("busfactory session"), "{verb} register: {}", help("register"));
         assert!(help("session").contains("--register"), "{verb} session: {}", help("session"));
     }
+}
+
+fn printed(rig: &Rig, action: Action) -> (u8, String) {
+    let _held = STDOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let (fake, config) = client(rig);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let saved = rustix::io::dup(unsafe { rustix::stdio::stdout() }).unwrap();
+    rustix::stdio::dup2_stdout(&file).unwrap();
+    let code = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(run_with(action, &config, &fake, true, &rig.dir));
+    rustix::stdio::dup2_stdout(&saved).unwrap();
+    (code, std::fs::read_to_string(file.path()).unwrap())
+}
+
+#[test]
+fn j552_submit_json_after_a_failed_register_is_still_json_with_registered_false() {
+    let rig = rig_with(true, true);
+    let (code, out) = printed(&rig, Action::Submit(job(&rig, Some(RegisterMode::Required))));
+    assert_eq!(code, busfactory_devq_core::outcome::exit::SESSION_REFUSED);
+    let line = out.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
+    let body: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(body["registered"], false, "{body}");
+    assert!(body["job_id"].as_str().is_some_and(|id| !id.is_empty()), "{body}");
+}
+
+#[test]
+fn j552_run_json_after_a_failed_register_is_still_json_with_registered_false() {
+    let rig = rig_with(true, true);
+    let action = Action::Run {
+        job: job(&rig, Some(RegisterMode::Required)),
+        cancel_on_interrupt: false,
+    };
+    let (code, out) = printed(&rig, action);
+    assert_eq!(code, busfactory_devq_core::outcome::exit::SESSION_REFUSED);
+    let line = out.lines().find(|l| l.starts_with('{')).unwrap_or_else(|| panic!("no json on stdout: {out:?}"));
+    let body: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(body["registered"], false, "{body}");
+    assert!(body["job_id"].as_str().is_some_and(|id| !id.is_empty()), "{body}");
 }
