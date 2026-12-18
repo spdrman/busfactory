@@ -663,6 +663,8 @@ The author's result is a fenced `toml` block. The lead gets it as data like any 
 {"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
 ```
 
+The shell route and the MCP route reach the same pool and the same table. An agent that can only run shell commands calls `busfactory --devq run --register` (or `submit --register`), which submits through the same client and then tells the open session about the job (see [devq/AGENTS.md](devq/AGENTS.md#when-a-busfactory-session-is-open)). A job from either route is in `devq_list` and `busfactory --devq list` alike.
+
 The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server cannot make its client. On a terminal it exits with the message. Anywhere else (a client that started it) it starts without the devq tools, puts the reason (the config path and what is missing, such as `client.token_file`) in the `instructions` of the `initialize` answer, and refuses each `devq_*` call with the same sentence (#493). A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
 
 | Tool | Takes | Gives |
@@ -683,6 +685,21 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 * Job output, names and reasons are data. The text block of every answer says so.
 * A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
 * No tool touches Docker, mounts a host path or asks for privileges.
+
+### Registering a job with the open session (#551)
+
+A shell client that submitted a devq job can tell the open session about it on the control socket with one op, `devq_register {job, attempt, submitter, profile, argv, workspace}` (all required, `job` not empty, `argv` an array of strings). The session keeps the entry in a table keyed by `job` (at most 256) and answers whether it took it. It follows the socket's rules: the same user, the token file, the first-line hello, one controlling client at a time, the line cap, and the per-minute limits, where a register counts as a change like `send`. A second register for the same `job` changes nothing and returns the entry that is already there, so a retried call never lists a job twice.
+
+```json
+{"type": "object", "additionalProperties": false, "required": ["accepted", "duplicate", "entry"],
+ "properties": {
+   "accepted": {"type": "boolean"},
+   "duplicate": {"type": "boolean"},
+   "entry": {"type": "object", "additionalProperties": false,
+     "required": ["job", "attempt", "submitter", "profile", "argv", "workspace"],
+     "properties": {"job": {"type": "string"}, "attempt": {"type": "string"}, "submitter": {"type": "string"},
+       "profile": {"type": "string"}, "argv": {"type": "array", "items": {"type": "string"}}, "workspace": {"type": "string"}}}}}
+```
 
 ## Tools and extensions (`--allow tools`)
 

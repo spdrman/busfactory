@@ -6,6 +6,7 @@ pub mod commands;
 pub mod demo;
 pub mod devq;
 pub mod devq_detail;
+pub mod devq_jobs;
 pub mod diagram;
 pub mod flowview;
 pub mod glyphs;

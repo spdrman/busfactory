@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use busfactory_core::attach::clean;
+use busfactory_core::workflow::matrix::{routing, Matrix};
 use busfactory_core::workflow::{distribution, durable};
 use serde_json::Value;
 
@@ -54,6 +55,9 @@ pub struct FlowView {
     pub expanded: bool,
     pub timeline: bool,
     pub chart: Option<busfactory_core::workflow::timeline::Timeline>,
+    pub routing: bool,
+    pub matrix: Option<Matrix>,
+    pub sessions: std::collections::BTreeMap<String, String>,
     /// Pinned (#528): Esc leaves it, the end of its run leaves it, only `/workflow unpin` closes it.
     pub pinned: bool,
     /// A pinned pane folded to one line (F7).
@@ -234,6 +238,7 @@ impl Ui {
             }
         }
         let queue = self.attach.queue();
+        let pool = self.attach.status()["pool"].clone();
         let old = self.flow.as_mut()?;
         let (plan, mut seen) = durable::watch(&root, old.run.as_deref()?)?;
         if let Some(rows) = seen["steps"].as_array_mut() {
@@ -241,6 +246,21 @@ impl Ui {
             distribution::place_sessions(rows, &plan, queue);
         }
         let live = seen["live"] == true;
+        let mut sessions = std::mem::take(&mut old.sessions);
+        for row in seen["steps"].as_array().into_iter().flatten() {
+            if let (Some(step), Some(session)) = (row["step"].as_str(), row["session"].as_str()) {
+                sessions.insert(step.to_owned(), session.to_owned());
+            }
+        }
+        let matrix = old
+            .run
+            .as_deref()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .and_then(|id| durable::peek(&root, id).ok())
+            .map(|peeked| {
+                let rows = |v: &Value| v.as_array().cloned().unwrap_or_default();
+                routing(&plan, &peeked, &sessions, &rows(&pool), &rows(&queue))
+            });
         let mut now = FlowView::parse(&distribution::flow(&plan, Some(&seen)))?;
         now.run.clone_from(&old.run);
         now.client.clone_from(&old.client);
@@ -255,6 +275,7 @@ impl Ui {
         } else {
             old.chart.take()
         };
+        (now.routing, now.matrix, now.sessions) = (old.routing, matrix, sessions);
         (now.pinned, now.collapsed, now.focused) = (old.pinned, old.collapsed, old.focused);
         now.seen_live = old.seen_live || live;
         let ended = now.seen_live
