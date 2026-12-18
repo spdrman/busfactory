@@ -253,3 +253,125 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     assert!(r.ui.flow.is_some());
     assert!(r.text().contains("✓ done") && r.text().contains("pinned"), "{}", r.text());
 }
+
+fn attached_pool(wf: &str) -> String {
+    wf.lines()
+        .filter(|l| !l.starts_with("attach_to") && !l.starts_with("runtime"))
+        .map(|l| match l.strip_prefix("agent = ") {
+            Some(_) => format!("{l}\nruntime = \"attached\"\n"),
+            None => format!("{l}\n"),
+        })
+        .collect::<String>()
+        + "\n[limits]\nmax_parallel = 4\n"
+}
+
+#[tokio::test]
+async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_has_taken_is_queued() {
+    let (root, files) = project("pool-fanout", &attached_pool(POOL));
+    let mut app = session();
+    with_agents(&mut app, &["explore", "plan"]);
+    let mut r = Rig::new(app, (120, 46), Theme::recording());
+    r.ui.journals = Some(root.path().join("runs"));
+    r.ui.project = Some(root.path().to_path_buf());
+    let pool = Arc::new(Shared::new(8));
+    r.ui.attach = Attachments::new(true, false);
+    r.ui.attach.set_pool(pool.clone());
+    let now = Instant::now();
+    let asked = r
+        .ui
+        .attach
+        .request_attach("claude-a", None, &[], (Some(4242), Some("/work/a"), None, Some(1)), &[], None, now)
+        .unwrap();
+    r.ui.attach.accept(asked["code"].as_str().unwrap(), now).unwrap();
+
+    let (bridge, mut rx) = mpsc::channel(16);
+    let (tx, _msgs) = mpsc::channel(64);
+    let orch = Orchestrator::new(Limits::default(), tx);
+    orch.set_roster(Roster::of(agents().values()));
+    let hooks = Arc::new(HookRunner::new(&Hooks::default(), vec![], root.path().to_path_buf(), "s".into(), None, None));
+    let tool = Arc::new(RunWorkflow::new(
+        orch,
+        hooks,
+        workflow::dirs(root.path(), None),
+        Some(bridge),
+        Some(Schedule {
+            root: root.path().join("runs"),
+            grants: Mutex::new(None),
+            by: "rom".into(),
+            redactor: Redactor::new(),
+            port: Arc::new(Port(root.path().to_path_buf())),
+        }),
+        Some(pool),
+    ));
+    let token = CancellationToken::new();
+    r.ui.leadless = Some((tool.clone(), token.clone()));
+    let run_id = tool.run_without_lead("pool-fanout", "x", &token).to_string();
+    let mut journal = None;
+    for _ in 0..50 {
+        pump(&mut r, &mut rx).await;
+        journal = journal_of(root.path());
+        if journal.is_some() {
+            break;
+        }
+    }
+    let journal = journal.expect("the run kept a journal");
+
+    command(&mut r, &format!("/workflow pin pool-fanout {run_id}"), &files);
+    assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal), "{}", r.text());
+
+    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
+    r.ui.refresh_flow();
+    r.settle();
+    assert!(r.text().contains("● running on claude-a"), "{}", r.text());
+    done(&mut r, "claude-a", &split);
+    let lane = pull(&mut r, &mut rx, "claude-a").await.expect("a lane");
+    r.ui.refresh_flow();
+    r.settle();
+    let text = r.text();
+    assert!(text.contains("● 1 running") && text.contains("◌ 3 queued"), "{text}");
+    done(&mut r, "claude-a", &lane);
+    for _ in 0..3 {
+        let token = pull(&mut r, &mut rx, "claude-a").await.expect("a lane");
+        done(&mut r, "claude-a", &token);
+    }
+    for _ in 0..100 {
+        if tool.leadless_runs()[0].state != "running" {
+            break;
+        }
+        pump(&mut r, &mut rx).await;
+        r.ui.attach.settle(Instant::now());
+    }
+    r.ui.refresh_flow();
+    r.settle();
+    assert!(r.text().contains("✓ done") && r.text().contains("pinned"), "{}", r.text());
+}
+
+#[test]
+fn pin_544_a_step_shows_how_long_it_has_been_in_its_state_and_that_it_was_retried() {
+    let mut app = session();
+    with_agents(&mut app, &["explore"]);
+    let mut r = Rig::new(app, (120, 30), Theme::recording());
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        - 125_000;
+    let flow = serde_json::json!({
+        "name": "retry-demo",
+        "pin": true,
+        "state": "running",
+        "steps": [
+            {"key": "a", "agent": "explore", "model": "inherit", "status": "running", "session": "claude-a", "since_ms": since, "attempts": 3},
+            {"key": "b", "agent": "explore", "model": "inherit", "status": "queued", "since_ms": since, "attempts": 1}
+        ],
+        "edges": [{"from": "a", "to": "b"}],
+        "groups": [],
+        "path": [0, 1]
+    });
+    r.ui.open_flow(&flow, None);
+    r.settle();
+    let text = r.text();
+    assert!(text.contains("running on claude-a") && text.contains("2m"), "{text}");
+    assert!(text.contains("retried 2"), "{text}");
+    assert!(!text.contains("retried 0") && !text.contains("retried 1"), "{text}");
+}
