@@ -369,7 +369,11 @@ impl Link {
     }
 }
 
-fn scan_all(hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> (Vec<Row>, Vec<String>, usize) {
+fn scan_all(
+    hosts: &[Host],
+    runner: &dyn Runner,
+    cwds: &[String],
+) -> (Vec<Row>, Vec<(String, String)>, usize) {
     let now = now_ms();
     let (mut rows, mut errors, mut ok) = (Vec::new(), Vec::new(), 0);
     for h in hosts {
@@ -378,7 +382,7 @@ fn scan_all(hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> (Vec<Row>, 
                 ok += 1;
                 rows.extend(r);
             }
-            Err(e) => errors.push(format!("{}: {e}", h.name)),
+            Err(e) => errors.push((h.name.clone(), e)),
         }
     }
     (rows, errors, ok)
@@ -395,12 +399,24 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[String]) -> 
                 out.push(if baseline { Update::Baselined(rows) } else { Update::Scanned(rows) });
             }
             if !errors.is_empty() {
-                out.push(Update::Failed(errors.join("; ")));
+                let said: Vec<String> = errors.iter().map(|(h, e)| format!("{h}: {e}")).collect();
+                out.push(Update::Failed(said.join("; ")));
             }
             out
         }
         Effect::Delete { snapshot, plan, include_in_flight } => {
             let mut t = *snapshot;
+            let (rows, errors, _) = scan_all(hosts, runner, cwds);
+            t.scan(rows);
+            let unchecked = |host: &str| errors.iter().find(|(h, _)| h == host).map(|(_, e)| e);
+            for r in &mut t.rows {
+                if plan.iter().any(|p| p.host == r.host && p.path == r.path) {
+                    if let Some(e) = unchecked(&r.host) {
+                        r.error = Some(format!("not re-checked before removal: {e}"));
+                    }
+                }
+            }
+            let plan: Vec<Planned> = plan.into_iter().filter(|p| unchecked(&p.host).is_none()).collect();
             let mut remover = HostRemover { hosts, runner };
             t.delete_pass(&plan, now_ms(), include_in_flight, &mut remover);
             vec![Update::Deleted(Box::new(t))]

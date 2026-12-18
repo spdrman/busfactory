@@ -1,5 +1,3 @@
-//! The telemetry screen (#555).
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use ratatui::buffer::Buffer;
@@ -64,11 +62,18 @@ pub struct Telemetry {
     baseline: BTreeSet<(String, String)>,
 }
 
+pub fn plain_path(path: &str) -> bool {
+    path.len() > 1
+        && path.starts_with('/')
+        && !path.contains(['\0', '\n'])
+        && path[1..]
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
 fn safe(kind: Kind, path: &str) -> bool {
     match kind {
-        Kind::File | Kind::Dir | Kind::Worktree => {
-            path.len() > 1 && path.starts_with('/') && !path.split('/').any(|c| c == "..")
-        }
+        Kind::File | Kind::Dir | Kind::Worktree => plain_path(path),
         _ => !path.is_empty() && !path.contains("..") && !path.contains(char::is_whitespace),
     }
 }

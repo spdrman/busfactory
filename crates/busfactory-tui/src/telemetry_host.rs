@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::telemetry::{Kind, Remover, Row};
+use crate::telemetry::{plain_path, Kind, Remover, Row};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
@@ -30,7 +30,7 @@ impl Runner for Shell {
             }
             Some(target) => {
                 let mut c = Command::new("ssh");
-                c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target])
+                c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target])
                     .arg(script);
                 c
             }
@@ -129,13 +129,6 @@ fn icloud(path: &str) -> bool {
         .any(|m| path.contains(m))
 }
 
-fn plain_abs(path: &str) -> bool {
-    path.len() > 1
-        && path.starts_with('/')
-        && !path.contains(['\0', '\n'])
-        && !path.split('/').any(|c| c == "..")
-}
-
 fn walk(path: &Path) -> (u64, u64, u64) {
     let (mut bytes, mut newest, mut count) = (0, 0, 0);
     let mut stack = vec![path.to_path_buf()];
@@ -210,7 +203,7 @@ fn root_expr(root: &str) -> String {
 fn remote_scan_script(root: &str) -> String {
     let inner = "cd /scan && for p in * .[!.]*; do [ -e \"$p\" ] || continue; \
 kb=$(du -sk \"$p\" 2>/dev/null | cut -f1); b=$(stat -c %W \"$p\" 2>/dev/null || echo 0); \
-m=$(stat -c %Y \"$p\" 2>/dev/null || echo 0); if [ -d \"$p\" ]; then t=d; else t=f; fi; \
+m=$(find \"$p\" -exec stat -c %Y {} + 2>/dev/null | sort -n | tail -n 1); m=${m:-0}; if [ -d \"$p\" ]; then t=d; else t=f; fi; \
 if [ -e \"$p/.git\" ]; then g=g; else g=-; fi; \
 printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$p\" \"${kb:-0}\" \"$b\" \"$m\" \"$t\" \"$g\"; done";
     format!(
@@ -260,7 +253,7 @@ fn docker_script() -> String {
         "docker ps -a --format 'C\\t{{.Names}}\\t{{.Size}}\\t{{.CreatedAt}}\\t{{.State}}'",
         "docker image ls --format 'I\\t{{.Repository}}:{{.Tag}}\\t{{.Size}}\\t{{.CreatedAt}}'",
         "docker volume ls --format 'V\\t{{.Name}}'",
-        "docker ps --format 'U\\t{{.Image}}\\t{{.Mounts}}'",
+        "docker ps --no-trunc --format 'U\\t{{.Image}}\\t{{.Mounts}}'",
     ]
     .join("; ")
 }
@@ -369,7 +362,11 @@ pub fn scan(
     cwds: &[String],
 ) -> Result<Vec<Row>, String> {
     let mut rows = match &host.ssh {
-        None => scan_local(host, now_ms, cwds)?,
+        None => {
+            let mut all = cwds.to_vec();
+            all.extend(process_cwds(runner, host));
+            scan_local(host, now_ms, &all)?
+        }
         Some(_) => {
             let root = host.roots.first().ok_or("no root to scan")?;
             let text = runner.run(host, &remote_scan_script(root))?;
@@ -377,9 +374,38 @@ pub fn scan(
         }
     };
     if let Ok(text) = runner.run(host, &docker_script()) {
+        let mounts: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("U\t"))
+            .filter_map(|l| l.split_once('\t'))
+            .flat_map(|(_, m)| m.split(','))
+            .filter(|m| m.starts_with('/'))
+            .collect();
+        for r in &mut rows {
+            if mounts
+                .iter()
+                .any(|m| within(m, &r.path) || within(&r.path, m))
+            {
+                r.container_in_use = true;
+            }
+        }
         rows.extend(parse_docker(&host.name, &text, now_ms));
     }
     Ok(rows)
+}
+
+fn within(path: &str, dir: &str) -> bool {
+    path == dir || path.starts_with(&format!("{dir}/"))
+}
+
+fn process_cwds(runner: &dyn Runner, host: &Host) -> Vec<String> {
+    runner
+        .run(host, "lsof -a -d cwd -Fn 2>/dev/null; true")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix('n'))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn docker_name_ok(name: &str) -> bool {
@@ -390,15 +416,20 @@ fn docker_name_ok(name: &str) -> bool {
 }
 
 fn remove_local(host: &Host, path: &str) -> Result<(), String> {
-    if !plain_abs(path) {
+    if !plain_path(path) {
         return Err(format!("{path}: not a plain absolute path"));
     }
-    if !host
+    let root = host
         .roots
         .iter()
-        .any(|r| path.starts_with(&format!("{}/", r.trim_end_matches('/'))))
-    {
-        return Err(format!("{path}: outside the roots of {}", host.name));
+        .map(|r| r.trim_end_matches('/'))
+        .find(|r| path.starts_with(&format!("{r}/")))
+        .ok_or_else(|| format!("{path}: outside the roots of {}", host.name))?;
+    let (parent, _) = path.rsplit_once('/').ok_or("no parent directory")?;
+    let real_root = fs::canonicalize(root).map_err(|e| format!("{root}: {e}"))?;
+    let real_parent = fs::canonicalize(parent).map_err(|e| format!("{parent}: {e}"))?;
+    if !real_parent.starts_with(&real_root) {
+        return Err(format!("{path}: its parent resolves outside {root}"));
     }
     let md = fs::symlink_metadata(path).map_err(|e| format!("{path}: {e}"))?;
     let inside_workspace = Path::new(path)
@@ -422,7 +453,7 @@ fn remove_local(host: &Host, path: &str) -> Result<(), String> {
 }
 
 fn remove_remote(host: &Host, runner: &dyn Runner, path: &str) -> Result<(), String> {
-    if !plain_abs(path) {
+    if !plain_path(path) {
         return Err(format!("{path}: not a plain absolute path"));
     }
     let root = host.roots.first().ok_or("no root on this host")?;
@@ -482,7 +513,7 @@ pub fn move_worktree(
     remover: &mut dyn Remover,
 ) -> Result<Moved, String> {
     let target = nas.ssh.as_deref().ok_or("the NAS host has no ssh target")?;
-    if row.kind != Kind::Worktree || !plain_abs(&row.path) {
+    if row.kind != Kind::Worktree || !plain_path(&row.path) {
         return Err(format!("{}: not a worktree path", row.path));
     }
     let rel = row
@@ -493,9 +524,18 @@ pub fn move_worktree(
         .ok_or_else(|| format!("{}: only worktrees under workspace/ can move", row.path))?;
     let (parent_rel, name) = rel.rsplit_once('/').unwrap_or(("", rel));
     let (source_parent, _) = row.path.rsplit_once('/').ok_or("no parent directory")?;
-    let (_, _, source_entries) = walk(Path::new(&row.path));
     if !Path::new(&row.path).is_dir() {
         return Err(format!("{}: not a directory", row.path));
+    }
+    let (_, newest, source_entries) = walk(Path::new(&row.path));
+    if now_ms().saturating_sub(newest) < 24 * 3_600_000 {
+        return Err(format!("{}: touched in the last 24 hours, not idle", row.path));
+    }
+    if process_cwds(runner, local)
+        .iter()
+        .any(|c| within(c, &row.path))
+    {
+        return Err(format!("{}: a process has it as its working directory", row.path));
     }
     let git = |args: &str| {
         runner
@@ -519,9 +559,10 @@ pub fn move_worktree(
     runner.run(
         local,
         &format!(
-            "tar -C {} -cf - {} | ssh -o BatchMode=yes {target} {}",
+            "tar -C {} -cf - {} | ssh -o BatchMode=yes -- {} {}",
             quote(source_parent),
             quote(name),
+            quote(target),
             quote(&remote)
         ),
     )?;
@@ -538,6 +579,13 @@ pub fn move_worktree(
     if copied != source_entries {
         return Err(format!(
             "copy has {copied} entries, source has {source_entries}; the source stays"
+        ));
+    }
+    let (_, newest_after, entries_after) = walk(Path::new(&row.path));
+    if (newest_after, entries_after) != (newest, source_entries) {
+        return Err(format!(
+            "{}: changed during the copy; the source stays",
+            row.path
         ));
     }
     let manifest = [

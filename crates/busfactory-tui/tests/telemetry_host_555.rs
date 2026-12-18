@@ -318,12 +318,23 @@ fn a_failed_remote_command_is_the_error_of_the_row() {
     assert_eq!(r.remove("nas", "cache", Kind::DockerVolume), Err("volume in use".into()));
 }
 
+fn age(path: &Path) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    if fs::symlink_metadata(path).unwrap().is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            age(&entry.unwrap().path());
+        }
+    }
+    fs::File::open(path).unwrap().set_modified(when).unwrap();
+}
+
 fn worktree(dir: &Path) -> (String, std::path::PathBuf) {
     let wt = dir.join("workspace/pv-wt/zo-1");
     fs::create_dir_all(wt.join("src")).unwrap();
     fs::write(wt.join(".git"), "gitdir: /x").unwrap();
     fs::write(wt.join("src/a.rs"), "x").unwrap();
     fs::write(wt.join("b"), "x").unwrap();
+    age(&wt);
     (wt.to_string_lossy().into_owned(), wt)
 }
 
