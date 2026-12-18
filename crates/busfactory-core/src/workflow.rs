@@ -43,6 +43,7 @@ pub mod jev;
 pub mod manifest;
 pub mod native;
 pub mod sched;
+pub mod timeline;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Workflow {
