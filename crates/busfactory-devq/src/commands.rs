@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    ListQuery, LogPage, SubmitResponse, WaitResponse, WorkersResponse, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
@@ -373,6 +374,10 @@ async fn act(
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
     }
     Ok(0)
+}
+
+pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
+    Vec::new()
 }
 
 fn size(r: &ResourceRequest) -> String {

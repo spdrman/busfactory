@@ -1,0 +1,241 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use busfactory_devq::auth::Tokens;
+use busfactory_devq::client::HttpClient;
+use busfactory_devq::commands::worker_lines;
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq::reload::ReloadingClient;
+use busfactory_devq::server;
+use busfactory_devq_core::api::WorkersResponse;
+use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::worker::availability_reason;
+use busfactory_devq_core::{Arch, Availability, ErrorCode, Platform, ResourceRequest, WorkerInfo};
+
+const ALICE: &str = "alice-token-0123456789";
+
+struct Pool {
+    address: std::net::SocketAddr,
+}
+
+async fn pool(dir: &Path, worker: &str) -> Pool {
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker(
+        worker,
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 << 30,
+        },
+    );
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.join(format!("state-{worker}"));
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+        },
+    );
+    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+    let path = dir.join(format!("tokens-{worker}.json"));
+    std::fs::write(
+        &path,
+        format!(r#"{{"tokens":[{{"principal":"alice","token":"{ALICE}"}}]}}"#),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let tokens = Tokens::load(&path).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(server::serve(
+        coordinator,
+        tokens,
+        listener,
+        std::future::pending(),
+    ));
+    Pool { address }
+}
+
+fn write_config(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    let bumped = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(bumped).unwrap();
+}
+
+fn token_file(dir: &Path, name: &str, token: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, token).unwrap();
+    path
+}
+
+#[test]
+fn a_missing_token_file_names_the_config_file_and_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("devq.toml");
+    std::fs::write(&config, "[client]\nurl = \"http://127.0.0.1:1\"\n").unwrap();
+    let loaded = DevqConfig::load(Some(&config)).unwrap();
+    let message = HttpClient::connect(&loaded).err().unwrap().message;
+    assert!(message.contains("client.token_file"), "{message}");
+    assert!(message.contains(config.to_str().unwrap()), "{message}");
+
+    let message = HttpClient::connect(&DevqConfig::default())
+        .err()
+        .unwrap()
+        .message;
+    assert!(message.contains("no devq config file"), "{message}");
+    assert!(message.contains("DEVQ_CONFIG"), "{message}");
+}
+
+#[tokio::test]
+async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(dir.path(), "w1").await;
+    let config = dir.path().join("devq.toml");
+    let url = format!("http://127.0.0.1:{}", pool.address.port());
+    write_config(&config, &format!("[client]\nurl = \"{url}\"\n"));
+    let client = ReloadingClient::new(Some(&config), None);
+
+    let broken = client.workers().await.unwrap_err();
+    assert!(broken.message.contains("client.token_file"), "{}", broken.message);
+    assert!(broken.message.contains(config.to_str().unwrap()), "{}", broken.message);
+
+    let good = token_file(dir.path(), "good.token", ALICE);
+    write_config(
+        &config,
+        &format!("[client]\nurl = \"{url}\"\ntoken_file = {good:?}\n"),
+    );
+    assert_eq!(client.workers().await.unwrap().workers[0].id, "w1");
+
+    let stale = token_file(dir.path(), "stale.token", "not-a-token-0123456789");
+    write_config(
+        &config,
+        &format!("[client]\nurl = \"{url}\"\ntoken_file = {stale:?}\n"),
+    );
+    assert_eq!(
+        client.workers().await.unwrap_err().code,
+        ErrorCode::Unauthenticated
+    );
+    write_config(
+        &config,
+        &format!("[client]\nurl = \"{url}\"\ntoken_file = {good:?}\n"),
+    );
+    assert!(client.queue().await.is_ok());
+}
+
+#[tokio::test]
+async fn a_token_file_written_after_the_config_is_picked_up_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool(dir.path(), "w1").await;
+    let config = dir.path().join("devq.toml");
+    let url = format!("http://127.0.0.1:{}", pool.address.port());
+    let late = dir.path().join("late.token");
+    write_config(
+        &config,
+        &format!("[client]\nurl = \"{url}\"\ntoken_file = {late:?}\n"),
+    );
+    let client = ReloadingClient::new(Some(&config), None);
+    assert!(client.workers().await.is_err());
+    std::fs::write(&late, ALICE).unwrap();
+    assert_eq!(client.workers().await.unwrap().workers[0].id, "w1");
+}
+
+#[tokio::test]
+async fn several_coordinators_are_chosen_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = pool(dir.path(), "home-worker").await;
+    let lab = pool(dir.path(), "lab-worker").await;
+    let token = token_file(dir.path(), "alice.token", ALICE);
+    let config = dir.path().join("devq.toml");
+    write_config(
+        &config,
+        &format!(
+            "[client]\nurl = \"http://127.0.0.1:{}\"\ntoken_file = {token:?}\n[coordinators.lab]\nurl = \"http://127.0.0.1:{}\"\ntoken_file = {token:?}\n",
+            home.address.port(),
+            lab.address.port()
+        ),
+    );
+    let default = ReloadingClient::new(Some(&config), None);
+    let named = ReloadingClient::new(Some(&config), Some("lab"));
+    assert_eq!(default.workers().await.unwrap().workers[0].id, "home-worker");
+    assert_eq!(named.workers().await.unwrap().workers[0].id, "lab-worker");
+
+    let missing = ReloadingClient::new(Some(&config), Some("nas"));
+    let error = missing.workers().await.unwrap_err();
+    assert!(error.message.contains("\"nas\""), "{}", error.message);
+    assert!(error.message.contains("lab"), "{}", error.message);
+}
+
+fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
+    WorkerInfo {
+        id: id.into(),
+        hostname: hostname.into(),
+        platform: Platform { arch },
+        eligible: true,
+        availability: Availability::Ready,
+        total: ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 16 << 30,
+        },
+        reserved: Some(ResourceRequest::default()),
+        observed_at_ms: 0,
+        host: None,
+        availability_reason: None,
+    }
+}
+
+#[test]
+fn workers_are_named_for_the_host_with_the_hostname_and_arch_beside_it() {
+    let mut vm = worker("n1", "colima", Arch::Arm64);
+    vm.host = Some("mercury".into());
+    let mut paused = worker("n2", "docker-desktop", Arch::Amd64);
+    paused.host = Some("macbook".into());
+    paused.availability = Availability::Draining;
+    paused.availability_reason = Some("paused for the benchmark run".into());
+    let plain = worker("n3", "nas-01", Arch::Amd64);
+    assert_eq!(vm.display_name(), "mercury");
+    assert_eq!(plain.display_name(), "nas-01");
+
+    let lines = worker_lines(&WorkersResponse {
+        workers: vec![vm, paused, plain],
+        observed_at_ms: 0,
+        backend_healthy: true,
+        backend_error: None,
+    });
+    let header = &lines[0];
+    for column in ["NAME", "HOSTNAME", "ARCH", "STATE"] {
+        assert!(header.contains(column), "{header}");
+    }
+    let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();
+    let mercury = row("mercury");
+    assert!(mercury.contains("colima") && mercury.contains("arm64"), "{mercury}");
+    let macbook = row("macbook");
+    assert!(macbook.contains("docker-desktop") && macbook.contains("amd64"), "{macbook}");
+    assert!(
+        macbook.contains("draining") && macbook.contains("paused for the benchmark run"),
+        "{macbook}"
+    );
+    let nas = row("nas-01");
+    assert!(nas.contains("ready"), "{nas}");
+}
+
+#[test]
+fn the_reason_comes_from_the_label_or_from_the_engines_setting() {
+    let none = std::collections::HashMap::new();
+    let labelled = std::collections::HashMap::from([(
+        "devq.reason".to_string(),
+        "benchmark in progress".to_string(),
+    )]);
+    assert_eq!(
+        availability_reason(Some("pause"), &labelled).as_deref(),
+        Some("benchmark in progress")
+    );
+    assert_eq!(availability_reason(Some("pause"), &none).as_deref(), Some("paused"));
+    assert_eq!(availability_reason(Some("drain"), &none).as_deref(), Some("drained"));
+    assert_eq!(availability_reason(Some("active"), &labelled), None);
+    assert_eq!(availability_reason(None, &none), None);
+}

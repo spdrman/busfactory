@@ -182,6 +182,8 @@ fn api_bodies() {
                 },
                 reserved: None,
                 observed_at_ms: 4000,
+                host: None,
+                availability_reason: None,
             }],
             observed_at_ms: 4000,
             backend_healthy: false,

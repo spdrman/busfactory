@@ -32,6 +32,11 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    /// More pools by name, for `--coordinator NAME`; the `[client]` table is the default.
+    pub coordinators: BTreeMap<String, Client>,
+    /// The file this was read from.
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,7 +279,14 @@ impl DevqConfig {
         };
         let text = std::fs::read_to_string(path)
             .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?;
-        Self::parse(&text).map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))
+        let mut config = Self::parse(&text)
+            .map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))?;
+        config.source = Some(path.to_path_buf());
+        Ok(config)
+    }
+
+    pub fn select(&self, name: &str) -> Result<Self, DevqError> {
+        Ok(self.clone())
     }
 
     pub fn validate(&self) -> Result<(), DevqError> {

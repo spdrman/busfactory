@@ -57,6 +57,8 @@ fn worker(id: &str, total: ResourceRequest) -> WorkerInfo {
         total,
         reserved: None,
         observed_at_ms: 0,
+        host: None,
+        availability_reason: None,
     }
 }
 

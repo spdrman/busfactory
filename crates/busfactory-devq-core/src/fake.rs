@@ -156,6 +156,8 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            host: None,
+            availability_reason: None,
         });
         state.place();
     }

@@ -490,6 +490,8 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    host: None,
+                    availability_reason: None,
                     id,
                 };
                 Some((worker, why))
