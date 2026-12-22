@@ -367,6 +367,13 @@ impl DevqClient for HttpClient {
         Self::json(self.call(Method::POST, &["jobs", &job.to_string(), "cancel"])).await
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        let request = self
+            .call(Method::POST, &["jobs", &job.to_string(), "cancel"])
+            .query(&[("force", "true")]);
+        Self::json(request).await
+    }
+
     async fn retry(
         &self,
         job: JobId,

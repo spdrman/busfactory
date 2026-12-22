@@ -397,11 +397,16 @@ impl Api {
             }
             (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
                 let (coordinator, id) = (c.clone(), job(id)?);
-                ok(&blocking(move || coordinator.cancel(&who, id)).await?)
+                if query("force").as_deref() == Some("true") {
+                    ok(&c.cancel_force(&who, id).await?)
+                } else {
+                    ok(&blocking(move || coordinator.cancel(&who, id)).await?)
+                }
             }
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.release_cancel(&who, id).await?;
                 let coordinator = c.clone();
                 ok(
                     &blocking(move || coordinator.retry(&who, id, body.acknowledge_unknown))

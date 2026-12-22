@@ -34,7 +34,7 @@ main() {
   dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
       --memory 256m --memory-swap 256m --cpus 0.5 -v "$BIN_VOLUME:/out:ro" \
       -e DOCKER_HOST=tcp://127.0.0.1:2375 -e DEVQ_LAB_IMAGE="$image" -e DEVQ_LAB_PAUSE_B=1 \
-      "$RUST_IMAGE" timeout 1500 /out/swarm_lab_413 --ignored --test-threads=1 --nocapture 2>&1 \
+      "$RUST_IMAGE" timeout 1500 /out/swarm_lab_413 --ignored --test-threads=1 --nocapture ${DEVQ_LAB_FILTER:-} 2>&1 \
     | while IFS= read -r line; do
         printf '%s\n' "$line"
         case $line in

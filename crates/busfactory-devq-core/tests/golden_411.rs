@@ -173,6 +173,7 @@ fn api_bodies() {
             job_id: job_id(),
             attempt_id: attempt_id(),
             attempt_number: 2,
+            previous_attempt_id: attempt_id(),
             previous_outcome_unknown: true,
         },
     );
@@ -247,6 +248,7 @@ fn runner_protocol_and_snapshot() {
             cpu_usec: None,
             message: None,
             collection_error: None,
+            cache: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![

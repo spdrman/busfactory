@@ -31,6 +31,10 @@ pub struct Api {
     pub calls: Vec<String>,
     /// Bodies of the create calls.
     pub created: Vec<Value>,
+    /// Containers on this engine, as their inspect JSON reads.
+    pub containers: Vec<Value>,
+    /// `id?query` of every container deleted.
+    pub removed_containers: Vec<String>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -196,6 +200,21 @@ fn answer(
                 ),
                 None => reply(201, json!({"ID": format!("id-{name}")})),
             }
+        }
+        ("GET", ["containers", id, "json"]) => {
+            match api.containers.iter().find(|c| c["Id"] == *id) {
+                Some(c) => reply(200, c.clone()),
+                None => missing(),
+            }
+        }
+        ("DELETE", ["containers", id]) => {
+            let before = api.containers.len();
+            api.containers.retain(|c| c["Id"] != *id);
+            if api.containers.len() == before {
+                return missing();
+            }
+            api.removed_containers.push(format!("{id}?{query}"));
+            reply(204, json!({}))
         }
         ("GET", ["services", key]) => match find(&api, key) {
             Some(i) => reply(200, api.services[i].clone()),

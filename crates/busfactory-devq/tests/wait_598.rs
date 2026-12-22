@@ -257,6 +257,9 @@ impl DevqClient for Counting {
     async fn pool_status(&self) -> Result<busfactory_devq_core::api::PoolStatus, DevqError> {
         self.inner.pool_status().await
     }
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.inner.force_cancel(job).await
+    }
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         self.inner.cancel(job).await
     }
@@ -286,6 +289,7 @@ fn config(root: &std::path::Path) -> DevqConfig {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     config.client.workspace_roots = vec![root.to_path_buf()];
