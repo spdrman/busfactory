@@ -1,13 +1,5 @@
 use async_trait::async_trait;
 
-pub const DISK_FULL: &str = "disk full";
-
-#[derive(Clone, Debug)]
-pub struct Space {
-    pub free: u64,
-    pub total: u64,
-}
-
 #[derive(Clone, Debug)]
 pub struct ImageInfo {
     pub id: String,
@@ -17,7 +9,6 @@ pub struct ImageInfo {
     pub created: u64,
     pub last_used: Option<u64>,
     pub in_use: bool,
-    pub dangling: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -25,17 +16,13 @@ pub struct Resource {
     pub id: String,
     pub name: String,
     pub bytes: u64,
-    pub created_by_pool: bool,
-    pub created: u64,
     pub volume: bool,
 }
 
 pub struct Policy {
     pub approved: Vec<String>,
     pub keep_last: usize,
-    pub protected: Vec<String>,
-    pub free_floor_percent: u8,
-    pub cache_max_age_hours: u32,
+    pub pool_repos: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -47,18 +34,9 @@ pub struct Removed {
 
 #[derive(Debug, Default)]
 pub struct SweepReport {
-    pub free_before_percent: u8,
-    pub free_after_percent: u8,
     pub removed: Vec<Removed>,
     pub failed: Vec<String>,
     pub freed: u64,
-    pub disk_full: bool,
-}
-
-impl SweepReport {
-    pub fn reason(&self) -> Option<&'static str> {
-        self.disk_full.then_some(DISK_FULL)
-    }
 }
 
 #[derive(Debug, Default)]
@@ -69,44 +47,45 @@ pub struct Freed {
 
 #[async_trait]
 pub trait NodeDocker: Send + Sync {
-    async fn space(&self) -> Result<Space, String>;
     async fn images(&self) -> Result<Vec<ImageInfo>, String>;
     async fn remove_image(&self, id: &str) -> Result<u64, String>;
-    async fn prune_build_cache(&self, older_than_hours: u32) -> Result<u64, String>;
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String>;
-    async fn unused_volumes(&self) -> Result<Vec<Resource>, String>;
     async fn remove_container(&self, id: &str) -> Result<u64, String>;
     async fn remove_volume(&self, id: &str) -> Result<u64, String>;
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String>;
 }
 
-fn percent(space: &Space) -> u8 {
-    if space.total == 0 {
-        return 100;
+pub fn repo_of(reference: &str) -> &str {
+    let name = reference.split('@').next().unwrap_or(reference);
+    match name.rfind(':') {
+        Some(at) if !name[at..].contains('/') => &name[..at],
+        _ => name,
     }
-    u8::try_from(space.free.min(space.total) * 100 / space.total).unwrap_or(100)
 }
 
-fn tag_matches(tag: &str, protected: &str) -> bool {
-    tag == protected
-        || tag.strip_prefix(protected).is_some_and(|rest| rest.starts_with(':') || rest.starts_with('/'))
+fn in_pool(image: &ImageInfo, policy: &Policy) -> bool {
+    image
+        .tags
+        .iter()
+        .chain(&image.digests)
+        .any(|reference| policy.pool_repos.iter().any(|repo| repo_of(reference) == repo))
 }
 
 fn keeps(image: &ImageInfo, policy: &Policy) -> bool {
-    image.in_use
-        || image.tags.iter().any(|tag| policy.protected.iter().any(|p| tag_matches(tag, p)))
-        || image.digests.iter().any(|d| policy.approved.iter().any(|a| d.contains(a.as_str())))
+    image.in_use || image.digests.iter().any(|d| policy.approved.iter().any(|a| d.contains(a.as_str())))
 }
 
 fn removable_images(images: &[ImageInfo], keep_last: usize, policy: &Policy) -> Vec<ImageInfo> {
-    let mut candidates: Vec<&ImageInfo> = images.iter().filter(|i| !keeps(i, policy)).collect();
-    let (dangling, mut named): (Vec<&ImageInfo>, Vec<&ImageInfo>) = candidates.drain(..).partition(|i| i.dangling);
-    named.sort_by_key(|i| std::cmp::Reverse(i.last_used.unwrap_or(i.created)));
-    dangling.into_iter().chain(named.into_iter().skip(keep_last)).cloned().collect()
+    let mut candidates: Vec<&ImageInfo> = images.iter().filter(|i| in_pool(i, policy) && !keeps(i, policy)).collect();
+    candidates.sort_by_key(|i| std::cmp::Reverse(i.last_used.unwrap_or(i.created)));
+    candidates.into_iter().skip(keep_last).rev().cloned().collect()
 }
 
-async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], report: &mut SweepReport) {
+async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], enough: u64, report: &mut SweepReport) {
     for image in doomed {
+        if report.freed >= enough {
+            break;
+        }
         match node.remove_image(&image.id).await {
             Ok(bytes) => {
                 report.freed += bytes;
@@ -117,50 +96,27 @@ async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], report: &mut S
     }
 }
 
-async fn drop_cache(node: &dyn NodeDocker, older_than_hours: u32, report: &mut SweepReport) {
-    match node.prune_build_cache(older_than_hours).await {
-        Ok(0) => {}
-        Ok(bytes) => {
-            report.freed += bytes;
-            report.removed.push(Removed { kind: "build cache", what: format!("older than {older_than_hours} h"), bytes });
-        }
-        Err(why) => report.failed.push(format!("build cache: {why}")),
-    }
-}
-
 pub struct Janitor {
     pub nodes: std::collections::BTreeMap<String, std::sync::Arc<dyn NodeDocker>>,
     pub policy: Policy,
 }
 
 pub async fn trim_images(node: &dyn NodeDocker, policy: &Policy) -> Result<SweepReport, String> {
-    let mut report = SweepReport { free_before_percent: percent(&node.space().await?), ..SweepReport::default() };
+    let mut report = SweepReport::default();
     let doomed = removable_images(&node.images().await?, policy.keep_last, policy);
-    drop_images(node, &doomed, &mut report).await;
-    drop_cache(node, policy.cache_max_age_hours, &mut report).await;
-    report.free_after_percent = percent(&node.space().await?);
+    drop_images(node, &doomed, u64::MAX, &mut report).await;
     Ok(report)
 }
 
-pub async fn sweep(node: &dyn NodeDocker, policy: &Policy) -> Result<SweepReport, String> {
-    let mut report = SweepReport { free_before_percent: percent(&node.space().await?), ..SweepReport::default() };
-    report.free_after_percent = report.free_before_percent;
-    let floor = policy.free_floor_percent;
-    if report.free_before_percent >= floor {
+pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64) -> Result<SweepReport, String> {
+    let mut report = SweepReport::default();
+    if shortfall == 0 {
         return Ok(report);
     }
-
     let doomed = removable_images(&node.images().await?, 0, policy);
-    drop_images(node, &doomed, &mut report).await;
-    let mut now = percent(&node.space().await?);
-
-    if now < floor {
-        drop_cache(node, 0, &mut report).await;
-        now = percent(&node.space().await?);
-    }
-
-    for container in node.stopped_containers().await?.into_iter().filter(|c| c.created_by_pool) {
-        if now >= floor {
+    drop_images(node, &doomed, shortfall, &mut report).await;
+    for container in node.stopped_containers().await? {
+        if report.freed >= shortfall {
             break;
         }
         match node.remove_container(&container.id).await {
@@ -170,25 +126,7 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy) -> Result<SweepReport
             }
             Err(why) => report.failed.push(format!("container {}: {why}", container.id)),
         }
-        now = percent(&node.space().await?);
     }
-
-    for volume in node.unused_volumes().await?.into_iter().filter(|v| v.created_by_pool) {
-        if now >= floor {
-            break;
-        }
-        match node.remove_volume(&volume.id).await {
-            Ok(bytes) => {
-                report.freed += bytes;
-                report.removed.push(Removed { kind: "volume", what: volume.name.clone(), bytes });
-            }
-            Err(why) => report.failed.push(format!("volume {}: {why}", volume.id)),
-        }
-        now = percent(&node.space().await?);
-    }
-
-    report.free_after_percent = now;
-    report.disk_full = now < floor;
     Ok(report)
 }
 
@@ -206,6 +144,14 @@ pub async fn after_task(node: &dyn NodeDocker, service: &str) -> Result<Freed, S
     } else {
         Err(format!("{} of {service} is still there after the clean-up", still.len()))
     }
+}
+
+pub fn ceiling_entries(attempts: &[(u64, u64)], snapshots: &[(u64, u64)], now_ms: u64) -> Vec<(u64, u64)> {
+    attempts
+        .iter()
+        .chain(snapshots)
+        .map(|(at_ms, bytes)| (now_ms.saturating_sub(*at_ms) / 86_400_000, *bytes))
+        .collect()
 }
 
 pub fn retention_for_ceiling(entries: &[(u64, u64)], ceiling: u64, retention_days: u32) -> u32 {

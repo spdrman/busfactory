@@ -3,95 +3,39 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_devq::auth::Principal;
-use busfactory_devq::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource, Space};
+use busfactory_devq::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource};
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq_core::backend::{service_name, Backend, BackendError, ServiceObservation, ServiceSpec};
+use busfactory_devq_core::backend::service_name;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
-use busfactory_devq_core::report::LogChunk;
-use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::{Availability, JobId, JobRequest, JobState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
-
-struct Spy {
-    inner: Arc<FakeBackend>,
-    paused: Mutex<Vec<(String, bool)>>,
-}
-
-#[async_trait]
-impl Backend for Spy {
-    async fn health(&self) -> Result<String, BackendError> {
-        self.inner.health().await
-    }
-
-    async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
-        self.inner.workers().await
-    }
-
-    async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
-        self.inner.create(spec).await
-    }
-
-    async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
-        self.inner.inspect(name).await
-    }
-
-    async fn list_owned(&self) -> Result<Vec<ServiceObservation>, BackendError> {
-        self.inner.list_owned().await
-    }
-
-    async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        self.inner.logs(name, max_bytes).await
-    }
-
-    async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        self.inner.remove(name).await
-    }
-
-    async fn snapshot(&self) -> Result<busfactory_devq_core::backend::Snapshot, BackendError> {
-        self.inner.snapshot().await
-    }
-
-    async fn set_node_paused(&self, hostname: &str, paused: bool) -> Result<(), BackendError> {
-        self.paused.lock().unwrap().push((hostname.to_owned(), paused));
-        Ok(())
-    }
-}
+const REPO: &str = "registry.local/devq-rust";
 
 #[derive(Default)]
 struct Disk {
-    free: Mutex<u64>,
+    images: Mutex<Vec<ImageInfo>>,
     leftovers: Mutex<Vec<Resource>>,
     asked: Mutex<Vec<String>>,
-    reclaimable_cache: Mutex<u64>,
+    removed: Mutex<Vec<String>>,
 }
 
 #[async_trait]
 impl NodeDocker for Disk {
-    async fn space(&self) -> Result<Space, String> {
-        Ok(Space { free: *self.free.lock().unwrap(), total: 100 })
-    }
-
     async fn images(&self) -> Result<Vec<ImageInfo>, String> {
-        Ok(Vec::new())
+        Ok(self.images.lock().unwrap().clone())
     }
 
-    async fn remove_image(&self, _id: &str) -> Result<u64, String> {
-        Ok(0)
-    }
-
-    async fn prune_build_cache(&self, _older_than_hours: u32) -> Result<u64, String> {
-        let freed = std::mem::take(&mut *self.reclaimable_cache.lock().unwrap());
-        *self.free.lock().unwrap() += freed;
-        Ok(freed)
+    async fn remove_image(&self, id: &str) -> Result<u64, String> {
+        self.removed.lock().unwrap().push(id.to_owned());
+        let mut images = self.images.lock().unwrap();
+        let at = images.iter().position(|i| i.id == id).ok_or("no such image")?;
+        Ok(images.remove(at).size)
     }
 
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
-        Ok(Vec::new())
-    }
-
-    async fn unused_volumes(&self) -> Result<Vec<Resource>, String> {
         Ok(Vec::new())
     }
 
@@ -113,7 +57,6 @@ struct Rig {
     _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
-    spy: Arc<Spy>,
     coordinator: Arc<Coordinator>,
     disk: Arc<Disk>,
 }
@@ -122,27 +65,40 @@ fn alice() -> Principal {
     Principal { name: "alice".into(), operator: false }
 }
 
-fn rig(free: u64) -> Rig {
+fn old_image(digest: &str, size: u64) -> ImageInfo {
+    ImageInfo {
+        id: format!("id-{digest}"),
+        tags: vec![format!("{REPO}:old")],
+        digests: vec![format!("{REPO}@sha256:{digest}")],
+        size,
+        created: 1,
+        last_used: Some(1),
+        in_use: false,
+    }
+}
+
+fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
-    let spy = Arc::new(Spy { inner: backend.clone(), paused: Mutex::default() });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
+    config.limits.disk_floor_percent = 20;
+    config.limits.disk_floor_bytes = "1B".into();
     config.images.insert(
         "rust".into(),
-        Image { reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
+        Image { reference: format!("{REPO}@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
     );
-    let coordinator = Coordinator::open(config, None, spy.clone(), clock.clone()).unwrap();
-    let disk = Arc::new(Disk { free: Mutex::new(free), ..Disk::default() });
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    let disk = Arc::new(Disk::default());
     let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
     nodes.insert("w1".into(), disk.clone());
     coordinator.set_janitor(Janitor {
         nodes,
-        policy: Policy { approved: Vec::new(), keep_last: 1, protected: Vec::new(), free_floor_percent: 20, cache_max_age_hours: 72 },
+        policy: Policy { approved: vec!["a".repeat(64)], keep_last: 5, pool_repos: vec![REPO.into()] },
     });
-    Rig { _dir: dir, clock, backend, spy, coordinator, disk }
+    Rig { _dir: dir, clock, backend, coordinator, disk }
 }
 
 fn request() -> JobRequest {
@@ -172,62 +128,76 @@ impl Rig {
 
 #[tokio::test]
 async fn after_a_task_the_node_is_asked_what_it_left_and_the_bytes_freed_are_in_the_job_record() {
-    let rig = rig(90);
-    *rig.disk.leftovers.lock().unwrap() = vec![Resource { id: "c1".into(), name: "c1".into(), bytes: 4096, created_by_pool: true, created: 0, volume: false }];
+    let rig = rig();
+    *rig.disk.leftovers.lock().unwrap() = vec![Resource { id: "c1".into(), name: "c1".into(), bytes: 4096, volume: false }];
     let job = rig.run_one_job().await;
-    let service = service_name("local", job, 1);
-    assert!(rig.disk.asked.lock().unwrap().contains(&service));
-    let status = rig.coordinator.status(&alice(), job).unwrap();
-    assert_eq!(status.attempt.freed_bytes, Some(4096));
+    assert!(rig.disk.asked.lock().unwrap().contains(&service_name("local", job, 1)));
+    assert_eq!(rig.coordinator.status(&alice(), job).unwrap().attempt.freed_bytes, Some(4096));
 }
 
 #[tokio::test]
 async fn a_node_with_nothing_left_records_zero_freed() {
-    let rig = rig(90);
+    let rig = rig();
     let job = rig.run_one_job().await;
     assert_eq!(rig.coordinator.status(&alice(), job).unwrap().attempt.freed_bytes, Some(0));
 }
 
 #[tokio::test]
 async fn a_node_the_janitor_cannot_reach_does_not_stop_the_job_from_finishing() {
-    let rig = rig(90);
+    let rig = rig();
     let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
     nodes.insert("other".into(), rig.disk.clone());
-    rig.coordinator.set_janitor(Janitor {
-        nodes,
-        policy: Policy { approved: Vec::new(), keep_last: 1, protected: Vec::new(), free_floor_percent: 20, cache_max_age_hours: 72 },
-    });
+    rig.coordinator.set_janitor(Janitor { nodes, policy: Policy { approved: Vec::new(), keep_last: 1, pool_repos: vec![REPO.into()] } });
     let job = rig.run_one_job().await;
     assert_eq!(rig.coordinator.status(&alice(), job).unwrap().attempt.freed_bytes, None);
 }
 
 #[tokio::test]
-async fn a_node_that_stays_below_the_floor_is_paused_and_one_that_recovers_is_resumed() {
-    let rig = rig(5);
+async fn a_node_below_the_floor_that_k13_already_reports_draining_is_swept_with_the_same_numbers() {
+    let rig = rig();
+    *rig.disk.images.lock().unwrap() = vec![old_image("bbb", 30 * GIB), old_image("ccc", 30 * GIB)];
+    rig.backend.set_disk("w1", 10 * GIB, 100 * GIB);
+    rig.tick().await;
+    let worker = rig.coordinator.workers().await.workers.remove(0);
+    assert_eq!(worker.availability, Availability::Draining);
+    assert!(worker.availability_reason.unwrap().contains("below the free-space floor"));
     rig.coordinator.cleanup_pass().await;
-    assert_eq!(*rig.spy.paused.lock().unwrap(), [("w1".to_owned(), true)]);
-
-    *rig.disk.free.lock().unwrap() = 60;
-    rig.clock.advance(10 * 60_000);
-    rig.coordinator.cleanup_pass().await;
-    assert_eq!(*rig.spy.paused.lock().unwrap(), [("w1".to_owned(), true), ("w1".to_owned(), false)]);
+    assert_eq!(rig.disk.removed.lock().unwrap().len(), 1, "10 GiB short of 20 GiB, one 30 GiB image is enough");
 }
 
 #[tokio::test]
-async fn a_sweep_that_makes_room_does_not_pause_the_node() {
-    let rig = rig(10);
-    *rig.disk.reclaimable_cache.lock().unwrap() = 30;
+async fn a_node_above_the_floor_is_not_swept() {
+    let rig = rig();
+    *rig.disk.images.lock().unwrap() = vec![old_image("bbb", GIB), old_image("ccc", GIB)];
+    rig.backend.set_disk("w1", 60 * GIB, 100 * GIB);
+    rig.tick().await;
     rig.coordinator.cleanup_pass().await;
-    assert!(rig.spy.paused.lock().unwrap().is_empty());
-    assert_eq!(*rig.disk.free.lock().unwrap(), 40);
+    assert!(rig.disk.removed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_coordinator_never_changes_a_nodes_availability_itself() {
+    let rig = rig();
+    *rig.disk.images.lock().unwrap() = Vec::new();
+    rig.backend.set_disk("w1", GIB, 100 * GIB);
+    rig.tick().await;
+    rig.coordinator.cleanup_pass().await;
+    rig.backend.set_disk("w1", 60 * GIB, 100 * GIB);
+    rig.clock.advance(10 * 60_000);
+    rig.tick().await;
+    rig.coordinator.cleanup_pass().await;
+    let worker = rig.coordinator.workers().await.workers.remove(0);
+    assert_eq!(worker.availability, Availability::Ready);
 }
 
 #[tokio::test]
 async fn passes_closer_together_than_the_interval_do_nothing() {
-    let rig = rig(5);
+    let rig = rig();
+    *rig.disk.images.lock().unwrap() = vec![old_image("bbb", 30 * GIB), old_image("ccc", 30 * GIB)];
+    rig.backend.set_disk("w1", 10 * GIB, 100 * GIB);
+    rig.tick().await;
     rig.coordinator.cleanup_pass().await;
-    *rig.disk.free.lock().unwrap() = 60;
     rig.clock.advance(1_000);
     rig.coordinator.cleanup_pass().await;
-    assert_eq!(rig.spy.paused.lock().unwrap().len(), 1);
+    assert_eq!(rig.disk.removed.lock().unwrap().len(), 1);
 }

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::AttemptId;
 
 use super::{lock, Coordinator};
@@ -50,6 +51,16 @@ impl Coordinator {
         }
     }
 
+    fn shortfall_of(&self, hostname: &str) -> u64 {
+        let limits = &self.config.limits;
+        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
+        lock(&self.seen_workers)
+            .iter()
+            .find(|w| w.hostname == hostname)
+            .and_then(|w| w.disk)
+            .map_or(0, |disk| disk.shortfall(limits.disk_floor_percent, floor_bytes))
+    }
+
     pub async fn cleanup_pass(&self) {
         let Some(janitor) = lock(&self.janitor).clone() else { return };
         let now = self.clock.now_ms();
@@ -67,35 +78,16 @@ impl Coordinator {
                     Err(why) => tracing::warn!(node = %hostname, error = %why, "could not trim the image store"),
                 }
             }
-            let report = match sweep(node.as_ref(), &janitor.policy).await {
-                Ok(report) => report,
-                Err(why) => {
-                    tracing::warn!(node = %hostname, error = %why, "could not check the free space");
-                    continue;
-                }
-            };
-            if !report.removed.is_empty() || !report.failed.is_empty() {
-                tracing::info!(
-                    node = %hostname,
-                    before = report.free_before_percent,
-                    after = report.free_after_percent,
-                    freed = report.freed,
-                    removed = ?report.removed,
-                    failed = ?report.failed,
-                    "swept a node below its free-space floor"
-                );
+            let shortfall = self.shortfall_of(hostname);
+            if shortfall == 0 {
+                continue;
             }
-            let paused = lock(&self.disk_paused).contains(hostname);
-            if report.disk_full && !paused {
-                tracing::warn!(node = %hostname, free = report.free_after_percent, "disk full: the node takes no new tasks");
-                if self.backend.set_node_paused(hostname, true).await.is_ok() {
-                    lock(&self.disk_paused).insert(hostname.clone());
+            match sweep(node.as_ref(), &janitor.policy, shortfall).await {
+                Ok(report) if report.removed.is_empty() && report.failed.is_empty() => {
+                    tracing::warn!(node = %hostname, shortfall, "a node is below the free-space floor and the pool has nothing of its own to remove there");
                 }
-            } else if !report.disk_full && paused {
-                tracing::info!(node = %hostname, free = report.free_after_percent, "room again: the node takes tasks");
-                if self.backend.set_node_paused(hostname, false).await.is_ok() {
-                    lock(&self.disk_paused).remove(hostname);
-                }
+                Ok(report) => tracing::info!(node = %hostname, shortfall, freed = report.freed, removed = ?report.removed, failed = ?report.failed, "swept a node below the free-space floor"),
+                Err(why) => tracing::warn!(node = %hostname, error = %why, "could not sweep a node below the free-space floor"),
             }
         }
     }

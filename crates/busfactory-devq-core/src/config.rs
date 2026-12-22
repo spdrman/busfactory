@@ -205,25 +205,34 @@ impl Default for Client {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Cleanup {
-    pub free_floor_percent: u8,
     pub keep_last_images: u32,
-    pub build_cache_max_age_hours: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
-    pub helper_image: String,
 }
 
 impl Default for Cleanup {
     fn default() -> Self {
         Self {
-            free_floor_percent: 20,
             keep_last_images: 3,
-            build_cache_max_age_hours: 72,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
-            helper_image: "alpine:3.20".into(),
         }
     }
+}
+
+fn loopback_or_socket(url: &str) -> bool {
+    if url.starts_with("unix://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("tcp://").or_else(|| url.strip_prefix("http://")) else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -557,11 +566,12 @@ impl DevqConfig {
                     .into(),
             ));
         }
-        if !(1..=90).contains(&self.cleanup.free_floor_percent) {
-            return Err(invalid(format!(
-                "cleanup.free_floor_percent {} must be 1 to 90",
-                self.cleanup.free_floor_percent
-            )));
+        for (node, url) in &self.cleanup.docker_hosts {
+            if !loopback_or_socket(url) {
+                return Err(invalid(format!(
+                    "cleanup.docker_hosts.{node} {url:?} must be a unix:// socket or a loopback tcp:// address: the Docker API takes no password, so forward a remote node's socket (for example over ssh) instead of exposing it"
+                )));
+            }
         }
         parse_bytes(&self.cleanup.state_dir_ceiling)
             .map_err(|e| invalid(format!("cleanup.state_dir_ceiling: {}", e.message)))?;

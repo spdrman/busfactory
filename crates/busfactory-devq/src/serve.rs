@@ -43,7 +43,7 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
         )?;
         let cleanup = coordinator.config().cleanup.clone();
         if !cleanup.docker_hosts.is_empty() {
-            let nodes = crate::cleanup_docker::connect(&cleanup.docker_hosts, &coordinator.config().pool.name, &cleanup.helper_image)
+            let nodes = crate::cleanup_docker::connect(&cleanup.docker_hosts, &coordinator.config().pool.name)
                 .map_err(|e| DevqError::new(ErrorCode::InvalidConfig, format!("cleanup.docker_hosts: {e}")))?;
             let approved = coordinator
                 .config()
@@ -56,9 +56,7 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
                 policy: crate::cleanup::Policy {
                     approved,
                     keep_last: cleanup.keep_last_images as usize,
-                    protected: vec![cleanup.helper_image.clone(), "registry".into(), "busfactory".into()],
-                    free_floor_percent: cleanup.free_floor_percent,
-                    cache_max_age_hours: cleanup.build_cache_max_age_hours,
+                    pool_repos: coordinator.config().images.values().map(|image| crate::cleanup::repo_of(&image.reference).to_owned()).collect(),
                 },
             });
         }

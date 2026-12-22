@@ -36,14 +36,20 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let entries: Vec<(u64, u64)> = rows
+        let attempts: Vec<(u64, u64)> = rows
             .into_iter()
             .map(|(attempt, finished, logs)| {
-                let age_days = now.saturating_sub(u64::try_from(finished).unwrap_or(0)) / 86_400_000;
-                let bytes = u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt));
-                (age_days, bytes)
+                (u64::try_from(finished).unwrap_or(0), u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt)))
             })
             .collect();
+        let snapshots: Vec<(u64, u64)> = db
+            .prepare("SELECT created_ms, bytes FROM snapshots")
+            .map_err(internal)?
+            .query_map([], |r| Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        let entries = crate::cleanup::ceiling_entries(&attempts, &snapshots, now);
         Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config.limits.retention_days))
     }
 

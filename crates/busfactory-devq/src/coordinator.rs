@@ -83,7 +83,6 @@ pub struct Coordinator {
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
-    disk_paused: Mutex<HashSet<String>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
@@ -296,7 +295,6 @@ impl Coordinator {
             reader: Mutex::new(reader),
             expiring: Default::default(),
             janitor: Mutex::default(),
-            disk_paused: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),

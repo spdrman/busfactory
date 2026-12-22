@@ -679,28 +679,6 @@ impl SwarmBackend {
         Ok(found)
     }
 
-    async fn set_paused(&self, hostname: &str, paused: bool) -> Result<(), BackendError> {
-        let docker = self.docker().await?;
-        let nodes = docker.list_nodes(None).await.map_err(unavailable("list nodes"))?;
-        let node = nodes
-            .into_iter()
-            .find(|n| n.description.as_ref().and_then(|d| d.hostname.as_deref()) == Some(hostname))
-            .ok_or_else(|| BackendError::new(BackendErrorKind::Rejected, format!("no node named {hostname}")))?;
-        let id = node.id.unwrap_or_default();
-        let version = node.version.and_then(|v| v.index).unwrap_or_default();
-        let mut spec = node.spec.unwrap_or_default();
-        spec.availability = Some(if paused { NodeSpecAvailabilityEnum::PAUSE } else { NodeSpecAvailabilityEnum::ACTIVE });
-        let mut labels = spec.labels.take().unwrap_or_default();
-        if paused {
-            labels.insert("devq.disk_full".into(), "true".into());
-        } else {
-            labels.remove("devq.disk_full");
-        }
-        spec.labels = Some(labels);
-        let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new().version(i64::try_from(version).unwrap_or_default()).build();
-        docker.update_node(&id, spec, options).await.map_err(unavailable("update node"))
-    }
-
     /// Asks the image's registry, through the manager, whether the pinned image is there.
     pub async fn check_image(&self, reference: &str) -> Result<(), BackendError> {
         self.docker()
@@ -714,10 +692,6 @@ impl SwarmBackend {
 
 #[async_trait]
 impl Backend for SwarmBackend {
-    async fn set_node_paused(&self, hostname: &str, paused: bool) -> Result<(), BackendError> {
-        self.set_paused(hostname, paused).await
-    }
-
     async fn health(&self) -> Result<String, BackendError> {
         let info = self
             .docker()
