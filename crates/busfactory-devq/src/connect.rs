@@ -60,68 +60,82 @@ fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
 }
 
-fn parse(text: &str, what: &str) -> Result<toml::Table, DevqError> {
+fn parse(text: &str, what: &str) -> Result<toml_edit::DocumentMut, DevqError> {
     text.parse().map_err(|e| invalid(format!("{what}: {e}")))
 }
 
-fn section<'a>(table: &'a mut toml::Table, key: &str) -> &'a mut toml::Table {
-    let entry = table
-        .entry(key)
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    if !entry.is_table() {
-        *entry = toml::Value::Table(toml::Table::new());
+fn section<'a>(parent: &'a mut toml_edit::Table, key: &str) -> &'a mut toml_edit::Table {
+    if !parent.get(key).is_some_and(toml_edit::Item::is_table) {
+        parent.insert(key, toml_edit::Item::Table(toml_edit::Table::new()));
     }
-    match entry {
-        toml::Value::Table(t) => t,
+    match parent.get_mut(key) {
+        Some(toml_edit::Item::Table(t)) => t,
         _ => unreachable!(),
     }
 }
 
 pub fn client_config(devq_config: &str, setup: &ClientSetup) -> Result<String, DevqError> {
-    let mut table = parse(devq_config, "devq config")?;
-    let client = section(&mut table, "client");
-    client.insert("url".into(), setup.url.clone().into());
-    client.insert("token_file".into(), setup.token_file.to_string_lossy().into_owned().into());
+    let mut doc = parse(devq_config, "devq config")?;
+    let client = section(doc.as_table_mut(), "client");
+    client.insert("url", toml_edit::value(setup.url.clone()));
+    client.insert("token_file", toml_edit::value(setup.token_file.to_string_lossy().into_owned()));
     if let Some(ca) = &setup.ca_file {
-        client.insert("ca_file".into(), ca.to_string_lossy().into_owned().into());
+        client.insert("ca_file", toml_edit::value(ca.to_string_lossy().into_owned()));
     }
-    let out = toml::to_string_pretty(&table).map_err(|e| invalid(e.to_string()))?;
+    let out = doc.to_string();
     DevqConfig::parse(&out)?;
     Ok(out)
 }
 
 pub fn routes_config(busfactory_config: &str, defaults: &PoolDefaults) -> Result<String, DevqError> {
-    let mut table = parse(busfactory_config, "busfactory config")?;
-    let tools = section(&mut table, "tools");
+    let mut doc = parse(busfactory_config, "busfactory config")?;
+    let tools = section(doc.as_table_mut(), "tools");
 
-    let mut routes: Vec<toml::Value> = match tools.remove("devq_route") {
-        Some(toml::Value::Array(existing)) => existing,
-        _ => Vec::new(),
+    let mut routes = match tools.remove("devq_route") {
+        Some(toml_edit::Item::ArrayOfTables(existing)) => existing,
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(inline))) => {
+            let mut kept = toml_edit::ArrayOfTables::new();
+            for value in inline.iter() {
+                if let Some(table) = value.as_inline_table() {
+                    kept.push(table.clone().into_table());
+                }
+            }
+            kept
+        }
+        _ => toml_edit::ArrayOfTables::new(),
     };
-    routes.retain(|route| {
-        let pattern = route.get("match").and_then(toml::Value::as_str);
-        !defaults.routes.iter().any(|d| Some(d.pattern.as_str()) == pattern)
-    });
-    for route in &defaults.routes {
-        let mut entry = toml::Table::new();
-        entry.insert("match".into(), route.pattern.clone().into());
-        entry.insert("profile".into(), route.profile.clone().into());
-        routes.push(entry.into());
+    let ours = |route: &toml_edit::Table| {
+        let pattern = route.get("match").and_then(toml_edit::Item::as_str);
+        defaults.routes.iter().any(|d| Some(d.pattern.as_str()) == pattern)
+    };
+    let mut at = 0;
+    while at < routes.len() {
+        if routes.get(at).is_some_and(ours) {
+            routes.remove(at);
+        } else {
+            at += 1;
+        }
     }
-    tools.insert("devq_route".into(), routes.into());
+    for route in &defaults.routes {
+        let mut entry = toml_edit::Table::new();
+        entry.insert("match", toml_edit::value(route.pattern.clone()));
+        entry.insert("profile", toml_edit::value(route.profile.clone()));
+        routes.push(entry);
+    }
+    tools.insert("devq_route", toml_edit::Item::ArrayOfTables(routes));
 
-    let mut local: Vec<toml::Value> = match tools.remove("devq_local") {
-        Some(toml::Value::Array(existing)) => existing,
-        _ => Vec::new(),
+    let mut local = match tools.remove("devq_local") {
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(existing))) => existing,
+        _ => toml_edit::Array::new(),
     };
     for pattern in &defaults.local {
         if !local.iter().any(|v| v.as_str() == Some(pattern)) {
-            local.push(pattern.clone().into());
+            local.push(pattern.as_str());
         }
     }
-    tools.insert("devq_local".into(), local.into());
+    tools.insert("devq_local", toml_edit::value(local));
 
-    toml::to_string_pretty(&table).map_err(|e| invalid(e.to_string()))
+    Ok(doc.to_string())
 }
 
 fn restore(path: &Path, original: &Option<String>) -> bool {
