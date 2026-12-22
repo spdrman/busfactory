@@ -150,6 +150,7 @@ fn pool(argv: &[&str]) -> Pool {
             gone: Vec::new(),
             pool_now: ResourceRequest::default(),
             pool_peak_24h: ResourceRequest::default(),
+            degraded: Vec::new(),
         },
         observed_at_ms: T0,
     }

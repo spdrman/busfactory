@@ -46,6 +46,7 @@ use crate::tuning;
 mod cleaning;
 mod gc;
 mod pool;
+mod pool_watch;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -91,6 +92,8 @@ pub struct Coordinator {
     removal_failures: AtomicU64,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
+    node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
+    last_restore_ms: Mutex<HashMap<String, u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -302,6 +305,8 @@ impl Coordinator {
             removal_failures: AtomicU64::new(0),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
+            node_watch: Mutex::default(),
+            last_restore_ms: Mutex::default(),
             _locks: locks,
         }))
     }
@@ -1297,6 +1302,7 @@ impl Coordinator {
                 Err(e) => (seen, Some(e.message), self.clock.now_ms()),
             },
         };
+        let seen = workers.clone();
         let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
         WorkersResponse {
             workers,
@@ -1306,6 +1312,7 @@ impl Coordinator {
             gone,
             pool_now,
             pool_peak_24h,
+            degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
         }
     }
 
@@ -1521,6 +1528,7 @@ impl Coordinator {
         }
         self.sweep(services.into_values().collect()).await?;
         self.cleanup_pass().await;
+        self.watch_pool(&workers).await;
         self.watch_output().await;
         self.dispatch(&workers).await
     }

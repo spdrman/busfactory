@@ -78,8 +78,45 @@ pub async fn run_with(
         .unwrap_or_else(|e| failed(&e, json))
 }
 
+fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
+    let path = discover(config_path);
+    let done = DevqConfig::load(path.as_deref()).and_then(|config| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+        let swarm = crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
+        runtime
+            .block_on(swarm.drop_label(name))
+            .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        crate::nodes::set_removed(&config.server.state_dir, name, true)?;
+        match &path {
+            Some(file) => crate::nodes::remove_from_config(file, name),
+            None => Ok(false),
+        }
+    });
+    match done {
+        Ok(listed) => {
+            let said = format!(
+                "{name} is out of the pool: its label is gone{}",
+                if listed { " and it is no longer in pool.expected_workers" } else { "" }
+            );
+            if json {
+                say_json(&serde_json::json!({ "node": name, "label_removed": true, "dropped_from_expected": listed }));
+            } else {
+                say(&said);
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
+}
+
 /// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    if let Action::Node(crate::cli::NodeAction::Remove { name }) = &action {
+        return remove_node(name, config, json);
+    }
     let outcome = DevqConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {
             Some(name) => config.select(name),
@@ -403,6 +440,9 @@ async fn act(
             } else {
                 say(&format!("{}  {}", reply.job_id, reply.state.as_str()));
             }
+        }
+        Action::Node(_) => {
+            return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
         }
         Action::Workers => {
             let reply = client.workers().await?;

@@ -38,6 +38,22 @@ pub trait Check: Send + Sync {
     async fn doctor(&self) -> Result<(), String>;
     async fn workers(&self) -> Result<Vec<(String, Arch)>, String>;
     async fn probe(&self, arch: Arch, key: &str) -> Result<String, String>;
+
+    async fn spread(&self, arch: Arch, nodes: &[String], key: &str) -> (BTreeSet<String>, String) {
+        let mut seen = BTreeSet::new();
+        for attempt in 0..nodes.len() * 2 + 2 {
+            if nodes.iter().all(|n| seen.contains(n)) {
+                break;
+            }
+            match self.probe(arch, &format!("{key}-{attempt}")).await {
+                Ok(node) => {
+                    seen.insert(node);
+                }
+                Err(why) => return (seen, why),
+            }
+        }
+        (seen, String::new())
+    }
 }
 
 fn invalid(message: String) -> DevqError {
@@ -174,22 +190,8 @@ pub async fn apply(
         if nodes.is_empty() {
             continue;
         }
-        let mut seen = BTreeSet::new();
-        let mut detail = String::new();
-        for attempt in 0..nodes.len() * 2 + 2 {
-            if nodes.iter().all(|n| seen.contains(*n)) {
-                break;
-            }
-            match check.probe(arch, &format!("connect-{}-{stamp}-{attempt}", arch.as_str())).await {
-                Ok(node) => {
-                    seen.insert(node);
-                }
-                Err(why) => {
-                    detail = why;
-                    break;
-                }
-            }
-        }
+        let names: Vec<String> = nodes.iter().map(|n| (*n).clone()).collect();
+        let (seen, detail) = check.spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str())).await;
         for node in nodes {
             let ran = seen.contains(node);
             rows.push(Row {
@@ -205,6 +207,7 @@ pub async fn apply(
     if missing.is_empty() {
         Ok(rows)
     } else {
-        Err(fail(format!("no throw-away job ran on {}", missing.join(", ")), rows))
+        let reason = rows.iter().find(|r| !r.ran && !r.detail.is_empty()).map(|r| format!(": {}", r.detail)).unwrap_or_default();
+        Err(fail(format!("no throw-away job ran on {}{reason}", missing.join(", ")), rows))
     }
 }

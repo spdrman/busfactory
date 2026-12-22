@@ -59,6 +59,8 @@ docker node update --label-rm devq.enabled <node> # no new jobs; running ones fi
 
 Prefer removing the label and waiting. Draining stops running jobs, and those end `outcome_unknown`.
 
+Name the nodes the pool should have in `[pool] expected_workers = ["HIGARA", "MARS"]`. A listed node that is missing, down, drained or without the label puts the pool in a degraded state: the coordinator logs a WARN with the rule the node fails (and again every half hour while it stays out, then an INFO when it returns), `workers` and the devq screen show the reason next to `ineligible`, the screen header says POOL DEGRADED, and `doctor --devq` fails. A guard service on a node that has no label is called out the same way. With `restore_label = true` the coordinator puts the label back on an expected node that is ready and lost only its label, and logs it; it never touches a drained, paused or down node. To take a node out on purpose use `busfactory --devq node remove <name>` on the manager: it removes the label and drops the name from `expected_workers`.
+
 ## Backup and restore
 
 Everything the coordinator knows is in `server.state_dir`: `journal.sqlite` (and its `-wal` and `-shm` files), `snapshots/`, `artifacts/`, `runner.key`, and `tokens.json` unless `server.tokens_file` points elsewhere. Back up the config, the certificates and that tokens file too.

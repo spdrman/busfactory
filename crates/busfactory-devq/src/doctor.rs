@@ -128,6 +128,19 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     (nodes, takers)
 }
 
+fn expected_check(expected: &[String], workers: &[WorkerInfo]) -> Option<Check> {
+    if expected.is_empty() {
+        return None;
+    }
+    let out = busfactory_devq_core::pool_watch::degraded(expected, workers);
+    Some(if out.is_empty() {
+        check("expected workers", Verdict::Ok, format!("all {} expected nodes are in the pool", expected.len()))
+    } else {
+        let said: Vec<String> = out.iter().map(|d| format!("{}: {}", d.hostname, d.why.join(", "))).collect();
+        check("expected workers", Verdict::Fail, said.join("; "))
+    })
+}
+
 fn services_check(services: &[PoolService]) -> Check {
     let down: Vec<String> = services
         .iter()
@@ -157,6 +170,20 @@ fn services_check(services: &[PoolService]) -> Check {
             format!("{} running", names.join(", ")),
         )
     }
+}
+
+pub(crate) async fn passes(config: &DevqConfig) -> Result<(), String> {
+    let report = examine(config).await;
+    if report.ok {
+        return Ok(());
+    }
+    let failed: Vec<String> = report
+        .checks
+        .iter()
+        .filter(|c| c.verdict == Verdict::Fail)
+        .map(|c| format!("{}: {}", c.check, c.detail))
+        .collect();
+    Err(failed.join("; "))
 }
 
 pub async fn examine(config: &DevqConfig) -> Report {
@@ -280,12 +307,17 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
 
     let mut nodes = Vec::new();
+    let mut guard_names: Vec<String> = Vec::new();
     if local.is_ok() {
         checks.push(match timed(swarm.pool_services()).await {
-            Ok(services) => services_check(&services),
+            Ok(services) => {
+                guard_names = services.iter().map(|s| s.name.clone()).collect();
+                services_check(&services)
+            }
             Err(e) => check("pool services", Verdict::Fail, e),
         });
     }
+    let mut every_worker: Vec<WorkerInfo> = Vec::new();
     let explained = match &local {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
@@ -300,6 +332,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     match (explained, seen) {
         (Some(Ok(found)), _) => {
             for (worker, why) in found {
+                every_worker.push(worker.clone());
                 let platform = worker.platform;
                 seen_workers.push(worker.clone());
                 let n = node(worker, why);
@@ -314,11 +347,16 @@ pub async fn examine(config: &DevqConfig) -> Report {
                 let gone: Vec<String> = reply.gone.iter().map(|g| g.describe()).collect();
                 checks.push(check("gone nodes", Verdict::Warn, gone.join("; ")));
             }
+            every_worker = reply.workers.clone();
             seen_workers.extend(reply.workers.iter().cloned());
             (nodes, takers) = from_coordinator(reply.workers);
         }
         (Some(Err(e)), None) => checks.push(check("nodes", Verdict::Fail, e)),
         (None, None) => {}
+    }
+    checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
+    for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
+        checks.push(check("guard without label", Verdict::Fail, warning));
     }
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
@@ -585,6 +623,27 @@ mod tests {
             disk: None,
             load: None,
         }
+    }
+
+    #[test]
+    fn a_pool_that_lost_an_expected_node_fails_the_check_and_names_why() {
+        let lost = worker(false, &["no node label devq.enabled=true"]);
+        let mut named = lost.clone();
+        named.hostname = "HIGARA".into();
+        let c = expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
+        assert!(c.verdict == Verdict::Fail);
+        assert!(c.detail.contains("HIGARA"), "{}", c.detail);
+        assert!(c.detail.contains("no node label devq.enabled=true"), "{}", c.detail);
+        assert!(c.detail.contains("MARS"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_pool_with_every_expected_node_passes_and_one_with_no_list_says_nothing() {
+        let mut ok = worker(true, &[]);
+        ok.hostname = "HIGARA".into();
+        let c = expected_check(&["HIGARA".to_owned()], &[ok.clone()]).expect("a check");
+        assert!(c.verdict == Verdict::Ok);
+        assert!(expected_check(&[], &[ok]).is_none());
     }
 
     fn service(name: &str, running: u32, failed: &[&str]) -> PoolService {

@@ -19,6 +19,7 @@ pub mod job;
 pub mod journal_disk;
 pub mod lab_host;
 pub mod outcome;
+pub mod pool_watch;
 pub mod probe;
 pub mod report;
 pub mod request;

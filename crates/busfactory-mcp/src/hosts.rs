@@ -48,13 +48,21 @@ pub(crate) fn tool() -> Tool {
     )
 }
 
-pub struct SshShell;
+pub struct SshShell {
+    pub command_time: Duration,
+}
+
+impl Default for SshShell {
+    fn default() -> Self {
+        Self { command_time: COMMAND_TIME }
+    }
+}
 
 const ANSWER_LIMIT: u64 = 1 << 20;
 const COMMAND_TIME: Duration = Duration::from_secs(25);
 const CONNECT_TIME: Duration = Duration::from_secs(3);
 
-fn run_blocking(host: &HostSpec, command: &str, input: Option<&str>) -> Result<String, String> {
+fn run_blocking(host: &HostSpec, command: &str, input: Option<&str>, limit: Duration) -> Result<String, String> {
     let mut process = match &host.ssh {
         Some(target) => {
             let mut p = Command::new("ssh");
@@ -121,13 +129,13 @@ fn run_blocking(host: &HostSpec, command: &str, input: Option<&str>) -> Result<S
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < COMMAND_TIME => {
+            Ok(None) if started.elapsed() < limit => {
                 std::thread::sleep(Duration::from_millis(25))
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("no answer in {}s", COMMAND_TIME.as_secs()));
+                return Err(format!("no answer in {}s", limit.as_secs()));
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -155,9 +163,9 @@ impl HostShell for SshShell {
         command: &str,
         input: &str,
     ) -> Result<String, String> {
-        let (host, command) = (host.clone(), command.to_owned());
+        let (host, command, limit) = (host.clone(), command.to_owned(), self.command_time);
         let input = (!input.is_empty()).then(|| input.to_owned());
-        tokio::task::spawn_blocking(move || run_blocking(&host, &command, input.as_deref()))
+        tokio::task::spawn_blocking(move || run_blocking(&host, &command, input.as_deref(), limit))
             .await
             .map_err(|e| e.to_string())?
     }

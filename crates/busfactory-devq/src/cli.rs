@@ -116,6 +116,8 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "A node of the pool", subcommand)]
+    Node(NodeAction),
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
     /// Change the config file
@@ -202,6 +204,12 @@ pub enum Action {
         #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
         gpu_expect: u32,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NodeAction {
+    #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
+    Remove { name: String },
 }
 
 #[derive(Subcommand, Debug)]
