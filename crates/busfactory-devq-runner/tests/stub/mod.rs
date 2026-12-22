@@ -16,6 +16,7 @@ pub struct Attempt {
     pub token: String,
     pub manifest: Option<RunnerManifest>,
     pub snapshot: Option<(SnapshotManifest, Vec<u8>)>,
+    pub extras: std::collections::BTreeMap<String, (SnapshotManifest, Vec<u8>)>,
     pub logs: Vec<LogChunk>,
     pub reports: Vec<FinalReport>,
     /// Answer the report with a 500, as a coordinator that cannot store it.
@@ -176,6 +177,21 @@ fn route(
                 .as_ref()
                 .map(|m| serde_json::to_vec(m).unwrap()),
         ),
+        ("GET", extra) if extra.starts_with("snapshot/extra/") => {
+            let rest = &extra["snapshot/extra/".len()..];
+            match rest.split_once('/') {
+                Some((name, "manifest")) => found(
+                    attempt
+                        .extras
+                        .get(name)
+                        .map(|(m, _)| serde_json::to_vec(m).unwrap()),
+                ),
+                Some((name, "archive")) => {
+                    found(attempt.extras.get(name).map(|(_, a)| a.clone()))
+                }
+                _ => (404, Vec::new()),
+            }
+        }
         ("GET", "snapshot/manifest") => found(
             attempt
                 .snapshot

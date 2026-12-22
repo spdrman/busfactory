@@ -10,8 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    DEFAULT_LIST_LIMIT, MAX_WAIT_JOBS,
     MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
@@ -57,6 +58,7 @@ impl Default for FakeClient {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
                 platform: Default::default(),
+                toolchains: Vec::new(),
             },
         );
         Self::new(config)
@@ -323,6 +325,38 @@ impl DevqClient for FakeClient {
         })
     }
 
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        self.wait(job, timeout_ms).await
+    }
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        _timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+            ));
+        }
+        let mut waits = Vec::new();
+        for job in jobs {
+            let job = self.status(*job).await?;
+            waits.push(WaitResponse {
+                terminal: job.state.is_settled(),
+                job,
+            });
+        }
+        let done = if all {
+            waits.iter().all(|w| w.terminal)
+        } else {
+            waits.iter().any(|w| w.terminal)
+        };
+        Ok(WaitManyResponse { jobs: waits, done })
+    }
+
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
         let state = self.up()?;
         let j = state.jobs.get(&job).ok_or_else(|| not_found(job))?;
@@ -358,6 +392,10 @@ impl DevqClient for FakeClient {
         })
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel(job).await
+    }
+
     async fn retry(
         &self,
         job: JobId,
@@ -386,6 +424,7 @@ impl DevqClient for FakeClient {
                 job_id: job,
                 attempt_id: attempt.id,
                 attempt_number: attempt.number,
+                previous_attempt_id: status.attempt.id,
                 previous_outcome_unknown: unknown,
             };
             j.status.attempt = attempt;

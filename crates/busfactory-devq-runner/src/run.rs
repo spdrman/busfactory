@@ -14,6 +14,7 @@ use busfactory_devq_core::report::{
     artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
     DEFAULT_REPORT_RETRY_SECONDS, MAX_ARTIFACT_FILES, URL_ENV,
 };
+use busfactory_devq_core::request::is_env_name;
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
 use sha2::{Digest, Sha256};
@@ -297,27 +298,54 @@ async fn fetch_source(
     source: &Path,
     until: Instant,
 ) -> Result<(), Unready> {
-    let Some(digest) = manifest.snapshot.clone() else {
-        return std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()));
-    };
+    match manifest.snapshot.clone() {
+        Some(digest) => fetch_tree(coordinator, "snapshot", digest, dir, source, until).await?,
+        None => std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?,
+    }
+    for (name, digest) in &manifest.extra_snapshots {
+        if !is_env_name(name) {
+            return Err(Unready::Invalid(format!("{name:?} cannot name a tree")));
+        }
+        let target = extra_tree(dir, name);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
+        }
+        let path = format!("snapshot/extra/{name}");
+        fetch_tree(coordinator, &path, digest.clone(), dir, &target, until).await?;
+    }
+    Ok(())
+}
+
+fn extra_tree(dir: &Path, name: &str) -> PathBuf {
+    dir.join("extra").join(name)
+}
+
+async fn fetch_tree(
+    coordinator: &Coordinator,
+    path: &str,
+    digest: String,
+    dir: &Path,
+    target: &Path,
+    until: Instant,
+) -> Result<(), Unready> {
     let limits = SnapshotLimits::default();
     let files: SnapshotManifest = coordinator
-        .get("snapshot/manifest", until)
+        .get(&format!("{path}/manifest"), until)
         .await
         .map_err(Unready::Unavailable)?;
     let archive = dir.join("snapshot.tar.zst");
     coordinator
         .download(
-            "snapshot/archive",
+            &format!("{path}/archive"),
             &archive,
             limits.max_bytes + (256 << 20),
             until,
         )
         .await
         .map_err(Unready::Unavailable)?;
-    let source = source.to_path_buf();
+    let target = target.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let result = unpack(&archive, &files, &digest, Some(&source), &limits);
+        let result = unpack(&archive, &files, &digest, Some(&target), &limits);
         let _ = std::fs::remove_file(&archive);
         result
     })
@@ -347,6 +375,12 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
         .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
+        .envs(
+            manifest
+                .extra_snapshots
+                .keys()
+                .map(|name| (name, extra_tree(dir, name))),
+        )
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

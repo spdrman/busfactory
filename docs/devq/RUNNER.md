@@ -77,7 +77,26 @@ The command runs as the same user as the runner, so it can read the job token. T
 its own attempt only: a hostile job can lie about itself, not about anybody else. Run only source you
 would run on a build machine.
 
+## Toolchains in the image
+
+Build from the repository root with `docker build -f docker/devq-rust/Dockerfile -t devq-rust .`, push it
+to the pool's registry and approve it by digest, never by tag. The `TOOLCHAINS` build argument (default
+`"1.89 1.99"`) names the toolchains baked in, so a project that pins one of them does not download it at
+job time. `rustup` and the cargo proxies are copied under the image's `CARGO_HOME`, which rustup insists
+on, and the build ends with `check-rustup.sh` as uid 10001: it lists the toolchains, fails if one of
+`TOOLCHAINS` is missing, and installs one into a scratch `RUSTUP_HOME` the way a job would.
+
+Name the same toolchains in the pool's config, so `run` and `submit` can warn when the source pins
+a toolchain the image lacks:
+
+```toml
+[images.rust]
+reference = "registry.example/devq-rust@sha256:..."
+toolchains = ["1.89", "1.99"]
+```
+
+An image with no `toolchains` is never warned about.
+
 ## Limits for now
 
-Snapshots over 1 GiB are refused. The image has no dependency cache: a job downloads its crates
-again each time.
+Snapshots over 1 GiB are refused. The image has no dependency cache unless the profile asks for one.

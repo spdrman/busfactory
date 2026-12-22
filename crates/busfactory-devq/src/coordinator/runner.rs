@@ -134,6 +134,7 @@ impl Coordinator {
             cwd: request.cwd.clone(),
             env: request.env.clone(),
             snapshot: request.snapshot.clone(),
+            extra_snapshots: request.extra_snapshots.clone(),
             execution_timeout_seconds: request.execution_timeout_seconds,
             artifacts: request.artifacts.clone(),
             max_log_bytes: parse_bytes(&self.config.limits.max_log_per_job)?,
@@ -142,19 +143,35 @@ impl Coordinator {
         })
     }
 
-    /// The stored manifest or archive of the job's snapshot.
     pub fn runner_snapshot(&self, job: &JobStatus, suffix: &str) -> Result<PathBuf, DevqError> {
         let digest = job
             .request
             .snapshot
             .as_ref()
             .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no snapshot"))?;
-        Ok(self
-            .config
+        Ok(self.snapshot_file(digest, suffix))
+    }
+
+    pub fn runner_extra_snapshot(
+        &self,
+        job: &JobStatus,
+        name: &str,
+        suffix: &str,
+    ) -> Result<PathBuf, DevqError> {
+        let digest = job
+            .request
+            .extra_snapshots
+            .get(name)
+            .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot"))?;
+        Ok(self.snapshot_file(digest, suffix))
+    }
+
+    fn snapshot_file(&self, digest: &str, suffix: &str) -> PathBuf {
+        self.config
             .server
             .state_dir
             .join("snapshots")
-            .join(format!("{digest}.{suffix}")))
+            .join(format!("{digest}.{suffix}"))
     }
 
     pub fn runner_logs(&self, job: &JobStatus, chunks: &[LogChunk]) -> Result<LogAck, DevqError> {
@@ -193,7 +210,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         let dropped = chunks.last().map_or(0, |c| c.seq);
         Ok(LogAck {
             stored_seq: if truncated { last.max(dropped) } else { last },
@@ -316,7 +333,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         self.wake.notify_one();
         Ok(())
     }

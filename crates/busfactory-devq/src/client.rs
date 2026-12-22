@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
@@ -279,6 +280,34 @@ impl DevqClient for HttpClient {
         Self::json(request).await
     }
 
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let request = self
+            .call(Method::GET, &["jobs", &job.to_string(), "wait"])
+            .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
+    }
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let ids: Vec<String> = jobs.iter().map(JobId::to_string).collect();
+        let request = self
+            .call(Method::GET, &["jobs", "wait"])
+            .query(&[
+                ("jobs", ids.join(",")),
+                ("mode", if all { "all" } else { "any" }.to_string()),
+                ("timeout_ms", timeout_ms.to_string()),
+            ])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
+    }
+
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
         let request = self
             .call(Method::GET, &["jobs", &job.to_string(), "logs"])
@@ -288,6 +317,13 @@ impl DevqClient for HttpClient {
 
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         Self::json(self.call(Method::POST, &["jobs", &job.to_string(), "cancel"])).await
+    }
+
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        let request = self
+            .call(Method::POST, &["jobs", &job.to_string(), "cancel"])
+            .query(&[("force", "true")]);
+        Self::json(request).await
     }
 
     async fn retry(

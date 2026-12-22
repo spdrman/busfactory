@@ -54,6 +54,8 @@ pub struct RunnerManifest {
     pub cwd: String,
     pub env: BTreeMap<String, String>,
     pub snapshot: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_snapshots: BTreeMap<String, String>,
     pub execution_timeout_seconds: u64,
     pub artifacts: Vec<ArtifactPattern>,
     pub max_log_bytes: u64,

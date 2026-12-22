@@ -1,0 +1,184 @@
+use std::io::Write;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use busfactory_devq::auth::Principal;
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::backend::service_name;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
+
+const GIB: u64 = 1 << 30;
+
+fn alice() -> Principal {
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
+}
+
+struct Pool {
+    _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    backend: Arc<FakeBackend>,
+    coordinator: Arc<Coordinator>,
+}
+
+fn pool(cpus: u64) -> Pool {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker(
+        "w1",
+        ResourceRequest {
+            nano_cpus: cpus * 1_000_000_000,
+            memory_bytes: 64 * GIB,
+        },
+    );
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    Pool {
+        _dir: dir,
+        clock,
+        backend,
+        coordinator,
+    }
+}
+
+fn request(key: &str) -> JobRequest {
+    serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 3600,
+        "idempotency_key": key,
+    }))
+    .unwrap()
+}
+
+impl Pool {
+    fn submit(&self, key: &str) -> JobId {
+        self.coordinator
+            .submit(&alice(), &request(key))
+            .unwrap()
+            .job_id
+    }
+
+    fn state(&self, job: JobId) -> JobState {
+        self.coordinator.status(&alice(), job).unwrap().state
+    }
+
+    fn name(&self, job: JobId) -> String {
+        service_name("local", job, 1)
+    }
+
+    async fn tick(&self) {
+        self.coordinator.reconcile().await.unwrap();
+    }
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_pass_asks_the_manager_a_fixed_number_of_times_however_many_jobs_there_are() {
+    let pool = pool(32);
+    let jobs: Vec<JobId> = (0..12).map(|i| pool.submit(&format!("j{i}"))).collect();
+    pool.tick().await;
+    pool.tick().await;
+    assert!(jobs.iter().all(|j| pool.state(*j) == JobState::Running));
+    let before = pool.backend.api_calls();
+    pool.tick().await;
+    assert!(
+        pool.backend.api_calls() - before <= 2,
+        "{} calls in one pass",
+        pool.backend.api_calls() - before
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_removal_is_tried_again_after_a_growing_pause_not_on_every_pass() {
+    let pool = pool(4);
+    let job = pool.submit("a");
+    pool.tick().await;
+    pool.tick().await;
+    pool.backend.stick_removal(&pool.name(job));
+    pool.coordinator.cancel(&alice(), job).unwrap();
+    for _ in 0..8 {
+        pool.tick().await;
+    }
+    assert_eq!(pool.backend.removals(), 1);
+    pool.clock.advance(1_000);
+    pool.tick().await;
+    assert_eq!(pool.backend.removals(), 2);
+    pool.clock.advance(1_999);
+    pool.tick().await;
+    assert_eq!(pool.backend.removals(), 2);
+    pool.clock.advance(1);
+    pool.tick().await;
+    assert_eq!(pool.backend.removals(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_pool_is_looked_at_rarely_and_a_busy_one_every_second() {
+    let pool = pool(4);
+    let coordinator = pool.coordinator.clone();
+    let looping = tokio::spawn(async move { coordinator.run().await });
+    for _ in 0..60 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+    }
+    let idle = pool.backend.api_calls();
+    assert!(idle < 40, "{idle} calls in a minute with nothing to do");
+    let job = pool.submit("a");
+    assert_ne!(pool.state(job), JobState::Succeeded);
+    let before = pool.backend.api_calls();
+    for _ in 0..60 {
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+    }
+    let busy = pool.backend.api_calls() - before;
+    assert!(busy >= 100, "{busy} calls in a minute with a job running");
+    looping.abort();
+}
+
+#[tokio::test]
+async fn each_pass_logs_how_long_it_took_and_how_many_calls_it_made() {
+    let pool = pool(4);
+    let captured = Captured::default();
+    let sink = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || sink.clone())
+        .finish();
+    let _installed = tracing::subscriber::set_default(subscriber);
+    pool.tick().await;
+    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        log.contains("duration_ms") && log.contains("backend_calls"),
+        "{log}"
+    );
+}

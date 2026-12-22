@@ -3,7 +3,7 @@
 //! Precedence: command line flags, then the file `DEVQ_CONFIG` names, then the file in the user's
 //! config directory, then the built-in defaults. A flag overrides the one value it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,13 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub nodes: BTreeMap<String, Node>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +49,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_memory_overcommit: f64,
@@ -69,6 +77,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_memory_overcommit: 1.0,
@@ -156,6 +165,9 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -174,6 +186,9 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -195,6 +210,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -204,6 +221,8 @@ pub struct Image {
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -239,9 +258,11 @@ pub struct JobSpec {
     /// A fresh one is made when absent, so only a caller that repeats a key gets deduplication.
     pub idempotency_key: Option<String>,
     pub snapshot: Option<String>,
+    pub extra_snapshots: BTreeMap<String, String>,
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
+    pub requires: Vec<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -405,6 +426,8 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0
@@ -435,7 +458,28 @@ impl DevqConfig {
                 )));
             }
         }
+        let declared: BTreeSet<&str> = self
+            .nodes
+            .values()
+            .flat_map(|n| n.labels.iter().map(String::as_str))
+            .collect();
+        for (name, node) in &self.nodes {
+            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+        }
         for (name, profile) in &self.profiles {
+            if let Some(label) = profile
+                .requires
+                .iter()
+                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                )));
+            }
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
@@ -487,6 +531,7 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                requires: Vec::new(),
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -605,10 +650,18 @@ impl DevqConfig {
                 .idempotency_key
                 .unwrap_or_else(|| JobId::new().to_string()),
             snapshot: spec.snapshot,
+            extra_snapshots: spec.extra_snapshots,
             profile: spec.profile,
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            requires: spec
+                .requires
+                .into_iter()
+                .chain(profile.iter().flat_map(|p| p.requires.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

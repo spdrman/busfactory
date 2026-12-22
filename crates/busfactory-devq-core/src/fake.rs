@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
+    ServiceSpec, Snapshot, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -27,6 +27,16 @@ struct State {
     unavailable: bool,
     next_create: Option<BackendErrorKind>,
     creates: usize,
+    stuck: Vec<String>,
+    removals: usize,
+    stalled: bool,
+    calls: u64,
+    pulls: BTreeMap<(String, String), Pull>,
+    failing_pulls: bool,
+    pull_calls: usize,
+    leftovers: Vec<Leftover>,
+    removed_containers: Vec<(String, String)>,
+    container_removal_refused: bool,
     removals_fail: bool,
 }
 
@@ -72,7 +82,7 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform))
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[]))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
@@ -134,8 +144,22 @@ impl FakeBackend {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn workers_of(&self, state: &State) -> Vec<WorkerInfo> {
+        let now = self.clock.now_ms();
+        state
+            .workers
+            .iter()
+            .map(|w| WorkerInfo {
+                reserved: Some(state.reserved(&w.id)),
+                observed_at_ms: now,
+                ..w.clone()
+            })
+            .collect()
+    }
+
     fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
-        let state = self.lock();
+        let mut state = self.lock();
+        state.calls += 1;
         if state.unavailable {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
@@ -158,6 +182,7 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            labels: Vec::new(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,
@@ -184,10 +209,68 @@ impl FakeBackend {
         self.lock().unavailable = unavailable;
     }
 
+    pub fn set_stalled(&self, stalled: bool) {
+        self.lock().stalled = stalled;
+    }
+
+    pub fn stick_removal(&self, name: &str) {
+        self.lock().stuck.push(name.to_string());
+    }
+
+    pub fn unstick_removal(&self, name: &str) {
+        self.lock().stuck.retain(|n| n != name);
+    }
+
+    pub fn api_calls(&self) -> u64 {
+        self.lock().calls
+    }
+
+    pub fn removals(&self) -> usize {
+        self.lock().removals
+    }
+
+    pub fn set_leftover(&self, service: &str, worker: &str, container: &str) {
+        self.lock().leftovers.push(Leftover {
+            service: service.into(),
+            worker: worker.into(),
+            container: container.into(),
+        });
+    }
+
+    pub fn refuse_container_removal(&self) {
+        self.lock().container_removal_refused = true;
+    }
+
+    pub fn containers_removed(&self) -> Vec<(String, String)> {
+        self.lock().removed_containers.clone()
+    }
+
+    pub fn has_service(&self, name: &str) -> bool {
+        self.lock().services.contains_key(name)
+    }
+
+    async fn stall(&self) {
+        if self.lock().stalled {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// The next `create` returns this error. With `Ambiguous` the service is created anyway,
     /// which is the lost-response case.
     pub fn fail_next_create(&self, kind: BackendErrorKind) {
         self.lock().next_create = Some(kind);
+    }
+
+    pub fn fail_pulls(&self) {
+        self.lock().failing_pulls = true;
+    }
+
+    pub fn pulls(&self) -> Vec<((String, String), Pull)> {
+        self.lock().pulls.clone().into_iter().collect()
+    }
+
+    pub fn pull_calls(&self) -> usize {
+        self.lock().pull_calls
     }
 
     /// Calls to `create` that made a service.
@@ -245,17 +328,22 @@ impl Backend for FakeBackend {
     }
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        self.stall().await;
         let state = self.up()?;
-        let now = self.clock.now_ms();
-        Ok(state
-            .workers
-            .iter()
-            .map(|w| WorkerInfo {
-                reserved: Some(state.reserved(&w.id)),
-                observed_at_ms: now,
-                ..w.clone()
-            })
-            .collect())
+        Ok(self.workers_of(&state))
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        self.stall().await;
+        let state = self.up()?;
+        Ok(Snapshot {
+            workers: self.workers_of(&state),
+            services: state
+                .services
+                .iter()
+                .map(|(n, s)| State::observe(n, s))
+                .collect(),
+        })
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -288,6 +376,34 @@ impl Backend for FakeBackend {
             Some(kind) => Err(BackendError::new(kind, "injected: the response was lost")),
             None => Ok(()),
         }
+    }
+
+    async fn prepull(&self, image: &str, worker_id: &str) -> Result<Pull, BackendError> {
+        let mut state = self.up()?;
+        state.pull_calls += 1;
+        let key = (image.to_string(), worker_id.to_string());
+        let next = match state.pulls.get(&key) {
+            None => Pull::Pulling,
+            Some(Pull::Pulling) if state.failing_pulls => Pull::Failed("pull access denied".into()),
+            Some(Pull::Pulling) => Pull::Pulled,
+            Some(done) => done.clone(),
+        };
+        state.pulls.insert(key, next.clone());
+        Ok(next)
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(self.up()?.leftovers.clone())
+    }
+
+    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+        let mut state = self.up()?;
+        if state.container_removal_refused {
+            return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
+        }
+        state.removed_containers.push((worker.into(), container.into()));
+        state.leftovers.retain(|l| l.container != container);
+        Ok(())
     }
 
     async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
@@ -331,12 +447,23 @@ impl Backend for FakeBackend {
         Ok(logs[logs.len().saturating_sub(lines as usize)..].to_vec())
     }
 
+    fn calls(&self) -> u64 {
+        self.api_calls()
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         let mut state = self.up()?;
+        state.removals += 1;
         if state.removals_fail {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
                 "fake removal is stuck",
+            ));
+        }
+        if state.stuck.iter().any(|n| n == name) {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
         state.services.remove(name);

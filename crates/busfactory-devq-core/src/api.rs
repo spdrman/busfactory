@@ -31,6 +31,7 @@ use crate::worker::{Availability, Platform, WorkerInfo};
 pub const API_VERSION: &str = "v1";
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
+pub const MAX_WAIT_JOBS: usize = 64;
 pub const DEFAULT_LIST_LIMIT: u32 = 50;
 pub const MAX_LIST_LIMIT: u32 = 500;
 pub const MAX_LOG_PAGE_BYTES: u32 = 256 * 1024;
@@ -95,6 +96,20 @@ pub struct WaitResponse {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitManyResponse {
+    pub jobs: Vec<WaitResponse>,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum JobEvent {
+    State { job: Box<JobStatus> },
+    Log { job: JobId, chunk: LogChunk },
+    End { job: JobId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LogPage {
     pub chunks: Vec<LogChunk>,
     /// Pass this back to get what follows. Starts at 0.
@@ -124,6 +139,7 @@ pub struct RetryResponse {
     pub job_id: JobId,
     pub attempt_id: AttemptId,
     pub attempt_number: u32,
+    pub previous_attempt_id: AttemptId,
     pub previous_outcome_unknown: bool,
 }
 
