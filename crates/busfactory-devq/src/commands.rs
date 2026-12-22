@@ -13,10 +13,11 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::resources::parse_bytes;
+use busfactory_devq_core::resources::{format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::{
-    ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
+    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
+    ResourceRequest,
 };
 use serde::Serialize;
 
@@ -277,6 +278,14 @@ async fn act(
                 if let Some(next) = page.next_cursor {
                     eprintln!("devq: more jobs: --cursor {next}");
                 }
+                for w in &page.workers {
+                    say(&format!(
+                        "worker {}: reserved {} of {}",
+                        plain(&w.hostname),
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+                        size(&w.total)
+                    ));
+                }
             }
         }
         Action::Status { job: None } => {
@@ -375,10 +384,40 @@ async fn act(
 
 fn size(r: &ResourceRequest) -> String {
     format!(
-        "{} cpu, {:.1} GiB",
+        "{} cpu, {}",
         r.nano_cpus as f64 / 1e9,
-        r.memory_bytes as f64 / f64::from(1u32 << 30)
+        format_memory(r.memory_bytes)
     )
+}
+
+fn blocker(b: &Blocker) -> String {
+    let cpus = |n: u64| n as f64 / 1e9;
+    let gib = |n: u64| n as f64 / f64::from(1u32 << 30);
+    match b {
+        Blocker::Cpu {
+            wanted_nano_cpus,
+            free_nano_cpus,
+        } => format!(
+            "cpu (wants {}, free {})",
+            cpus(*wanted_nano_cpus),
+            cpus(*free_nano_cpus)
+        ),
+        Blocker::Memory {
+            wanted_bytes,
+            free_bytes,
+        } => format!(
+            "memory (wants {:.1} GiB, free {:.1} GiB)",
+            gib(*wanted_bytes),
+            gib(*free_bytes)
+        ),
+        Blocker::Platform { wanted, node } => {
+            format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
+        }
+        Blocker::NotEligible => "not in this pool".to_string(),
+        Blocker::NotReady { availability } => {
+            format!("not ready ({})", format!("{availability:?}").to_lowercase())
+        }
+    }
 }
 
 fn describe(job: &JobStatus) {
@@ -390,6 +429,19 @@ fn describe(job: &JobStatus) {
     say(&format!("command  {}", plain(&job.request.argv.join(" "))));
     say(&format!("wants    {}", size(&job.request.resources)));
     say(&format!("attempt  {}", job.attempt.number));
+    if let Some(placement) = &job.placement {
+        if let Some(position) = placement.queue_position {
+            say(&format!("queue    number {position}"));
+        }
+        for node in &placement.nodes {
+            let why = if node.blockers.is_empty() {
+                "has room now".to_string()
+            } else {
+                node.blockers.iter().map(blocker).collect::<Vec<_>>().join(", ")
+            };
+            say(&format!("node     {}: {why}", plain(&node.worker)));
+        }
+    }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));
     }
@@ -574,6 +626,7 @@ async fn send(
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
+        platform: job.platform.map(|arch| Platform { arch }),
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,

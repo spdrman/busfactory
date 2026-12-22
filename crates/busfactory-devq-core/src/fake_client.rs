@@ -262,6 +262,7 @@ impl DevqClient for FakeClient {
                     principal: "local".into(),
                     created_at_ms: now,
                     updated_at_ms: now,
+                    placement: None,
                 },
                 logs: Vec::new(),
                 artifacts: Vec::new(),
@@ -305,6 +306,7 @@ impl DevqClient for FakeClient {
             jobs,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
+            workers: Vec::new(),
         })
     }
 

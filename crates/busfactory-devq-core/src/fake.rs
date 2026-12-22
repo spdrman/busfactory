@@ -170,6 +170,12 @@ impl FakeBackend {
         self.lock().removals_fail = fail;
     }
 
+    pub fn add_worker_info(&self, worker: WorkerInfo) {
+        let mut state = self.lock();
+        state.workers.push(worker);
+        state.place();
+    }
+
     pub fn set_unavailable(&self, unavailable: bool) {
         self.lock().unavailable = unavailable;
     }
