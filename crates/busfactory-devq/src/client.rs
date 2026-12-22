@@ -150,9 +150,11 @@ impl HttpClient {
         else {
             return Ok(home);
         };
-        let there = Self::to(config, &moved, "the published address", true);
+        let there = Self::to(config, &moved, "the published address", true)
+            .ok()
+            .filter(|_| config.client.ca_file.is_some() && moved.starts_with("https://"));
         match there {
-            Ok(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
+            Some(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
                 eprintln!(
                     "devq: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory --devq config set client.url {moved}",
                     home.base
@@ -161,7 +163,7 @@ impl HttpClient {
             }
             _ => {
                 eprintln!(
-                    "devq: the coordinator at {} says it moved to {moved}, but that address did not answer with a certificate from your CA and a token that works, so I am staying here",
+                    "devq: the coordinator at {} says it moved to {moved}, but I only follow an https address with client.ca_file set and a certificate from it, so I am staying here",
                     home.base
                 );
                 Ok(home)
