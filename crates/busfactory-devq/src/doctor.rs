@@ -727,6 +727,7 @@ mod tests {
             updated_at_ms,
             hint: None,
             placement: None,
+            retry: None,
         }
     }
 

@@ -270,6 +270,7 @@ impl DevqClient for FakeClient {
                     updated_at_ms: now,
                     hint: None,
                     placement: None,
+                    retry: None,
                 },
                 logs: Vec::new(),
                 artifacts: Vec::new(),

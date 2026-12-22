@@ -120,6 +120,10 @@ pub struct JobRequest {
     pub requires: Vec<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gpus: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_timed_out: bool,
 }
 
 pub fn is_zero(n: &u32) -> bool {

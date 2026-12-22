@@ -73,6 +73,8 @@ fn request() -> JobRequest {
         disk_bytes: None,
         requires: Vec::new(),
         gpus: 0,
+        retries: 0,
+        retry_timed_out: false,
         reserve_memory_bytes: None,
     }
 }
@@ -107,6 +109,7 @@ fn status() -> JobStatus {
         updated_at_ms: 3000,
         hint: None,
         placement: None,
+        retry: None,
     }
 }
 

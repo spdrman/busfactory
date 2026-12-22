@@ -263,6 +263,8 @@ pub struct Limits {
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
     pub disk_floor_bytes: String,
+    pub max_auto_retries: u32,
+    pub max_auto_retries_per_hour: u32,
 }
 
 impl Default for Limits {
@@ -286,6 +288,8 @@ impl Default for Limits {
             max_disk: None,
             disk_floor_percent: 10,
             disk_floor_bytes: "20GiB".into(),
+            max_auto_retries: 2,
+            max_auto_retries_per_hour: 20,
         }
     }
 }
@@ -915,6 +919,8 @@ impl DevqConfig {
                 .into_iter()
                 .collect(),
             gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
+            retries: 0,
+            retry_timed_out: false,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

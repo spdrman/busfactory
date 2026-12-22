@@ -203,6 +203,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             updated_at_ms: ms(10)?,
             hint: None,
             placement: None,
+            retry: None,
         },
         confirmed: r.get(14)?,
     })
