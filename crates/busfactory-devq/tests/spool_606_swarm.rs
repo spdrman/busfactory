@@ -34,6 +34,7 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         constraints: Vec::new(),
         secrets: Vec::new(),
         binds: vec![("/var/lib/devq-spool".into(), "/spool".into())],
+        reserve_memory_bytes: None,
     };
     backend.create(&spec).await.unwrap();
     let sent = api.lock().unwrap().created.remove(0);
