@@ -56,6 +56,20 @@ pub struct Report {
     nodes: Vec<Node>,
 }
 
+fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            worker
+                .gpus
+                .problem
+                .iter()
+                .chain(&worker.gpus.unhealthy)
+                .map(|why| check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()))
+        })
+        .collect()
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     Check {
         check: name.into(),
@@ -322,11 +336,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
-    for worker in seen.iter().flat_map(|s| &s.workers) {
-        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
-            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
-        }
-    }
+    let reported: Vec<WorkerInfo> = seen.iter().flat_map(|s| s.workers.clone()).collect();
+    checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
     match (explained, seen) {

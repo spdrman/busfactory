@@ -54,8 +54,20 @@ A failed query, or fewer cards than expected, marks the node's cards unhealthy. 
 
 Jobs already running on the node are not touched.
 
+## Proving the probe on MARS
+
+This is the run that has not been done yet, in the order to do it. The coordinator side (what a failed or short report does to placement, the operator-only endpoint, the doctor warning) is covered by tests; what is left needs the card.
+
+1. `busfactory --devq probe --node <id> --gpu-image 192.168.0.10:5000/devq-rust:1 --gpu-expect 1 --once`, then `busfactory --devq workers` shows `0/1` with no problem text.
+2. Same with `--gpu-expect 2`: `workers` and `doctor` name the shortage, a `--gpus 1` job stays `queued` with `mars gpu probe failed: ...`, a CPU job still runs.
+3. Same with `--gpu-image` set to an image that is not on the node: the query fails, same result.
+4. Report with `--gpu-expect 1` again: the queued job goes.
+5. Paste the outputs below.
+
+Running the probe from the guard service (today a plain `alpine` `sleep infinity` service) is not done: it needs the engine socket and the `busfactory` binary in that service, and I want to see it on MARS first.
+
 ## What is proven
 
-The parsing of the card list, the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
+The parsing of the card list, the doctor warning for a failed or short card, the operator-only report over HTTP (a runner token is refused and nothing changes), the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
 
 The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.
