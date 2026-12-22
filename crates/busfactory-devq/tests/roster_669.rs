@@ -4,10 +4,10 @@ use async_trait::async_trait;
 use busfactory_devq::audit;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::roster::{Member, NodeChange, Standing};
+use busfactory_devq::roster::{Member, NodeChange, RoleChange, Standing};
 use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
 use busfactory_devq_core::clock::FakeClock;
-use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::config::{DevqConfig, Role};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::report::LogChunk;
 use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
@@ -48,6 +48,7 @@ struct Scripted {
     workers: Mutex<Vec<WorkerInfo>>,
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
+    roles: Mutex<Vec<(String, Role)>>,
 }
 
 #[async_trait]
@@ -84,6 +85,9 @@ impl Backend for Scripted {
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
         self.dropped.lock().unwrap().push(hostname.to_owned());
         Ok(())
+    }
+    fn set_node_roles(&self, roles: Vec<(String, Role)>) {
+        *self.roles.lock().unwrap() = roles;
     }
 }
 
@@ -135,6 +139,7 @@ fn rig(expected: &[&str], grace_s: u64, workers: Vec<WorkerInfo>) -> Rig {
         workers: Mutex::new(workers),
         restored: Mutex::default(),
         dropped: Mutex::default(),
+        roles: Mutex::default(),
     });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -243,6 +248,7 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
         workers: Mutex::new(vec![worker("HIGARA", &[NO_LABEL])]),
         restored: Mutex::default(),
         dropped: Mutex::default(),
+        roles: Mutex::default(),
     });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -279,4 +285,125 @@ async fn only_an_operator_changes_a_node_and_the_name_must_be_a_host_name() {
     assert!(rig.coordinator.set_node(&operator(), "MARS; rm", &change).await.is_err());
     assert_eq!(standing_of(&rig, "MARS"), Standing::In);
     assert!(rig.backend.dropped.lock().unwrap().is_empty());
+}
+
+fn role_of(rig: &Rig, host: &str) -> Option<Role> {
+    rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname.eq_ignore_ascii_case(host)).and_then(|m| m.role)
+}
+
+fn role_change(role: Role) -> RoleChange {
+    RoleChange { role, why: "runs the registry".into() }
+}
+
+#[test]
+fn node_role_is_a_devq_action_with_a_name_a_role_and_a_reason() {
+    use busfactory_devq::cli::{Action, DevqCli, NodeAction};
+    use clap::Parser;
+    let cli = DevqCli::try_parse_from(["devq", "node", "role", "HIGARA", "control", "--why", "registry"]).unwrap();
+    match cli.action {
+        Some(Action::Node(NodeAction::Role { name, role, why })) => {
+            assert_eq!((name.as_str(), role, why.as_str()), ("HIGARA", Role::Control, "registry"))
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(DevqCli::try_parse_from(["devq", "node", "role", "HIGARA", "boss"]).is_err());
+}
+
+#[tokio::test]
+async fn a_node_has_no_role_in_the_roster_until_one_is_set() {
+    let rig = rig(&["HIGARA", "MARS"], GRACE_S, Vec::new());
+    assert_eq!(role_of(&rig, "HIGARA"), None);
+    assert_eq!(role_of(&rig, "MARS"), None);
+}
+
+#[tokio::test]
+async fn setting_a_role_keeps_who_and_why_writes_the_audit_and_leaves_other_nodes_alone() {
+    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![worker("HIGARA", &[]), worker("MARS", &[])]);
+    rig.coordinator.set_role(&operator(), "MARS", &role_change(Role::Worker)).await.unwrap();
+    assert_eq!(role_of(&rig, "MARS"), Some(Role::Worker));
+    assert_eq!(role_of(&rig, "HIGARA"), None);
+    let member = rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname == "MARS").unwrap();
+    assert_eq!((member.standing, member.actor.as_str()), (Standing::In, "rom"));
+    let trail: Vec<String> = rig
+        .coordinator
+        .audit_since(0)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "node_role")
+        .map(|e| format!("{} {} {}", e.actor, e.subject, e.detail["role"]))
+        .collect();
+    assert_eq!(trail, ["rom MARS \"worker\""]);
+}
+
+#[tokio::test]
+async fn making_an_added_node_a_control_node_takes_it_out_of_the_roster_and_drops_its_label() {
+    let rig = rig(&["HIGARA", "MARS"], GRACE_S, vec![worker("HIGARA", &[]), worker("MARS", &[])]);
+    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
+    assert_eq!(role_of(&rig, "HIGARA"), Some(Role::Control));
+    assert_eq!(standing_of(&rig, "HIGARA"), Standing::Out);
+    assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);
+    assert!(rig.coordinator.config().node_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
+}
+
+#[tokio::test]
+async fn a_control_node_cannot_be_added_back_until_it_is_made_a_worker() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
+    let add = NodeChange { standing: Standing::In, why: "x".into() };
+    assert!(rig.coordinator.set_node(&operator(), "HIGARA", &add).await.is_err());
+    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap();
+    rig.coordinator.set_node(&operator(), "HIGARA", &add).await.unwrap();
+    assert_eq!(standing_of(&rig, "HIGARA"), Standing::In);
+}
+
+#[tokio::test]
+async fn a_worker_role_on_the_node_that_runs_the_coordinator_needs_a_reserve() {
+    let mut host = worker("HIGARA", &[]);
+    host.hosts_coordinator = true;
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), host]);
+    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap_err();
+    assert!(refused.message.contains("server.reserve"), "{}", refused.message);
+    assert_eq!(role_of(&rig, "HIGARA"), None);
+}
+
+#[tokio::test]
+async fn only_an_operator_sets_a_role_and_the_name_must_be_a_host_name() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
+    let guest = Principal { name: "alice".into(), operator: false };
+    assert!(rig.coordinator.set_role(&guest, "MARS", &role_change(Role::Control)).await.is_err());
+    assert!(rig.coordinator.set_role(&operator(), "MARS; rm", &role_change(Role::Control)).await.is_err());
+    assert_eq!(role_of(&rig, "MARS"), None);
+    assert!(rig.backend.dropped.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_role_set_in_the_roster_survives_a_restart_and_wins_over_the_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let open = |role_in_file: Option<Role>| {
+        let clock = Arc::new(FakeClock::at(1_000_000));
+        let mut config = DevqConfig::default();
+        config.server.state_dir = state.clone();
+        config.pool.expected_workers = strings(&["MARS"]);
+        if let Some(role) = role_in_file {
+            config.nodes.entry("HIGARA".into()).or_default().role = Some(role);
+        }
+        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        Coordinator::open(config, None, backend, clock).unwrap()
+    };
+    let first = open(None);
+    first.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
+    drop(first);
+    let second = open(Some(Role::Worker));
+    assert!(second.config().node_roles().any(|(name, role)| name == "HIGARA" && role == Role::Control));
+    let members = second.roster().unwrap();
+    assert_eq!(members.iter().find(|m| m.hostname == "HIGARA").unwrap().role, Some(Role::Control));
+}
+
+#[tokio::test]
+async fn the_swarm_is_told_the_roles_on_the_next_pass() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.backend.roles.lock().unwrap(), [("HIGARA".to_owned(), Role::Control)]);
 }
