@@ -89,6 +89,7 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
         runtime
             .block_on(swarm.drop_label(name))
             .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        crate::nodes::set_removed(&config.server.state_dir, name, true)?;
         match &path {
             Some(file) => crate::nodes::remove_from_config(file, name),
             None => Ok(false),

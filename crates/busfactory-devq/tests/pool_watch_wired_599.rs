@@ -141,6 +141,36 @@ async fn a_node_taken_out_of_the_expected_list_is_not_restored() {
     assert!(rig.scripted.restored.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded_even_with_the_old_config() {
+    let rig = rig(&["HIGARA", "MARS"], true, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
+    busfactory_devq::nodes::set_removed(&rig._dir.path().join("state"), "HIGARA", true).unwrap();
+    rig.coordinator.reconcile().await.unwrap();
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
+    assert!(rig.coordinator.workers().await.degraded.is_empty());
+}
+
+#[tokio::test]
+async fn a_removed_node_that_gets_its_label_back_by_hand_is_expected_again() {
+    let rig = rig(&["HIGARA"], true, vec![worker("HIGARA", Availability::Ready, &[])]);
+    let state = rig._dir.path().join("state");
+    busfactory_devq::nodes::set_removed(&state, "HIGARA", true).unwrap();
+    rig.coordinator.reconcile().await.unwrap();
+    assert!(busfactory_devq::nodes::removed(&state).is_empty());
+}
+
+#[test]
+fn node_remove_keeps_the_comments_of_the_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "# the pool\n[pool]\nexpected_workers = [\"HIGARA\", \"MARS\"] # both\n\n# limits\n[limits]\nretention_days = 3\n").unwrap();
+    assert!(remove_from_config(&path, "MARS").unwrap());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("# the pool") && text.contains("# limits") && text.contains("# both"), "{text}");
+    assert!(!text.contains("MARS"));
+}
+
 #[test]
 fn node_remove_is_a_devq_action_with_a_name() {
     use busfactory_devq::cli::{Action, DevqCli, NodeAction};

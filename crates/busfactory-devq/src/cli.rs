@@ -116,8 +116,7 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
-    /// A node of the pool
-    #[command(subcommand)]
+    #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
@@ -209,7 +208,7 @@ pub enum Action {
 
 #[derive(Subcommand, Debug)]
 pub enum NodeAction {
-    /// Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers
+    #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
     Remove { name: String },
 }
 

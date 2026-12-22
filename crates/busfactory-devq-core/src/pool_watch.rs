@@ -109,14 +109,14 @@ pub fn guard_without_label(workers: &[WorkerInfo], guard_services: &[String]) ->
 }
 
 pub fn without_expected(config: &str, name: &str) -> Result<String, DevqError> {
-    let mut table: toml::Table = config
+    let mut doc: toml_edit::DocumentMut = config
         .parse()
         .map_err(|e| DevqError::new(ErrorCode::InvalidConfig, format!("devq config: {e}")))?;
-    let Some(list) = table
+    let Some(list) = doc
         .get_mut("pool")
-        .and_then(toml::Value::as_table_mut)
+        .and_then(toml_edit::Item::as_table_like_mut)
         .and_then(|pool| pool.get_mut("expected_workers"))
-        .and_then(toml::Value::as_array_mut)
+        .and_then(toml_edit::Item::as_array_mut)
     else {
         return Ok(config.to_owned());
     };
@@ -125,5 +125,5 @@ pub fn without_expected(config: &str, name: &str) -> Result<String, DevqError> {
     if list.len() == before {
         return Ok(config.to_owned());
     }
-    toml::to_string_pretty(&table).map_err(|e| DevqError::new(ErrorCode::InvalidConfig, e.to_string()))
+    Ok(doc.to_string())
 }

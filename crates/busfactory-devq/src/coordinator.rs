@@ -1303,7 +1303,7 @@ impl Coordinator {
             gone,
             pool_now,
             pool_peak_24h,
-            degraded: busfactory_devq_core::pool_watch::degraded(&self.config.pool.expected_workers, &seen),
+            degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
         }
     }
 
