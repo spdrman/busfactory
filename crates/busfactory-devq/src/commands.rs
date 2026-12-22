@@ -279,7 +279,15 @@ async fn act(
                 }
             }
         }
-        Action::Status { job } => {
+        Action::Status { job: None } => {
+            let pool = client.pool_status().await?;
+            if json {
+                say_json(&pool);
+            } else {
+                say(&plain(&pool.render()));
+            }
+        }
+        Action::Status { job: Some(job) } => {
             let status = client.status(job).await?;
             if json {
                 say_json(&status);
@@ -350,6 +358,14 @@ async fn act(
                         plain(&w.ineligible_reasons.join("; "))
                     ));
                 }
+                for gone in &reply.gone {
+                    say(&plain(&gone.describe()));
+                }
+                say(&format!(
+                    "pool now {}, most in the last 24h {}",
+                    size(&reply.pool_now),
+                    size(&reply.pool_peak_24h)
+                ));
             }
         }
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),

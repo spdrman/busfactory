@@ -87,11 +87,7 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     let mut takers = Vec::new();
     for worker in workers {
         let platform = worker.platform;
-        let why = if worker.eligible {
-            Vec::new()
-        } else {
-            vec!["not eligible (run doctor on the manager for the reason)".into()]
-        };
+        let why = worker.ineligible_reasons.clone();
         let n = node(worker, why);
         if n.not_taking_jobs.is_empty() {
             takers.push(platform);
@@ -101,8 +97,35 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     (nodes, takers)
 }
 
-fn services_check(_services: &[PoolService]) -> Check {
-    check("pool services", Verdict::Ok, "")
+fn services_check(services: &[PoolService]) -> Check {
+    let down: Vec<String> = services
+        .iter()
+        .filter(|s| s.running == 0)
+        .map(|s| format!("{} has no running task ({})", s.name, s.failed.join("; ")))
+        .collect();
+    let shaky: Vec<String> = services
+        .iter()
+        .filter(|s| s.running > 0 && !s.failed.is_empty())
+        .map(|s| format!("{} has failed tasks behind it ({})", s.name, s.failed.join("; ")))
+        .collect();
+    if !down.is_empty() {
+        check("pool services", Verdict::Fail, down.join("; "))
+    } else if !shaky.is_empty() {
+        check("pool services", Verdict::Warn, shaky.join("; "))
+    } else if services.is_empty() {
+        check(
+            "pool services",
+            Verdict::Warn,
+            "no registry or guard service found",
+        )
+    } else {
+        let names: Vec<&str> = services.iter().map(|s| s.name.as_str()).collect();
+        check(
+            "pool services",
+            Verdict::Ok,
+            format!("{} running", names.join(", ")),
+        )
+    }
 }
 
 async fn examine(config: &DevqConfig) -> Report {
@@ -156,6 +179,12 @@ async fn examine(config: &DevqConfig) -> Report {
     });
 
     let mut nodes = Vec::new();
+    if local.is_ok() {
+        checks.push(match timed(swarm.pool_services()).await {
+            Ok(services) => services_check(&services),
+            Err(e) => check("pool services", Verdict::Fail, e),
+        });
+    }
     let explained = match &local {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
@@ -173,15 +202,11 @@ async fn examine(config: &DevqConfig) -> Report {
             }
         }
         (_, Some(reply)) => {
-            for worker in reply.workers {
-                let platform = worker.platform;
-                let why = worker.ineligible_reasons.clone();
-                let n = node(worker, why);
-                if n.not_taking_jobs.is_empty() {
-                    takers.push(platform);
-                }
-                nodes.push(n);
+            if !reply.gone.is_empty() {
+                let gone: Vec<String> = reply.gone.iter().map(|g| g.describe()).collect();
+                checks.push(check("gone nodes", Verdict::Warn, gone.join("; ")));
             }
+            (nodes, takers) = from_coordinator(reply.workers);
         }
         (Some(Err(e)), None) => checks.push(check("nodes", Verdict::Fail, e)),
         (None, None) => {}

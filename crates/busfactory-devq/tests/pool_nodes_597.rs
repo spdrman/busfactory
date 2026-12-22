@@ -84,6 +84,7 @@ async fn every_change_in_membership_is_logged_597() {
     );
 
     pool.backend.remove_worker("watched-1");
+    pool.clock.advance(60_000);
     pool.tick().await;
     let text = logged();
     assert!(
@@ -92,6 +93,7 @@ async fn every_change_in_membership_is_logged_597() {
     );
 
     pool.backend.add_worker("watched-1", size(4, 8));
+    pool.clock.advance(60_000);
     pool.tick().await;
     assert!(logged().contains("node returned"));
 }

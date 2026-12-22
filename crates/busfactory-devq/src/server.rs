@@ -236,7 +236,8 @@ impl Api {
             Ok(reply) => reply,
             Err(mut error) => {
                 let correlation = AttemptId::new().to_string();
-                tracing::info!(%method, %path, code = %error.code.as_str(), message = %error.message, %correlation, "request refused");
+                let reason = error.message.replace(['\n', '\r'], " ");
+                tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 json(status_of(error.code), &error)
             }
@@ -282,6 +283,21 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
+            (&Method::GET, ["metrics"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(
+                        ErrorCode::PermissionDenied,
+                        "the metrics are for operators",
+                    ));
+                }
+                let mut reply = bytes(c.pool_status().await.prometheus());
+                reply.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    header::HeaderValue::from_static("text/plain; version=0.0.4"),
+                );
+                Ok(reply)
+            }
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;
                 let mut reply = bytes(Bytes::new());

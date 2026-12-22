@@ -506,7 +506,57 @@ impl SwarmBackend {
     }
 
     pub async fn pool_services(&self) -> Result<Vec<PoolService>, BackendError> {
-        Ok(Vec::new())
+        use models::TaskState as S;
+        let services = self
+            .docker()
+            .await?
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?;
+        let tasks = self.tasks(None).await?;
+        let mut found: Vec<PoolService> = services
+            .into_iter()
+            .filter_map(|service| {
+                let id = service.id?;
+                let spec = service.spec?;
+                let name = spec.name?;
+                let labels = spec.labels.unwrap_or_default();
+                let guard = labels.get("devq.guard").is_some_and(|v| v == "true");
+                if !guard && !(name.starts_with("devq-") && !self.ours(Some(&labels))) {
+                    return None;
+                }
+                let own: Vec<&Task> = tasks
+                    .iter()
+                    .filter(|t| t.service_id.as_deref() == Some(id.as_str()))
+                    .collect();
+                let running = own
+                    .iter()
+                    .filter(|t| state_of(t) == Some(S::RUNNING))
+                    .count();
+                let mut failed: Vec<String> = Vec::new();
+                for task in own
+                    .iter()
+                    .filter(|t| matches!(state_of(t), Some(S::FAILED | S::REJECTED | S::ORPHANED)))
+                {
+                    let why = task
+                        .status
+                        .as_ref()
+                        .and_then(|s| s.err.clone())
+                        .filter(|e| !e.is_empty())
+                        .unwrap_or_else(|| "failed".to_string());
+                    if !failed.contains(&why) {
+                        failed.push(why);
+                    }
+                }
+                Some(PoolService {
+                    name,
+                    running: u32::try_from(running).unwrap_or(u32::MAX),
+                    failed,
+                })
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(found)
     }
 
     /// Asks the image's registry, through the manager, whether the pinned image is there.
