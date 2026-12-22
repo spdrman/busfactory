@@ -41,6 +41,7 @@ fn pool(workers: &[(&str, &[&str])]) -> Pool {
             (*id).into(),
             Node {
                 labels: labels.iter().map(|l| (*l).into()).collect(),
+                ..Node::default()
             },
         );
     }

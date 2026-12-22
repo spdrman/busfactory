@@ -190,6 +190,10 @@ ca_file = "/home/me/.config/devq/ca.crt"
 
 Image aliases are approved on the coordinator only; the client just names one.
 
+The open devq screen and `busfactory mcp --devq` read this file again whenever it, the token file or the CA file changes, so a fixed config or a rotated token needs no restart. When a key is missing the error names the file it looked in. A team with more than one pool adds `[coordinators.lab]` tables (same keys as `[client]`) and picks one with `--coordinator lab` (also on `busfactory doctor --devq` and `busfactory mcp --devq`).
+
+Label a node `devq.host=mercury` and the workers list shows that name beside the Swarm hostname (a Colima VM is `colima`, Docker Desktop `docker-desktop`), with the CPU architecture in its own column. A drained or paused node says so, with the text of a `devq.reason` label when it has one.
+
 `tools/devq-build.sh` makes a Linux binary. For another system build from source; I haven't qualified a non-Linux client.
 
 ## 7. Check it

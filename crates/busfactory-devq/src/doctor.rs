@@ -18,7 +18,7 @@ use busfactory_devq_core::{
 };
 use serde::Serialize;
 
-use crate::client::HttpClient;
+use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
 use crate::swarm::{PoolService, SwarmBackend};
 
 /// How long one question may take.
@@ -50,7 +50,7 @@ struct Node {
 }
 
 #[derive(Serialize)]
-struct Report {
+pub struct Report {
     ok: bool,
     checks: Vec<Check>,
     nodes: Vec<Node>,
@@ -159,23 +159,55 @@ fn services_check(services: &[PoolService]) -> Check {
     }
 }
 
-async fn examine(config: &DevqConfig) -> Report {
+pub async fn examine(config: &DevqConfig) -> Report {
     let mut checks = Vec::new();
 
     // What a client of this pool sees.
     let mut seen = None;
+    let mut pool_images = None;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
             checks.push(check("client", Verdict::Ok, "URL and token file read"));
             match tokio::time::timeout(PROBE, client.workers()).await {
                 Ok(Ok(reply)) => {
+                    let (url, source) =
+                        coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
                     checks.push(check(
                         "coordinator",
                         Verdict::Ok,
-                        format!("answers at {}", config.client.url),
+                        format!("answers at {url} ({source})"),
                     ));
+                    if let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, client.pointer()).await {
+                        if let Some(moved) = pointer.url.filter(|moved| {
+                            moved.trim_end_matches('/') != url.trim_end_matches('/')
+                        }) {
+                            checks.push(check(
+                                "discovery",
+                                Verdict::Warn,
+                                format!(
+                                    "the coordinator of pool {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
+                                    pointer.pool
+                                ),
+                            ));
+                        }
+                    }
                     seen = Some(reply);
+                    if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
+                        match queue.warning() {
+                            Some(warning) => checks.push(check("queue", Verdict::Warn, warning)),
+                            None => checks.push(check(
+                                "queue",
+                                Verdict::Ok,
+                                format!("{} queued", queue.queued),
+                            )),
+                        }
+                    }
+                    pool_images = tokio::time::timeout(PROBE, client.images())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .map(|r| r.images);
                     let mut jobs = Vec::new();
                     for state in [
                         JobState::Submitted,
@@ -258,6 +290,11 @@ async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
+    for worker in seen.iter().flat_map(|s| &s.workers) {
+        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
+            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
+        }
+    }
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
     match (explained, seen) {
@@ -305,7 +342,8 @@ async fn examine(config: &DevqConfig) -> Report {
     }
 
     // The registry is asked through the local manager, which is what pulls the image.
-    if config.images.is_empty() {
+    let approved = pool_images.as_ref().unwrap_or(&config.images);
+    if approved.is_empty() {
         let verdict = if local.is_ok() || !managed_elsewhere {
             Verdict::Fail
         } else {
@@ -314,10 +352,49 @@ async fn examine(config: &DevqConfig) -> Report {
         checks.push(check(
             "images",
             verdict,
-            "no image is approved: add [images.<alias>] to the config",
+            "no image is approved: add [images.<alias>] to the coordinator's config",
         ));
+    } else if pool_images.is_some() {
+        let names: Vec<&str> = approved.keys().map(String::as_str).collect();
+        checks.push(check(
+            "images",
+            Verdict::Ok,
+            format!("the coordinator approves {}", names.join(", ")),
+        ));
+        let drifted: Vec<&str> = config
+            .images
+            .iter()
+            .filter(|(alias, image)| approved.get(*alias) != Some(*image))
+            .map(|(alias, _)| alias.as_str())
+            .collect();
+        if !drifted.is_empty() {
+            checks.push(check(
+                "images drift",
+                Verdict::Warn,
+                format!(
+                    "[images] in this config differ from the coordinator's for {}; remove them, the coordinator's list is used",
+                    drifted.join(", ")
+                ),
+            ));
+        }
     }
-    for (alias, image) in &config.images {
+    for (name, profile) in &config.profiles {
+        let Some(alias) = profile.image.as_deref() else {
+            continue;
+        };
+        if !approved.is_empty() && !approved.contains_key(alias) {
+            let names: Vec<&str> = approved.keys().map(String::as_str).collect();
+            checks.push(check(
+                format!("profile {name}"),
+                Verdict::Fail,
+                format!(
+                    "image {alias:?} is not approved by the pool; it approves {}",
+                    names.join(", ")
+                ),
+            ));
+        }
+    }
+    for (alias, image) in approved {
         let name = format!("image {alias}");
         if local.is_err() {
             checks.push(check(
@@ -424,14 +501,19 @@ async fn examine(config: &DevqConfig) -> Report {
 
 /// Exit 0 when nothing failed, [`exit::INFRASTRUCTURE`] when something did, and
 /// [`exit::VALIDATION`] for a config that cannot be read.
-pub fn run(config: Option<&Path>, json: bool) -> u8 {
-    let loaded = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        Ok(runtime.block_on(examine(&config)))
-    });
+pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let loaded = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
+        })
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            Ok(runtime.block_on(examine(&config)))
+        });
     let report = match loaded {
         Ok(report) => report,
         Err(e) => {
@@ -494,9 +576,13 @@ mod tests {
             reserved: None,
             observed_at_ms: 0,
             labels: Vec::new(),
+            gpus: Default::default(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,
+            host: None,
+            availability_reason: None,
+            disk: None,
             load: None,
         }
     }

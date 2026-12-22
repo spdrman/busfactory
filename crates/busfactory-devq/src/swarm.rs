@@ -26,11 +26,12 @@ use bollard::query_parameters::{
 use bollard::Docker;
 use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, Snapshot, TaskState, LABEL_MANAGED, LABEL_POOL,
+    ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
+use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
@@ -171,6 +172,14 @@ fn observation(
         message,
         // The flag stays on the worker; the runner reads it there (#416).
         oom_killed: None,
+        gpus: task
+            .and_then(|t| t.assigned_generic_resources.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.named_resource_spec.as_ref())
+            .filter(|r| r.kind.as_deref() == Some(GPU_RESOURCE))
+            .filter_map(|r| r.value.clone())
+            .collect(),
     }
 }
 
@@ -521,6 +530,12 @@ impl SwarmBackend {
                     Some(NodeState::DOWN | NodeState::DISCONNECTED) => Availability::Down,
                     _ => Availability::Unknown,
                 };
+                let spec_availability = match spec.availability {
+                    Some(NodeSpecAvailabilityEnum::DRAIN) => Some("drain"),
+                    Some(NodeSpecAvailabilityEnum::PAUSE) => Some("pause"),
+                    _ => None,
+                };
+                let labels = spec.labels.clone().unwrap_or_default();
                 let mut guarded = ResourceRequest::default();
                 let mut reserved = ResourceRequest::default();
                 for task in tasks.iter().filter(|t| t.node_id.as_ref() == Some(&id)) {
@@ -537,6 +552,23 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
+                let advertised: i64 = has
+                    .generic_resources
+                    .iter()
+                    .flatten()
+                    .map(|r| {
+                        let counted = r
+                            .discrete_resource_spec
+                            .as_ref()
+                            .filter(|d| d.kind.as_deref() == Some(GPU_RESOURCE))
+                            .and_then(|d| d.value);
+                        let named = r
+                            .named_resource_spec
+                            .as_ref()
+                            .filter(|n| n.kind.as_deref() == Some(GPU_RESOURCE));
+                        counted.unwrap_or_else(|| i64::from(named.is_some()))
+                    })
+                    .sum();
                 let guard_service = guarded;
                 let is_local = local_node == Some(&id);
                 let guarded = held_back(guard_service, self.reserve, is_local);
@@ -574,7 +606,14 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    host: labels.get("devq.host").cloned(),
+                    availability_reason: availability_reason(spec_availability, &labels),
+                    disk: disk_from_labels(&labels),
                     labels: Vec::new(),
+                    gpus: Gpus {
+                        total: u32::try_from(advertised).unwrap_or(0),
+                        ..Gpus::default()
+                    },
                     load: None,
                     held_back: None,
                     guard: Some(guard_service),
@@ -890,6 +929,17 @@ impl Backend for SwarmBackend {
                     reservations: Some(ResourceObject {
                         nano_cpus: Some(nano_cpus),
                         memory_bytes: Some(reserved_memory),
+                        generic_resources: (spec.gpus > 0).then(|| {
+                            vec![models::GenericResourcesInner {
+                                discrete_resource_spec: Some(
+                                    models::GenericResourcesInnerDiscreteResourceSpec {
+                                        kind: Some(GPU_RESOURCE.into()),
+                                        value: Some(i64::from(spec.gpus)),
+                                    },
+                                ),
+                                named_resource_spec: None,
+                            }]
+                        }),
                         ..Default::default()
                     }),
                     // Without this a job gets as much swap again as its memory limit.

@@ -70,7 +70,9 @@ fn request() -> JobRequest {
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        disk_bytes: None,
         requires: Vec::new(),
+        gpus: 0,
         reserve_memory_bytes: None,
     }
 }
@@ -195,7 +197,11 @@ fn api_bodies() {
                 },
                 reserved: None,
                 observed_at_ms: 4000,
+                host: None,
+                availability_reason: None,
+                disk: None,
                 labels: Vec::new(),
+                gpus: Default::default(),
                 guard: None,
                 held_back: None,
                 hosts_coordinator: false,

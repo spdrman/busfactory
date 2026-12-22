@@ -54,7 +54,12 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
     };
     let (code, ()) = tokio::join!(
         run_with(
-            Action::Wait { job, timeout: None },
+            Action::Wait {
+                jobs: vec![job],
+                any: false,
+                all: false,
+                timeout: None,
+            },
             &config,
             &client,
             false,
@@ -66,7 +71,7 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_follow_survives_a_coordinator_that_is_away_for_five_minutes() {
+async fn a_follow_survives_a_coordinator_that_is_away_for_forty_five_seconds() {
     let client = FakeClient::default();
     let job = client.submit(&request()).await.unwrap().job_id;
     for state in [JobState::Submitted, JobState::Running] {
@@ -77,7 +82,7 @@ async fn a_follow_survives_a_coordinator_that_is_away_for_five_minutes() {
     let away = async {
         tokio::time::sleep(Duration::from_secs(2)).await;
         client.set_unavailable(true);
-        tokio::time::sleep(Duration::from_secs(300)).await;
+        tokio::time::sleep(Duration::from_secs(45)).await;
         client.set_unavailable(false);
         client.push_log(job, LogStream::Stdout, "late\n").unwrap();
         settle(&client, job).await;

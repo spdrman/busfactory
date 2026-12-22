@@ -128,6 +128,9 @@ pub async fn attempt() -> Result<u8, String> {
                     if let Some(err) = child.stderr.take() {
                         readers.push(tokio::spawn(read(LogStream::Stderr, err, send.clone())));
                     }
+                    if let Some(line) = assigned_gpus(std::env::vars()) {
+                        let _ = send.try_send((LogStream::Stderr, line));
+                    }
                     drop(send);
                     let spool = Arc::new(Mutex::new(Spool::create(&dir.join("spool"))?));
                     let news = Arc::new(Notify::new());
@@ -395,6 +398,16 @@ async fn fetch_tree(
     .map_err(|e| Unready::Invalid(e.message))
 }
 
+fn assigned_gpus(vars: impl Iterator<Item = (String, String)>) -> Option<String> {
+    let mut cards: Vec<String> = vars
+        .filter(|(name, value)| name.starts_with("DOCKER_RESOURCE_") && !value.is_empty())
+        .map(|(_, value)| value)
+        .collect();
+    cards.sort();
+    (!cards.is_empty()).then(|| format!("devq: GPU {}\n", cards.join(", ")))
+}
+
+/// The argv as it was given, with no shell, in its own process group.
 fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, String> {
     let root = source.canonicalize().map_err(|e| e.to_string())?;
     let cwd = root

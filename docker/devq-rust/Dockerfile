@@ -4,6 +4,7 @@ ARG TOOLCHAINS="1.89 1.99"
 FROM ${BASE} AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY .cargo ./.cargo
 COPY crates ./crates
 RUN cargo build --release --locked -p busfactory-devq-runner
 

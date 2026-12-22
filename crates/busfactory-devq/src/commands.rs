@@ -1,5 +1,3 @@
-//! The client actions of `busfactory --devq` (#414, #418). `--json` puts the API's own bodies on
-//! stdout; everything else, the output of a `run` included, goes to stderr.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -7,32 +5,34 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, MAX_LOG_PAGE_BYTES,
+    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    MAX_LOG_PAGE_BYTES,
     MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
+use busfactory_devq_core::config::{
+    discover, parse_duration_seconds, unknown_image_alias, DevqConfig, JobSpec,
+};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
-use busfactory_devq_core::worker::NodeLoad;
+use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
+use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
-    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
-    ResourceRequest,
+    Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
+    Platform, ResourceRequest,
 };
 use serde::Serialize;
 
-use crate::cli::{Action, ArtifactsAction, JobArgs};
+use crate::cli::{Action, ArtifactsAction, JobArgs, PlatformChoice};
 use crate::client::{download_artifact, HttpClient};
 use crate::register;
 
 const RECONNECT: Duration = Duration::from_secs(60);
-/// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
 
-/// One line of output. A closed pipe (`| head`) ends nothing.
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
@@ -41,14 +41,12 @@ fn say_json(body: &impl Serialize) {
     say(&serde_json::to_string(body).unwrap_or_default());
 }
 
-/// Job text on a terminal: argv and engine messages may carry escape sequences.
 fn plain(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-/// Reports a failure on stderr, as JSON when asked, and gives its exit status.
 fn failed(error: &DevqError, json: bool) -> u8 {
     if json {
         eprintln!("{}", serde_json::to_string(error).unwrap_or_default());
@@ -81,32 +79,47 @@ pub async fn run_with(
 }
 
 /// Runs one of the client actions; `cli::run` keeps `serve`.
-pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
-    let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        runtime.block_on(async {
-            let client = HttpClient::connect(&config)?;
-            if let Action::Probe {
-                node,
-                interval,
-                once,
-            } = &action
-            {
-                return probe(&client, node, Path::new("/proc"), *interval, *once).await;
-            }
-            act(
-                action,
-                &config,
-                &client,
-                json,
-                &busfactory_control::default_runtime_dir(),
-            )
-            .await
+pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let outcome = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
         })
-    });
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            runtime.block_on(async {
+                let client = HttpClient::connect_following(&config).await?;
+                if let Action::Probe {
+                    node,
+                    interval,
+                    once,
+                    gpu_image,
+                    gpu_expect,
+                } = &action
+                {
+                    let cards = gpu_image
+                        .as_ref()
+                        .map(|image| crate::gpu_probe::DockerCards {
+                            image: image.clone(),
+                        });
+                    let gpu = cards
+                        .as_ref()
+                        .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
+                    return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
+                }
+                act(
+                    action,
+                    &config,
+                    &client,
+                    json,
+                    &busfactory_control::default_runtime_dir(),
+                )
+                .await
+            })
+        });
     outcome.unwrap_or_else(|e| failed(&e, json))
 }
 
@@ -402,37 +415,8 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
-                say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND{}",
-                    "WORKER",
-                    "STATE",
-                    "ELIGIBLE",
-                    "CAPACITY",
-                    "RESERVED",
-                    if labelled { "  LABELS" } else { "" }
-                ));
-                for w in &reply.workers {
-                    say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}{}",
-                        plain(&w.hostname),
-                        format!("{:?}", w.availability).to_lowercase(),
-                        if w.eligible { "yes" } else { "no" },
-                        size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
-                        if let Some(why) = w.held_back.as_deref() {
-                            format!("held back: {why}")
-                        } else if w.ineligible_reasons.is_empty() {
-                            w.bound().unwrap_or_default()
-                        } else {
-                            plain(&w.ineligible_reasons.join("; "))
-                        },
-                        if labelled {
-                            format!("  {}", plain(&w.labels.join(",")))
-                        } else {
-                            String::new()
-                        }
-                    ));
+                for line in worker_lines(&reply) {
+                    say(&line);
                 }
                 for gone in &reply.gone {
                     say(&plain(&gone.describe()));
@@ -444,7 +428,34 @@ async fn act(
                 ));
             }
         }
+        Action::Queue => {
+            let reply = client.queue().await?;
+            if json {
+                say_json(&reply);
+            } else {
+                say(&format!(
+                    "{} queued, {} running or starting (the pool accepts {} unfinished jobs, {} per project)",
+                    reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
+                ));
+                for p in &reply.profiles {
+                    say(&format!(
+                        "{:<16}  {:>4} queued  oldest {}s",
+                        plain(&p.profile),
+                        p.queued,
+                        p.oldest_wait_ms / 1000
+                    ));
+                }
+                if let Some(head) = &reply.head {
+                    say("head of the queue:");
+                    say_nodes(head);
+                }
+                if let Some(warning) = reply.warning() {
+                    say(&format!("warning: {warning}"));
+                }
+            }
+        }
         Action::Serve
+        | Action::Config(_)
         | Action::Tune
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
@@ -464,6 +475,67 @@ async fn act(
     Ok(0)
 }
 
+pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  RESERVED",
+        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY", "DISK"
+    )];
+    for w in &reply.workers {
+        let reason = w
+            .availability_reason
+            .as_deref()
+            .map_or_else(String::new, |r| format!("  ({})", plain(r)));
+        let note = if let Some(held) = w.held_back.as_deref() {
+            format!("  held back: {}", plain(held))
+        } else if !w.ineligible_reasons.is_empty() {
+            format!("  {}", plain(&w.ineligible_reasons.join("; ")))
+        } else {
+            w.bound().map_or_else(String::new, |b| format!("  {b}"))
+        };
+        let tags = if w.labels.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", plain(&w.labels.join(",")))
+        };
+        let gpus = if w.gpus.is_none() {
+            String::new()
+        } else {
+            let mut gpus = format!("  gpus {}/{}", w.gpus.reserved, w.gpus.total);
+            if let Some(problem) = w.gpus.unhealthy.as_ref().or(w.gpus.problem.as_ref()) {
+                gpus.push_str(&format!(" ({})", plain(problem)));
+            }
+            gpus
+        };
+        let why = format!("{reason}{note}{gpus}{tags}");
+        lines.push(format!(
+            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
+            plain(w.display_name()),
+            plain(&w.hostname),
+            format!("{:?}", w.platform.arch).to_lowercase(),
+            format!("{:?}", w.availability).to_lowercase(),
+            if w.eligible { "yes" } else { "no" },
+            size(&w.total),
+            disk_cell(w.disk.as_ref()),
+            w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+        ));
+    }
+    lines
+}
+
+fn disk_cell(disk: Option<&DiskInfo>) -> String {
+    match disk {
+        Some(DiskInfo {
+            budget: Some(budget),
+            reserved,
+            ..
+        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        Some(DiskInfo {
+            free: Some(free), ..
+        }) => format!("{} free", format_bytes(*free)),
+        _ => "-".into(),
+    }
+}
+
 pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
     let read = |name: &str| std::fs::read_to_string(proc_root.join(name)).ok();
     NodeLoad::from_proc(
@@ -480,11 +552,18 @@ pub async fn probe(
     proc_root: &Path,
     interval: u64,
     once: bool,
+    cards: Option<(&dyn crate::gpu_probe::CardQuery, u32)>,
 ) -> Result<u8, DevqError> {
     loop {
         match read_load(proc_root) {
             Some(load) => {
-                if let Err(e) = client.report_load(node, &load).await {
+                let gpu = match cards {
+                    Some((query, expected)) => {
+                        Some(GpuProbe::from_query(query.list().await, expected))
+                    }
+                    None => None,
+                };
+                if let Err(e) = client.report_load(node, &load, gpu).await {
                     if once {
                         return Err(e);
                     }
@@ -520,6 +599,21 @@ fn size(r: &ResourceRequest) -> String {
     )
 }
 
+fn say_nodes(placement: &Placement) {
+    for node in &placement.nodes {
+        let why = if node.blockers.is_empty() {
+            "has room now".to_string()
+        } else {
+            node.blockers
+                .iter()
+                .map(blocker)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        say(&format!("node     {}: {why}", plain(&node.worker)));
+    }
+}
+
 fn blocker(b: &Blocker) -> String {
     let cpus = |n: u64| n as f64 / 1e9;
     let gib = |n: u64| n as f64 / f64::from(1u32 << 30);
@@ -539,6 +633,14 @@ fn blocker(b: &Blocker) -> String {
             "memory (wants {:.1} GiB, free {:.1} GiB)",
             gib(*wanted_bytes),
             gib(*free_bytes)
+        ),
+        Blocker::Disk {
+            wanted_bytes,
+            free_bytes,
+        } => format!(
+            "disk (wants {}, budget left {})",
+            format_bytes(*wanted_bytes),
+            format_bytes(*free_bytes)
         ),
         Blocker::Platform { wanted, node } => {
             format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
@@ -572,14 +674,7 @@ fn describe(job: &JobStatus) {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        for node in &placement.nodes {
-            let why = if node.blockers.is_empty() {
-                "has room now".to_string()
-            } else {
-                node.blockers.iter().map(blocker).collect::<Vec<_>>().join(", ")
-            };
-            say(&format!("node     {}: {why}", plain(&node.worker)));
-        }
+        say_nodes(placement);
     }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));
@@ -594,7 +689,6 @@ fn describe(job: &JobStatus) {
     }
 }
 
-/// The git worktree around `dir`.
 fn worktree(dir: &Path) -> Option<PathBuf> {
     dir.canonicalize()
         .ok()?
@@ -603,9 +697,6 @@ fn worktree(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The directory a submission from `here` sends: `--workspace`, or else the worktree around
-/// `here`, or nothing. Either way it has to be inside `client.workspace_roots`, and with none
-/// configured inside the current worktree, as for the MCP tools.
 fn workspace(
     config: &DevqConfig,
     here: &Path,
@@ -650,8 +741,6 @@ fn workspace(
     Ok(Some(real))
 }
 
-/// Packs the workspace at `root`, uploads it and gives the snapshot's digest. The caller has
-/// already decided that `root` may be sent.
 pub async fn stage_workspace(
     client: &dyn DevqClient,
     config: &DevqConfig,
@@ -663,7 +752,6 @@ pub async fn stage_workspace(
         max_bytes: parse_bytes(&config.limits.max_snapshot)?,
         ..SnapshotLimits::default()
     };
-    // The archive is the source, so only this user may look.
     let mut scratch = tempfile::Builder::new();
     scratch.prefix("devq-snapshot-");
     #[cfg(unix)]
@@ -680,6 +768,12 @@ pub async fn stage_workspace(
     })
     .await
     .map_err(|e| internal(e.to_string()))??;
+    eprintln!(
+        "devq: packed {} files, {} bytes (limits.max_snapshot is {} bytes)",
+        packed.manifest.file_count(),
+        packed.manifest.total_bytes(),
+        limits.max_bytes
+    );
     if !packed.excluded.is_empty() {
         eprintln!(
             "devq: left out {} paths (secret patterns, nested repositories): {}",
@@ -695,8 +789,6 @@ pub async fn stage_workspace(
             )
         );
     }
-    // The pool takes a few uploads at a time and refuses the rest as retryable. With several agents
-    // sending at once that is ordinary, so wait for a slot.
     let asked = tokio::time::Instant::now();
     let mut pause = Duration::from_millis(250);
     let staged = loop {
@@ -724,18 +816,30 @@ pub async fn stage_workspace(
     Ok(staged.digest)
 }
 
-/// What `run` and `submit` share: check the request, send the source, submit. A failed upload
-/// leaves no job.
 async fn send(
     job: JobArgs,
     config: &DevqConfig,
     client: &dyn DevqClient,
 ) -> Result<(SubmitResponse, String), DevqError> {
+    if job.platform == Some(PlatformChoice::Any) {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            "--platform any needs run: it follows the first job to finish",
+        ));
+    }
+    let (mut replies, shown) = send_all(job, config, client).await?;
+    Ok((replies.remove(0), shown))
+}
+
+async fn send_all(
+    job: JobArgs,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+) -> Result<(Vec<SubmitResponse>, String), DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
         let (key, value) = pair.split_once('=').ok_or_else(|| {
-            // The value may be a secret typed wrongly, so it is not repeated.
             DevqError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE")
         })?;
         env.insert(key.to_string(), value.to_string());
@@ -776,7 +880,6 @@ async fn send(
         extras.extend(tree.map(|tree| (name.to_string(), tree)));
     }
     let shown = root.as_deref().unwrap_or(&here).display().to_string();
-    // Standing in a subdirectory of what is sent, the command starts there too.
     let under = root
         .as_deref()
         .and_then(|root| here.strip_prefix(root).ok())
@@ -784,19 +887,27 @@ async fn send(
         .and_then(Path::to_str)
         .map(str::to_string);
     let pattern = |required| move |glob| ArtifactPattern { glob, required };
+    let any = job.platform == Some(PlatformChoice::Any);
+    let platform = match job.platform {
+        Some(PlatformChoice::Amd64) => Some(Platform { arch: Arch::Amd64 }),
+        Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
+        _ => None,
+    };
     // Checked before anything is packed, so a typo costs nothing.
-    let mut request = config.request(JobSpec {
+    let spec = JobSpec {
         argv: job.argv,
         profile: job.profile,
         cpu: job.cpu,
         memory: job.memory,
+        disk: job.disk,
         image: job.image,
-        platform: job.platform.map(|arch| Platform { arch }),
+        platform,
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         priority: job.priority,
         requires: job.requires,
+        gpus: job.gpus,
         env,
         artifacts: job
             .artifacts
@@ -808,42 +919,98 @@ async fn send(
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()
-    })?;
+    };
+    let mut requests = if any {
+        config.fan_out(spec)?
+    } else {
+        vec![config.request(spec)?]
+    };
+    if let Ok(pool) = client.images().await {
+        for request in &requests {
+            if !pool.images.contains_key(&request.image) {
+                return Err(unknown_image_alias(&request.image, &pool.images));
+            }
+        }
+    }
     if let Some(said) = root
         .as_deref()
-        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &request.image, root))
+        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &requests[0].image, root))
     {
         eprintln!("devq: warning: {said}");
     }
     match root {
-        Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
+        Some(root) => {
+            let digest = stage_workspace(client, config, root).await?;
+            for request in &mut requests {
+                request.snapshot = Some(digest.clone());
+            }
+        }
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
         ),
     }
     for (name, tree) in extras {
         let digest = stage_workspace(client, config, tree).await?;
-        request.extra_snapshots.insert(name, digest);
-    }
-    let reply = client.submit(&request).await.inspect_err(|e| {
-        if e.code == ErrorCode::CoordinatorUnavailable {
-            eprintln!(
-                "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
-                request.idempotency_key
-            );
+        for request in &mut requests {
+            request.extra_snapshots.insert(name.clone(), digest.clone());
         }
-    })?;
-    Ok((reply, shown))
+    }
+    let mut replies = Vec::new();
+    for request in &requests {
+        let reply = client.submit(request).await.inspect_err(|e| {
+            if e.code == ErrorCode::CoordinatorUnavailable {
+                eprintln!(
+                    "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
+                    request.idempotency_key
+                );
+            }
+        })?;
+        replies.push(reply);
+    }
+    Ok((replies, shown))
 }
 
-/// Where a log page goes.
+async fn first_finished(
+    client: &dyn DevqClient,
+    mut pending: Vec<SubmitResponse>,
+) -> Result<SubmitResponse, DevqError> {
+    let ids: Vec<String> = pending.iter().map(|r| r.job_id.to_string()).collect();
+    eprintln!(
+        "devq: one job per architecture, the first to succeed wins: {}",
+        ids.join(" ")
+    );
+    let mut failed: Vec<SubmitResponse> = Vec::new();
+    loop {
+        let round = tokio::time::Instant::now();
+        let mut at = 0;
+        while at < pending.len() {
+            let waited = client.wait(pending[at].job_id, 300).await?;
+            if !waited.terminal {
+                at += 1;
+                continue;
+            }
+            let done = pending.remove(at);
+            if waited.job.state == JobState::Succeeded {
+                for other in &pending {
+                    let _ = client.cancel(other.job_id).await;
+                }
+                return Ok(done);
+            }
+            failed.push(done);
+        }
+        if pending.is_empty() {
+            return Ok(failed.remove(0));
+        }
+        if round.elapsed() < Duration::from_millis(200) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum To {
-    /// The job's stdout and stderr onto ours, byte for byte.
     Streams,
-    /// Both onto stderr without control characters, so stdout stays one JSON document.
     Stderr,
-    /// Each page as a line of JSON.
     Pages,
 }
 
@@ -853,7 +1020,6 @@ fn print(page: &LogPage, to: To) {
         return;
     }
     for chunk in &page.chunks {
-        // A closed pipe (`| head`) ends nothing.
         let _ = match (to, chunk.stream) {
             (To::Streams, LogStream::Stdout) => {
                 let mut out = std::io::stdout().lock();
@@ -873,8 +1039,6 @@ fn print(page: &LogPage, to: To) {
     }
 }
 
-/// Prints a job's output from `cursor`: what is there now, or, with `forever`, until the attempt is
-/// over. Returns the next cursor and whether that was the end. It never cancels anything.
 async fn follow(
     client: &dyn DevqClient,
     job: JobId,
@@ -882,7 +1046,7 @@ async fn follow(
     forever: bool,
     to: To,
 ) -> Result<(u64, bool), DevqError> {
-    let mut lost = false;
+    let mut lost: Option<tokio::time::Instant> = None;
     let mut reached = false;
     let mut state: Option<JobState> = None;
     let mut cut = false;
@@ -890,16 +1054,19 @@ async fn follow(
         let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
             Ok(page) => page,
             Err(e) if forever && reached && e.code == ErrorCode::CoordinatorUnavailable => {
-                if !lost {
-                    lost = true;
+                let since = *lost.get_or_insert_with(|| {
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
+                    tokio::time::Instant::now()
+                });
+                if since.elapsed() >= RECONNECT {
+                    return Err(e);
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
             Err(e) => return Err(e),
         };
-        lost = false;
+        lost = None;
         reached = true;
         let quiet = page.chunks.is_empty();
         if !quiet || (to == To::Pages && (page.eof || !forever)) {
@@ -917,7 +1084,6 @@ async fn follow(
             let asked = tokio::time::Instant::now();
             match client.wait_change(job, MAX_WAIT_MS).await {
                 Ok(now) => {
-                    // Why nothing is coming, once per state. Machines read `status` instead.
                     if to == To::Streams && state != Some(now.job.state) {
                         state = Some(now.job.state);
                         if let Some(reason) = &now.job.reason {
@@ -935,7 +1101,6 @@ async fn follow(
     }
 }
 
-/// `run`: submit, follow the output, and end the way the command ended.
 async fn run_job(
     job: JobArgs,
     cancel_on_interrupt: bool,
@@ -948,7 +1113,12 @@ async fn run_job(
         Ok(pending) => pending,
         Err(code) => return Ok(code),
     };
-    let (reply, workspace) = send(job, config, client).await?;
+    let (mut replies, workspace) = send_all(job, config, client).await?;
+    let reply = if replies.len() > 1 {
+        first_finished(client, replies).await?
+    } else {
+        replies.remove(0)
+    };
     let id = reply.job_id;
     let registered = match pending.after(&reply, &workspace) {
         Ok(registered) => registered,
@@ -962,7 +1132,6 @@ async fn run_job(
     };
     let to = if json { To::Stderr } else { To::Streams };
     let followed = async {
-        // Said from in here, after the select below has started listening for Ctrl-C.
         eprintln!("devq: job {id}");
         follow(client, id, 0, true, to).await?;
         wait(client, id, None).await
@@ -1010,7 +1179,6 @@ async fn run_job(
     Ok(INTERRUPTED)
 }
 
-/// Repeats bounded waits until the job settles or `limit` passes. It never cancels anything.
 async fn wait(
     client: &dyn DevqClient,
     job: JobId,
@@ -1032,7 +1200,6 @@ async fn wait(
                 if left.is_some_and(|l| l.is_zero()) {
                     return Ok(reply);
                 }
-                // A coordinator that answers early is not asked in a tight loop.
                 if asked.elapsed() < Duration::from_millis(200) {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }

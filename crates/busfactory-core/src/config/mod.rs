@@ -354,6 +354,8 @@ pub struct DevqRoute {
     pub pattern: String,
     /// The devq resource profile the job asks for.
     pub profile: String,
+    #[serde(default)]
+    pub platform: Option<String>,
 }
 
 /// `[tools] sandbox`: what `bash` runs inside, if anything.
@@ -708,6 +710,15 @@ impl Config {
                 bad(
                     &format!("tools.devq_route.{i}.profile"),
                     "a profile name is letters, digits, `.`, `_` and `-`".into(),
+                );
+            }
+            if r.platform
+                .as_deref()
+                .is_some_and(|p| !["amd64", "arm64", "any"].contains(&p))
+            {
+                bad(
+                    &format!("tools.devq_route.{i}.platform"),
+                    "expected amd64, arm64 or any".into(),
                 );
             }
         }

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
@@ -16,7 +17,7 @@ use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PID
 use crate::resources::{
     format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
-use crate::worker::{NodeLoad, Platform, WorkerInfo};
+use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -34,6 +35,11 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub coordinators: BTreeMap<String, Client>,
+        #[serde(skip)]
+    pub source: Option<PathBuf>,
+    #[serde(skip)]
+    pub chosen: Option<String>,
     pub nodes: BTreeMap<String, Node>,
 }
 
@@ -41,6 +47,8 @@ pub struct DevqConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct Node {
     pub labels: Vec<String>,
+    pub disk: Option<String>,
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,6 +60,7 @@ pub struct Pool {
     pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
     pub manager_takes_jobs: bool,
     pub max_cpu_pressure: u32,
@@ -80,6 +89,7 @@ impl Default for Pool {
             node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
             manager_takes_jobs: true,
             max_cpu_pressure: 80,
@@ -104,6 +114,7 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub public_url: Option<String>,
     pub backup: Option<Backup>,
     pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
@@ -155,6 +166,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            public_url: None,
             backup: None,
             report_wait_seconds: None,
             spool_dir: None,
@@ -210,6 +222,9 @@ pub struct Limits {
     pub artifact_upload_timeout_seconds: u64,
     pub report_retry_seconds: u64,
     pub report_grace_seconds: u64,
+    pub max_disk: Option<String>,
+    pub disk_floor_percent: u8,
+    pub disk_floor_bytes: String,
 }
 
 impl Default for Limits {
@@ -230,6 +245,9 @@ impl Default for Limits {
             artifact_upload_timeout_seconds: 900,
             report_retry_seconds: 1800,
             report_grace_seconds: 21_600,
+            max_disk: None,
+            disk_floor_percent: 10,
+            disk_floor_bytes: "20GiB".into(),
         }
     }
 }
@@ -246,20 +264,38 @@ pub struct Profile {
     #[serde(default)]
     pub image: Option<String>,
     #[serde(default)]
+    pub disk: Option<String>,
+    #[serde(default)]
     pub caches: Vec<String>,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub gpus: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Image {
-    /// `repository@sha256:<digest>`; tags are refused.
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
     #[serde(default)]
     pub toolchains: Vec<String>,
+}
+
+pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> DevqError {
+    let known: Vec<&str> = approved.keys().map(String::as_str).collect();
+    DevqError::new(
+        ErrorCode::UnknownImageAlias,
+        format!(
+            "unknown image alias {alias:?}; this pool approves: {}",
+            if known.is_empty() {
+                "none (add [images.<alias>])".to_string()
+            } else {
+                known.join(", ")
+            }
+        ),
+    )
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -285,6 +321,7 @@ pub struct JobSpec {
     pub profile: Option<String>,
     pub cpu: Option<String>,
     pub memory: Option<String>,
+    pub disk: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
     pub platform: Option<Platform>,
@@ -300,6 +337,7 @@ pub struct JobSpec {
     pub agent: Option<String>,
     pub priority: Priority,
     pub requires: Vec<String>,
+    pub gpus: u32,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -390,6 +428,36 @@ impl DevqConfig {
         Ok(config)
     }
 
+    pub fn with_client_setting(text: &str, key: &str, value: &str) -> Result<String, DevqError> {
+        let field = key
+            .strip_prefix("client.")
+            .filter(|field| ["url", "token_file", "ca_file"].contains(field))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key:?} is not a setting this command writes; use client.url, client.token_file or client.ca_file"
+                ))
+            })?;
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+        if field == "url"
+            && !value.starts_with("https://")
+            && !loopback.iter().any(|l| value.starts_with(l))
+        {
+            return Err(invalid(format!(
+                "client.url {value:?} must be https, so your token is not sent in the clear"
+            )));
+        }
+        let mut table: toml::Table = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        table
+            .entry("client")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("client is not a table".into()))?
+            .insert(field.into(), toml::Value::String(value.into()));
+        let written = toml::to_string(&table).map_err(|e| invalid(e.to_string()))?;
+        Self::parse(&written)?;
+        Ok(written)
+    }
+
     /// Reads the file, or the defaults when there is none.
     pub fn load(path: Option<&Path>) -> Result<Self, DevqError> {
         let Some(path) = path else {
@@ -397,7 +465,37 @@ impl DevqConfig {
         };
         let text = std::fs::read_to_string(path)
             .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?;
-        Self::parse(&text).map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))
+        let mut config = Self::parse(&text)
+            .map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))?;
+        config.source = Some(path.to_path_buf());
+        Ok(config)
+    }
+
+    pub fn select(&self, name: &str) -> Result<Self, DevqError> {
+        let chosen = self.coordinators.get(name).ok_or_else(|| {
+            let known: Vec<&str> = self.coordinators.keys().map(String::as_str).collect();
+            let known = if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            };
+            invalid(format!(
+                "no coordinator {name:?} in {}; its [coordinators.<name>] tables: {known}",
+                self.where_from()
+            ))
+        })?;
+        Ok(Self {
+            client: chosen.clone(),
+            chosen: Some(name.to_string()),
+            ..self.clone()
+        })
+    }
+
+    pub fn where_from(&self) -> String {
+        match &self.source {
+            Some(path) => path.display().to_string(),
+            None => "no devq config file (looked for $DEVQ_CONFIG, then <config home>/devq/config.toml, so the defaults apply)".to_string(),
+        }
     }
 
     pub fn validate(&self) -> Result<(), DevqError> {
@@ -429,9 +527,13 @@ impl DevqConfig {
                 return Err(invalid("server.backup.keep must be at least 1".into()));
             }
         }
-        if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
+        if self.pool.max_outstanding_services == 0
+            || self.pool.max_accepted_jobs == 0
+            || self.pool.max_jobs_per_project == 0
+        {
             return Err(invalid(
-                "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
+                "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
+                    .into(),
             ));
         }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
@@ -458,6 +560,14 @@ impl DevqConfig {
                 )));
             }
         }
+        if let Some(url) = &self.server.public_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.public_url {url:?} must be https, so a client does not move its token to a plain address"
+                )));
+            }
+        }
         self.server_reserve()?;
         let overcommit = self.pool.max_memory_overcommit;
         if !overcommit.is_finite() || overcommit < 1.0 {
@@ -466,6 +576,21 @@ impl DevqConfig {
             ));
         }
         let cap = self.cap()?;
+        for (name, node) in &self.nodes {
+            if let Some(disk) = &node.disk {
+                parse_bytes(disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+            }
+        }
+        if let Some(max) = &self.limits.max_disk {
+            parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+        }
+        parse_bytes(&self.limits.disk_floor_bytes)
+            .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        if self.limits.disk_floor_percent > 100 {
+            return Err(invalid(
+                "limits.disk_floor_percent is a percentage from 0 to 100".into(),
+            ));
+        }
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
             ("max_log_per_job", &self.limits.max_log_per_job),
@@ -531,6 +656,9 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(disk) = &profile.disk {
+                parse_bytes(disk).map_err(at)?;
+            }
             if let Some(unknown) = profile
                 .caches
                 .iter()
@@ -589,8 +717,10 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                disk: None,
                 caches: Vec::new(),
                 requires: Vec::new(),
+                gpus: 0,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -683,6 +813,11 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let disk_bytes = spec
+            .disk
+            .or_else(|| profile.as_ref().and_then(|p| p.disk.clone()))
+            .map(|d| parse_bytes(&d))
+            .transpose()?;
         let image = spec
             .image
             .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
@@ -714,6 +849,7 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            disk_bytes,
             requires: spec
                 .requires
                 .into_iter()
@@ -721,6 +857,7 @@ impl DevqConfig {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -731,34 +868,73 @@ impl DevqConfig {
         Ok(request)
     }
 
+    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        let key = spec.idempotency_key.clone();
+        let first = self.request(spec)?;
+        let family = first.image.clone();
+        let mut found: Vec<(String, Platform)> = Vec::new();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            let suffixed = format!("{family}-{}", arch.as_str());
+            let alias = [suffixed, family.clone()]
+                .into_iter()
+                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
+            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
+                found.push((alias, Platform { arch }));
+            }
+        }
+        if found.len() < 2 {
+            return Ok(vec![first]);
+        }
+        found
+            .into_iter()
+            .map(|(image, platform)| {
+                let mut request = first.clone();
+                request.image = image;
+                request.platform = platform;
+                request.idempotency_key = match &key {
+                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
+                    None => JobId::new().to_string(),
+                };
+                request.check()?;
+                Ok(request)
+            })
+            .collect()
+    }
+
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
-        let image = self.images.get(&request.image).ok_or_else(|| {
-            let known: Vec<&str> = self.images.keys().map(String::as_str).collect();
-            DevqError::new(
-                ErrorCode::UnknownImageAlias,
-                format!(
-                    "unknown image alias {:?}; this pool approves: {}",
-                    request.image,
-                    if known.is_empty() {
-                        "none (add [images.<alias>])".to_string()
-                    } else {
-                        known.join(", ")
-                    }
-                ),
-            )
-        })?;
+        let image = self
+            .images
+            .get(&request.image)
+            .ok_or_else(|| unknown_image_alias(&request.image, &self.images))?;
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {:?}, the job asks for {:?}",
-                    request.image, image.platform.arch, request.platform.arch
+                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    request.image,
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str(),
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str()
                 ),
             ));
         }
         request.resources.check_cap(&self.cap()?)?;
+        if let (Some(disk), Some(max)) = (request.disk_bytes, &self.limits.max_disk) {
+            let max = parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+            if disk > max {
+                return Err(DevqError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "disk {} is over this pool's limit of {}",
+                        format_bytes(disk),
+                        format_bytes(max)
+                    ),
+                ));
+            }
+        }
         if let Some(reserve) = request.reserve_memory_bytes {
             check_reserve(
                 request.resources.memory_bytes,

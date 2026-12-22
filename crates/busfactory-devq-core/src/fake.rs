@@ -47,6 +47,7 @@ struct Service {
     exit_code: Option<i32>,
     oom: Option<bool>,
     logs: Vec<LogChunk>,
+    assigned_gpus: Vec<String>,
 }
 
 impl State {
@@ -61,6 +62,15 @@ impl State {
             })
     }
 
+    fn gpus_used(&self, worker: &str) -> u32 {
+        self.services
+            .values()
+            .filter(|s| s.worker.as_deref() == Some(worker))
+            .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+            .map(|s| s.spec.gpus)
+            .sum()
+    }
+
     fn place(&mut self) {
         let pending: Vec<String> = self
             .services
@@ -69,9 +79,9 @@ impl State {
             .map(|(n, _)| n.clone())
             .collect();
         for name in pending {
-            let (want, platform) = {
+            let (want, platform, gpus) = {
                 let s = &self.services[&name].spec;
-                (s.reservation(), s.platform)
+                (s.reservation(), s.platform, s.gpus)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -82,12 +92,13 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[]))
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
                 let used = self.reserved(&w.id);
-                want.fits(&ResourceRequest {
+                gpus + self.gpus_used(&w.id) <= w.gpus.total
+                    && want.fits(&ResourceRequest {
                     nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
                     memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
                 })
@@ -126,6 +137,7 @@ impl State {
                 _ => None,
             },
             oom_killed: s.oom,
+            gpus: s.assigned_gpus.clone(),
         }
     }
 }
@@ -182,13 +194,41 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            host: None,
+            availability_reason: None,
+            disk: None,
             labels: Vec::new(),
+            gpus: Default::default(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,
             load: None,
         });
         state.place();
+    }
+
+    pub fn set_disk(&self, id: &str, free: u64, total: u64) {
+        let mut state = self.lock();
+        for w in state.workers.iter_mut().filter(|w| w.id == id) {
+            w.disk = Some(crate::worker::DiskInfo {
+                free: Some(free),
+                total: Some(total),
+                ..Default::default()
+            });
+        }
+    }
+
+    pub fn set_gpus(&self, id: &str, total: u32) {
+        let mut state = self.lock();
+        if let Some(w) = state.workers.iter_mut().find(|w| w.id == id) {
+            w.gpus.total = total;
+        }
+    }
+
+    pub fn assign_gpus(&self, name: &str, gpus: &[&str]) {
+        if let Some(s) = self.lock().services.get_mut(name) {
+            s.assigned_gpus = gpus.iter().map(|g| (*g).into()).collect();
+        }
     }
 
     pub fn remove_worker(&self, id: &str) {
@@ -369,6 +409,7 @@ impl Backend for FakeBackend {
                 exit_code: None,
                 oom: None,
                 logs: Vec::new(),
+                assigned_gpus: Vec::new(),
             },
         );
         state.place();

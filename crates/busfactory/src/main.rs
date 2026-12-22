@@ -73,7 +73,7 @@ fn main() -> std::process::ExitCode {
         if args.next().is_some_and(|a| a == "--devq") {
             let devq = busfactory_devq::cli::parse(args);
             return std::process::ExitCode::from(match devq.action {
-                None => devq_screen::open(devq.config.as_deref()),
+                None => devq_screen::open(devq.config.as_deref(), devq.coordinator.as_deref()),
                 Some(_) => busfactory_devq::cli::run(devq),
             });
         }
@@ -261,13 +261,19 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         }
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
-        Some(Command::Doctor { devq: true, .. }) => Ok(busfactory_devq::cli::doctor(
+        Some(Command::Doctor {
+            devq: true,
+            coordinator,
+            ..
+        }) => Ok(busfactory_devq::cli::doctor(
             cli.global.config.as_deref(),
+            coordinator.as_deref(),
             cli.global.json,
         )),
         Some(Command::Doctor {
             session,
             devq: false,
+            ..
         }) => doctor::doctor(
             &cli.global,
             session.as_deref(),
@@ -304,6 +310,6 @@ fn bare(
         global,
         prompt,
         redactor.clone(),
-        devq_screen::setup(None, false),
+        devq_screen::setup(None, None, false),
     )
 }

@@ -211,6 +211,13 @@ pub enum Command {
         /// Check the devq pool instead; --config then names the devq config
         #[arg(long, conflicts_with = "session")]
         devq: bool,
+        #[arg(
+            long,
+            value_name = "NAME",
+            requires = "devq",
+            help = "With --devq: a pool named in the devq config's [coordinators.<name>] tables"
+        )]
+        coordinator: Option<String>,
     },
     /// Print a shell completion script
     Completions { shell: Shell },
@@ -306,6 +313,13 @@ pub struct McpArgs {
     /// Serve the devq tools (the local build and test queue); --config then names the devq config
     #[arg(long)]
     pub devq: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        requires = "devq",
+        help = "With --devq: a pool named in the devq config's [coordinators.<name>] tables"
+    )]
+    pub coordinator: Option<String>,
 }
 
 /// `busfactory mcp --confirm`.
@@ -1209,6 +1223,7 @@ mod tests {
         let Some(Command::Doctor {
             session,
             devq: false,
+            ..
         }) = cli.command
         else {
             panic!()

@@ -364,9 +364,14 @@ impl Bash {
             format!("{}&& ", cd.trim_start())
         };
         let program = devq.program.to_string_lossy().replace('\'', r"'\''");
+        let platform = route
+            .platform
+            .as_deref()
+            .map(|p| format!(" --platform {p}"))
+            .unwrap_or_default();
         Ok(Some((
             format!(
-                "{cd}'{program}' --devq run --profile {} -- {}",
+                "{cd}'{program}' --devq run --profile {}{platform} -- {}",
                 route.profile,
                 run.trim()
             ),
