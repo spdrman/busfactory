@@ -492,7 +492,7 @@ impl Coordinator {
                 r.get(0)
             })
             .map_err(internal)?;
-        if moves && (next == JobState::InfrastructureFailed || next == JobState::TimedOut) {
+        if moves && (next == JobState::InfrastructureFailed || (next == JobState::TimedOut && ran_out)) {
             self.retry_automatically(db, &id, next)?;
         }
         self.touch(job.parse::<JobId>()?);
