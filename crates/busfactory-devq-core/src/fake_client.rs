@@ -184,6 +184,8 @@ impl FakeClient {
             started_at_ms: None,
             finished_at_ms: None,
             outcome: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
         }
     }
 }
@@ -228,6 +230,7 @@ impl DevqClient for FakeClient {
                 state: s.state,
                 snapshot: request.snapshot.clone(),
                 deduplicated: true,
+                hint: None,
             });
         }
         if request
@@ -262,6 +265,7 @@ impl DevqClient for FakeClient {
                     principal: "local".into(),
                     created_at_ms: now,
                     updated_at_ms: now,
+                    hint: None,
                     placement: None,
                 },
                 logs: Vec::new(),
@@ -274,6 +278,7 @@ impl DevqClient for FakeClient {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
+            hint: None,
         })
     }
 

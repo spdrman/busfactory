@@ -55,6 +55,7 @@ fn spec() -> ServiceSpec {
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
         binds: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 

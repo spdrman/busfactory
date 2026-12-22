@@ -91,6 +91,7 @@ impl Job {
             .env("DEVQ_WORK_DIR", self.dir.path().join("work"))
             .env("DEVQ_MEMORY_EVENTS", self.dir.path().join("memory.events"))
             .env("DEVQ_MEMORY_PEAK", self.dir.path().join("memory.peak"))
+            .env("DEVQ_CPU_STAT", self.dir.path().join("cpu.stat"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         command
@@ -374,6 +375,27 @@ fn no_peak_is_reported_where_the_cgroup_has_none_596() {
     let job = Job::new(&["sh", "-c", "exit 0"], false);
     let (_, report) = job.run();
     assert_eq!(report.peak_memory_bytes, None);
+}
+
+#[test]
+fn the_cpu_time_of_the_job_is_reported() {
+    let job = Job::new(&["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\""], false);
+    let cpu = job.dir.path().join("cpu.stat");
+    std::fs::write(&cpu, "usage_usec 100\nuser_usec 60\nsystem_usec 40\n").unwrap();
+    job.edit(|m| {
+        m.env.insert("CPU".into(), cpu.display().to_string());
+    });
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.cpu_usec, Some(1500000));
+}
+
+#[test]
+fn a_cgroup_that_cannot_be_read_leaves_the_cpu_time_out() {
+    let job = Job::new(&["true"], false);
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.cpu_usec, None);
 }
 
 #[test]
