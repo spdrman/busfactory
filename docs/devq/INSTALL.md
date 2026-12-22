@@ -37,6 +37,30 @@ docker service create --name devq-guard-<node> --label devq.guard=true \
   alpine:3.20 sleep infinity
 ```
 
+A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its node and `doctor --devq` warns about it. To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the node again: it updates the guard to run `busfactory --devq probe --node "$NODE_ID"`.
+
+The guard reports with a token that can post a node's load and do nothing else. A coordinator that made its own token file writes it to `<server.state_dir>/guard.token`. For a token file you wrote yourself, add an entry with `"load_only": true` (a token of at least 16 characters):
+
+```json
+{"principal": "guard", "token": "<random token>", "load_only": true}
+```
+
+Create the secret and the two configs once, on the manager, before you run `join` with `guard_image`. The first command reads the token from that file, and the config file names the coordinator address the nodes can reach:
+
+```sh
+docker secret create devq-guard-token <server.state_dir>/guard.token
+docker config create devq-ca <path to the registry CA, the one in client.ca_file>
+cat > guard-config.toml <<'EOF'
+[client]
+url = "https://<coordinator address>:<port>"
+token_file = "/run/secrets/devq-guard-token"
+ca_file = "/etc/devq/ca.pem"
+EOF
+docker config create devq-guard-config guard-config.toml
+```
+
+`join` mounts them as `/run/secrets/devq-guard-token`, `/etc/devq/ca.pem` and `/etc/devq/config.toml` and sets `DEVQ_CONFIG=/etc/devq/config.toml`. To rotate the token, create the secret under a new token, `docker secret rm` the old one first, and run `join` again.
+
 ## An image
 
 Push it to your registry and take the digest:
