@@ -320,7 +320,14 @@ impl Api {
                     .map_or(MAX_LOG_PAGE_BYTES, |n| u32::try_from(n).unwrap_or(u32::MAX));
                 ok(&c.logs(&who, job(id)?, cursor, max).await?)
             }
-            (&Method::POST, ["v1", "jobs", id, "cancel"]) => ok(&c.cancel(&who, job(id)?)?),
+            (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
+                let id = job(id)?;
+                if query("force").as_deref() == Some("true") {
+                    ok(&c.cancel_force(&who, id).await?)
+                } else {
+                    ok(&c.cancel(&who, id)?)
+                }
+            }
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;

@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use busfactory_devq_core::api::ListQuery;
 use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
@@ -21,6 +22,8 @@ use crate::swarm::SwarmBackend;
 
 /// How long one question may take.
 const PROBE: Duration = Duration::from_secs(15);
+
+const STUCK_AFTER: Duration = Duration::from_secs(600);
 
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -70,8 +73,30 @@ async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<
 }
 
 fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
-    let _ = (jobs, now_ms, limit_ms, JobState::Queued);
-    Vec::new()
+    jobs.iter()
+        .filter(|j| {
+            matches!(
+                j.state,
+                JobState::Submitted
+                    | JobState::Starting
+                    | JobState::Collecting
+                    | JobState::CancelRequested
+            )
+        })
+        .filter(|j| now_ms.saturating_sub(j.updated_at_ms) >= limit_ms)
+        .map(|j| {
+            let minutes = now_ms.saturating_sub(j.updated_at_ms) / 60_000;
+            check(
+                "stuck job",
+                Verdict::Warn,
+                format!(
+                    "{id} has been {state} for {minutes} min: busfactory --devq cancel --force {id}, then busfactory --devq retry {id} to run it again",
+                    id = j.id,
+                    state = j.state.as_str(),
+                ),
+            )
+        })
+        .collect()
 }
 
 fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
@@ -106,6 +131,27 @@ async fn examine(config: &DevqConfig) -> Report {
                         format!("answers at {}", config.client.url),
                     ));
                     seen = Some(reply);
+                    let mut jobs = Vec::new();
+                    for state in [
+                        JobState::Submitted,
+                        JobState::Starting,
+                        JobState::Collecting,
+                        JobState::CancelRequested,
+                    ] {
+                        let query = ListQuery {
+                            state: Some(state),
+                            limit: Some(100),
+                            ..ListQuery::default()
+                        };
+                        if let Ok(Ok(page)) = tokio::time::timeout(PROBE, client.list(&query)).await
+                        {
+                            jobs.extend(page.jobs);
+                        }
+                    }
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+                    checks.extend(stuck(&jobs, now_ms, STUCK_AFTER.as_millis() as u64));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
