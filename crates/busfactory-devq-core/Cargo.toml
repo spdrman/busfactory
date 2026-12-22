@@ -12,6 +12,7 @@ publish.workspace = true
 # and the workspace tests ban a network stack under both of them.
 [dependencies]
 async-trait = "0.1"
+hmac = "0.12"
 ignore = "0.4"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

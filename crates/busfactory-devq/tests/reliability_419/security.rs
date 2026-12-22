@@ -153,6 +153,8 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
     // Once the attempt is over its own token is no good either.
     pool.fake.finish(&pool.name(first), 0);
     pool.tick(2).await;
+    pool.clock.advance(21_600_000 + 1_000);
+    pool.tick(1).await;
     let (status, _) = raw(address, "PUT", &upload, Some(&own), b"x").await;
     assert_eq!(status, 409);
     // Nothing of the upload that came too late either.

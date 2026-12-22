@@ -714,6 +714,64 @@ impl SwarmBackend {
             .map(drop)
             .map_err(|e| failed(BackendErrorKind::Rejected, "ask the registry", &e))
     }
+
+    async fn read_logs(
+        &self,
+        name: &str,
+        max_bytes: u32,
+        tail: Option<u32>,
+    ) -> Result<Vec<LogChunk>, BackendError> {
+        let Some(service) = self.service(name).await? else {
+            return Ok(Vec::new());
+        };
+        if !self.ours(labels_of(&service)) {
+            return Ok(Vec::new());
+        }
+        const LOG_TIMEOUT: Duration = Duration::from_secs(30);
+        let options = match tail {
+            Some(lines) => LogsOptionsBuilder::new()
+                .stdout(true)
+                .stderr(true)
+                .tail(&lines.to_string())
+                .build(),
+            None => LogsOptionsBuilder::new().stdout(true).stderr(true).build(),
+        };
+        let mut stream = self.docker().await?.service_logs(name, Some(options));
+        let read = async {
+            let mut chunks = Vec::new();
+            let mut left = max_bytes as usize;
+            while let Some(item) = stream.next().await {
+                let (kind, bytes) = match item.map_err(unavailable("read logs"))? {
+                    bollard::container::LogOutput::StdErr { message } => {
+                        (LogStream::Stderr, message)
+                    }
+                    bollard::container::LogOutput::StdOut { message }
+                    | bollard::container::LogOutput::Console { message } => {
+                        (LogStream::Stdout, message)
+                    }
+                    bollard::container::LogOutput::StdIn { .. } => continue,
+                };
+                let data = String::from_utf8_lossy(&bytes).into_owned();
+                let Some(rest) = left.checked_sub(data.len()) else {
+                    break;
+                };
+                left = rest;
+                chunks.push(LogChunk {
+                    seq: chunks.len() as u64 + 1,
+                    stream: kind,
+                    data,
+                    at_ms: SystemClock.now_ms(),
+                });
+            }
+            Ok(chunks)
+        };
+        tokio::time::timeout(LOG_TIMEOUT, read).await.map_err(|_| {
+            BackendError::new(
+                BackendErrorKind::Unavailable,
+                format!("the output of {name} did not arrive in time"),
+            )
+        })?
+    }
 }
 
 #[async_trait]
@@ -1010,49 +1068,11 @@ impl Backend for SwarmBackend {
     }
 
     async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError> {
-        let Some(service) = self.service(name).await? else {
-            return Ok(Vec::new());
-        };
-        if !self.ours(labels_of(&service)) {
-            return Ok(Vec::new());
-        }
-        const LOG_TIMEOUT: Duration = Duration::from_secs(30);
-        let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
-        let mut stream = self.docker().await?.service_logs(name, Some(options));
-        let read = async {
-            let mut chunks = Vec::new();
-            let mut left = max_bytes as usize;
-            while let Some(item) = stream.next().await {
-                let (kind, bytes) = match item.map_err(unavailable("read logs"))? {
-                    bollard::container::LogOutput::StdErr { message } => {
-                        (LogStream::Stderr, message)
-                    }
-                    bollard::container::LogOutput::StdOut { message }
-                    | bollard::container::LogOutput::Console { message } => {
-                        (LogStream::Stdout, message)
-                    }
-                    bollard::container::LogOutput::StdIn { .. } => continue,
-                };
-                let data = String::from_utf8_lossy(&bytes).into_owned();
-                let Some(rest) = left.checked_sub(data.len()) else {
-                    break;
-                };
-                left = rest;
-                chunks.push(LogChunk {
-                    seq: chunks.len() as u64 + 1,
-                    stream: kind,
-                    data,
-                    at_ms: SystemClock.now_ms(),
-                });
-            }
-            Ok(chunks)
-        };
-        tokio::time::timeout(LOG_TIMEOUT, read).await.map_err(|_| {
-            BackendError::new(
-                BackendErrorKind::Unavailable,
-                format!("the output of {name} did not arrive in time"),
-            )
-        })?
+        self.read_logs(name, max_bytes, None).await
+    }
+
+    async fn last_lines(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+        self.read_logs(name, 4 << 20, Some(lines)).await
     }
 
     /// Succeeds only once the manager has no task record left, which is when the container is

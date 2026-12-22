@@ -39,7 +39,7 @@ async fn hand_in(args: &[String]) -> Result<u8, String> {
                 &spooled.token,
                 spooled.ca_pem.as_deref(),
             ) {
-                Ok(coordinator) => coordinator.post("report", &spooled.report).await,
+                Ok(coordinator) => coordinator.resend(&spooled.report).await,
                 Err(e) => Err(e),
             };
             match delivered {

@@ -11,6 +11,7 @@ use busfactory_devq_core::api::{
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
 use busfactory_devq_core::worker::NodeLoad;
@@ -251,7 +252,10 @@ impl HttpClient {
         if let Ok(mut path) = url.path_segments_mut() {
             path.pop_if_empty().push("v1").extend(segments);
         }
-        self.http.request(method, url).bearer_auth(&self.token)
+        self.http
+            .request(method, url)
+            .bearer_auth(&self.token)
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
     }
 
     async fn send(request: RequestBuilder) -> Result<Response, DevqError> {

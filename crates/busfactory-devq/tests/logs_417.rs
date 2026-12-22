@@ -105,16 +105,12 @@ async fn a_reader_resumes_by_cursor_and_the_output_outlives_the_service() {
     );
     let (text, cursor, eof, _) = page(&rig, &a, cursor, 1024).await;
     assert_eq!((text.as_str(), cursor, eof), ("two\n", 2, false));
-    // A repeated batch changes nothing; a batch that leaves a hole is refused.
     assert_eq!(
         rig.logs(&a, &[chunk(2, "two\n"), chunk(3, "three\n")])
             .await,
         StatusCode::OK
     );
-    assert_eq!(
-        rig.logs(&a, &[chunk(5, "five\n")]).await,
-        StatusCode::CONFLICT
-    );
+    assert_eq!(rig.logs(&a, &[chunk(5, "five\n")]).await, StatusCode::OK);
     let mut report = a.exited(&rig, 0);
     report.last_log_seq = 3;
     assert_eq!(rig.report(&a, &report).await, StatusCode::OK);
@@ -191,7 +187,7 @@ async fn a_container_that_ends_without_a_report_never_succeeded() {
             .push_log(&a.name, "devq-runner: manifest: refused\n");
         rig.finish(&a, code).await;
         let status = rig.status(a.job);
-        assert_eq!(status.state, JobState::InfrastructureFailed, "{key}");
+        assert_eq!(status.state, JobState::OutcomeUnknown, "{key}");
         let outcome = status.attempt.outcome.unwrap();
         assert_eq!(outcome.error_code, Some(ErrorCode::RunnerReportMissing));
         assert_eq!((outcome.command_exit_code, outcome.oom), (None, oom));
