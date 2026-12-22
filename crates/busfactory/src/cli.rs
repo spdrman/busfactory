@@ -218,6 +218,13 @@ pub enum Command {
             help = "With --devq: a pool named in the devq config's [coordinators.<name>] tables"
         )]
         coordinator: Option<String>,
+        #[arg(
+            long,
+            value_name = "ID",
+            requires = "devq",
+            help = "With --devq: run the fix of the check with this id, when doctor may (a reversible change that touches no job); otherwise print it"
+        )]
+        fix: Option<String>,
     },
     /// Print a shell completion script
     Completions { shell: Shell },

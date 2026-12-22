@@ -264,11 +264,13 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         Some(Command::Doctor {
             devq: true,
             coordinator,
+            fix,
             ..
         }) => Ok(busfactory_devq::cli::doctor(
             cli.global.config.as_deref(),
             coordinator.as_deref(),
             cli.global.json,
+            fix.as_deref(),
         )),
         Some(Command::Doctor {
             session,
