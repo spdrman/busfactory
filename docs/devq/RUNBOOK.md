@@ -10,6 +10,7 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 * A later job only goes ahead of a waiting one when it can't delay it: it ends (by its execution timeout) before the waiting job could start anyway, or it uses room the waiting job won't need. So an early big job isn't starved by small ones.
 * `status` on a queued job says where it is, e.g. `number 3 in the queue, waiting for room on a worker`. `pending_capacity` should only show for a moment, when Swarm and devq disagree about a node. `unschedulable` means no eligible node could ever hold it.
 * A job that hasn't started within `limits.queue_timeout_seconds` (4 hours) ends `timed_out`.
+* A cancel whose stop the manager still hasn't confirmed after `limits.cancel_confirm_seconds` (2 minutes) settles on its own: `cancelled` if the command never started, `outcome_unknown` if it had. The attempt is then no longer followed, and the log says so once.
 * devq never reruns a job by itself, and never runs one on the client.
 
 ## Limits
