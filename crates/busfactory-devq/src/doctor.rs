@@ -158,7 +158,9 @@ async fn examine(config: &DevqConfig) -> Report {
     }
 
     // What Docker on this machine says. Only the coordinator's host needs to be a manager.
-    let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
+    let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
+        .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
+        .with_manager_takes_jobs(config.pool.manager_takes_jobs);
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {
@@ -191,10 +193,12 @@ async fn examine(config: &DevqConfig) -> Report {
         Err(_) => None,
     };
     let mut takers = Vec::new();
+    let mut seen_workers = Vec::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
             for (worker, why) in found {
                 let platform = worker.platform;
+                seen_workers.push(worker.clone());
                 let n = node(worker, why);
                 if n.not_taking_jobs.is_empty() {
                     takers.push(platform);
@@ -207,6 +211,7 @@ async fn examine(config: &DevqConfig) -> Report {
                 let gone: Vec<String> = reply.gone.iter().map(|g| g.describe()).collect();
                 checks.push(check("gone nodes", Verdict::Warn, gone.join("; ")));
             }
+            seen_workers.extend(reply.workers.iter().cloned());
             (nodes, takers) = from_coordinator(reply.workers);
         }
         (Some(Err(e)), None) => checks.push(check("nodes", Verdict::Fail, e)),
@@ -223,6 +228,14 @@ async fn examine(config: &DevqConfig) -> Report {
             verdict,
             format!("{} of {} take jobs", takers.len(), nodes.len()),
         ));
+    }
+
+    if let Some(warning) = config.manager_guard_warning(&seen_workers) {
+        checks.push(check("manager guard", Verdict::Warn, warning));
+    }
+    let shape = config.profile_shape_warnings(&seen_workers);
+    if !shape.is_empty() {
+        checks.push(check("profiles", Verdict::Warn, shape.join("; ")));
     }
 
     // The registry is asked through the local manager, which is what pulls the image.
@@ -414,6 +427,11 @@ mod tests {
             total: ResourceRequest::default(),
             reserved: None,
             observed_at_ms: 0,
+            labels: Vec::new(),
+            guard: None,
+            held_back: None,
+            hosts_coordinator: false,
+            load: None,
         }
     }
 

@@ -62,6 +62,7 @@ pub struct ServiceSpec {
     /// Never credentials: those go in `secrets`.
     pub env: BTreeMap<String, String>,
     pub resources: ResourceRequest,
+    pub reserve_memory_bytes: Option<u64>,
     pub pids_limit: u32,
     pub platform: Platform,
     /// Placement constraints such as `node.labels.devq.enabled==true`.
@@ -71,6 +72,15 @@ pub struct ServiceSpec {
 }
 
 impl ServiceSpec {
+    pub fn reservation(&self) -> ResourceRequest {
+        ResourceRequest {
+            nano_cpus: self.resources.nano_cpus,
+            memory_bytes: self
+                .reserve_memory_bytes
+                .unwrap_or(self.resources.memory_bytes),
+        }
+    }
+
     pub fn name(&self) -> String {
         service_name(&self.pool, self.job_id, self.attempt_number)
     }
