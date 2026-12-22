@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
@@ -250,15 +251,29 @@ pub struct Profile {
     pub gpus: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Image {
-    /// `repository@sha256:<digest>`; tags are refused.
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
     #[serde(default)]
     pub toolchains: Vec<String>,
+}
+
+pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> DevqError {
+    let known: Vec<&str> = approved.keys().map(String::as_str).collect();
+    DevqError::new(
+        ErrorCode::UnknownImageAlias,
+        format!(
+            "unknown image alias {alias:?}; this pool approves: {}",
+            if known.is_empty() {
+                "none (add [images.<alias>])".to_string()
+            } else {
+                known.join(", ")
+            }
+        ),
+    )
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -761,21 +776,10 @@ impl DevqConfig {
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
-        let image = self.images.get(&request.image).ok_or_else(|| {
-            let known: Vec<&str> = self.images.keys().map(String::as_str).collect();
-            DevqError::new(
-                ErrorCode::UnknownImageAlias,
-                format!(
-                    "unknown image alias {:?}; this pool approves: {}",
-                    request.image,
-                    if known.is_empty() {
-                        "none (add [images.<alias>])".to_string()
-                    } else {
-                        known.join(", ")
-                    }
-                ),
-            )
-        })?;
+        let image = self
+            .images
+            .get(&request.image)
+            .ok_or_else(|| unknown_image_alias(&request.image, &self.images))?;
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,

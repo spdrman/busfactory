@@ -10,10 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
-    DEFAULT_LIST_LIMIT, MAX_WAIT_JOBS,
-    MAX_LIST_LIMIT,
+    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    PoolStatus, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -451,6 +450,13 @@ impl DevqClient for FakeClient {
         Ok(PoolStatus {
             observed_at_ms: self.clock.now_ms(),
             ..PoolStatus::default()
+        })
+    }
+
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        drop(self.up()?);
+        Ok(ImagesResponse {
+            images: self.config.images.clone(),
         })
     }
 

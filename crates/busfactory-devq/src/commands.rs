@@ -11,7 +11,9 @@ use busfactory_devq_core::api::{
     MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
+use busfactory_devq_core::config::{
+    discover, parse_duration_seconds, unknown_image_alias, DevqConfig, JobSpec,
+};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
@@ -711,6 +713,12 @@ pub async fn stage_workspace(
     })
     .await
     .map_err(|e| internal(e.to_string()))??;
+    eprintln!(
+        "devq: packed {} files, {} bytes (limits.max_snapshot is {} bytes)",
+        packed.manifest.file_count(),
+        packed.manifest.total_bytes(),
+        limits.max_bytes
+    );
     if !packed.excluded.is_empty() {
         eprintln!(
             "devq: left out {} paths (secret patterns, nested repositories): {}",
@@ -867,6 +875,13 @@ async fn send_all(
     } else {
         vec![config.request(spec)?]
     };
+    if let Ok(pool) = client.images().await {
+        for request in &requests {
+            if !pool.images.contains_key(&request.image) {
+                return Err(unknown_image_alias(&request.image, &pool.images));
+            }
+        }
+    }
     if let Some(said) = root
         .as_deref()
         .and_then(|root| busfactory_devq_core::toolchain::warning(config, &requests[0].image, root))

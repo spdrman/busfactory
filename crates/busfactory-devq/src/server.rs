@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    ImagesResponse, JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
@@ -296,6 +296,9 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "images"]) => ok(&ImagesResponse {
+                images: c.config().images.clone(),
+            }),
             (&Method::POST, ["v1", "workers", node, "load"]) => {
                 if !who.operator {
                     return Err(DevqError::new(
@@ -644,7 +647,10 @@ impl Api {
         let _slot = self.staging.try_acquire().map_err(|_| {
             DevqError::new(
                 ErrorCode::QuotaExceeded,
-                "too many uploads at once; try again shortly",
+                format!(
+                    "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
+                    self.coordinator.config().limits.max_concurrent_staging
+                ),
             )
         })?;
         let limit = parse_bytes(&self.coordinator.config().limits.max_snapshot)?;
@@ -695,7 +701,11 @@ impl Api {
             if stored > limit {
                 return Err(DevqError::new(
                     ErrorCode::PayloadTooLarge,
-                    format!("the snapshot is over limits.max_snapshot ({limit} bytes)"),
+                    format!(
+                        "the snapshot ({} bytes in {} files) is over limits.max_snapshot ({limit} bytes)",
+                        manifest.as_ref().map_or(0, SnapshotManifest::total_bytes),
+                        manifest.as_ref().map_or(0, SnapshotManifest::file_count),
+                    ),
                 ));
             }
             file.write_all(&data).await.map_err(io)?;

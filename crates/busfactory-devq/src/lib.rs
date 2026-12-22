@@ -13,7 +13,7 @@ pub mod images;
 mod backup_cli;
 mod disk_probe;
 pub mod join;
-mod doctor;
+pub mod doctor;
 mod journal_health;
 mod lab_hosts;
 pub mod gpu_probe;

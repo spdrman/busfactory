@@ -95,15 +95,24 @@ impl SnapshotManifest {
                 self.version
             )));
         }
-        if self.entries.len() > limits.max_entries || self.total_bytes() > limits.max_bytes {
+        if self.total_bytes() > limits.max_bytes {
             return Err(DevqError::new(
                 ErrorCode::PayloadTooLarge,
                 format!(
-                    "the snapshot has {} entries and {} bytes, over the limit of {} entries and {} bytes",
-                    self.entries.len(),
+                    "the snapshot is {} bytes in {} files, over limits.max_snapshot ({} bytes)",
                     self.total_bytes(),
-                    limits.max_entries,
+                    self.file_count(),
                     limits.max_bytes
+                ),
+            ));
+        }
+        if self.entries.len() > limits.max_entries {
+            return Err(DevqError::new(
+                ErrorCode::PayloadTooLarge,
+                format!(
+                    "the snapshot has {} entries, over the built-in limit of {} entries",
+                    self.entries.len(),
+                    limits.max_entries
                 ),
             ));
         }
@@ -168,7 +177,13 @@ impl SnapshotManifest {
         Ok(())
     }
 
-    /// Sum of the file sizes before compression.
+    pub fn file_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.kind, EntryKind::File { .. }))
+            .count()
+    }
+
     pub fn total_bytes(&self) -> u64 {
         self.entries
             .iter()

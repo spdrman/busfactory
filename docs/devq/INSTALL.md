@@ -123,7 +123,7 @@ workspace_roots = ["/home/me/src"]   # replaces the default
 exclude = ["notes/", "!testdata/fixture.pem"]   # gitignore lines, after the built-in ones
 ```
 
-`limits.max_snapshot` (default 1GiB) caps the size. Both sides check it.
+`limits.max_snapshot` (default 1GiB) caps the size, counted as the sum of the file sizes before compression. Both sides check it, and a refusal names the limit, its value and the size and file count that went over. Before it uploads, the client prints how many files and bytes it packed. Ignored directories such as `node_modules`, build output and `test-results` are not sent; one the repository does not ignore can be left out with `client.exclude`. A JavaScript monorepo with its dependencies ignored is usually tens of megabytes; one that tracks generated output can reach hundreds, which is when to raise `limits.max_snapshot` on the coordinator and add `exclude` lines. A `quota_exceeded` on upload means all `limits.max_concurrent_staging` slots were busy for a minute, not that the snapshot was too big.
 
 With `--json`, stdout holds the answer and nothing else. Diagnostics and errors go to stderr, errors as one JSON object. Nothing ever prompts.
 
