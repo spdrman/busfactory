@@ -36,6 +36,7 @@ fn job() -> Job {
         artifacts: Vec::new(),
         max_log_bytes: 1 << 20,
         max_artifact_bytes: 1 << 20,
+        report_retry_seconds: 1,
     };
     stub.attempts.lock().unwrap().insert(
         id.clone(),

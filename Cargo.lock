@@ -595,6 +595,7 @@ dependencies = [
  "bytes",
  "clap",
  "futures-util",
+ "hmac 0.12.1",
  "http",
  "http-body-util",
  "hyper",
@@ -629,6 +630,7 @@ name = "busfactory-devq-core"
 version = "0.3.0"
 dependencies = [
  "async-trait",
+ "hmac 0.12.1",
  "ignore",
  "schemars",
  "serde",
@@ -649,6 +651,7 @@ version = "0.3.0"
 dependencies = [
  "busfactory-devq",
  "busfactory-devq-core",
+ "hmac 0.12.1",
  "rcgen",
  "reqwest",
  "rustix 1.1.6",
