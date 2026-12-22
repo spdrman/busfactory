@@ -1,12 +1,17 @@
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use busfactory_devq_core::probe::{HostShell, HostSpec};
+use busfactory_devq_core::probe::{probe_host, HostShell, HostSpec, MAX_HOSTS};
 use rmcp::model::{Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-use crate::schema;
+use crate::{arguments, schema};
 
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
@@ -45,20 +50,149 @@ pub(crate) fn tool() -> Tool {
 
 pub struct SshShell;
 
+const ANSWER_LIMIT: u64 = 1 << 20;
+const COMMAND_TIME: Duration = Duration::from_secs(25);
+const CONNECT_TIME: Duration = Duration::from_secs(3);
+
+fn run_blocking(host: &HostSpec, command: &str) -> Result<String, String> {
+    let mut process = match &host.ssh {
+        Some(target) => {
+            let mut p = Command::new("ssh");
+            p.args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=8",
+                "--",
+                target,
+                command,
+            ]);
+            p
+        }
+        None => {
+            let mut p = Command::new("sh");
+            p.args(["-c", command]);
+            p
+        }
+    };
+    let mut child = process
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            format!(
+                "cannot start {}: {e}",
+                if host.ssh.is_some() { "ssh" } else { "sh" }
+            )
+        })?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(ANSWER_LIMIT).read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < COMMAND_TIME => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("no answer in {}s", COMMAND_TIME.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let (out, err) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
+    if status.success() {
+        Ok(out)
+    } else {
+        Err(format!("{status}: {}", err.trim()))
+    }
+}
+
 #[async_trait]
 impl HostShell for SshShell {
-    async fn run(&self, _host: &HostSpec, _command: &str) -> Result<String, String> {
-        unimplemented!()
+    async fn run(&self, host: &HostSpec, command: &str) -> Result<String, String> {
+        let (host, command) = (host.clone(), command.to_owned());
+        tokio::task::spawn_blocking(move || run_blocking(&host, &command))
+            .await
+            .map_err(|e| e.to_string())?
     }
 
-    async fn tcp_open(&self, _address: &str, _port: u16) -> bool {
-        unimplemented!()
+    async fn tcp_open(&self, address: &str, port: u16) -> bool {
+        let target = format!("{address}:{port}");
+        tokio::task::spawn_blocking(move || {
+            target
+                .to_socket_addrs()
+                .ok()
+                .and_then(|mut found| found.next())
+                .is_some_and(|addr| TcpStream::connect_timeout(&addr, CONNECT_TIME).is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 }
 
 pub(crate) async fn probe_hosts(
-    _shell: &Arc<dyn HostShell>,
-    _args: &Value,
+    shell: &Arc<dyn HostShell>,
+    args: &Value,
 ) -> Result<Value, ErrorData> {
-    unimplemented!()
+    let map = arguments(PROBE_TOOL, args, &["hosts"], &[])?;
+    let hosts: Vec<HostSpec> = serde_json::from_value(map["hosts"].clone())
+        .map_err(|e| ErrorData::invalid_params(format!("{PROBE_TOOL}: hosts: {e}"), None))?;
+    if hosts.is_empty() || hosts.len() > MAX_HOSTS {
+        return Err(ErrorData::invalid_params(
+            format!("{PROBE_TOOL}: hosts takes 1 to {MAX_HOSTS} entries"),
+            None,
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for host in &hosts {
+        host.validate()
+            .map_err(|e| ErrorData::invalid_params(format!("{PROBE_TOOL}: {e}"), None))?;
+        if !seen.insert(host.name.as_str()) {
+            return Err(ErrorData::invalid_params(
+                format!("{PROBE_TOOL}: host {} is listed twice", host.name),
+                None,
+            ));
+        }
+    }
+    let probes: Vec<_> = hosts
+        .into_iter()
+        .map(|host| {
+            let shell = shell.clone();
+            tokio::spawn(async move { probe_host(shell.as_ref(), &host).await })
+        })
+        .collect();
+    let mut reports = Vec::new();
+    for probe in probes {
+        let report = probe
+            .await
+            .map_err(|e| ErrorData::internal_error(format!("{PROBE_TOOL}: {e}"), None))?;
+        reports.push(report);
+    }
+    Ok(json!({ "hosts": reports }))
 }
