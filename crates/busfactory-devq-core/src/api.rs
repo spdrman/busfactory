@@ -164,6 +164,12 @@ pub struct ImagesResponse {
     pub images: BTreeMap<String, Image>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveryResponse {
+    pub pool: String,
+    pub url: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkersResponse {
     pub workers: Vec<WorkerInfo>,

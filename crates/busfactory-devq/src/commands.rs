@@ -1,5 +1,3 @@
-//! The client actions of `busfactory --devq` (#414, #418). `--json` puts the API's own bodies on
-//! stdout; everything else, the output of a `run` included, goes to stderr.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -31,13 +29,9 @@ use crate::cli::{Action, ArtifactsAction, JobArgs, PlatformChoice};
 use crate::client::{download_artifact, HttpClient};
 use crate::register;
 
-/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart,
-/// and how long an upload waits for a free slot.
 const RECONNECT: Duration = Duration::from_secs(60);
-/// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
 
-/// One line of output. A closed pipe (`| head`) ends nothing.
 fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
@@ -46,14 +40,12 @@ fn say_json(body: &impl Serialize) {
     say(&serde_json::to_string(body).unwrap_or_default());
 }
 
-/// Job text on a terminal: argv and engine messages may carry escape sequences.
 fn plain(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
 
-/// Reports a failure on stderr, as JSON when asked, and gives its exit status.
 fn failed(error: &DevqError, json: bool) -> u8 {
     if json {
         eprintln!("{}", serde_json::to_string(error).unwrap_or_default());
@@ -85,7 +77,6 @@ pub async fn run_with(
         .unwrap_or_else(|e| failed(&e, json))
 }
 
-/// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
     let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -93,7 +84,7 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
-            let client = HttpClient::connect(&config)?;
+            let client = HttpClient::connect_following(&config).await?;
             if let Action::Probe {
                 node,
                 interval,
@@ -471,6 +462,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::Config(_)
         | Action::Tune
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
@@ -627,7 +619,6 @@ fn describe(job: &JobStatus) {
     }
 }
 
-/// The git worktree around `dir`.
 fn worktree(dir: &Path) -> Option<PathBuf> {
     dir.canonicalize()
         .ok()?
@@ -636,9 +627,6 @@ fn worktree(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The directory a submission from `here` sends: `--workspace`, or else the worktree around
-/// `here`, or nothing. Either way it has to be inside `client.workspace_roots`, and with none
-/// configured inside the current worktree, as for the MCP tools.
 fn workspace(
     config: &DevqConfig,
     here: &Path,
@@ -683,8 +671,6 @@ fn workspace(
     Ok(Some(real))
 }
 
-/// Packs the workspace at `root`, uploads it and gives the snapshot's digest. The caller has
-/// already decided that `root` may be sent.
 pub async fn stage_workspace(
     client: &dyn DevqClient,
     config: &DevqConfig,
@@ -696,7 +682,6 @@ pub async fn stage_workspace(
         max_bytes: parse_bytes(&config.limits.max_snapshot)?,
         ..SnapshotLimits::default()
     };
-    // The archive is the source, so only this user may look.
     let mut scratch = tempfile::Builder::new();
     scratch.prefix("devq-snapshot-");
     #[cfg(unix)]
@@ -734,8 +719,6 @@ pub async fn stage_workspace(
             )
         );
     }
-    // The pool takes a few uploads at a time and refuses the rest as retryable. With several agents
-    // sending at once that is ordinary, so wait for a slot.
     let asked = tokio::time::Instant::now();
     let mut pause = Duration::from_millis(250);
     let staged = loop {
@@ -763,8 +746,6 @@ pub async fn stage_workspace(
     Ok(staged.digest)
 }
 
-/// What `run` and `submit` share: check the request, send the source, submit. A failed upload
-/// leaves no job.
 async fn send(
     job: JobArgs,
     config: &DevqConfig,
@@ -789,7 +770,6 @@ async fn send_all(
     let mut env = BTreeMap::new();
     for pair in &job.env {
         let (key, value) = pair.split_once('=').ok_or_else(|| {
-            // The value may be a secret typed wrongly, so it is not repeated.
             DevqError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE")
         })?;
         env.insert(key.to_string(), value.to_string());
@@ -830,7 +810,6 @@ async fn send_all(
         extras.extend(tree.map(|tree| (name.to_string(), tree)));
     }
     let shown = root.as_deref().unwrap_or(&here).display().to_string();
-    // Standing in a subdirectory of what is sent, the command starts there too.
     let under = root
         .as_deref()
         .and_then(|root| here.strip_prefix(root).ok())
@@ -957,14 +936,10 @@ async fn first_finished(
     }
 }
 
-/// Where a log page goes.
 #[derive(Clone, Copy, PartialEq)]
 enum To {
-    /// The job's stdout and stderr onto ours, byte for byte.
     Streams,
-    /// Both onto stderr without control characters, so stdout stays one JSON document.
     Stderr,
-    /// Each page as a line of JSON.
     Pages,
 }
 
@@ -974,7 +949,6 @@ fn print(page: &LogPage, to: To) {
         return;
     }
     for chunk in &page.chunks {
-        // A closed pipe (`| head`) ends nothing.
         let _ = match (to, chunk.stream) {
             (To::Streams, LogStream::Stdout) => {
                 let mut out = std::io::stdout().lock();
@@ -994,8 +968,6 @@ fn print(page: &LogPage, to: To) {
     }
 }
 
-/// Prints a job's output from `cursor`: what is there now, or, with `forever`, until the attempt is
-/// over. Returns the next cursor and whether that was the end. It never cancels anything.
 async fn follow(
     client: &dyn DevqClient,
     job: JobId,
@@ -1009,7 +981,6 @@ async fn follow(
     loop {
         let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
             Ok(page) => page,
-            // Only a follow that had got through waits for the coordinator to come back.
             Err(e) if forever && cursor > 0 && e.code == ErrorCode::CoordinatorUnavailable => {
                 let since = *lost.get_or_insert_with(|| {
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
@@ -1040,7 +1011,6 @@ async fn follow(
             let asked = tokio::time::Instant::now();
             match client.wait_change(job, MAX_WAIT_MS).await {
                 Ok(now) => {
-                    // Why nothing is coming, once per state. Machines read `status` instead.
                     if to == To::Streams && state != Some(now.job.state) {
                         state = Some(now.job.state);
                         if let Some(reason) = &now.job.reason {
@@ -1058,7 +1028,6 @@ async fn follow(
     }
 }
 
-/// `run`: submit, follow the output, and end the way the command ended.
 async fn run_job(
     job: JobArgs,
     cancel_on_interrupt: bool,
@@ -1090,7 +1059,6 @@ async fn run_job(
     };
     let to = if json { To::Stderr } else { To::Streams };
     let followed = async {
-        // Said from in here, after the select below has started listening for Ctrl-C.
         eprintln!("devq: job {id}");
         follow(client, id, 0, true, to).await?;
         wait(client, id, None).await
@@ -1138,14 +1106,12 @@ async fn run_job(
     Ok(INTERRUPTED)
 }
 
-/// Repeats bounded waits until the job settles or `limit` passes. It never cancels anything.
 async fn wait(
     client: &dyn DevqClient,
     job: JobId,
     limit: Option<Duration>,
 ) -> Result<WaitResponse, DevqError> {
     let started = tokio::time::Instant::now();
-    // Asked once without retrying, so a wrong URL or job id fails at once.
     client.status(job).await?;
     let mut lost: Option<tokio::time::Instant> = None;
     loop {
@@ -1161,7 +1127,6 @@ async fn wait(
                 if left.is_some_and(|l| l.is_zero()) {
                     return Ok(reply);
                 }
-                // A coordinator that answers early is not asked in a tight loop.
                 if asked.elapsed() < Duration::from_millis(200) {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }

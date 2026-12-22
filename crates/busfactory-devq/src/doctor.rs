@@ -18,7 +18,7 @@ use busfactory_devq_core::{
 };
 use serde::Serialize;
 
-use crate::client::HttpClient;
+use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
 use crate::swarm::{PoolService, SwarmBackend};
 
 /// How long one question may take.
@@ -171,11 +171,27 @@ pub async fn examine(config: &DevqConfig) -> Report {
             checks.push(check("client", Verdict::Ok, "URL and token file read"));
             match tokio::time::timeout(PROBE, client.workers()).await {
                 Ok(Ok(reply)) => {
+                    let (url, source) =
+                        coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
                     checks.push(check(
                         "coordinator",
                         Verdict::Ok,
-                        format!("answers at {}", config.client.url),
+                        format!("answers at {url} ({source})"),
                     ));
+                    if let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, client.pointer()).await {
+                        if let Some(moved) = pointer.url.filter(|moved| {
+                            moved.trim_end_matches('/') != url.trim_end_matches('/')
+                        }) {
+                            checks.push(check(
+                                "discovery",
+                                Verdict::Warn,
+                                format!(
+                                    "the coordinator of pool {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
+                                    pointer.pool
+                                ),
+                            ));
+                        }
+                    }
                     seen = Some(reply);
                     pool_images = tokio::time::timeout(PROBE, client.images())
                         .await

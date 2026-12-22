@@ -106,6 +106,7 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub public_url: Option<String>,
     pub backup: Option<Backup>,
     pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
@@ -157,6 +158,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            public_url: None,
             backup: None,
             report_wait_seconds: None,
             spool_dir: None,
@@ -405,6 +407,36 @@ impl DevqConfig {
         Ok(config)
     }
 
+    pub fn with_client_setting(text: &str, key: &str, value: &str) -> Result<String, DevqError> {
+        let field = key
+            .strip_prefix("client.")
+            .filter(|field| ["url", "token_file", "ca_file"].contains(field))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key:?} is not a setting this command writes; use client.url, client.token_file or client.ca_file"
+                ))
+            })?;
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+        if field == "url"
+            && !value.starts_with("https://")
+            && !loopback.iter().any(|l| value.starts_with(l))
+        {
+            return Err(invalid(format!(
+                "client.url {value:?} must be https, so your token is not sent in the clear"
+            )));
+        }
+        let mut table: toml::Table = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        table
+            .entry("client")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("client is not a table".into()))?
+            .insert(field.into(), toml::Value::String(value.into()));
+        let written = toml::to_string(&table).map_err(|e| invalid(e.to_string()))?;
+        Self::parse(&written)?;
+        Ok(written)
+    }
+
     /// Reads the file, or the defaults when there is none.
     pub fn load(path: Option<&Path>) -> Result<Self, DevqError> {
         let Some(path) = path else {
@@ -470,6 +502,14 @@ impl DevqConfig {
             if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
                 return Err(invalid(format!(
                     "server.worker_url {url:?} must be https, so a job's token is not sent in the clear"
+                )));
+            }
+        }
+        if let Some(url) = &self.server.public_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.public_url {url:?} must be https, so a client does not move its token to a plain address"
                 )));
             }
         }
