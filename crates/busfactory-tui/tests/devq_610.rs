@@ -1,4 +1,3 @@
-//! #610: anything the devq screen cuts off by width shows whole in a tooltip on hover.
 
 mod common;
 
@@ -81,7 +80,6 @@ fn worker(
     }
 }
 
-/// A dashboard on the devq screen, opened the way a person does it.
 fn open(size: (u16, u16), theme: Theme) -> Rig {
     let mut r = Rig::new(session(), size, theme);
     r.type_text("/devq");
