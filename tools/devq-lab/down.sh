@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Remove everything up.sh made for this DEVQ_LAB_ID, by exact name. --images also removes the images that
-# up.sh had to pull (never one that was already on the host).
 set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 for c in "$NODE_B" "$NODE_A" "$REG"; do
@@ -14,5 +12,6 @@ for n in "$NODE_A" "$NODE_B"; do
 done
 if dk network inspect "$NET" >/dev/null 2>&1; then dk network rm "$NET" >/dev/null && say "removed $NET"; fi
 if [ "${1:-}" = --images ] && [ -f "$PULLED" ]; then
-  while read -r img; do dk image rm "$img" >/dev/null && say "removed image $img"; done <"$PULLED"
+  while read -r img; do if dk image rm "$img" >/dev/null 2>&1; then say "removed image $img"; fi; done <"$PULLED"
+  rm -f "$PULLED"
 fi

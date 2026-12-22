@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +25,11 @@ fn say(label: &str, value: &Value) {
 #[ignore = "needs the devq lab: tools/devq-lab/setup-577.sh"]
 async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_each() {
     let names: Vec<String> = env("LAB_NODES").split(',').map(str::to_owned).collect();
+    let arches: Vec<Arch> = env("LAB_ARCHES").split(',').map(|a| match a {
+        "arm64" => Arch::Arm64,
+        "amd64" => Arch::Amd64,
+        other => panic!("unknown architecture {other}"),
+    }).collect();
     let address = env("LAB_ADDRESS");
     let work = PathBuf::from(env("LAB_WORK"));
     let shell: Arc<dyn HostShell> = Arc::new(SshShell { command_time: std::time::Duration::from_secs(40 * 60) });
@@ -35,6 +39,7 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
             let spec = HostSpec { name: name.clone(), ssh: Some(name.clone()), address: None };
             let report = probe_host(shell.as_ref(), &spec).await;
             println!("probe {name}: reachable {} docker {:?} arch {:?} swarm {:?}", report.reachable, report.docker_version, report.arch, report.swarm);
+            assert_eq!(report.arch, Some(arches[found.len()]), "{name} is not the architecture the lab gave it");
             found.push((spec, report));
         }
         found
@@ -42,10 +47,13 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
     let reports: Vec<_> = hosts.iter().map(|(_, r)| r.clone()).collect();
 
     let mut defaults = PoolDefaults::layered(SHIPPED, None, None).unwrap();
-    defaults.images = BTreeMap::from([(
-        "lab-arm64".to_owned(),
-        ImageAlias { arch: Arch::Arm64, build_on: Arch::Arm64, dockerfile: "Dockerfile".into() },
-    )]);
+    defaults.images = arches
+        .iter()
+        .map(|&arch| {
+            let alias = format!("lab-{}", arch.as_str());
+            (alias, ImageAlias { arch, build_on: arch, dockerfile: format!("Dockerfile.{}", arch.as_str()) })
+        })
+        .collect();
 
     let material = work.join("material");
     let client = ClientSetup {
