@@ -9,6 +9,7 @@ use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_devq_core::api::ArtifactInfo;
+use busfactory_devq_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::{
     artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
@@ -144,7 +145,9 @@ pub async fn attempt() -> Result<u8, String> {
                             (Some(Termination::Cancelled), stop(&mut child, group).await)
                         }
                     };
-                    // Whatever the command started goes with it.
+                    if stopped.is_none() && manifest.env.contains_key("SCCACHE_DIR") {
+                        report.cache = cache_stats(&manifest, &dir).await;
+                    }
                     if let Some(group) = group {
                         let _ = kill_process_group(group, Signal::KILL);
                     }
@@ -196,6 +199,26 @@ pub async fn attempt() -> Result<u8, String> {
         // What a shell says for a command it could not start.
         Termination::SpawnFailed => 127,
     })
+}
+
+async fn cache_stats(manifest: &RunnerManifest, dir: &Path) -> Option<CacheReport> {
+    let mut command = Command::new("sccache");
+    command
+        .args(["--show-stats", "--stats-format", "json"])
+        .env_clear()
+        .env("HOME", dir)
+        .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    parse_sccache_stats(&String::from_utf8_lossy(&output.stdout))
 }
 
 enum Unready {

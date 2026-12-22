@@ -124,12 +124,13 @@ impl Coordinator {
 
     pub fn runner_manifest(&self, job: &JobStatus) -> Result<RunnerManifest, DevqError> {
         let request = &job.request;
+        let (_, cache_env) = self.cache_plan(job);
         Ok(RunnerManifest {
             job_id: job.id,
             attempt_id: job.attempt.id,
             argv: request.argv.clone(),
             cwd: request.cwd.clone(),
-            env: request.env.clone(),
+            env: request.env.clone().into_iter().chain(cache_env).collect(),
             snapshot: request.snapshot.clone(),
             execution_timeout_seconds: request.execution_timeout_seconds,
             artifacts: request.artifacts.clone(),

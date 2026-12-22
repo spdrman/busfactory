@@ -2,8 +2,13 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 pub const KNOWN: [&str; 2] = ["cargo-registry", "sccache"];
+
+const CARGO_HOME: &str = "/home/devq/.cargo";
+const SCCACHE_DIR: &str = "/home/devq/.sccache";
+const SCCACHE_CACHE_SIZE: &str = "10G";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheMount {
@@ -19,8 +24,28 @@ pub struct CacheReport {
 
 impl CacheReport {
     pub fn hit_rate(&self) -> f64 {
-        0.0
+        match self.hits + self.misses {
+            0 => 0.0,
+            total => self.hits as f64 / total as f64,
+        }
     }
+}
+
+fn owner_slug(pool: &str, principal: &str) -> String {
+    let readable: String = principal
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(24)
+        .collect();
+    let digest = Sha256::digest(format!("{pool}\0{principal}"));
+    let short: String = digest.iter().take(5).map(|b| format!("{b:02x}")).collect();
+    format!("{pool}-{readable}-{short}")
 }
 
 pub fn plan(
@@ -28,11 +53,42 @@ pub fn plan(
     principal: &str,
     caches: &[String],
 ) -> (Vec<CacheMount>, BTreeMap<String, String>) {
-    let _ = (pool, principal, caches);
-    (Vec::new(), BTreeMap::new())
+    let owner = owner_slug(pool, principal);
+    let mount = |cache: &str, part: &str, target: String| CacheMount {
+        volume: format!("devq-cache-{owner}-{cache}{part}"),
+        target,
+    };
+    let mut mounts = Vec::new();
+    let mut env = BTreeMap::new();
+    for cache in caches {
+        match cache.as_str() {
+            "cargo-registry" => {
+                mounts.push(mount(cache, "", format!("{CARGO_HOME}/registry")));
+                mounts.push(mount(cache, "-git", format!("{CARGO_HOME}/git")));
+            }
+            "sccache" => {
+                mounts.push(mount(cache, "", SCCACHE_DIR.into()));
+                env.extend([
+                    ("SCCACHE_DIR".to_string(), SCCACHE_DIR.to_string()),
+                    ("RUSTC_WRAPPER".to_string(), "sccache".to_string()),
+                    ("SCCACHE_CACHE_SIZE".to_string(), SCCACHE_CACHE_SIZE.to_string()),
+                ]);
+            }
+            _ => {}
+        }
+    }
+    (mounts, env)
 }
 
 pub fn parse_sccache_stats(json: &str) -> Option<CacheReport> {
-    let _ = json;
-    None
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let stats = value.get("stats").unwrap_or(&value);
+    let total = |key: &str| -> Option<u64> {
+        let counts = stats.get(key)?.get("counts")?.as_object()?;
+        Some(counts.values().filter_map(serde_json::Value::as_u64).sum())
+    };
+    Some(CacheReport {
+        hits: total("cache_hits")?,
+        misses: total("cache_misses")?,
+    })
 }

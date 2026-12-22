@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
-    self, Limit, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
+    self, Limit, Mount, MountTypeEnum, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
     ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
     TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
     TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
@@ -573,6 +573,26 @@ impl Backend for SwarmBackend {
                     env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
                     labels: Some(container_labels),
                     secrets: Some(secrets),
+                    mounts: Some(
+                        spec.caches
+                            .iter()
+                            .map(|cache| Mount {
+                                typ: Some(MountTypeEnum::VOLUME),
+                                source: Some(cache.volume.clone()),
+                                target: Some(cache.target.clone()),
+                                read_only: Some(false),
+                                volume_options: Some(MountVolumeOptions {
+                                    labels: Some(HashMap::from([
+                                        (LABEL_MANAGED.to_string(), "true".to_string()),
+                                        (LABEL_POOL.to_string(), self.pool.clone()),
+                                        ("devq.cache".to_string(), "true".to_string()),
+                                    ])),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
                     init: Some(true),
                     // A setuid program in the image gains nothing.
                     privileges: Some(TaskSpecContainerSpecPrivileges {

@@ -361,6 +361,16 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
                 return Err(invalid(format!(
                     "profiles.{name}: needs a lower case name and a positive timeout"
