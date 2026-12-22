@@ -67,6 +67,7 @@ pub struct ServiceSpec {
     /// Placement constraints such as `node.labels.devq.enabled==true`.
     pub constraints: Vec<String>,
     pub secrets: Vec<SecretMount>,
+    pub binds: Vec<(String, String)>,
 }
 
 impl ServiceSpec {

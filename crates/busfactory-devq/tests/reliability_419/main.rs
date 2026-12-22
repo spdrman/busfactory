@@ -87,6 +87,9 @@ fn service() -> ServiceSpec {
         constraints: Vec::new(),
         secrets: Vec::new(),
     }
+    binds: Vec::new(),
+            binds: Vec::new(),
+        }
 }
 
 /// A fake pool of one 2 CPU worker, behind the fault injector.

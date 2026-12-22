@@ -151,6 +151,7 @@ impl Lab {
                 ..Default::default()
             }),
             ..Default::default()
+            binds: Vec::new(),
         };
         self.docker.create_service(spec, None).await.unwrap();
 

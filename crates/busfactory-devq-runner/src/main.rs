@@ -7,6 +7,8 @@
 mod coordinator;
 #[cfg(unix)]
 mod run;
+#[cfg(unix)]
+mod spool;
 
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {

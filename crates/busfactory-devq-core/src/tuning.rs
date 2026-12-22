@@ -36,11 +36,13 @@ pub struct Recommendation {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
+    pub attempts: usize,
     pub queue_wait: Option<Spread>,
     pub to_running: Option<Spread>,
     pub report_latency: Option<Spread>,
     pub recommendations: Vec<Recommendation>,
     pub warnings: Vec<String>,
+    pub effects: Vec<String>,
 }
 
 const MIN_GRACE_S: u64 = 300;
@@ -101,6 +103,8 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
         report_latency: spread(&column(|a| a.report_latency_s)),
         recommendations: Vec::new(),
         warnings: Vec::new(),
+        effects: Vec::new(),
+        attempts: attempts.len(),
     };
 
     let longest = outages_s.iter().copied().fold(0.0, f64::max);
