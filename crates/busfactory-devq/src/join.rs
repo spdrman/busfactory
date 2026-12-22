@@ -15,6 +15,7 @@ pub struct JoinSpec {
     pub reserve: Reserve,
     pub label: String,
     pub helper_image: String,
+    pub guard_image: Option<String>,
     pub wait_tries: u32,
     pub wait_delay_ms: u64,
 }
@@ -107,6 +108,10 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         plain(field, value, extra).map_err(|why| run.fail("input", why))?;
     }
 
+    if let Some(image) = &spec.guard_image {
+        plain("guard image", image, "/:@").map_err(|why| run.fail("input", why))?;
+    }
+
     let state = run
         .ask(
             "state",
@@ -162,10 +167,15 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let Reserve { cpus, memory } = &spec.reserve;
     let guard = format!("devq-guard-{name}");
     let reservation = format!("--reserve-cpu {cpus} --reserve-memory {memory}");
-    let guard_command = format!(
-        "docker service update {reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label devq.guard=true --constraint node.hostname=={name} {reservation} {} sleep infinity",
-        spec.helper_image
-    );
+    let guard_command = match &spec.guard_image {
+        Some(image) => format!(
+            "docker service update {reservation} --image {image} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label devq.guard=true --constraint node.hostname=={name} {reservation} --env NODE_ID={{{{.Node.ID}}}} {image} sh -c 'busfactory --devq probe --node \"$NODE_ID\"'"
+        ),
+        None => format!(
+            "docker service update {reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label devq.guard=true --constraint node.hostname=={name} {reservation} {} sleep infinity",
+            spec.helper_image
+        ),
+    };
     run.ask("guard", manager, &guard_command, None).await?;
     run.passed("guard");
 

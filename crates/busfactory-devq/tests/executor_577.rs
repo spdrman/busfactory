@@ -165,6 +165,7 @@ fn rig(verify_ref: Option<&str>) -> Rig {
         queue: Some("bench-queue.sh run setup --".into()),
         node_label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
+        guard_image: None,
         hook_path: "/home/rom/.busfactory/devq-bench-hook.sh".into(),
         files: Files { devq: dir.path().join("client/devq.toml"), busfactory: dir.path().join("client/busfactory.toml") },
         client: ClientSetup { url: "https://higara:8787".into(), token_file: dir.path().join("material/token"), ca_file: Some(dir.path().join("material/ca.crt")) },

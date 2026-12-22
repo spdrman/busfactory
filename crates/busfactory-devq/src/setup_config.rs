@@ -29,6 +29,8 @@ pub struct SetupSettings {
     pub queue: Option<String>,
     #[serde(default = "helper_image")]
     pub helper_image: String,
+    #[serde(default)]
+    pub guard_image: Option<String>,
     #[serde(default = "hook_path")]
     pub hook_path: String,
     #[serde(default)]
@@ -143,6 +145,7 @@ impl ConfiguredSetup {
             queue: settings.queue.clone(),
             node_label: self.devq.pool.node_label.clone(),
             helper_image: settings.helper_image.clone(),
+            guard_image: settings.guard_image.clone(),
             hook_path: settings.hook_path.clone(),
             files: files(),
             client: client(),
