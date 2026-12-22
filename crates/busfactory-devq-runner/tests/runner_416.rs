@@ -170,7 +170,7 @@ fn alive(pid: &str) -> bool {
         .is_ok_and(|stat| !stat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
 }
 
-const SCCACHE_STATS: &str = r#"{"stats":{"compile_requests":5,"cache_hits":{"counts":{"Rust":3}},"cache_misses":{"counts":{"Rust":1}}}}"#;
+const SCCACHE_STATS: &str = r#"{"stats":{"compile_requests":5,"cache_hits":{"counts":{"Rust":3}},"cache_misses":{"counts":{"Rust":1}},"cache_write_duration":{"secs":1,"nanos":0},"cache_read_hit_duration":{"secs":2,"nanos":0},"compiler_write_duration":{"secs":30,"nanos":0}}}"#;
 
 fn with_fake_sccache(job: &Job) -> Command {
     let bin = job.dir.path().join("bin");
@@ -200,6 +200,10 @@ fn the_report_carries_the_cache_hits_when_sccache_is_on() {
     let report = job.report(&String::from_utf8_lossy(&output.stderr));
     let cache = report.cache.expect("cache stats in the report");
     assert_eq!((cache.hits, cache.misses), (3, 1));
+    assert_eq!(
+        (cache.compile_ms, cache.cache_read_ms, cache.cache_write_ms),
+        (30_000, 2_000, 1_000)
+    );
 }
 
 #[test]

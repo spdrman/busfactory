@@ -107,7 +107,14 @@ fn principals_that_only_differ_in_odd_characters_stay_apart_and_names_stay_valid
 fn hits_and_misses_come_out_of_the_sccache_json() {
     let json = r#"{"stats":{"compile_requests":9,"cache_hits":{"counts":{"Rust":3,"C/C++":1},"adv_counts":{}},"cache_misses":{"counts":{"Rust":1},"adv_counts":{}}}}"#;
     let report = parse_sccache_stats(json).unwrap();
-    assert_eq!(report, CacheReport { hits: 4, misses: 1 });
+    assert_eq!(
+        report,
+        CacheReport {
+            hits: 4,
+            misses: 1,
+            ..CacheReport::default()
+        }
+    );
     assert!((report.hit_rate() - 0.8).abs() < 1e-9);
 }
 
@@ -116,7 +123,11 @@ fn older_sccache_prints_the_stats_without_the_wrapper_object() {
     let json = r#"{"cache_hits":{"counts":{"Rust":2}},"cache_misses":{"counts":{"Rust":2}}}"#;
     assert_eq!(
         parse_sccache_stats(json),
-        Some(CacheReport { hits: 2, misses: 2 })
+        Some(CacheReport {
+            hits: 2,
+            misses: 2,
+            ..CacheReport::default()
+        })
     );
 }
 
@@ -128,5 +139,24 @@ fn nothing_that_is_not_sccache_json_makes_a_report() {
 
 #[test]
 fn a_run_with_no_cacheable_work_has_a_zero_rate_not_nan() {
-    assert_eq!(CacheReport { hits: 0, misses: 0 }.hit_rate(), 0.0);
+    assert_eq!(CacheReport::default().hit_rate(), 0.0);
+}
+
+#[test]
+fn the_durations_come_out_of_the_sccache_json_in_milliseconds() {
+    let json = r#"{"stats":{"cache_hits":{"counts":{"Rust":3}},"cache_misses":{"counts":{"Rust":1}},"cache_write_duration":{"secs":1,"nanos":500000000},"cache_read_hit_duration":{"secs":0,"nanos":250000000},"compiler_write_duration":{"secs":12,"nanos":7000000}}}"#;
+    let report = parse_sccache_stats(json).unwrap();
+    assert_eq!(report.compile_ms, 12_007);
+    assert_eq!(report.cache_read_ms, 250);
+    assert_eq!(report.cache_write_ms, 1_500);
+}
+
+#[test]
+fn a_stats_blob_without_durations_reports_zero_time_not_nothing() {
+    let json = r#"{"cache_hits":{"counts":{"Rust":1}},"cache_misses":{"counts":{}}}"#;
+    let report = parse_sccache_stats(json).unwrap();
+    assert_eq!(
+        (report.compile_ms, report.cache_read_ms, report.cache_write_ms),
+        (0, 0, 0)
+    );
 }
