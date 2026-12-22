@@ -101,6 +101,15 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
+    Probe {
+        #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
+        node: String,
+        #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
+        interval: u64,
+        #[arg(long, help = "Report once and exit")]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -158,6 +167,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// A label the worker must carry (repeatable)
+    #[arg(long = "require", value_name = "LABEL")]
+    pub requires: Vec<String>,
     /// Save files matching this glob (repeatable)
     #[arg(long = "artifact", value_name = "GLOB")]
     pub artifacts: Vec<String>,
