@@ -10,8 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    PoolStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
     WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
@@ -57,6 +58,7 @@ impl Default for FakeClient {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
                 platform: Default::default(),
+                toolchains: Vec::new(),
             },
         );
         Self::new(config)
@@ -390,6 +392,10 @@ impl DevqClient for FakeClient {
         })
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel(job).await
+    }
+
     async fn retry(
         &self,
         job: JobId,
@@ -418,6 +424,7 @@ impl DevqClient for FakeClient {
                 job_id: job,
                 attempt_id: attempt.id,
                 attempt_number: attempt.number,
+                previous_attempt_id: status.attempt.id,
                 previous_outcome_unknown: unknown,
             };
             j.status.attempt = attempt;
@@ -468,6 +475,13 @@ impl DevqClient for FakeClient {
             outstanding,
             self.clock.now_ms(),
         ))
+    }
+
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        drop(self.up()?);
+        Ok(ImagesResponse {
+            images: self.config.images.clone(),
+        })
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

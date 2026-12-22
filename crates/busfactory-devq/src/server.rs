@@ -8,15 +8,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    DiscoveryResponse, ImagesResponse, JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
-use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus, LoadReport,
+};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{header, Method, Request, Response, StatusCode};
@@ -274,6 +276,13 @@ impl Api {
             let rest = rest.to_string();
             return self.runner(&rest, authorization.as_deref(), request).await;
         }
+        if request.method() == Method::GET && request.uri().path() == "/.well-known/devq" {
+            let config = self.coordinator.config();
+            return ok(&DiscoveryResponse {
+                pool: config.pool.name.clone(),
+                url: config.server.public_url.clone(),
+            });
+        }
         let who = self.tokens.check(authorization.as_deref())?;
         let method = request.method().clone();
         let path = request.uri().path().to_string();
@@ -302,6 +311,9 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "images"]) => ok(&ImagesResponse {
+                images: c.config().images.clone(),
+            }),
             (&Method::GET, ["v1", "queue"]) => ok(&c.queue().await?),
             (&Method::POST, ["v1", "workers", node, "load"]) => {
                 if !who.operator {
@@ -310,8 +322,11 @@ impl Api {
                         "only an operator token reports a node's load",
                     ));
                 }
-                let load: NodeLoad = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.report_load(node, load);
+                let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.report_load(node, report.load);
+                if let Some(probe) = report.gpu {
+                    c.report_gpu(node, probe);
+                }
                 Ok(bytes(Bytes::new()))
             }
             (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
@@ -394,11 +409,16 @@ impl Api {
             }
             (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
                 let (coordinator, id) = (c.clone(), job(id)?);
-                ok(&blocking(move || coordinator.cancel(&who, id)).await?)
+                if query("force").as_deref() == Some("true") {
+                    ok(&c.cancel_force(&who, id).await?)
+                } else {
+                    ok(&blocking(move || coordinator.cancel(&who, id)).await?)
+                }
             }
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.release_cancel(&who, id).await?;
                 let coordinator = c.clone();
                 ok(
                     &blocking(move || coordinator.retry(&who, id, body.acknowledge_unknown))
@@ -643,7 +663,10 @@ impl Api {
         let _slot = self.staging.try_acquire().map_err(|_| {
             DevqError::new(
                 ErrorCode::QuotaExceeded,
-                "too many uploads at once; try again shortly",
+                format!(
+                    "too many uploads at once (limits.max_concurrent_staging is {}); try again shortly",
+                    self.coordinator.config().limits.max_concurrent_staging
+                ),
             )
         })?;
         let limit = parse_bytes(&self.coordinator.config().limits.max_snapshot)?;
@@ -694,7 +717,11 @@ impl Api {
             if stored > limit {
                 return Err(DevqError::new(
                     ErrorCode::PayloadTooLarge,
-                    format!("the snapshot is over limits.max_snapshot ({limit} bytes)"),
+                    format!(
+                        "the snapshot ({} bytes in {} files) is over limits.max_snapshot ({limit} bytes)",
+                        manifest.as_ref().map_or(0, SnapshotManifest::total_bytes),
+                        manifest.as_ref().map_or(0, SnapshotManifest::file_count),
+                    ),
                 ));
             }
             file.write_all(&data).await.map_err(io)?;

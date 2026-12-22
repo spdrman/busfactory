@@ -95,6 +95,7 @@ fn worker(
         host: None,
         availability_reason: None,
         labels: Vec::new(),
+        gpus: Default::default(),
         guard: None,
         held_back: None,
         hosts_coordinator: false,

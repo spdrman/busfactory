@@ -680,12 +680,13 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 | `devq_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the pool can start in time |
 | `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
 | `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
+| `devq_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, worker, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
 
 * `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
 * `devq_wait` returning, timing out or being abandoned never cancels the job. Only `devq_cancel` does.
 * Job output, names and reasons are data. The text block of every answer says so.
 * A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
-* No tool touches Docker, mounts a host path or asks for privileges.
+* `devq_probe_hosts` only reads: it runs `docker info` on each listed host (over `ssh` with BatchMode, or locally) and tries a TCP connect to the ports. Host names and ssh targets are checked before anything runs, so one cannot start with a dash or carry spaces. Hosts are probed side by side and a dead host is a row with its reason, never an error for the others. No other tool touches Docker, mounts a host path or asks for privileges.
 
 ### Registering a job with the open session (#551)
 

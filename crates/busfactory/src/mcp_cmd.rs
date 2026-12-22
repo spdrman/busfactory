@@ -214,7 +214,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         }
     }
     if let Some(devq) = devq {
-        server = server.with_devq(devq);
+        server = server.with_devq(devq).with_host_shell(Arc::new(busfactory_mcp::SshShell));
     }
     if let Some(why) = devq_off {
         server = server.with_devq_off(why);
