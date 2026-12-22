@@ -73,6 +73,7 @@ fn pool() -> Pool {
         Image {
             reference: image.clone(),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();

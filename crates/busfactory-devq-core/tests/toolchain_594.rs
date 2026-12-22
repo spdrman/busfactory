@@ -28,7 +28,10 @@ fn ask(config: &DevqConfig, root: &Path) -> Option<String> {
 
 #[test]
 fn a_pinned_toolchain_the_image_lacks_is_named_in_a_warning() {
-    let dir = tree("rust-toolchain.toml", "[toolchain]\nchannel = \"1.99\"\ncomponents = [\"clippy\"]\n");
+    let dir = tree(
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.99\"\ncomponents = [\"clippy\"]\n",
+    );
     let said = ask(&config(&["1.89"]), dir.path()).expect("a warning");
     assert!(said.contains("1.99"), "{said}");
     assert!(said.contains("1.89"), "{said}");
@@ -73,7 +76,10 @@ fn an_alias_the_pool_does_not_know_is_left_to_admission() {
 
 #[test]
 fn a_toolchain_file_without_a_channel_is_quiet() {
-    let dir = tree("rust-toolchain.toml", "[toolchain]\ncomponents = [\"clippy\"]\n");
+    let dir = tree(
+        "rust-toolchain.toml",
+        "[toolchain]\ncomponents = [\"clippy\"]\n",
+    );
     assert_eq!(ask(&config(&["1.89"]), dir.path()), None);
 }
 
