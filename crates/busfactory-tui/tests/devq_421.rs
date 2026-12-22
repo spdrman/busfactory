@@ -455,3 +455,31 @@ fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_job() {
         assert_eq!(fetch(&*client).await.unwrap().jobs.len(), 1);
     });
 }
+
+#[test]
+fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
+        total: res(cpu, kib),
+        ..worker(id, host, Availability::Ready, Some(reserved))
+    };
+    p.workers.workers = vec![
+        sized("w1", "mars", "8", "28504420KiB", res("4", "26GiB")),
+        sized("w2", "higara", "8", "28444264KiB", res("1", "6MiB")),
+        sized("w3", "colima", "4", "8026004KiB", res("0.5", "6144KiB")),
+    ];
+    show(&mut r, p);
+    let text = r.text();
+    assert!(!text.contains("KiB"), "KiB on screen:\n{text}");
+    assert!(!text.contains("MiB"), "MiB on screen:\n{text}");
+    assert!(!text.contains("0B"), "0B on screen:\n{text}");
+    for want in [
+        "eligible 20 cpu 62GiB on 3 of 3 workers",
+        "26GiB/27GiB",
+        "0GiB/27GiB",
+        "0GiB/8GiB",
+    ] {
+        assert!(text.contains(want), "{want:?} is not on screen:\n{text}");
+    }
+}
