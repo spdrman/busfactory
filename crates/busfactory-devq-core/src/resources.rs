@@ -67,8 +67,8 @@ impl ResourceRequest {
                 ErrorCode::ResourceCapExceeded,
                 format!(
                     "memory {} is over this pool's limit of {}",
-                    format_bytes(self.memory_bytes),
-                    format_bytes(cap.memory_bytes)
+                    format_memory(self.memory_bytes),
+                    format_memory(cap.memory_bytes)
                 ),
             ));
         }
@@ -145,7 +145,11 @@ pub fn format_cpu(nano_cpus: u64) -> String {
     }
 }
 
-/// The largest binary unit that divides exactly, e.g. `1536MiB`.
+pub fn format_memory(bytes: u64) -> String {
+    let gib = 1u64 << 30;
+    format!("{}GiB", bytes / gib + u64::from(bytes % gib >= gib / 2))
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     for (unit, size) in [
         ("TiB", 1u64 << 40),
