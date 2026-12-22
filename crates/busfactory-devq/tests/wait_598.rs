@@ -78,14 +78,14 @@ async fn j598_a_change_wait_ignores_what_happens_to_other_jobs() {
     let (a, b) = two_running(&rig).await;
     let coordinator = rig.coordinator.clone();
     let job = a.job;
+    let started = tokio::time::Instant::now();
     let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), job, 1_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.logs(&b, &[chunk(1, "not yours\n")]).await;
-    let started = tokio::time::Instant::now();
     let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
     assert!(!woke.terminal);
     assert!(
-        started.elapsed() >= Duration::from_millis(700),
+        started.elapsed() >= Duration::from_millis(900),
         "woke for another job's output after {:?}",
         started.elapsed()
     );
