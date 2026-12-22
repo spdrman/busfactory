@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{JobId, JobState};
+use busfactory_devq_core::{JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -133,6 +133,13 @@ pub struct JobArgs {
     /// How long the job may wait to start
     #[arg(long, value_name = "DURATION")]
     pub queue_timeout: Option<String>,
+    #[arg(
+        long,
+        value_name = "LEVEL",
+        default_value = "normal",
+        help = "low, normal or high: the queue is in priority order, then in submission order"
+    )]
+    pub priority: Priority,
     /// Save files matching this glob (repeatable)
     #[arg(long = "artifact", value_name = "GLOB")]
     pub artifacts: Vec<String>,

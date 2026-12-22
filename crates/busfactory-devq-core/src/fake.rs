@@ -50,7 +50,6 @@ impl State {
             })
     }
 
-    /// Places whatever pending service now fits, in name order.
     fn place(&mut self) {
         let pending: Vec<String> = self
             .services
@@ -63,10 +62,17 @@ impl State {
                 let s = &self.services[&name].spec;
                 (s.resources, s.platform)
             };
+            let pinned: Vec<&str> = self.services[&name]
+                .spec
+                .constraints
+                .iter()
+                .filter_map(|c| c.strip_prefix("node.id=="))
+                .collect();
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
                 .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform))
+                .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
                 let used = self.reserved(&w.id);

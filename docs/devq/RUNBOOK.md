@@ -5,9 +5,10 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 ## How the queue behaves
 
 * A job is accepted once it's written to the journal, and stays there across restarts.
-* The coordinator hands jobs to Swarm in submission order, up to `pool.max_outstanding_services` (32). `pool.max_accepted_jobs` (1000) caps the lot.
-* Swarm picks the node and may start a later, smaller job first. It is not FIFO, and there are no priorities.
-* `pending_capacity` means wait. `unschedulable` means no eligible node could ever hold it.
+* A job stays `queued` until the coordinator's own count shows a worker with room for it. Then it hands the job to Swarm pinned to that worker (`node.id==<id>`), so Swarm can't start a later job in its place. `pool.max_outstanding_services` (32) still caps the services and `pool.max_accepted_jobs` (1000) caps the lot.
+* The queue is in priority order (`--priority low|normal|high`, default `normal`), then in submission order. The coordinator picks the worker that's left with the least room (best fit).
+* A later job only goes ahead of a waiting one when it can't delay it: it ends (by its execution timeout) before the waiting job could start anyway, or it uses room the waiting job won't need. So an early big job isn't starved by small ones.
+* `status` on a queued job says where it is, e.g. `number 3 in the queue, waiting for room on a worker`. `pending_capacity` should only show for a moment, when Swarm and devq disagree about a node. `unschedulable` means no eligible node could ever hold it.
 * A job that hasn't started within `limits.queue_timeout_seconds` (4 hours) ends `timed_out`.
 * devq never reruns a job by itself, and never runs one on the client.
 

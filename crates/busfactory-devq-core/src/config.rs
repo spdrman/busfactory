@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
-use crate::request::{is_name, ArtifactPattern, JobRequest, DEFAULT_PIDS_LIMIT};
+use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
 use crate::worker::Platform;
 
@@ -201,6 +201,7 @@ pub struct JobSpec {
     pub snapshot: Option<String>,
     pub project: Option<String>,
     pub agent: Option<String>,
+    pub priority: Priority,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -453,6 +454,7 @@ impl DevqConfig {
             profile: spec.profile,
             project: spec.project,
             agent: spec.agent,
+            priority: spec.priority,
         };
         request.check()?;
         Ok(request)

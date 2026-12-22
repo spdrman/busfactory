@@ -1,6 +1,3 @@
-//! Workers as the pool sees them, and the one capacity question devq asks: could any worker ever
-//! hold this job? Placement itself is Swarm's.
-
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
