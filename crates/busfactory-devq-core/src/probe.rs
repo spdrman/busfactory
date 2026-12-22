@@ -66,6 +66,15 @@ pub struct HostReport {
 #[async_trait]
 pub trait HostShell: Send + Sync {
     async fn run(&self, host: &HostSpec, command: &str) -> Result<String, String>;
+
+    async fn run_with_input(
+        &self,
+        _host: &HostSpec,
+        _command: &str,
+        _input: &str,
+    ) -> Result<String, String> {
+        Err("this shell cannot pass input to a command".into())
+    }
     async fn tcp_open(&self, address: &str, port: u16) -> bool;
 }
 

@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod backup;
+pub mod bootstrap;
 pub mod cli;
 pub mod client;
 pub mod commands;

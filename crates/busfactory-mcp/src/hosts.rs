@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -54,7 +54,7 @@ const ANSWER_LIMIT: u64 = 1 << 20;
 const COMMAND_TIME: Duration = Duration::from_secs(25);
 const CONNECT_TIME: Duration = Duration::from_secs(3);
 
-fn run_blocking(host: &HostSpec, command: &str) -> Result<String, String> {
+fn run_blocking(host: &HostSpec, command: &str, input: Option<&str>) -> Result<String, String> {
     let mut process = match &host.ssh {
         Some(target) => {
             let mut p = Command::new("ssh");
@@ -76,7 +76,11 @@ fn run_blocking(host: &HostSpec, command: &str) -> Result<String, String> {
         }
     };
     let mut child = process
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -86,6 +90,12 @@ fn run_blocking(host: &HostSpec, command: &str) -> Result<String, String> {
                 if host.ssh.is_some() { "ssh" } else { "sh" }
             )
         })?;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut text = String::new();
@@ -136,8 +146,18 @@ fn run_blocking(host: &HostSpec, command: &str) -> Result<String, String> {
 #[async_trait]
 impl HostShell for SshShell {
     async fn run(&self, host: &HostSpec, command: &str) -> Result<String, String> {
+        self.run_with_input(host, command, "").await
+    }
+
+    async fn run_with_input(
+        &self,
+        host: &HostSpec,
+        command: &str,
+        input: &str,
+    ) -> Result<String, String> {
         let (host, command) = (host.clone(), command.to_owned());
-        tokio::task::spawn_blocking(move || run_blocking(&host, &command))
+        let input = (!input.is_empty()).then(|| input.to_owned());
+        tokio::task::spawn_blocking(move || run_blocking(&host, &command, input.as_deref()))
             .await
             .map_err(|e| e.to_string())?
     }
