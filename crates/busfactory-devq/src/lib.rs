@@ -11,6 +11,7 @@ pub mod commands;
 pub mod coordinator;
 mod backup_cli;
 mod disk_probe;
+pub mod join;
 mod doctor;
 mod journal_health;
 mod lab_hosts;
