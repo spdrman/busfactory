@@ -217,3 +217,54 @@ async fn the_guard_reserves_what_the_defaults_say_for_the_class_of_the_host() {
     assert!(guard.contains("--label devq.guard=true"));
     assert!(guard.contains("alpine:3.20 sleep infinity"));
 }
+
+const HOSTILE: [&str; 7] = ["mars; touch /tmp/pwned", "mars$(id)", "mars`id`", "-mars", "mars x", "mars'", ""];
+
+#[tokio::test]
+async fn a_value_that_could_become_shell_syntax_stops_the_join_before_any_command_runs() {
+    for bad in HOSTILE {
+        for field in ["hostname", "address", "label", "image", "reserve"] {
+            let shell = world(World::default());
+            let mut s = spec();
+            let value = bad.to_owned();
+            match field {
+                "hostname" => s.hostname = value,
+                "address" => s.manager_address = value,
+                "label" => s.label = value,
+                "image" => s.helper_image = value,
+                _ => s.reserve.memory = value,
+            }
+            let failure = join(&shell, &s).await.unwrap_err();
+            assert_eq!(failure.step, "input", "{field} {bad:?}");
+            assert!(shell.log().is_empty(), "{field} {bad:?}: {:?}", shell.commands());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_node_id_from_the_swarm_listing_that_is_not_plain_is_never_put_into_a_command() {
+    let shell = world(World { nodes: "x;touch_pwned mars Down\n", ..World::default() });
+    let failure = join(&shell, &spec()).await.unwrap_err();
+    assert_eq!(failure.step, "stale");
+    assert!(!shell.commands().iter().any(|c| c.contains("touch_pwned")));
+
+    let ready = world(World { nodes_after_join: "m1 higara Ready\n$(id) mars Ready\n", ..World::default() });
+    let failure = join(&ready, &spec()).await.unwrap_err();
+    assert_eq!(failure.step, "label");
+    assert!(!ready.commands().iter().any(|c| c.contains("$(id)")));
+}
+
+#[tokio::test]
+async fn ordinary_names_labels_images_and_addresses_still_pass_the_check() {
+    let mut s = spec();
+    s.hostname = "mars-2.lab_a".into();
+    s.manager_address = "fd00::10".into();
+    s.helper_image = "higara:5000/devq/helper:1.2@sha256:abc".into();
+    s.label = "devq.enabled=true".into();
+    s.reserve.memory = "512MiB".into();
+    let shell = world(World::default());
+    if let Err(failure) = join(&shell, &s).await {
+        assert_ne!(failure.step, "input");
+    }
+    assert!(!shell.log().is_empty());
+}

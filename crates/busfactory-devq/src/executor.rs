@@ -259,6 +259,11 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         project: Some("setup".into()),
         agent: None,
         priority: Default::default(),
+        extra_snapshots: Default::default(),
+        disk_bytes: None,
+        requires: Vec::new(),
+        gpus: 0,
+        reserve_memory_bytes: None,
     }
 }
 

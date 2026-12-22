@@ -127,6 +127,7 @@ async fn one_service_that_will_not_go_does_not_stop_the_queue() {
     assert_eq!(pool.state(second), JobState::Running);
     // Once it can go, it goes.
     pool.chaos.refuse_removal_of(None);
+    pool.clock.advance(61_000);
     pool.tick(2).await;
     assert!(pool.fake.inspect(&name).await.unwrap().is_none());
 }

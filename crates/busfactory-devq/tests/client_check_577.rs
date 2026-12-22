@@ -27,8 +27,18 @@ fn worker(id: &str, host: &str, arch: Arch, eligible: bool, availability: Availa
         eligible,
         availability,
         total: ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 << 30 },
+        ineligible_reasons: Vec::new(),
         reserved: None,
         observed_at_ms: 0,
+        labels: Vec::new(),
+        gpus: Default::default(),
+        host: None,
+        availability_reason: None,
+        disk: None,
+        load: None,
+        held_back: None,
+        guard: None,
+        hosts_coordinator: false,
     }
 }
 

@@ -670,14 +670,15 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 
 | Tool | Takes | Gives |
 |---|---|---|
-| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
+| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
 | `devq_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
 | `devq_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
 | `devq_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |
 | `devq_logs` | `job_id`, `cursor`, `max_bytes` (16 KiB, up to 64 KiB) | `chunks`, `next_cursor`, `eof`, `truncated` |
 | `devq_cancel` (`--allow devq-control`) | `job_id` | the cancellation state |
 | `devq_retry` (`--allow devq-control`) | `job_id`, `acknowledge_unknown` | the new attempt |
-| `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability, when seen |
+| `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability and its reason, the host label, when seen |
+| `devq_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the pool can start in time |
 | `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
 | `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
 | `devq_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, worker, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
