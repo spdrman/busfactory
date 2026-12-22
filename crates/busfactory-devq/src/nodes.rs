@@ -25,14 +25,3 @@ pub fn removed(state_dir: &Path) -> Vec<String> {
         .map(|text| text.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect())
         .unwrap_or_default()
 }
-
-pub fn set_removed(state_dir: &Path, name: &str, gone: bool) -> Result<(), DevqError> {
-    let mut names = removed(state_dir);
-    names.retain(|n| !n.eq_ignore_ascii_case(name));
-    if gone {
-        names.push(name.to_owned());
-    }
-    let io = |e: std::io::Error| DevqError::new(ErrorCode::Internal, format!("cannot write {}: {e}", state_dir.display()));
-    std::fs::create_dir_all(state_dir).map_err(io)?;
-    std::fs::write(removed_file(state_dir), names.join("\n")).map_err(io)
-}

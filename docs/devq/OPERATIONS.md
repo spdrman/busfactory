@@ -28,6 +28,7 @@ On a machine that also does other work, treat all of this as best effort. Swarm 
 | worker unreachable | the job reads `outcome_unknown`; nothing reruns it | wait for the worker, or `retry --acknowledge-unknown` |
 | cancel while the worker is unreachable | stays `cancel_requested`: the container may well still be running | wait for the worker |
 | a finished service that won't go | tried again each pass; other jobs carry on | look at the manager's log |
+| the journal disk is slow, or passes keep running long | a pass follows running jobs first, then places queued ones, then does housekeeping (retention, expired removals, image pulls, node membership, sweeps) while it stays inside `limits.pass_budget_ms` (2000); what is left waits for the next pass, oldest first, and at least one housekeeping step runs every pass. While three passes in a row take over 5 s, nothing new is placed and `queue` and `status` say `held: control plane degraded (...)`. It lifts by itself on the first pass that is back under 5 s. A slow but working journal is only warned about (the coordinator log reports the p99 of its synced writes once a minute) and never stops placement | check the journal volume with `busfactory doctor --devq`; the slow-pass warning in the coordinator log names the slowest phase |
 
 devq never runs anything twice by itself. A retry is always somebody asking, and an unknown outcome has to be acknowledged.
 
