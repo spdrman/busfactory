@@ -12,8 +12,8 @@ use busfactory_devq::auth::Principal;
 use busfactory_devq::cli::{Action, DevqCli, JobArgs};
 use busfactory_devq::commands::run_with;
 use busfactory_devq_core::api::{
-    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
-    SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, QueueResponse,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{DevqConfig, Image};
@@ -232,6 +232,12 @@ impl DevqClient for Counting {
     }
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DevqError> {
         self.inner.list(query).await
+    }
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        self.inner.queue().await
+    }
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        self.inner.images().await
     }
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
         self.waits.fetch_add(1, Ordering::SeqCst);

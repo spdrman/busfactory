@@ -18,5 +18,6 @@
     }
   ],
   "max_log_bytes": 33554432,
-  "max_artifact_bytes": 1073741824
+  "max_artifact_bytes": 1073741824,
+  "report_retry_seconds": 1800
 }
