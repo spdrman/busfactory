@@ -88,6 +88,7 @@ pub async fn attempt() -> Result<u8, String> {
             .map(|a| a.glob.clone())
             .collect(),
         oom_killed: false,
+        peak_memory_bytes: None,
         message: None,
         collection_error: None,
     };
@@ -163,6 +164,7 @@ pub async fn attempt() -> Result<u8, String> {
                 }
             }
             report.oom_killed = oom_kills() > oom_before;
+            report.peak_memory_bytes = peak_memory();
             // Not after a stop from outside: there is no time left to send anything.
             if matches!(
                 report.termination,
@@ -552,6 +554,12 @@ fn oom_kills() -> u64 {
                 .and_then(|count| count.trim().parse().ok())
         })
         .unwrap_or(0)
+}
+
+fn peak_memory() -> Option<u64> {
+    let path = std::env::var_os("DEVQ_MEMORY_PEAK")
+        .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
 fn now_ms() -> u64 {
