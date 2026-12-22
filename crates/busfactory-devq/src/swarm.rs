@@ -196,8 +196,9 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
-pub fn not_taking_jobs(_manager_takes_jobs: bool, _is_local: bool) -> Option<String> {
-    None
+pub fn not_taking_jobs(manager_takes_jobs: bool, is_local: bool) -> Option<String> {
+    (!manager_takes_jobs && is_local)
+        .then(|| "pool.manager_takes_jobs is false and the coordinator runs here".to_string())
 }
 
 pub fn held_back(

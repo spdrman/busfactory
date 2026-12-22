@@ -32,7 +32,8 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
         // `DOCKER_HOST` or the local socket. A manager that is away makes the pool unhealthy; there
         // is no local fallback.
         let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
-            .with_reserve(config.server_reserve()?.unwrap_or_default());
+            .with_reserve(config.server_reserve()?.unwrap_or_default())
+            .with_manager_takes_jobs(config.pool.manager_takes_jobs);
         let coordinator = Coordinator::open(
             config,
             pool_locks.as_deref(),

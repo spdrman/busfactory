@@ -1,6 +1,7 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
+use busfactory_devq::commands::probe;
 use busfactory_devq::swarm::not_taking_jobs;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::JobState;
@@ -108,4 +109,35 @@ fn a_manager_that_does_not_take_jobs_says_so() {
 fn every_other_node_takes_jobs() {
     assert_eq!(not_taking_jobs(false, false), None);
     assert_eq!(not_taking_jobs(true, true), None);
+}
+
+#[tokio::test]
+async fn a_probe_reads_proc_and_reports_once() {
+    let rig = rig().await;
+    rig.tick().await;
+    let proc = tempfile::tempdir().unwrap();
+    std::fs::create_dir(proc.path().join("pressure")).unwrap();
+    let busy = "some avg10=52.34 avg60=0.00 avg300=0.00 total=1\n";
+    let calm = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+    std::fs::write(proc.path().join("pressure/io"), busy).unwrap();
+    std::fs::write(proc.path().join("pressure/cpu"), calm).unwrap();
+    std::fs::write(proc.path().join("pressure/memory"), calm).unwrap();
+    std::fs::write(proc.path().join("loadavg"), "49.00 40.00 30.00 5/400 99\n").unwrap();
+    let code = probe(&rig.client(), "w1", proc.path(), 10, true)
+        .await
+        .unwrap();
+    assert_eq!(code, 0);
+    let workers = rig.coordinator.workers().await.workers;
+    assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
+    assert_eq!(workers[0].load.map(|l| l.load1_x100), Some(4900));
+}
+
+#[tokio::test]
+async fn a_probe_without_proc_says_so() {
+    let rig = rig().await;
+    let nothing = tempfile::tempdir().unwrap();
+    let error = probe(&rig.client(), "w1", nothing.path(), 10, true)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("pressure"), "{}", error.message);
 }

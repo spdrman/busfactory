@@ -2,7 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -53,6 +53,8 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
@@ -63,6 +65,7 @@ pub struct Coordinator {
     _locks: Vec<File>,
 }
 
+const LOAD_TTL_MS: u64 = 60_000;
 const SAMPLE_WINDOW: usize = 20;
 const HINT_AFTER: usize = 3;
 const DERIVE_AFTER: usize = 10;
@@ -183,6 +186,7 @@ impl Coordinator {
             )?);
         }
         let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        let reader = store::open_reader(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
         for left in std::fs::read_dir(dir.join("staging"))
             .into_iter()
@@ -217,6 +221,8 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            loads: Mutex::default(),
+            reader: Mutex::new(reader),
             expiring: Default::default(),
             _locks: locks,
         }))
@@ -422,7 +428,7 @@ impl Coordinator {
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        let db = lock(&self.db);
+        let db = lock(&self.reader);
         let mut status = owned(&db, who, job)?.job;
         if !status.state.is_terminal() {
             let peaks =
@@ -457,7 +463,7 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&lock(&self.db), owner, query, limit + 1)?;
+        let mut jobs = store::list(&lock(&self.reader), owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
         Ok(ListPage {
@@ -505,7 +511,7 @@ impl Coordinator {
     ) -> Result<LogPage, DevqError> {
         let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
         let (record, (mut page, mut end, mut truncated)) = {
-            let db = lock(&self.db);
+            let db = lock(&self.reader);
             let record = owned(&db, who, job)?;
             let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
             (record, kept)
@@ -659,11 +665,30 @@ impl Coordinator {
     }
 
     /// What the backend says now, else the last list it gave, marked unhealthy.
-    pub fn report_load(&self, _node: &str, _load: NodeLoad) {}
+    pub fn report_load(&self, node: &str, load: NodeLoad) {
+        lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
+    }
+
+    fn with_loads(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
+        let now = self.clock.now_ms();
+        let loads = lock(&self.loads);
+        for worker in &mut workers {
+            let fresh = loads
+                .get(&worker.id)
+                .filter(|(_, at)| now.saturating_sub(*at) <= LOAD_TTL_MS);
+            worker.load = fresh.map(|(load, _)| *load);
+            worker.held_back = worker
+                .load
+                .as_ref()
+                .and_then(|load| self.config.pool.holds_back(load));
+        }
+        workers
+    }
 
     pub async fn workers(&self) -> WorkersResponse {
         let (workers, backend_error) = match self.backend.workers().await {
             Ok(workers) => {
+                let workers = self.with_loads(workers);
                 *lock(&self.seen_workers) = workers.clone();
                 (workers, None)
             }
@@ -723,7 +748,7 @@ impl Coordinator {
     }
 
     pub fn has_snapshot(&self, digest: &str) -> Result<bool, DevqError> {
-        snapshot_known(&lock(&self.db), digest)
+        snapshot_known(&lock(&self.reader), digest)
     }
 
     /// Where uploads are written before [`Self::stage`] takes them.
@@ -1215,7 +1240,7 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let workers = self.backend.workers().await.map_err(backend_error)?;
+        let workers = self.with_loads(self.backend.workers().await.map_err(backend_error)?);
         *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
@@ -1227,9 +1252,20 @@ impl Coordinator {
                 .unwrap_or(now)
                 .saturating_add(limit.saturating_mul(1000))
         };
+        let held_back: Vec<String> = workers
+            .iter()
+            .filter(|w| w.eligible)
+            .filter_map(|w| {
+                w.held_back
+                    .as_ref()
+                    .map(|why| format!("{} {why}", w.hostname))
+            })
+            .collect();
         let mut nodes: Vec<Node> = workers
             .iter()
-            .filter(|w| w.eligible && w.availability == Availability::Ready)
+            .filter(|w| {
+                w.eligible && w.availability == Availability::Ready && w.held_back.is_none()
+            })
             .map(|w| {
                 let here: Vec<&JobStatus> = placed
                     .iter()
@@ -1317,7 +1353,11 @@ impl Coordinator {
                     }
                 }
                 waiting += 1;
-                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
+                let mut reason =
+                    format!("number {waiting} in the queue, waiting for room on a worker");
+                if !held_back.is_empty() {
+                    reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
+                }
                 let change = Change {
                     reason: Some(&reason),
                     ..Change::default()

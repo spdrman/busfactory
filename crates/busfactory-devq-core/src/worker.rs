@@ -36,8 +36,23 @@ pub struct NodeLoad {
 }
 
 impl NodeLoad {
-    pub fn from_proc(_cpu: &str, _io: &str, _memory: &str, _loadavg: &str) -> Option<Self> {
-        None
+    pub fn from_proc(cpu: &str, io: &str, memory: &str, loadavg: &str) -> Option<Self> {
+        let some_avg10 = |text: &str| -> Option<u32> {
+            let line = text.lines().find(|l| l.starts_with("some "))?;
+            let value = line
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("avg10="))?;
+            let percent: f64 = value.parse().ok()?;
+            (percent.is_finite() && percent >= 0.0).then(|| percent.round() as u32)
+        };
+        let load1: f64 = loadavg.split_whitespace().next()?.parse().ok()?;
+        (load1.is_finite() && load1 >= 0.0).then_some(())?;
+        Some(Self {
+            cpu_pct: some_avg10(cpu)?,
+            io_pct: some_avg10(io)?,
+            memory_pct: some_avg10(memory)?,
+            load1_x100: (load1 * 100.0).round() as u32,
+        })
     }
 }
 

@@ -89,6 +89,18 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    /// Report this node's pressure and load to the coordinator, for the guard service to run
+    Probe {
+        /// The Swarm node id this runs on
+        #[arg(long, value_name = "ID")]
+        node: String,
+        /// Seconds between reports
+        #[arg(long, value_name = "SECONDS", default_value_t = 10)]
+        interval: u64,
+        /// Report once and exit
+        #[arg(long)]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

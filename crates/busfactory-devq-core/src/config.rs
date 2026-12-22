@@ -13,7 +13,9 @@ use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
+use crate::resources::{
+    format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
 use crate::worker::{NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
@@ -50,8 +52,15 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn holds_back(&self, _load: &NodeLoad) -> Option<String> {
-        None
+    pub fn holds_back(&self, load: &NodeLoad) -> Option<String> {
+        [
+            ("io", load.io_pct, self.max_io_pressure),
+            ("cpu", load.cpu_pct, self.max_cpu_pressure),
+            ("memory", load.memory_pct, self.max_memory_pressure),
+        ]
+        .into_iter()
+        .find(|(_, now, limit)| now > limit)
+        .map(|(what, now, _)| format!("{what} pressure {now}%"))
     }
 }
 
@@ -480,8 +489,27 @@ impl DevqConfig {
             })
     }
 
-    pub fn manager_guard_warning(&self, _nodes: &[WorkerInfo]) -> Option<String> {
-        None
+    pub fn manager_guard_warning(&self, nodes: &[WorkerInfo]) -> Option<String> {
+        const PLAIN_GUARD_CPUS: u64 = NANOS_PER_CPU;
+        const PLAIN_GUARD_BYTES: u64 = 4 << 30;
+        if !self.pool.manager_takes_jobs || self.server.reserve.is_some() {
+            return None;
+        }
+        nodes
+            .iter()
+            .filter(|n| n.eligible && n.hosts_coordinator)
+            .find_map(|n| {
+                let guard = n.guard?;
+                (guard.nano_cpus <= PLAIN_GUARD_CPUS && guard.memory_bytes <= PLAIN_GUARD_BYTES)
+                    .then(|| {
+                        format!(
+                            "{} runs the coordinator and takes jobs, but its guard ({} cpu, {}) is no bigger than a plain worker's: set server.reserve, or pool.manager_takes_jobs = false",
+                            n.hostname,
+                            format_cpu(guard.nano_cpus),
+                            format_bytes(guard.memory_bytes)
+                        )
+                    })
+            })
     }
 
     pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {

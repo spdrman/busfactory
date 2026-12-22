@@ -112,7 +112,8 @@ async fn examine(config: &DevqConfig) -> Report {
 
     // What Docker on this machine says. Only the coordinator's host needs to be a manager.
     let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
-        .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default());
+        .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
+        .with_manager_takes_jobs(config.pool.manager_takes_jobs);
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {
@@ -184,6 +185,9 @@ async fn examine(config: &DevqConfig) -> Report {
         ));
     }
 
+    if let Some(warning) = config.manager_guard_warning(&seen_workers) {
+        checks.push(check("manager guard", Verdict::Warn, warning));
+    }
     let shape = config.profile_shape_warnings(&seen_workers);
     if !shape.is_empty() {
         checks.push(check("profiles", Verdict::Warn, shape.join("; ")));
