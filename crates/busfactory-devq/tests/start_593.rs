@@ -127,6 +127,7 @@ async fn nothing_is_made_again_until_the_old_service_is_confirmed_gone() {
     assert_eq!(pool.backend.creates(), 1);
     assert_eq!(pool.status(job).attempt.number, 1);
     pool.backend.unstick_removal(&service_name("local", job, 1));
+    pool.clock.advance(61_000);
     for _ in 0..3 {
         pool.tick().await;
     }

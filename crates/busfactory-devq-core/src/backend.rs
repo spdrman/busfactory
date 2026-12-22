@@ -146,6 +146,12 @@ impl TaskState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub workers: Vec<WorkerInfo>,
+    pub services: Vec<ServiceObservation>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceObservation {
     pub name: String,
@@ -210,6 +216,8 @@ pub trait Backend: Send + Sync {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError>;
 
+    async fn snapshot(&self) -> Result<Snapshot, BackendError>;
+
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
 
     /// `None` when no service of this pool has the name.
@@ -223,6 +231,10 @@ pub trait Backend: Send + Sync {
 
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
+
+    fn calls(&self) -> u64 {
+        0
+    }
 
     async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
         Ok(Pull::Pulled)

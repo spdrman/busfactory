@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, TaskState,
+    ServiceSpec, Snapshot, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -30,6 +30,7 @@ struct State {
     stuck: Vec<String>,
     removals: usize,
     stalled: bool,
+    calls: u64,
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
     pull_calls: usize,
@@ -143,8 +144,22 @@ impl FakeBackend {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn workers_of(&self, state: &State) -> Vec<WorkerInfo> {
+        let now = self.clock.now_ms();
+        state
+            .workers
+            .iter()
+            .map(|w| WorkerInfo {
+                reserved: Some(state.reserved(&w.id)),
+                observed_at_ms: now,
+                ..w.clone()
+            })
+            .collect()
+    }
+
     fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
-        let state = self.lock();
+        let mut state = self.lock();
+        state.calls += 1;
         if state.unavailable {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
@@ -204,6 +219,10 @@ impl FakeBackend {
 
     pub fn unstick_removal(&self, name: &str) {
         self.lock().stuck.retain(|n| n != name);
+    }
+
+    pub fn api_calls(&self) -> u64 {
+        self.lock().calls
     }
 
     pub fn removals(&self) -> usize {
@@ -311,16 +330,20 @@ impl Backend for FakeBackend {
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         self.stall().await;
         let state = self.up()?;
-        let now = self.clock.now_ms();
-        Ok(state
-            .workers
-            .iter()
-            .map(|w| WorkerInfo {
-                reserved: Some(state.reserved(&w.id)),
-                observed_at_ms: now,
-                ..w.clone()
-            })
-            .collect())
+        Ok(self.workers_of(&state))
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        self.stall().await;
+        let state = self.up()?;
+        Ok(Snapshot {
+            workers: self.workers_of(&state),
+            services: state
+                .services
+                .iter()
+                .map(|(n, s)| State::observe(n, s))
+                .collect(),
+        })
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -412,6 +435,10 @@ impl Backend for FakeBackend {
             .take_while(|c| left.checked_sub(c.data.len()).map(|n| left = n).is_some())
             .cloned()
             .collect())
+    }
+
+    fn calls(&self) -> u64 {
+        self.api_calls()
     }
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {

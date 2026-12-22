@@ -540,6 +540,7 @@ async fn a_cancel_stays_requested_until_the_task_record_is_gone() {
         assert_eq!(state(&coordinator), JobState::CancelRequested);
     }
     lock(&api).tasks.clear();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     coordinator.reconcile().await.unwrap();
     assert_eq!(state(&coordinator), JobState::Cancelled);
 }
@@ -576,6 +577,7 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     assert!(lock(&api).services.is_empty());
 
     lock(&api).tasks.clear();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     coordinator.reconcile().await.unwrap();
     let ended = status(&coordinator);
     assert_eq!(ended.state, JobState::TimedOut);

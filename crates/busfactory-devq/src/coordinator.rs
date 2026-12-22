@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use busfactory_devq_core::api::{
     CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
@@ -43,12 +43,15 @@ mod runner;
 const TICK: Duration = Duration::from_secs(1);
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 
+
+
 pub struct Coordinator {
     config: DevqConfig,
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
+    activity: AtomicU64,
     live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
@@ -59,6 +62,7 @@ pub struct Coordinator {
     seen_workers: Mutex<Vec<WorkerInfo>>,
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
+    holding: Mutex<HashMap<String, Hold>>,
     restarting: Mutex<HashSet<AttemptId>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     reader: Mutex<Connection>,
@@ -74,6 +78,12 @@ pub struct Coordinator {
     last_membership_ms: Mutex<Option<u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
+}
+
+struct Hold {
+    next_ms: u64,
+    step_ms: u64,
+    error: BackendError,
 }
 
 const LOAD_TTL_MS: u64 = 60_000;
@@ -245,6 +255,7 @@ impl Coordinator {
             clock,
             db: Mutex::new(db),
             changed: Mutex::default(),
+            activity: AtomicU64::new(0),
             live: Mutex::default(),
             wake: Notify::new(),
             tick: tokio::sync::Mutex::new(()),
@@ -252,6 +263,7 @@ impl Coordinator {
             seen_workers: Mutex::default(),
             warned: Mutex::default(),
             cooling: Mutex::default(),
+            holding: Mutex::default(),
             pulls: Mutex::default(),
             restarting: Mutex::default(),
             loads: Mutex::default(),
@@ -270,13 +282,33 @@ impl Coordinator {
 
     /// Reconciles until the future is dropped.
     pub async fn run(&self) {
+        const IDLE_TICK: Duration = Duration::from_secs(10);
+        const BUSY_FOR: Duration = Duration::from_secs(10);
+        let working: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .collect();
+        let mut seen = self.activity.load(Ordering::Relaxed);
+        let mut busy_until = tokio::time::Instant::now();
         loop {
             if let Err(e) = self.reconcile().await {
                 tracing::error!(error = %e, "reconciliation failed");
             }
+            let now = tokio::time::Instant::now();
+            if self.activity.load(Ordering::Relaxed) != seen {
+                seen = self.activity.load(Ordering::Relaxed);
+                busy_until = now + BUSY_FOR;
+            }
+            let working_now = store::in_states(&lock(&self.db), &working)
+                .map_or(true, |found| !found.is_empty());
+            let pause = if now < busy_until || working_now {
+                TICK
+            } else {
+                IDLE_TICK
+            };
             tokio::select! {
                 () = self.wake.notified() => {}
-                () = tokio::time::sleep(TICK) => {}
+                () = tokio::time::sleep(pause) => {}
             }
         }
     }
@@ -291,12 +323,14 @@ impl Coordinator {
     }
 
     fn touch(&self, job: JobId) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
         if let Some(channel) = lock(&self.changed).get(&job) {
             channel.send_modify(|n| *n += 1);
         }
     }
 
     fn touch_all(&self) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
         for channel in lock(&self.changed).values() {
             channel.send_modify(|n| *n += 1);
         }
@@ -861,6 +895,7 @@ impl Coordinator {
             self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
         }
         let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
             .stop(&name, attempt, JobState::Cancelled, "cancelled on request", outcome)
@@ -890,6 +925,7 @@ impl Coordinator {
         }
         self.backend.health().await.map_err(backend_error)?;
         let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
             .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
@@ -1109,10 +1145,18 @@ impl Coordinator {
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
-        let started = Instant::now();
-        let done = self.pass().await;
-        *lock(&self.last_pass_ms) = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-        done
+        let started = std::time::Instant::now();
+        let calls = self.backend.calls();
+        let result = self.pass().await;
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        *lock(&self.last_pass_ms) = Some(duration_ms);
+        let backend_calls = self.backend.calls().saturating_sub(calls);
+        if duration_ms >= 2_000 {
+            tracing::warn!(duration_ms, backend_calls, "reconcile pass was slow");
+        } else {
+            tracing::debug!(duration_ms, backend_calls, "reconcile pass");
+        }
+        result
     }
 
     async fn watch_membership(&self) {
@@ -1151,17 +1195,31 @@ impl Coordinator {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
         }
-        let workers = self.pool_workers().await.map_err(backend_error)?;
-        *lock(&self.seen_workers) = workers.clone();
-        self.watch_membership().await;
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&lock(&self.db), &outstanding)?;
+        let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
+        let workers = self.with_loads(snapshot.workers);
+        *lock(&self.seen_workers) = workers.clone();
+        self.watch_membership().await;
+        let services: HashMap<String, ServiceObservation> = snapshot
+            .services
+            .into_iter()
+            .map(|s| (s.name.clone(), s))
+            .collect();
         for record in records {
             let key = record.job.id.to_string();
-            match self.follow(&record, &workers).await {
+            let name = service_name(
+                &self.config.pool.name,
+                record.job.id,
+                record.job.attempt.number,
+            );
+            match self
+                .follow(&record, &workers, services.get(&name).cloned())
+                .await
+            {
                 Ok(()) => self.settled(&key),
                 Err(e) if self.news(&key, &e.message) => {
                     tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
@@ -1171,13 +1229,13 @@ impl Coordinator {
         }
         for name in expired {
             // Whatever sits on that name may not be this journal's to remove.
-            if let Ok(Some(seen)) = self.backend.inspect(&name).await {
-                if !self.journalled(&seen)? {
+            if let Some(seen) = services.get(&name) {
+                if !self.journalled(seen)? {
                     continue;
                 }
             }
             // Its secrets, if an earlier removal left any.
-            match self.backend.remove(&name).await {
+            match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
                     self.removal_failures.fetch_add(1, Ordering::Relaxed);
@@ -1234,7 +1292,7 @@ impl Coordinator {
                 }
             }
         }
-        self.sweep().await?;
+        self.sweep(services.into_values().collect()).await?;
         self.watch_output().await;
         self.dispatch(&workers).await
     }
@@ -1311,7 +1369,7 @@ impl Coordinator {
         if let Err(e) = self.keep_output(attempt, name).await {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
-        self.backend.remove(name).await.map_err(backend_error)?;
+        self.remove(name).await.map_err(backend_error)?;
         if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
             if report.oom_killed {
@@ -1343,6 +1401,39 @@ impl Coordinator {
             .map_err(internal)?;
         }
         tx.commit().map_err(internal)
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), BackendError> {
+        let now = self.clock.now_ms();
+        let held = lock(&self.holding)
+            .get(name)
+            .filter(|h| now < h.next_ms)
+            .map(|h| h.error.clone());
+        if let Some(error) = held {
+            return Err(error);
+        }
+        match self.backend.remove(name).await {
+            Ok(()) => {
+                lock(&self.holding).remove(name);
+                Ok(())
+            }
+            Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+                let mut holding = lock(&self.holding);
+                let step_ms = holding
+                    .get(name)
+                    .map_or(1_000, |h| h.step_ms.saturating_mul(2).min(60_000));
+                holding.insert(
+                    name.to_string(),
+                    Hold {
+                        next_ms: now.saturating_add(step_ms),
+                        step_ms,
+                        error: e.clone(),
+                    },
+                );
+                Err(e)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
@@ -1439,11 +1530,15 @@ impl Coordinator {
     }
 
     /// Brings one outstanding attempt up to date with the backend.
-    async fn follow(&self, record: &Record, workers: &[WorkerInfo]) -> Result<(), DevqError> {
+    async fn follow(
+        &self,
+        record: &Record,
+        workers: &[WorkerInfo],
+        seen: Option<ServiceObservation>,
+    ) -> Result<(), DevqError> {
         let job = &record.job;
         let attempt = job.attempt.id;
         let name = service_name(&self.config.pool.name, job.id, job.attempt.number);
-        let seen = self.backend.inspect(&name).await.map_err(backend_error)?;
         if let Some(seen) = &seen {
             if seen.labels.get(LABEL_ATTEMPT) != Some(&attempt.to_string()) {
                 let message = format!("service {name} is not this attempt's; it was left alone");
@@ -1714,7 +1809,7 @@ impl Coordinator {
         }
         self.drop_unlisted_blobs(&id)?;
         self.touch(job.id);
-        self.backend.remove(name).await.map_err(backend_error)
+        self.remove(name).await.map_err(backend_error)
     }
 
     /// Whether the service carries an attempt this journal made for the job it names.
@@ -1730,8 +1825,8 @@ impl Coordinator {
 
     /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
-    async fn sweep(&self) -> Result<(), DevqError> {
-        for seen in self.backend.list_owned().await.map_err(backend_error)? {
+    async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DevqError> {
+        for seen in owned {
             let (Some(job), Some(attempt)) =
                 (seen.labels.get(LABEL_JOB), seen.labels.get(LABEL_ATTEMPT))
             else {
@@ -1748,7 +1843,7 @@ impl Coordinator {
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                match self.backend.remove(&seen.name).await {
+                match self.remove(&seen.name).await {
                     Ok(()) => self.settled(&seen.name),
                     Err(e) => {
                         self.removal_failures.fetch_add(1, Ordering::Relaxed);

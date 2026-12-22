@@ -5,6 +5,7 @@
 //! carrying this pool's labels are ever read or removed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use bollard::query_parameters::{
 use bollard::Docker;
 use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, TaskState, LABEL_MANAGED, LABEL_POOL,
+    ServiceSpec, Snapshot, TaskState, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
@@ -46,6 +47,7 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    calls: AtomicU64,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
     engines: HashMap<String, String>,
@@ -178,6 +180,19 @@ fn latest(tasks: &[Task]) -> Option<&Task> {
         .max_by_key(|t| t.version.as_ref().and_then(|v| v.index))
 }
 
+fn removed_view(name: &str, task: &Task, ready: &HashSet<String>) -> ServiceObservation {
+    let mut seen = observation(name, container_labels(task), Some(task), ready);
+    if !matches!(
+        seen.task,
+        TaskState::Pending(_) | TaskState::Starting | TaskState::Orphaned
+    ) {
+        seen.task = TaskState::Running;
+    }
+    seen.exit_code = None;
+    seen.message = Some("removed; waiting for the container to be gone".into());
+    seen
+}
+
 fn swarm_arch(arch: Arch) -> &'static str {
     match arch {
         Arch::Amd64 => "x86_64",
@@ -234,6 +249,7 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
             engines: HashMap::new(),
@@ -256,6 +272,7 @@ impl SwarmBackend {
     }
 
     async fn docker(&self) -> Result<&Docker, BackendError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         self.docker
             .get_or_try_init(|| async {
                 match &self.host {
@@ -436,14 +453,11 @@ impl SwarmBackend {
     /// Every node as [`Backend::workers`] reports it, with why the ineligible ones are not
     /// eligible, for `doctor` (#414).
     pub async fn nodes(&self) -> Result<Vec<(WorkerInfo, Vec<String>)>, BackendError> {
-        // Older engines cannot set a job's swap to zero.
-        const MIN_ENGINE_MAJOR: u32 = 29;
         let docker = self.docker().await?;
         let nodes = docker
             .list_nodes(None)
             .await
             .map_err(unavailable("list nodes"))?;
-        // A guard only holds reservations back as node headroom, so they come off the capacity.
         let filters = HashMap::from([("label", vec!["devq.guard=true"])]);
         let options = ListServicesOptionsBuilder::new().filters(&filters).build();
         let guards: HashSet<String> = docker
@@ -460,9 +474,20 @@ impl SwarmBackend {
             .swarm
             .and_then(|s| s.node_id);
         let tasks = self.tasks(None).await?;
+        Ok(self.describe(nodes, &guards, &tasks, local_node.as_ref()))
+    }
+
+    fn describe(
+        &self,
+        nodes: Vec<models::Node>,
+        guards: &HashSet<String>,
+        tasks: &[Task],
+        local_node: Option<&String>,
+    ) -> Vec<(WorkerInfo, Vec<String>)> {
+        const MIN_ENGINE_MAJOR: u32 = 29;
         let now = SystemClock.now_ms();
         let (key, value) = &self.node_label;
-        Ok(nodes
+        nodes
             .into_iter()
             .filter_map(|node| {
                 let id = node.id?;
@@ -512,7 +537,7 @@ impl SwarmBackend {
                 }
                 let has = description.resources.unwrap_or_default();
                 let guard_service = guarded;
-                let is_local = local_node.as_ref() == Some(&id);
+                let is_local = local_node == Some(&id);
                 let guarded = held_back(guard_service, self.reserve, is_local);
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
@@ -557,7 +582,7 @@ impl SwarmBackend {
                 };
                 Some((worker, why))
             })
-            .collect())
+            .collect()
     }
 
     pub async fn pool_services(&self) -> Result<Vec<PoolService>, BackendError> {
@@ -577,7 +602,7 @@ impl SwarmBackend {
                 let name = spec.name?;
                 let labels = spec.labels.unwrap_or_default();
                 let guard = labels.get("devq.guard").is_some_and(|v| v == "true");
-                if !guard && !(name.starts_with("devq-") && !self.ours(Some(&labels))) {
+                if !guard && (!name.starts_with("devq-") || self.ours(Some(&labels))) {
                     return None;
                 }
                 let own: Vec<&Task> = tasks
@@ -650,6 +675,76 @@ impl Backend for SwarmBackend {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         Ok(self.nodes().await?.into_iter().map(|(w, _)| w).collect())
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        let docker = self.docker().await?;
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let nodes = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?;
+        let services = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?;
+        let local_node = docker
+            .info()
+            .await
+            .map_err(unavailable("docker info"))?
+            .swarm
+            .and_then(|s| s.node_id);
+        let tasks = self.tasks(None).await?;
+        let ready: HashSet<String> = nodes
+            .iter()
+            .filter(|n| n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY))
+            .filter_map(|n| n.id.clone())
+            .collect();
+        let guards: HashSet<String> = services
+            .iter()
+            .filter(|s| labels_of(s).and_then(|l| l.get("devq.guard")).is_some_and(|v| v == "true"))
+            .filter_map(|s| s.id.clone())
+            .collect();
+        let workers = self
+            .describe(nodes, &guards, &tasks, local_node.as_ref())
+            .into_iter()
+            .map(|(w, _)| w)
+            .collect();
+        let mut live = HashSet::new();
+        let mut seen = Vec::new();
+        for service in services.iter().filter(|s| self.ours(labels_of(s))) {
+            let Some(name) = service.spec.as_ref().and_then(|s| s.name.as_deref()) else {
+                continue;
+            };
+            live.insert(name.to_string());
+            let own: Vec<Task> = tasks
+                .iter()
+                .filter(|t| t.service_id == service.id)
+                .cloned()
+                .collect();
+            seen.push(observation(name, labels_of(service), latest(&own), &ready));
+        }
+        let mut removed: BTreeMap<String, Vec<Task>> = BTreeMap::new();
+        for task in &tasks {
+            let labels = container_labels(task);
+            let name = labels.and_then(|l| l.get(LABEL_SERVICE));
+            if let Some(name) = name.filter(|n| self.ours(labels) && !live.contains(*n)) {
+                removed.entry(name.clone()).or_default().push(task.clone());
+            }
+        }
+        for (name, left) in removed {
+            if let Some(task) = latest(&left) {
+                seen.push(removed_view(&name, task, &ready));
+            }
+        }
+        Ok(Snapshot {
+            workers,
+            services: seen,
+        })
+    }
+
+    fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -759,22 +854,7 @@ impl Backend for SwarmBackend {
             let Some(task) = latest(&left) else {
                 return Ok(None);
             };
-            let mut seen = observation(
-                name,
-                container_labels(task),
-                Some(task),
-                &self.ready_nodes().await?,
-            );
-            // A task that was still being prepared never started, and must not read as running.
-            if !matches!(
-                seen.task,
-                TaskState::Pending(_) | TaskState::Starting | TaskState::Orphaned
-            ) {
-                seen.task = TaskState::Running;
-            }
-            seen.exit_code = None;
-            seen.message = Some("removed; waiting for the container to be gone".into());
-            return Ok(Some(seen));
+            return Ok(Some(removed_view(name, task, &self.ready_nodes().await?)));
         };
         let labels = labels_of(&service);
         if !self.ours(labels) {
@@ -1059,16 +1139,11 @@ impl Backend for SwarmBackend {
                 tracing::warn!(service = %name, error = %e, "could not delete its secrets yet");
             }
         }
-        // Short, because the coordinator asks again on its next pass.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        while !self.lingering(name).await?.is_empty() {
-            if tokio::time::Instant::now() >= deadline {
-                return Err(BackendError::new(
-                    BackendErrorKind::Ambiguous,
-                    format!("{name} is removed but its task is not confirmed stopped"),
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+        if !self.lingering(name).await?.is_empty() {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                format!("{name} is removed but its task is not confirmed stopped"),
+            ));
         }
         let ready = self.ready_nodes().await?;
         {
