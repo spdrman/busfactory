@@ -49,8 +49,8 @@ impl State {
             .filter(|s| s.worker.as_deref() == Some(worker))
             .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
-                nano_cpus: sum.nano_cpus + s.spec.resources.nano_cpus,
-                memory_bytes: sum.memory_bytes + s.spec.resources.memory_bytes,
+                nano_cpus: sum.nano_cpus + s.spec.reservation().nano_cpus,
+                memory_bytes: sum.memory_bytes + s.spec.reservation().memory_bytes,
             })
     }
 
@@ -64,7 +64,7 @@ impl State {
         for name in pending {
             let (want, platform) = {
                 let s = &self.services[&name].spec;
-                (s.resources, s.platform)
+                (s.reservation(), s.platform)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -161,6 +161,10 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            guard: None,
+            held_back: None,
+            hosts_coordinator: false,
+            load: None,
         });
         state.place();
     }

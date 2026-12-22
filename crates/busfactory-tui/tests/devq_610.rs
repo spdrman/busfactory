@@ -54,11 +54,15 @@ fn job(
             started_at_ms: worker.map(|_| created + 5_000),
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
+            peak_memory_bytes: None,
+            cpu_usec: None,
         },
         request,
         principal: "local".into(),
         created_at_ms: created,
         updated_at_ms: created,
+        hint: None,
+        placement: None,
     }
 }
 
@@ -77,6 +81,11 @@ fn worker(
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        ineligible_reasons: Vec::new(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 
@@ -132,6 +141,9 @@ fn pool(argv: &[&str]) -> Pool {
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
+            gone: Vec::new(),
+            pool_now: ResourceRequest::default(),
+            pool_peak_24h: ResourceRequest::default(),
         },
         observed_at_ms: T0,
     }
