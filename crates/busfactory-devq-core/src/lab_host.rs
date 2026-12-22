@@ -230,34 +230,76 @@ pub struct Busy {
 
 impl Inventory {
     pub fn from_toml(text: &str) -> Result<Self, String> {
-        let _ = text;
-        todo!()
+        let inventory: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        if inventory.hosts.is_empty() {
+            return Err("the inventory lists no hosts".into());
+        }
+        Ok(inventory)
     }
 
     pub fn policy(&self, name: &str) -> Option<HostPolicy> {
-        let _ = name;
-        todo!()
+        let host = self.hosts.get(name)?;
+        Some(HostPolicy {
+            name: name.to_string(),
+            class: host.class.clone(),
+            privileged_lab: host.privileged_lab,
+            excluded: host.excluded.clone(),
+        })
     }
 }
 
 pub fn exclusion_active(exclusion: &Exclusion, today: &str) -> bool {
-    let _ = (exclusion, today);
-    todo!()
+    match exclusion.until.as_deref() {
+        Some(until) if until.len() == 10 && until.as_bytes()[4] == b'-' => until > today,
+        _ => true,
+    }
 }
 
 pub fn parse_cpuset(text: &str) -> Vec<u32> {
-    let _ = text;
-    todo!()
+    let mut ids = Vec::new();
+    for part in text.split(',').filter(|p| !p.is_empty()) {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        match (from.trim().parse::<u32>(), to.trim().parse::<u32>()) {
+            (Ok(from), Ok(to)) if from <= to => ids.extend(from..=to),
+            _ => return Vec::new(),
+        }
+    }
+    ids
 }
 
 pub fn parse_docker_info(json: &str) -> Result<DockerInfo, String> {
-    let _ = json;
-    todo!()
+    let info: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let arch = match info["Architecture"].as_str() {
+        Some("x86_64") => "amd64",
+        Some("aarch64") => "arm64",
+        Some(other) => other,
+        None => return Err("docker info has no Architecture".into()),
+    };
+    Ok(DockerInfo {
+        arch: arch.to_string(),
+        cpus: info["NCPU"].as_u64().ok_or("docker info has no NCPU")? as u32,
+        memory_bytes: info["MemTotal"]
+            .as_u64()
+            .ok_or("docker info has no MemTotal")?,
+    })
 }
 
 pub fn parse_busy(inspect_json: &str) -> Result<Busy, String> {
-    let _ = inspect_json;
-    todo!()
+    let containers: serde_json::Value =
+        serde_json::from_str(inspect_json).map_err(|e| e.to_string())?;
+    let mut busy = Busy::default();
+    for container in containers
+        .as_array()
+        .ok_or("expected a list of containers")?
+    {
+        let host = &container["HostConfig"];
+        busy.pinned_cpus.extend(parse_cpuset(
+            host["CpusetCpus"].as_str().unwrap_or_default(),
+        ));
+        busy.quota_cpus += host["NanoCpus"].as_u64().unwrap_or(0) as f64 / 1e9;
+        busy.memory_bytes += host["Memory"].as_u64().unwrap_or(0);
+    }
+    Ok(busy)
 }
 
 pub fn host_probe(
@@ -266,11 +308,37 @@ pub fn host_probe(
     guard_cpus: u32,
     guard_memory_bytes: u64,
 ) -> HostProbe {
-    let _ = (info, busy, guard_cpus, guard_memory_bytes);
-    todo!()
+    let unpinned: Vec<u32> = (0..info.cpus)
+        .filter(|id| !busy.pinned_cpus.contains(id))
+        .collect();
+    let held_back = busy.quota_cpus.ceil() as usize + guard_cpus as usize;
+    HostProbe {
+        arch: info.arch.clone(),
+        free_cpus: unpinned.into_iter().skip(held_back).collect(),
+        free_memory_bytes: info
+            .memory_bytes
+            .saturating_sub(busy.memory_bytes)
+            .saturating_sub(guard_memory_bytes),
+    }
+}
+
+fn quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 pub fn env_lines(choice: &Choice, docker: Option<&str>, agreed_in_inventory: bool) -> String {
-    let _ = (choice, docker, agreed_in_inventory);
-    todo!()
+    let mut lines = vec![format!("DEVQ_LAB_HOST={}", quoted(&choice.host))];
+    if let Some(docker) = docker {
+        lines.push(format!("DEVQ_LAB_DOCKER={}", quoted(docker)));
+    }
+    for (name, set) in ["DEVQ_LAB_CPUSET_A", "DEVQ_LAB_CPUSET_B"]
+        .iter()
+        .zip(&choice.cpu_sets)
+    {
+        lines.push(format!("{name}={}", quoted(set)));
+    }
+    if agreed_in_inventory {
+        lines.push("DEVQ_LAB_PRIVILEGED_OK=1".to_string());
+    }
+    lines.join("\n") + "\n"
 }

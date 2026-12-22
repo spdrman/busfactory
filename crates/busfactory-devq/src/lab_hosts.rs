@@ -1,24 +1,145 @@
 use std::path::Path;
+use std::process::Command;
 
-use busfactory_devq_core::lab_host::{Candidate, Inventory};
+use busfactory_devq_core::lab_host::{
+    choose, env_lines, exclusion_active, host_probe, lab_needs, parse_busy, parse_docker_info,
+    Busy, Candidate, HostEntry, HostProbe, Inventory,
+};
+use busfactory_devq_core::outcome::exit;
+
+type Ask = dyn Fn(&str, &[String]) -> Result<String, String>;
+
+const GIB: u64 = 1 << 30;
 
 pub fn civil_date(unix_seconds: u64) -> String {
-    let _ = unix_seconds;
-    todo!()
+    let days = (unix_seconds / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn probe_host(
+    entry: &HostEntry,
+    ask: &Ask,
+) -> Result<HostProbe, String> {
+    let docker = entry.docker.as_deref().unwrap_or("docker");
+    let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
+    let info = parse_docker_info(&ask(docker, &words(&["info", "--format", "{{json .}}"]))?)?;
+    let running = ask(docker, &words(&["ps", "-q"]))?;
+    let ids: Vec<&str> = running.split_whitespace().collect();
+    let busy = if ids.is_empty() {
+        Busy::default()
+    } else {
+        let mut args = words(&["inspect"]);
+        args.extend(ids.iter().map(|id| id.to_string()));
+        parse_busy(&ask(docker, &args)?)?
+    };
+    Ok(host_probe(
+        &info,
+        &busy,
+        entry.guard_cpus,
+        entry.guard_memory_gib * GIB,
+    ))
 }
 
 pub fn candidates(
     inventory: &Inventory,
     today: &str,
-    ask: &dyn Fn(&str, &[String]) -> Result<String, String>,
+    ask: &Ask,
 ) -> Vec<Candidate> {
-    let _ = (inventory, today, ask);
-    todo!()
+    inventory
+        .hosts
+        .iter()
+        .filter_map(|(name, entry)| {
+            let policy = inventory.policy(name)?;
+            let held = policy
+                .excluded
+                .as_ref()
+                .is_some_and(|exclusion| exclusion_active(exclusion, today));
+            let probe = if held {
+                Err("not probed: excluded".to_string())
+            } else {
+                probe_host(entry, ask)
+            };
+            Some(Candidate { policy, probe })
+        })
+        .collect()
 }
 
 pub fn run(inventory: &Path, one_off_privileged_ok: bool, env: bool, json: bool) -> u8 {
-    let _ = (inventory, one_off_privileged_ok, env, json);
-    todo!()
+    let text = match std::fs::read_to_string(inventory) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("devq: cannot read {}: {e}", inventory.display());
+            return exit::VALIDATION;
+        }
+    };
+    let inventory = match Inventory::from_toml(&text) {
+        Ok(inventory) => inventory,
+        Err(e) => {
+            eprintln!("devq: the host inventory: {e}");
+            return exit::VALIDATION;
+        }
+    };
+    let ask = |docker: &str, args: &[String]| -> Result<String, String> {
+        let words: Vec<&str> = docker.split_whitespace().collect();
+        let output = Command::new(words[0])
+            .args(&words[1..])
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        }
+    };
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let today = civil_date(seconds);
+    let found = candidates(&inventory, &today, &ask);
+    match choose(&lab_needs(), &found, &today, one_off_privileged_ok) {
+        Ok(choice) => {
+            let entry = &inventory.hosts[&choice.host];
+            if env {
+                print!(
+                    "{}",
+                    env_lines(&choice, entry.docker.as_deref(), entry.privileged_lab)
+                );
+            } else if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"host": choice.host, "cpu_sets": choice.cpu_sets, "why": choice.why})
+                );
+            } else {
+                println!(
+                    "{} (CPU sets {})",
+                    choice.why,
+                    choice.cpu_sets.join(" and ")
+                );
+            }
+            0
+        }
+        Err(refusals) => {
+            for refusal in &refusals {
+                eprintln!("{}: {}", refusal.host, refusal.reason);
+            }
+            exit::INFRASTRUCTURE
+        }
+    }
 }
 
 #[cfg(test)]
@@ -46,9 +167,13 @@ docker = "ssh broken docker"
     fn answer(host: &str, args: &[String]) -> Result<String, String> {
         match (host, args[0].as_str()) {
             ("ssh broken docker", _) => Err("connection refused".into()),
-            (_, "info") => Ok(r#"{"Architecture":"x86_64","NCPU":16,"MemTotal":34359738368}"#.into()),
+            (_, "info") => {
+                Ok(r#"{"Architecture":"x86_64","NCPU":16,"MemTotal":34359738368}"#.into())
+            }
             (_, "ps") => Ok("abc\n".into()),
-            (_, "inspect") => Ok(r#"[{"HostConfig":{"CpusetCpus":"14-15","NanoCpus":0,"Memory":0}}]"#.into()),
+            (_, "inspect") => {
+                Ok(r#"[{"HostConfig":{"CpusetCpus":"14-15","NanoCpus":0,"Memory":0}}]"#.into())
+            }
             _ => Err("unexpected".into()),
         }
     }
@@ -72,7 +197,10 @@ docker = "ssh broken docker"
         assert_eq!(found.len(), 3);
         let asked = asked.borrow();
         assert!(asked.contains(&"ssh big docker info".to_string()));
-        assert!(!asked.iter().any(|a| a.starts_with("docker ")), "the excluded host is still probed or asked locally: {asked:?}");
+        assert!(
+            !asked.iter().any(|a| a.starts_with("docker ")),
+            "the excluded host is still probed or asked locally: {asked:?}"
+        );
     }
 
     #[test]
@@ -96,7 +224,14 @@ docker = "ssh broken docker"
         };
         let found = candidates(&inventory, "2026-12-22", &ask);
         let refusals = choose(&lab_needs(), &found, "2026-12-22", false).unwrap_err();
-        let by = |host: &str| refusals.iter().find(|r| r.host == host).unwrap().reason.clone();
+        let by = |host: &str| {
+            refusals
+                .iter()
+                .find(|r| r.host == host)
+                .unwrap()
+                .reason
+                .clone()
+        };
         assert_eq!(by("mars"), "excluded (off limits)");
         assert_eq!(by("broken"), "probe failed: connection refused");
         assert_eq!(by("big"), "probe failed: timed out");
@@ -105,7 +240,9 @@ docker = "ssh broken docker"
     #[test]
     fn up_sh_asks_the_chooser_before_it_reads_the_fixed_numbers() {
         let up = include_str!("../../../tools/devq-lab/up.sh");
-        let chooser = up.find("lab-host --env").expect("up.sh never asks lab-host");
+        let chooser = up
+            .find("lab-host --env")
+            .expect("up.sh never asks lab-host");
         let lib = up.find("lib.sh").unwrap();
         assert!(chooser < lib);
         assert!(up.contains("DEVQ_LAB_PRIVILEGED_OK"));
