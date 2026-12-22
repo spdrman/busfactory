@@ -2,6 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -29,7 +30,6 @@ use busfactory_devq_core::report::{
 use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
-use std::cmp::Reverse;
 use busfactory_devq_core::{
     AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
     JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
@@ -2025,7 +2025,7 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(workers, &self.config.pool.expected_workers, &job.request) {
+                if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
                         Some(ErrorCode::Unschedulable),
@@ -2327,7 +2327,7 @@ impl Coordinator {
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
-            if let Some(message) = never_fits(workers, &self.config.pool.expected_workers, &job.request) {
+            if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -2418,7 +2418,7 @@ impl Coordinator {
                 }
                 for (name, why) in out_nodes_holding(
                     workers,
-                    &self.config.pool.expected_workers,
+                    &self.expected(),
                     &job.request,
                 ) {
                     reason.push_str(&format!("; waits for {name} (out: {why})"));
@@ -2666,7 +2666,7 @@ fn on_roster<'a>(
 ) -> impl Iterator<Item = &'a WorkerInfo> {
     workers
         .iter()
-        .filter(move |w| w.eligible || expected.contains(&w.hostname))
+        .filter(move |w| w.eligible || expected.iter().any(|n| n.eq_ignore_ascii_case(&w.hostname)))
 }
 
 fn out_nodes_holding(

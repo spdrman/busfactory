@@ -35,7 +35,7 @@ fn load(io_pct: u32, cpu_pct: u32) -> NodeLoad {
 }
 
 struct Pool {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
@@ -66,7 +66,7 @@ fn pool_with(workers: &[(&str, ResourceRequest)], expected: &[&str], ceiling: u3
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Pool {
-        _dir: dir,
+        dir,
         clock,
         backend,
         coordinator,
@@ -85,6 +85,10 @@ fn request(key: &str, cpus: u64) -> JobRequest {
 }
 
 impl Pool {
+    fn state_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("state")
+    }
+
     fn submit(&self, key: &str, cpus: u64) -> JobId {
         self.coordinator
             .submit(&alice(), &request(key, cpus))
@@ -248,6 +252,32 @@ async fn a_job_too_big_for_every_node_in_the_roster_is_still_unschedulable() {
 async fn a_node_outside_the_roster_does_not_keep_a_big_job_waiting() {
     let pool = pool(&[("small", size(5, 16)), ("mars", size(27, 64))], &["small"]);
     pool.take_out("mars", "no node label devq.enabled=true").await;
+    let job = pool.submit("big", 10);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Unschedulable);
+}
+
+#[tokio::test]
+async fn a_roster_name_in_another_case_still_holds_a_big_job() {
+    let pool = pool(
+        &[("small", size(5, 16)), ("mars", size(27, 64))],
+        &["small", "MARS"],
+    );
+    pool.take_out("mars", "no node label devq.enabled=true").await;
+    let job = pool.submit("big", 10);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Queued);
+    assert!(pool.reason(job).contains("waits for mars"), "{}", pool.reason(job));
+}
+
+#[tokio::test]
+async fn a_node_removed_on_purpose_does_not_keep_a_big_job_waiting() {
+    let pool = pool(
+        &[("small", size(5, 16)), ("mars", size(27, 64))],
+        &["small", "mars"],
+    );
+    pool.take_out("mars", "no node label devq.enabled=true").await;
+    busfactory_devq::nodes::set_removed(&pool.state_dir(), "mars", true).unwrap();
     let job = pool.submit("big", 10);
     pool.tick().await;
     assert_eq!(pool.state(job), JobState::Unschedulable);
