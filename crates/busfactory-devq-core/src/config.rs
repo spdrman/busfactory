@@ -289,7 +289,6 @@ pub fn discover(flag: Option<&Path>) -> Option<PathBuf> {
     config_path(flag, var(CONFIG_ENV).as_deref(), home.as_deref())
 }
 
-/// Name, CPUs, memory, minutes.
 const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
     ("lint", "1", "2GiB", 10),
     ("unit-test", "2", "4GiB", 30),

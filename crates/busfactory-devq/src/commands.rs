@@ -13,7 +13,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::resources::{format_bytes, parse_bytes};
+use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
@@ -423,9 +423,9 @@ pub async fn probe(
 
 fn size(r: &ResourceRequest) -> String {
     format!(
-        "{} cpu, {:.1} GiB",
+        "{} cpu, {}",
         r.nano_cpus as f64 / 1e9,
-        r.memory_bytes as f64 / f64::from(1u32 << 30)
+        format_memory(r.memory_bytes)
     )
 }
 
