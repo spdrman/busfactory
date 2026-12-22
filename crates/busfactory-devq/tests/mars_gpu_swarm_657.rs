@@ -29,7 +29,7 @@ impl Host {
         fake(
             "docker",
             &format!(
-                "echo \"docker $*\" >> {d}/calls\ncase \"$1\" in ps) {ps};; info) echo runtime=nvidia;; run) echo \"{UUID}\";; esac",
+                "echo \"docker $*\" >> {d}/calls\ncase \"$1\" in ps) case \"$*\" in *label=devq.managed=true*) {ps};; esac;; info) echo runtime=nvidia;; run) echo \"{UUID}\";; esac",
                 d = dir.display()
             ),
         );
@@ -55,6 +55,25 @@ impl Host {
             cmd.env(k, v);
         }
         cmd.output().unwrap()
+    }
+
+    fn run_unprivileged(&self, phase: &str, drop_root: bool) -> Output {
+        let path = format!("{}:{}", self.dir.join("bin").display(), std::env::var("PATH").unwrap());
+        let mut cmd = if drop_root {
+            let mut c = Command::new("setpriv");
+            c.args(["--reuid=65534", "--regid=65534", "--clear-groups", "bash"]);
+            c
+        } else {
+            Command::new("bash")
+        };
+        cmd.arg(Self::script())
+            .arg(phase)
+            .env("PATH", path)
+            .env("GPU_DAEMON_JSON", self.dir.join("daemon.json"))
+            .env("GPU_NVIDIA_TOML", self.dir.join("config.toml"))
+            .env("GPU_SETTLE_SECONDS", "0")
+            .output()
+            .unwrap()
     }
 
     fn read(&self, name: &str) -> String {
@@ -114,6 +133,7 @@ fn apply_keeps_a_backup_of_both_files_first() {
 #[test]
 fn apply_refuses_while_pool_jobs_run_on_the_node_and_touches_nothing() {
     let host = Host::new("busy", true);
+    assert!(host.read("calls").is_empty());
     let out = host.run("apply", &[]);
     assert!(!out.status.success());
     assert!(text(&out).contains("drain"), "{}", text(&out));
@@ -155,13 +175,18 @@ fn rollback_without_a_backup_fails_and_changes_nothing() {
 #[test]
 fn without_root_apply_and_rollback_stop_before_touching_anything() {
     let host = Host::new("notroot", false);
-    let out = host.run("apply", &[("GPU_NOT_ROOT_OK", "")]);
     let is_root = String::from_utf8_lossy(&Command::new("id").arg("-u").output().unwrap().stdout).trim() == "0";
-    if !is_root {
-        assert!(!out.status.success());
-        assert!(text(&out).contains("sudo"), "{}", text(&out));
-        assert_eq!(host.read("daemon.json"), DAEMON);
+    if is_root {
+        Command::new("chmod").arg("-R").arg("a+rwX").arg(&host.dir).status().unwrap();
     }
+    for phase in ["apply", "rollback"] {
+        let out = host.run_unprivileged(phase, is_root);
+        assert!(!out.status.success(), "{phase}: {}", text(&out));
+        assert!(text(&out).contains("sudo"), "{phase}: {}", text(&out));
+    }
+    assert_eq!(host.read("daemon.json"), DAEMON);
+    assert_eq!(host.read("config.toml"), TOML);
+    assert!(!host.read("calls").contains("systemctl"));
 }
 
 #[test]
