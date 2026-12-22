@@ -103,6 +103,10 @@ pub struct FinalReport {
     /// only ever sees exit 137, and nothing when a child died and the command went on.
     #[serde(default)]
     pub oom_killed: bool,
+    #[serde(default)]
+    pub peak_memory_bytes: Option<u64>,
+    #[serde(default)]
+    pub cpu_usec: Option<u64>,
     /// Why the command did not run to its end, in the runner's words.
     #[serde(default)]
     pub message: Option<String>,

@@ -67,6 +67,7 @@ fn request() -> JobRequest {
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        reserve_memory_bytes: None,
     }
 }
 
@@ -90,11 +91,14 @@ fn status() -> JobStatus {
                 message: None,
                 oom: OomEvidence::None,
             }),
+            cpu_usec: None,
+            peak_memory_bytes: None,
         },
         request: request(),
         principal: "local".into(),
         created_at_ms: 1000,
         updated_at_ms: 3000,
+        hint: None,
     }
 }
 
@@ -132,6 +136,7 @@ fn api_bodies() {
             state: JobState::Queued,
             snapshot: None,
             deduplicated: false,
+            hint: None,
         },
     );
     golden(
@@ -226,6 +231,8 @@ fn runner_protocol_and_snapshot() {
             artifacts: vec![artifact()],
             missing_artifacts: Vec::new(),
             oom_killed: false,
+            peak_memory_bytes: None,
+            cpu_usec: None,
             message: None,
             collection_error: None,
         },

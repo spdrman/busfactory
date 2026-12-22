@@ -54,6 +54,8 @@ pub struct SubmitResponse {
     pub snapshot: Option<String>,
     /// The idempotency key had been used for this same request; nothing new was created.
     pub deduplicated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

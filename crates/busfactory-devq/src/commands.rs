@@ -13,7 +13,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::resources::parse_bytes;
+use busfactory_devq_core::resources::{format_bytes, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::{
     ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
@@ -249,15 +249,18 @@ async fn act(
                 say_json(&page);
             } else {
                 say(&format!(
-                    "{:<36}  {:<21}  {:<12}  COMMAND",
-                    "JOB", "STATE", "BY"
+                    "{:<36}  {:<21}  {:<12}  {:>9}  COMMAND",
+                    "JOB", "STATE", "BY", "PEAK"
                 ));
                 for job in &page.jobs {
                     say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {}",
+                        "{:<36}  {:<21}  {:<12}  {:>9}  {}",
                         job.id.to_string(),
                         job.state.as_str(),
                         plain(&job.principal),
+                        job.attempt
+                            .peak_memory_bytes
+                            .map_or_else(|| "-".into(), format_bytes),
                         plain(&job.request.argv.join(" "))
                     ));
                 }
@@ -323,17 +326,18 @@ async fn act(
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  RESERVED",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  BOUND",
+                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY", "RESERVED"
                 ));
                 for w in &reply.workers {
                     say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {}",
+                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+                        w.bound().unwrap_or_default()
                     ));
                 }
             }
@@ -360,6 +364,15 @@ fn describe(job: &JobStatus) {
     say(&format!("command  {}", plain(&job.request.argv.join(" "))));
     say(&format!("wants    {}", size(&job.request.resources)));
     say(&format!("attempt  {}", job.attempt.number));
+    if let Some(peak) = job.attempt.peak_memory_bytes {
+        say(&format!("peak     {}", format_bytes(peak)));
+    }
+    if let Some(usec) = job.attempt.cpu_usec {
+        say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
+    }
+    if let Some(hint) = &job.hint {
+        say(&format!("hint     {}", plain(hint)));
+    }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));
     }
