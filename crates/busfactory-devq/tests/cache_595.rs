@@ -62,6 +62,7 @@ fn pool(worker_url: Option<&str>) -> Pool {
             reserve_memory: None,
             requires: Vec::new(),
             gpus: 0,
+            retries: None,
             disk: None,
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },

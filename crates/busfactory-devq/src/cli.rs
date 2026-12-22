@@ -288,6 +288,12 @@ pub struct JobArgs {
     /// GPUs to reserve, e.g. 1
     #[arg(long, value_name = "N", default_value_t = 0)]
     pub gpus: u32,
+    /// Run the job again by itself this many times when the pool, not the command, ended it
+    #[arg(long, value_name = "N")]
+    pub retries: Option<u32>,
+    /// Also retry when the job timed out (needs --retries)
+    #[arg(long, value_name = "STATE", value_parser = ["timed_out"])]
+    pub retry_on: Option<String>,
     /// A label the worker must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,

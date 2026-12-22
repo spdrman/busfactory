@@ -17,7 +17,7 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 * `doctor --devq` run on the manager lists a container that is still running after its service was removed, with the `ssh <node> docker rm -f <container>` that clears it. A forced cancel also removes that container itself when `[pool.node_engines]` gives the node's engine address (hostname to Docker host, for example `"mars" = "tcp://10.0.0.5:2375"`); without an address, or when the engine refuses, the settled reason names the worker and the doctor line above is what is left to run.
 * `busfactory --devq cancel --force <job>` settles one job when the manager cannot confirm its stop (`cancelled` if the command never started, `outcome_unknown` if it had) and says which worker may hold a leftover container. `busfactory --devq retry <job>` works for any finished job and for one stuck in `cancel_requested`; `doctor --devq` lists jobs stuck in a transitional state for over ten minutes with the command that clears each.
 * A cancel whose stop the manager still hasn't confirmed after `limits.cancel_confirm_seconds` (2 minutes) settles on its own: `cancelled` if the command never started, `outcome_unknown` if it had. The attempt is then no longer followed, and the log says so once.
-* devq never reruns a job by itself, and never runs one on the client.
+* devq never reruns a command by itself unless the job asked for `--retries` (see [OPERATIONS.md](OPERATIONS.md)), and never after `outcome_unknown`. It never runs one on the client. `limits.max_auto_retries` (2, at most 5) caps what a job may ask for, and `limits.max_auto_retries_per_hour` (20) caps the whole pool: past it retries wait `queued` with the reason in `status`, and `doctor` warns.
 
 ## Limits
 

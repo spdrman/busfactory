@@ -58,7 +58,7 @@ Over MCP (`busfactory mcp --devq`) there's no `devq_cancel` or `devq_retry` unle
 
 ## Trying again
 
-devq never reruns a job by itself.
+devq only reruns a job by itself when you ask for it: `--retries N` on `run` or `submit` (`retries` in a profile or in `devq_submit`, 0 to 5, the pool refuses more than its `limits.max_auto_retries`, 2 by default). It then runs the job again, after a growing delay and preferably on another node, only when the pool ended it (`infrastructure_failed`), or also after `timed_out` with `--retry-on timed_out`. It never reruns `failed`, `cancelled` or `outcome_unknown`, and `status` shows `attempt 2 of 3`. Don't write a resubmit loop around `run`: use `--retries`.
 
 ```sh
 busfactory --devq retry "$job"

@@ -79,6 +79,8 @@ fn input_schema(tool: &str) -> Value {
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
+                "retries": { "type": "integer", "minimum": 0, "maximum": 5, "default": 0, "description": "Run the job again by itself, at most this many times, when the pool and not the command ended it (infrastructure_failed). Never after failed, cancelled or outcome_unknown. The pool refuses a number above its limits.max_auto_retries." },
+                "retry_on_timed_out": { "type": "boolean", "default": false, "description": "Also retry after timed_out. Needs retries of at least 1." },
                 "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the job waits for a worker with that many free." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
@@ -393,6 +395,8 @@ async fn answer(
                     "queue_timeout",
                     "priority",
                     "requires",
+                    "retries",
+                    "retry_on_timed_out",
                     "gpus",
                     "artifacts",
                     "required_artifacts",
@@ -435,6 +439,20 @@ async fn answer(
                     .transpose()?
                     .unwrap_or_default(),
                 requires: strings(name, m, "requires")?,
+                retries: match m.get("retries") {
+                    None => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or_else(|| bad(format!("{name}: retries must be a whole number")))?,
+                    ),
+                },
+                retry_timed_out: match m.get("retry_on_timed_out") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or_else(|| {
+                        bad(format!("{name}: retry_on_timed_out must be true or false"))
+                    })?,
+                },
                 gpus: match m.get("gpus") {
                     None => 0,
                     Some(v) => v

@@ -47,6 +47,7 @@ mod cleaning;
 mod gc;
 mod pool;
 mod pool_watch;
+mod retry;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -670,6 +671,7 @@ impl Coordinator {
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
         let db = lock(&self.reader);
         let mut status = owned(&db, who, job)?.job;
+        self.annotate(&db, &mut status)?;
         if !status.state.is_terminal() {
             let peaks =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
@@ -719,9 +721,14 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&lock(&self.reader), owner, query, limit + 1)?;
+        let db = lock(&self.reader);
+        let mut jobs = store::list(&db, owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
+        for job in &mut jobs {
+            self.annotate(&db, job)?;
+        }
+        drop(db);
         Ok(ListPage {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
@@ -1536,6 +1543,7 @@ impl Coordinator {
         self.cleanup_pass().await;
         self.watch_pool(&workers).await;
         self.watch_output().await;
+        self.auto_retry()?;
         self.dispatch(&workers).await
     }
 
@@ -2333,6 +2341,15 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
+            let (wait, avoid) = self.retry_wait(&job)?;
+            if let Some(reason) = wait {
+                let change = Change {
+                    reason: Some(&reason),
+                    ..Change::default()
+                };
+                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                continue;
+            }
             let want = job.request.reservation();
             let platform = job.request.platform;
             let requires = &job.request.requires;
@@ -2354,7 +2371,11 @@ impl Coordinator {
                 })
                 .min_by_key(|(_, n)| {
                     let left = minus(n.free, want);
-                    (left.nano_cpus, left.memory_bytes)
+                    (
+                        avoid.as_deref() == Some(n.id.as_str()),
+                        left.nano_cpus,
+                        left.memory_bytes,
+                    )
                 })
                 .map(|(i, _)| i);
             let Some(i) = chosen else {

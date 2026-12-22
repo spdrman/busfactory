@@ -29,7 +29,15 @@ On a machine that also does other work, treat all of this as best effort. Swarm 
 | cancel while the worker is unreachable | stays `cancel_requested`: the container may well still be running | wait for the worker |
 | a finished service that won't go | tried again each pass; other jobs carry on | look at the manager's log |
 
-devq never runs anything twice by itself. A retry is always somebody asking, and an unknown outcome has to be acknowledged.
+devq never runs a command twice unless the job asked for retries, and never after an unknown outcome. Without `--retries` a retry is always somebody asking, and an unknown outcome has to be acknowledged.
+
+A job that asks for `--retries N` (`retries` in a profile or in `devq_submit`) is run again by the coordinator when an attempt ends `infrastructure_failed`, and also after `timed_out` when the job adds `--retry-on timed_out`. It is never run again after `failed`, `cancelled`, `unschedulable` or `outcome_unknown`. Three limits hold, whatever a client asks for:
+
+* `limits.max_auto_retries` (default 2, at most 5): a request for more is refused, not clamped. The number of automatic attempts a job has used is read from the journal, so a coordinator restart can't give it more.
+* A delay before each retry of 30 s, 60 s, 120 s and so on (up to 20% more, as jitter), and a preference for another node than the one the last attempt ran on. If no other node can take it, it goes back to the same one.
+* `limits.max_auto_retries_per_hour` (default 20) across the whole pool. Past it, retries wait `queued` with the reason in `status`, and `doctor` warns, until the hour has room again.
+
+`status` and `list` show `attempt 2 of 3` and how the attempt before ended, and the retry shows in the job's events. A manual `retry` doesn't use the automatic budget. Attempts of one job stop at 50.
 
 ## Security boundary
 

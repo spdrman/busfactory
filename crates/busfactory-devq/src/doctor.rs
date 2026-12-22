@@ -506,6 +506,11 @@ pub async fn examine(config: &DevqConfig) -> Report {
             ),
             Err(e) => checks.push(check("timeouts", Verdict::Warn, e.message)),
         }
+        if let Ok(Some(held)) =
+            crate::store::retry_brake(&db, config.limits.max_auto_retries_per_hour, now)
+        {
+            checks.push(check("automatic retries", Verdict::Warn, held));
+        }
     }
 
     if let Some(settings) = &config.server.backup {

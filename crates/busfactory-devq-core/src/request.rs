@@ -18,6 +18,7 @@ pub const MAX_REQUIRES: usize = 16;
 pub const MAX_GPUS: u32 = 8;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
+pub const MAX_AUTO_RETRIES_CEILING: u32 = 5;
 
 #[derive(
     Clone,
@@ -216,6 +217,15 @@ impl JobRequest {
             if !is_env_name(k) || v.contains('\0') {
                 return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
             }
+        }
+        if self.retries > MAX_AUTO_RETRIES_CEILING {
+            return invalid(format!(
+                "retries {} is over the ceiling of {MAX_AUTO_RETRIES_CEILING}",
+                self.retries
+            ));
+        }
+        if self.retry_timed_out && self.retries == 0 {
+            return invalid("--retry-on timed_out needs --retries of at least 1".into());
         }
         if self.gpus > MAX_GPUS {
             return invalid(format!("gpus {} is over the limit of {MAX_GPUS}", self.gpus));

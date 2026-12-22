@@ -6,7 +6,7 @@ use std::path::Path;
 use busfactory_devq_core::api::ArtifactInfo;
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream};
 use busfactory_devq_core::{
-    AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
+    AttemptId, AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -83,6 +83,9 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
+", "
+    ALTER TABLE attempts ADD COLUMN retry_not_before_ms INTEGER;
+    ALTER TABLE attempts ADD COLUMN retry_released_ms INTEGER;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -285,6 +288,99 @@ pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, De
         )
         .map_err(internal)?;
     rows.collect::<Result<_, _>>().map_err(internal)
+}
+
+pub fn due_for_retry(db: &Connection) -> Result<Vec<Record>, DevqError> {
+    let mut statement = db
+        .prepare(&format!(
+            "{SELECT_JOB} WHERE a.state IN ('infrastructure_failed', 'timed_out') AND a.gone = 0
+               AND COALESCE(json_extract(j.request, '$.retries'), 0) >
+                   (SELECT COUNT(*) FROM attempts r
+                    WHERE r.job_id = j.id AND r.retry_not_before_ms IS NOT NULL)
+             ORDER BY a.id"
+        ))
+        .map_err(internal)?;
+    let rows = statement.query_map([], job_row).map_err(internal)?;
+    rows.collect::<Result<_, _>>().map_err(internal)
+}
+
+pub fn auto_retries_used(db: &Connection, job: JobId) -> Result<u32, DevqError> {
+    db.query_row(
+        "SELECT COUNT(*) FROM attempts WHERE job_id = ?1 AND retry_not_before_ms IS NOT NULL",
+        [job.to_string()],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+pub fn auto_retries_released_since(db: &Connection, since_ms: u64) -> Result<u32, DevqError> {
+    db.query_row(
+        "SELECT COUNT(*) FROM attempts WHERE retry_released_ms >= ?1",
+        [int(since_ms)],
+        |r| r.get(0),
+    )
+    .map_err(internal)
+}
+
+pub fn retry_gate(
+    db: &Connection,
+    attempt: AttemptId,
+) -> Result<Option<(u64, Option<u64>)>, DevqError> {
+    let gate: Option<(Option<i64>, Option<i64>)> = db
+        .query_row(
+            "SELECT retry_not_before_ms, retry_released_ms FROM attempts WHERE id = ?1",
+            [attempt.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let to_ms = |v: i64| u64::try_from(v).unwrap_or(0);
+    Ok(gate.and_then(|(not_before, released)| {
+        not_before.map(|n| (to_ms(n), released.map(to_ms)))
+    }))
+}
+
+pub fn attempt_before(
+    db: &Connection,
+    job: JobId,
+    number: u32,
+) -> Result<Option<(String, Option<String>)>, DevqError> {
+    db.query_row(
+        "SELECT state, reason FROM attempts WHERE job_id = ?1 AND number = ?2",
+        params![job.to_string(), number.saturating_sub(1)],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+pub fn node_before(db: &Connection, job: JobId, number: u32) -> Result<Option<String>, DevqError> {
+    db.query_row(
+        "SELECT worker_id FROM attempts WHERE job_id = ?1 AND number = ?2",
+        params![job.to_string(), number.saturating_sub(1)],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(internal)
+}
+
+pub fn retry_brake(db: &Connection, limit: u32, now_ms: u64) -> Result<Option<String>, DevqError> {
+    let started = auto_retries_released_since(db, now_ms.saturating_sub(3_600_000))?;
+    let waiting: u32 = db
+        .query_row(
+            "SELECT COUNT(*) FROM attempts WHERE state = 'queued' AND gone = 0
+               AND retry_not_before_ms IS NOT NULL AND retry_not_before_ms <= ?1
+               AND retry_released_ms IS NULL",
+            [int(now_ms)],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    Ok((started >= limit && waiting > 0).then(|| {
+        format!(
+            "{waiting} automatic retries wait: {started} started in the last hour, the limit is {limit} (limits.max_auto_retries_per_hour)"
+        )
+    }))
 }
 
 /// The output kept after `cursor`, at most `max_bytes` of it (one chunk always goes out, so a small

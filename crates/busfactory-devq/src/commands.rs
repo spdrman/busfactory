@@ -320,8 +320,17 @@ async fn act(
                     "JOB", "STATE", "BY", "OUTCOME", "PEAK"
                 ));
                 for job in &page.jobs {
+                    let tries = if job.request.retries > 0 || job.attempt.number > 1 {
+                        format!(
+                            "  (attempt {} of {})",
+                            job.attempt.number,
+                            job.request.retries + 1
+                        )
+                    } else {
+                        String::new()
+                    };
                     say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {}",
+                        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {}{tries}",
                         job.id.to_string(),
                         job.state.as_str(),
                         plain(&job.principal),
@@ -700,7 +709,12 @@ fn describe(job: &JobStatus) {
     }
     say(&format!("command  {}", plain(&job.request.argv.join(" "))));
     say(&format!("wants    {}", size(&job.request.resources)));
-    say(&format!("attempt  {}", job.attempt.number));
+    say(&format!(
+        "attempt  {}",
+        job.retry
+            .as_ref()
+            .map_or_else(|| job.attempt.number.to_string(), |note| plain(note))
+    ));
     if let Some(peak) = job.attempt.peak_memory_bytes {
         say(&format!("peak     {}", format_bytes(peak)));
     }
@@ -948,6 +962,8 @@ async fn send_all(
         priority: job.priority,
         requires: job.requires,
         gpus: job.gpus,
+        retries: job.retries,
+        retry_timed_out: job.retry_on.is_some(),
         env,
         artifacts: job
             .artifacts

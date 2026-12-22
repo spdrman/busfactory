@@ -13,7 +13,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
-use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
+use crate::request::{
+    is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT, MAX_AUTO_RETRIES_CEILING,
+};
 use crate::resources::{
     format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
@@ -313,6 +315,8 @@ pub struct Profile {
     pub requires: Vec<String>,
     #[serde(default)]
     pub gpus: u32,
+    #[serde(default)]
+    pub retries: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -380,6 +384,8 @@ pub struct JobSpec {
     pub priority: Priority,
     pub requires: Vec<String>,
     pub gpus: u32,
+    pub retries: Option<u32>,
+    pub retry_timed_out: bool,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -645,6 +651,11 @@ impl DevqConfig {
         if let Some(max) = &self.limits.max_disk {
             parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
         }
+        if self.limits.max_auto_retries > MAX_AUTO_RETRIES_CEILING {
+            return Err(invalid(format!(
+                "limits.max_auto_retries is at most {MAX_AUTO_RETRIES_CEILING}"
+            )));
+        }
         parse_bytes(&self.limits.disk_floor_bytes)
             .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
         if self.limits.disk_floor_percent > 100 {
@@ -782,6 +793,7 @@ impl DevqConfig {
                 caches: Vec::new(),
                 requires: Vec::new(),
                 gpus: 0,
+                retries: None,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -919,8 +931,11 @@ impl DevqConfig {
                 .into_iter()
                 .collect(),
             gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
-            retries: 0,
-            retry_timed_out: false,
+            retries: spec
+                .retries
+                .or_else(|| profile.as_ref().and_then(|p| p.retries))
+                .unwrap_or(0),
+            retry_timed_out: spec.retry_timed_out,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -967,6 +982,15 @@ impl DevqConfig {
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
+        if request.retries > self.limits.max_auto_retries {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "retries {} is over limits.max_auto_retries ({}) on this pool",
+                    request.retries, self.limits.max_auto_retries
+                ),
+            ));
+        }
         let image = self
             .images
             .get(&request.image)
