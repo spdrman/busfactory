@@ -26,6 +26,7 @@ fn rig(change: impl FnOnce(&mut DevqConfig)) -> (tempfile::TempDir, Arc<FakeBack
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     change(&mut config);
