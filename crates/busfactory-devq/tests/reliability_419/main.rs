@@ -93,6 +93,7 @@ fn service() -> ServiceSpec {
         constraints: Vec::new(),
         secrets: Vec::new(),
         caches: Vec::new(),
+        binds: Vec::new(),
         reserve_memory_bytes: None,
     }
 }

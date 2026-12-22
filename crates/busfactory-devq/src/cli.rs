@@ -56,7 +56,9 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    #[command(
+        about = "One job, or with no job id the pool: queue, waits, workers and what binds first"
+    )]
     Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
@@ -91,7 +93,11 @@ pub enum Action {
     #[command(subcommand)]
     Artifacts(ArtifactsAction),
     /// Ask for a job to stop
-    Cancel { job: JobId },
+    Cancel {
+        job: JobId,
+        #[arg(long)]
+        force: bool,
+    },
     /// A new attempt of a finished job
     Retry {
         job: JobId,
@@ -101,6 +107,74 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    /// Pick the host that takes the lab from the host inventory and what is free on each
+    LabHost {
+        /// The host inventory (TOML)
+        #[arg(long, value_name = "PATH")]
+        inventory: PathBuf,
+        /// Allow privileged containers on a host whose inventory entry does not agree to it
+        #[arg(long)]
+        privileged_ok: bool,
+        /// Print shell assignments for tools/devq-lab/up.sh
+        #[arg(long)]
+        env: bool,
+    },
+    /// Check that a backup restores: open a copy of it in a scratch directory and count the jobs
+    BackupDrill {
+        backup: PathBuf,
+        /// Where to open the copy (default: a temporary directory)
+        #[arg(long, value_name = "DIR")]
+        scratch: Option<PathBuf>,
+    },
+    /// Put a backup into a state directory; the files already there are kept as .superseded
+    BackupRestore { backup: PathBuf, state_dir: PathBuf },
+    /// When the last backup and the last passing drill were, and what is overdue
+    BackupStatus,
+    /// Move the coordinator to another host from the newest backup
+    Failover {
+        #[arg(long, value_name = "HOST")]
+        target_host: String,
+        /// The host to stop the coordinator on first
+        #[arg(long, value_name = "HOST")]
+        old_host: Option<String>,
+        #[arg(long, value_name = "UNIT", default_value = "devq-coordinator")]
+        unit: String,
+        /// The target's state directory
+        #[arg(long, value_name = "DIR")]
+        state_dir: String,
+        /// Where the backup is copied to on the target
+        #[arg(long, value_name = "DIR")]
+        restore_dir: String,
+        /// The address clients and workers use from now on
+        #[arg(long, value_name = "URL")]
+        new_url: String,
+        /// A file to write the new address to
+        #[arg(long, value_name = "FILE")]
+        pointer_file: Option<String>,
+        /// Print the steps without running them
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// What the recorded durations say about the timeouts and the report wait
+    Tune,
+    /// Time each candidate volume for the coordinator's journal and say which one to use
+    DiskProbe {
+        /// A volume to time (repeatable; default the disks mounted here)
+        #[arg(long = "volume", value_name = "PATH")]
+        volumes: Vec<PathBuf>,
+        /// Image with python3 for the throw-away probe container
+        #[arg(long, value_name = "IMAGE")]
+        image: Option<String>,
+        /// Write and fsync rounds per volume
+        #[arg(long, value_name = "N", default_value_t = 300)]
+        rounds: usize,
+        /// The docker command to use, e.g. "ssh nas docker"
+        #[arg(long, value_name = "COMMAND")]
+        docker: Option<String>,
+        /// The iSCSI target config (JSON) whose backing files count as users of a volume
+        #[arg(long, value_name = "PATH")]
+        iscsi_config: Option<PathBuf>,
+    },
     #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
     Probe {
         #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
@@ -242,6 +316,33 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(
+            action @ (Action::BackupDrill { .. }
+            | Action::BackupRestore { .. }
+            | Action::BackupStatus
+            | Action::Failover { .. }),
+        ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::LabHost {
+            inventory,
+            privileged_ok,
+            env,
+        }) => crate::lab_hosts::run(&inventory, privileged_ok, env, cli.json),
+        Some(Action::DiskProbe {
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        }) => crate::disk_probe::run(
+            cli.config.as_deref(),
+            cli.json,
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        ),
         Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
     }
 }

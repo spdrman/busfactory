@@ -49,6 +49,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_memory_overcommit: f64,
@@ -76,6 +77,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_memory_overcommit: 1.0,
@@ -102,6 +104,10 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub backup: Option<Backup>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -112,6 +118,33 @@ pub struct Reserve {
     pub memory: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
+}
+
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -122,6 +155,10 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            backup: None,
+            report_wait_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
             reserve: None,
         }
     }
@@ -163,6 +200,9 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -179,6 +219,9 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -371,6 +414,17 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
+        }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
             return Err(invalid(
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
@@ -416,6 +470,8 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0

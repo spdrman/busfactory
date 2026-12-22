@@ -87,6 +87,7 @@ impl Pool {
             constraints: Vec::new(),
             secrets: Vec::new(),
             caches: Vec::new(),
+            binds: Vec::new(),
         };
         self.backend.create(&other).await.unwrap();
     }

@@ -7,11 +7,15 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
+use busfactory_devq_core::api::ListQuery;
 use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::journal_disk;
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{Availability, DevqError, ErrorCode, Platform, WorkerInfo};
+use busfactory_devq_core::{
+    Availability, DevqError, ErrorCode, JobState, JobStatus, Platform, WorkerInfo,
+};
 use serde::Serialize;
 
 use crate::client::HttpClient;
@@ -65,6 +69,33 @@ async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<
         Ok(answer) => answer.map_err(|e| e.message),
         Err(_) => Err(format!("no answer in {}s", PROBE.as_secs())),
     }
+}
+
+fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
+    jobs.iter()
+        .filter(|j| {
+            matches!(
+                j.state,
+                JobState::Submitted
+                    | JobState::Starting
+                    | JobState::Collecting
+                    | JobState::CancelRequested
+            )
+        })
+        .filter(|j| now_ms.saturating_sub(j.updated_at_ms) >= limit_ms)
+        .map(|j| {
+            let minutes = now_ms.saturating_sub(j.updated_at_ms) / 60_000;
+            check(
+                "stuck job",
+                Verdict::Warn,
+                format!(
+                    "{id} has been {state} for {minutes} min: busfactory --devq cancel --force {id}, then busfactory --devq retry {id} to run it again",
+                    id = j.id,
+                    state = j.state.as_str(),
+                ),
+            )
+        })
+        .collect()
 }
 
 fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
@@ -145,6 +176,27 @@ async fn examine(config: &DevqConfig) -> Report {
                         format!("answers at {}", config.client.url),
                     ));
                     seen = Some(reply);
+                    let mut jobs = Vec::new();
+                    for state in [
+                        JobState::Submitted,
+                        JobState::Starting,
+                        JobState::Collecting,
+                        JobState::CancelRequested,
+                    ] {
+                        let query = ListQuery {
+                            state: Some(state),
+                            limit: Some(100),
+                            ..ListQuery::default()
+                        };
+                        if let Ok(Ok(page)) = tokio::time::timeout(PROBE, client.list(&query)).await
+                        {
+                            jobs.extend(page.jobs);
+                        }
+                    }
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+                    checks.extend(stuck(&jobs, now_ms, Duration::from_secs(600).as_millis() as u64));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
@@ -179,6 +231,21 @@ async fn examine(config: &DevqConfig) -> Report {
         ),
         (None, Err(e)) => check("manager", Verdict::Fail, e.clone()),
     });
+
+    if local.is_ok() {
+        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.leftovers()).await {
+            for l in left {
+                checks.push(check(
+                    "leftover container",
+                    Verdict::Warn,
+                    format!(
+                        "{} is still running on {} although its service is gone: ssh {} docker rm -f {}",
+                        l.service, l.worker, l.worker, l.container
+                    ),
+                ));
+            }
+        }
+    }
 
     let mut nodes = Vec::new();
     if local.is_ok() {
@@ -276,6 +343,70 @@ async fn examine(config: &DevqConfig) -> Report {
                 format!("{} is in its registry", image.reference),
             ),
         });
+    }
+
+    let state_dir = &config.server.state_dir;
+    if state_dir.is_dir() {
+        let samples = journal_disk::measure_fsync(state_dir, 200);
+        checks.push(match samples.map(|s| journal_disk::fsync_stats(&s)) {
+            Ok(Some(stats)) => {
+                let pressure = std::fs::read_to_string("/proc/pressure/io")
+                    .ok()
+                    .and_then(|text| journal_disk::parse_io_pressure(&text));
+                match journal_disk::judge(stats, pressure) {
+                    journal_disk::DiskVerdict::Ok(detail) => {
+                        check("journal disk", Verdict::Ok, detail)
+                    }
+                    journal_disk::DiskVerdict::Warn(detail) => {
+                        check("journal disk", Verdict::Warn, detail)
+                    }
+                }
+            }
+            Ok(None) => check("journal disk", Verdict::Warn, "no fsync samples taken"),
+            Err(e) => check(
+                "journal disk",
+                Verdict::Warn,
+                format!("cannot measure {}: {e}", state_dir.display()),
+            ),
+        });
+    }
+
+    let journal = state_dir.join("journal.sqlite");
+    if let Ok(db) =
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        match crate::tuning::warnings(&db, config, now) {
+            Ok(found) if found.is_empty() => checks.push(check(
+                "timeouts",
+                Verdict::Ok,
+                "the recorded durations fit the timeouts",
+            )),
+            Ok(found) => checks.extend(
+                found
+                    .into_iter()
+                    .map(|w| check("timeouts", Verdict::Warn, w)),
+            ),
+            Err(e) => checks.push(check("timeouts", Verdict::Warn, e.message)),
+        }
+    }
+
+    if let Some(settings) = &config.server.backup {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let late = crate::backup::health(settings, now);
+        if late.is_empty() {
+            checks.push(check(
+                "backup",
+                Verdict::Ok,
+                "a recent backup and a passing restore drill",
+            ));
+        } else {
+            checks.extend(late.into_iter().map(|w| check("backup", Verdict::Fail, w)));
+        }
     }
 
     checks.push(check(
@@ -414,5 +545,73 @@ mod tests {
         let c = services_check(&[service("devq-guard", 1, &["task failed: no space left"])]);
         assert!(c.verdict == Verdict::Warn);
         assert!(c.detail.contains("no space left"), "{}", c.detail);
+    }
+
+    use busfactory_devq_core::{AttemptId, AttemptStatus, JobId, JobRequest};
+
+
+    fn job(state: JobState, updated_at_ms: u64) -> JobStatus {
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"],
+            "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": "k",
+        }))
+        .unwrap();
+        JobStatus {
+            id: JobId::new(),
+            state,
+            reason: None,
+            attempt: AttemptStatus {
+                id: AttemptId::new(),
+                number: 1,
+                state,
+                worker_id: None,
+                created_at_ms: 0,
+                started_at_ms: None,
+                finished_at_ms: None,
+                outcome: None,
+                peak_memory_bytes: None,
+                cpu_usec: None,
+            },
+            request,
+            principal: "alice".into(),
+            created_at_ms: 0,
+            updated_at_ms,
+            hint: None,
+            placement: None,
+        }
+    }
+
+    #[test]
+    fn a_job_stuck_in_a_transitional_state_is_listed_with_the_command_that_clears_it() {
+        let now = 10_000_000;
+        let limit = 600_000;
+        let stuck_cancel = job(JobState::CancelRequested, now - 3_600_000);
+        let stuck_starting = job(JobState::Starting, now - 1_800_000);
+        let fresh = job(JobState::CancelRequested, now - 1_000);
+        let waiting = job(JobState::PendingCapacity, now - 3_600_000);
+        let running = job(JobState::Running, now - 3_600_000);
+        let found = stuck(
+            &[stuck_cancel.clone(), stuck_starting.clone(), fresh, waiting, running],
+            now,
+            limit,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|c| c.verdict == Verdict::Warn));
+        assert!(found[0].detail.contains(&stuck_cancel.id.to_string()));
+        assert!(found[0]
+            .detail
+            .contains(&format!("busfactory --devq cancel --force {}", stuck_cancel.id)));
+        assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
+        assert!(found[1].detail.contains("starting"));
+    }
+
+    #[test]
+    fn nothing_stuck_lists_nothing() {
+        let now = 10_000_000;
+        let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
+        assert!(stuck(&jobs, now, 600_000).is_empty());
     }
 }
