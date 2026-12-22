@@ -86,6 +86,7 @@ fn worker(
         held_back: None,
         hosts_coordinator: false,
         labels: Vec::new(),
+        gpus: Default::default(),
         load: None,
     }
 }

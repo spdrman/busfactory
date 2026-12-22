@@ -26,7 +26,7 @@ use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, p
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    AttemptId, Availability, Blocker, DevqError, ErrorCode, JobId, JobOutcome, JobRequest,
+    AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
     JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
     WorkerInfo,
 };
@@ -45,6 +45,7 @@ mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 
 
@@ -65,6 +66,7 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    gpu_reports: Mutex<HashMap<String, (GpuProbe, u64)>>,
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
@@ -277,6 +279,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            gpu_reports: Mutex::default(),
             warned: Mutex::default(),
             cooling: Mutex::default(),
             holding: Mutex::default(),
@@ -1099,6 +1102,11 @@ impl Coordinator {
 
     fn with_loads(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
         let now = self.clock.now_ms();
+        let held = self.gpus_held().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not count the GPUs held");
+            HashMap::new()
+        });
+        let reports = lock(&self.gpu_reports).clone();
         let loads = lock(&self.loads);
         for worker in &mut workers {
             let fresh = loads
@@ -1115,10 +1123,53 @@ impl Coordinator {
                 .get(&worker.hostname)
                 .or_else(|| self.config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+            let wanted = declared.map_or(0, |n| n.gpus);
+            let advertised = worker.gpus.total;
+            let total = if wanted == 0 {
+                advertised
+            } else {
+                advertised.min(wanted)
+            };
+            worker.gpus = Gpus {
+                total,
+                reserved: held.get(&worker.id).copied().unwrap_or(0),
+                problem: (advertised < wanted)
+                    .then(|| format!("declared {wanted}, Swarm advertises {advertised}")),
+                unhealthy: reports
+                    .get(&worker.id)
+                    .filter(|(_, at)| now.saturating_sub(*at) <= GPU_REPORT_TTL_MS)
+                    .and_then(|(probe, _)| {
+                        probe.error.clone().or_else(|| {
+                            (probe.cards.len() < total as usize).then(|| {
+                                format!("the probe saw {} of {total} cards", probe.cards.len())
+                            })
+                        })
+                    }),
+            };
         }
         workers
     }
 
+    pub fn report_gpu(&self, node: &str, probe: GpuProbe) {
+        lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
+    }
+
+    fn gpus_held(&self) -> Result<HashMap<String, u32>, DevqError> {
+        let db = lock(&self.db);
+        let outstanding: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        let mut held = HashMap::new();
+        for Record { job, .. } in store::in_states(&db, &outstanding)? {
+            if let Some(id) = job.attempt.worker_id {
+                *held.entry(id).or_insert(0) += job.request.gpus;
+            }
+        }
+        Ok(held)
+    }
+
+    /// What the backend says now, else the last list it gave, marked unhealthy.
     pub async fn workers(&self) -> WorkersResponse {
         let seen = lock(&self.seen_workers).clone();
         let last_pass = seen.iter().map(|w| w.observed_at_ms).max();
@@ -1794,7 +1845,9 @@ impl Coordinator {
                 Some(words.to_string())
             })
         }
-        let reason = why(&seen);
+        let reason = why(&seen).or_else(|| {
+            (!seen.gpus.is_empty()).then(|| format!("running with GPU {}", seen.gpus.join(", ")))
+        });
         let change = Change {
             reason: reason.as_deref(),
             worker: seen.worker_id.as_deref(),
@@ -1927,6 +1980,9 @@ impl Coordinator {
             id: String,
             name: String,
             labels: Vec<String>,
+            gpus: u32,
+            gpus_free: u32,
+            gpu_fault: Option<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -2008,6 +2064,15 @@ impl Coordinator {
                     id: w.id.clone(),
                     name: w.hostname.clone(),
                     labels: w.labels.clone(),
+                    gpus: w.gpus.total,
+                    gpus_free: if w.gpus.unhealthy.is_some() {
+                        0
+                    } else {
+                        w.gpus.total.saturating_sub(
+                            here.iter().map(|job| job.request.gpus).sum::<u32>(),
+                        )
+                    },
+                    gpu_fault: w.gpus.unhealthy.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -2032,13 +2097,14 @@ impl Coordinator {
             let want = job.request.reservation();
             let platform = job.request.platform;
             let requires = &job.request.requires;
+            let gpus = job.request.gpus;
             let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
-                .filter(|(_, n)| carries(n))
+                .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| {
                     n.barrier
@@ -2054,7 +2120,11 @@ impl Coordinator {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform || !carries(n) || !want.fits(&n.total) {
+                            if n.platform != platform
+                                || !carries(n)
+                                || gpus > n.gpus
+                                || !want.fits(&n.total)
+                            {
                                 return None;
                             }
                             let mut held = n.held.clone();
@@ -2087,6 +2157,14 @@ impl Coordinator {
                     if !missing.is_empty() {
                         reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
                     }
+                    if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
+                        reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
+                    } else if gpus > n.gpus_free && n.gpus > 0 {
+                        reason.push_str(&format!(
+                            "; {} has {} of {} GPUs free",
+                            n.name, n.gpus_free, n.gpus
+                        ));
+                    }
                 }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
@@ -2107,6 +2185,7 @@ impl Coordinator {
                 continue;
             }
             node.free = minus(node.free, want);
+            node.gpus_free = node.gpus_free.saturating_sub(gpus);
             if let Some((shadow, spare)) = &mut node.barrier {
                 if ends_at > *shadow {
                     *spare = minus(*spare, want);
@@ -2175,6 +2254,7 @@ impl Coordinator {
             platform: request.platform,
             constraints,
             secrets: Vec::new(),
+            gpus: request.gpus,
             caches,
             binds: Vec::new(),
         };
@@ -2291,16 +2371,26 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
     let eligible: Vec<&WorkerInfo> = eligible.collect();
-    if eligible
-        .iter()
-        .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires))
-    {
+    let fits = |requires: &[String], gpus: u32| {
+        eligible.iter().any(|w| {
+            w.could_fit(&request.reservation(), request.platform, requires, gpus)
+        })
+    };
+    if fits(&request.requires, request.gpus) {
         return None;
     }
-    if eligible
-        .iter()
-        .any(|w| w.could_fit(&request.reservation(), request.platform, &[]))
-    {
+    if fits(&request.requires, 0) {
+        let most = eligible.iter().map(|w| w.gpus.total).max().unwrap_or(0);
+        let problems: String = eligible
+            .iter()
+            .filter_map(|w| Some(format!("; {}: {}", w.hostname, w.gpus.problem.as_ref()?)))
+            .collect();
+        return Some(format!(
+            "no eligible worker has {} GPUs (the most one has is {most}){problems}",
+            request.gpus
+        ));
+    }
+    if fits(&[], request.gpus) {
         return Some(format!(
             "no eligible worker carries every label the job requires: {}",
             request.requires.join(", ")

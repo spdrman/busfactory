@@ -69,6 +69,7 @@ fn request() -> JobRequest {
         agent: None,
         priority: Priority::Normal,
         requires: Vec::new(),
+        gpus: 0,
         reserve_memory_bytes: None,
     }
 }
@@ -194,6 +195,7 @@ fn api_bodies() {
                 reserved: None,
                 observed_at_ms: 4000,
                 labels: Vec::new(),
+                gpus: Default::default(),
                 guard: None,
                 held_back: None,
                 hosts_coordinator: false,

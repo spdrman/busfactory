@@ -260,6 +260,26 @@ fn arguments_stay_literal_without_a_shell() {
 }
 
 #[test]
+fn the_card_swarm_assigned_is_named_in_the_job_log() {
+    let job = Job::new(&["echo", "hello"], false);
+    let mut command = job.command();
+    command.env("DOCKER_RESOURCE_NVIDIA-GPU", "GPU-4f2a");
+    let status = command.output().unwrap();
+    assert_eq!(status.status.code(), Some(0));
+    let output = job.output();
+    assert!(output.contains("devq: GPU GPU-4f2a\n"), "{output:?}");
+    assert!(output.contains("hello\n"), "{output:?}");
+}
+
+#[test]
+fn a_job_with_no_card_has_no_gpu_line() {
+    let job = Job::new(&["echo", "hello"], false);
+    let (code, _) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(job.output(), "hello\n");
+}
+
+#[test]
 fn the_uncommitted_tree_is_what_runs() {
     let tree = worktree();
     let (manifest, archive) = packed(tree.path());

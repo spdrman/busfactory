@@ -25,6 +25,7 @@ fn worker(total: ResourceRequest, reserved: Option<ResourceRequest>) -> WorkerIn
         held_back: None,
         hosts_coordinator: false,
         labels: Vec::new(),
+        gpus: Default::default(),
         load: None,
         ineligible_reasons: Vec::new(),
     }

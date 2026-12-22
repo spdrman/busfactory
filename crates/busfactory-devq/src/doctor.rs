@@ -258,6 +258,11 @@ async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
+    for worker in seen.iter().flat_map(|s| &s.workers) {
+        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
+            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
+        }
+    }
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
     match (explained, seen) {
@@ -494,6 +499,7 @@ mod tests {
             reserved: None,
             observed_at_ms: 0,
             labels: Vec::new(),
+            gpus: Default::default(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,
