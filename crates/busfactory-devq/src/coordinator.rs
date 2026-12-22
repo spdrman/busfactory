@@ -76,15 +76,12 @@ pub struct Coordinator {
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
-    restarting: Mutex<HashSet<AttemptId>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
-    /// Attempts past their start deadline whose stop is not confirmed yet.
-    expiring: Mutex<HashSet<AttemptId>>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
@@ -277,6 +274,7 @@ impl Coordinator {
                 })
             })
             .transpose()?;
+        let cooling = store::cooling(&db, clock.now_ms())?;
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
@@ -294,13 +292,11 @@ impl Coordinator {
             seen_workers: Mutex::default(),
             gpu_reports: Mutex::default(),
             warned: Mutex::default(),
-            cooling: Mutex::default(),
+            cooling: Mutex::new(cooling),
             holding: Mutex::default(),
             pulls: Mutex::default(),
-            restarting: Mutex::default(),
             loads: Mutex::default(),
             reader: Mutex::new(reader),
-            expiring: Default::default(),
             janitor: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
@@ -443,6 +439,10 @@ impl Coordinator {
             .map_err(internal)?;
         let current: JobState = state.parse()?;
         let moves = current.can_become(next);
+        if moves && next.is_terminal() {
+            db.execute("UPDATE attempts SET intent = NULL WHERE id = ?1", [&id])
+                .map_err(internal)?;
+        }
         // A new reason or worker for the same state is still worth journalling.
         let news = change.reason.is_some_and(|r| reason.as_deref() != Some(r))
             || change.worker.is_some_and(|w| worker.as_deref() != Some(w));
@@ -1597,16 +1597,29 @@ impl Coordinator {
             .map(drop)
     }
 
-    /// Keeps what output there is, stops the service, then journals the end with what the runner
-    /// said on its way out. If the stop fails nothing is concluded.
     async fn stop(
         &self,
         name: &str,
         attempt: AttemptId,
         state: JobState,
         reason: &str,
-        mut outcome: JobOutcome,
+        outcome: JobOutcome,
     ) -> Result<(), DevqError> {
+        store::keep_intent(
+            &lock(&self.db),
+            &attempt.to_string(),
+            &format!("stop:{}", state.as_str()),
+        )?;
+        let outcome = self.stop_service(name, attempt, outcome).await?;
+        self.finish(attempt, state, reason, outcome)
+    }
+
+    async fn stop_service(
+        &self,
+        name: &str,
+        attempt: AttemptId,
+        mut outcome: JobOutcome,
+    ) -> Result<JobOutcome, DevqError> {
         // Best effort: a stop must not hang on output nobody may be able to read.
         if let Err(e) = self.keep_output(attempt, name).await {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
@@ -1620,7 +1633,7 @@ impl Coordinator {
                 outcome.oom = OomEvidence::Proven;
             }
         }
-        self.finish(attempt, state, reason, outcome)
+        Ok(outcome)
     }
 
     async fn signed_report(
@@ -1761,30 +1774,36 @@ impl Coordinator {
 
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
-        lock(&self.restarting).insert(attempt);
-        if let Some(worker) = &job.attempt.worker_id {
+        let id = attempt.to_string();
+        let resumed = store::intent(&lock(&self.db), &id)?.is_some();
+        store::keep_intent(&lock(&self.db), &id, "requeue")?;
+        if let (false, Some(worker)) = (resumed, &job.attempt.worker_id) {
             let until = self.clock.now_ms().saturating_add(
                 self.config.limits.start_timeout_seconds.saturating_mul(1000),
             );
+            store::set_cooling(&lock(&self.db), worker, until)?;
             lock(&self.cooling).insert(worker.clone(), until);
         }
         let message = "did not start within its start timeout";
         let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
-        self.stop(name, attempt, JobState::TimedOut, message, outcome)
-            .await?;
-        lock(&self.restarting).remove(&attempt);
+        let outcome = self.stop_service(name, attempt, outcome).await?;
         let next = job.attempt.number + 1;
-        if next > 3 {
-            return Ok(());
-        }
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
-        let created = self.insert_attempt(&tx, job.id, next)?;
-        tx.execute(
-            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-            [job.id.to_string(), created.to_string()],
-        )
-        .map_err(internal)?;
+        let change = Change {
+            reason: Some(message),
+            outcome: Some(outcome),
+            ..Change::default()
+        };
+        self.advance(&tx, attempt, JobState::TimedOut, change)?;
+        if next <= 3 {
+            let created = self.insert_attempt(&tx, job.id, next)?;
+            tx.execute(
+                "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+                [job.id.to_string(), created.to_string()],
+            )
+            .map_err(internal)?;
+        }
         tx.commit().map_err(internal)?;
         drop(db);
         self.touch(job.id);
@@ -1836,10 +1855,8 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
-    /// is remembered until the stop is confirmed, which can take several passes.
     async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
-        lock(&self.expiring).insert(attempt);
+        store::keep_intent(&lock(&self.db), &attempt.to_string(), "expire")?;
         let message = "did not start within its queue timeout";
         let outcome = ended(
             OutcomeKind::TimedOut,
@@ -1847,9 +1864,7 @@ impl Coordinator {
             message,
         );
         self.stop(name, attempt, JobState::TimedOut, message, outcome)
-            .await?;
-        lock(&self.expiring).remove(&attempt);
-        Ok(())
+            .await
     }
 
     /// Brings one outstanding attempt up to date with the backend.
@@ -1923,13 +1938,36 @@ impl Coordinator {
             return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
-        if lock(&self.restarting).contains(&attempt) && !finished {
-            return self.restart_unstarted(job, &name).await;
-        }
-
-        // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
-        if lock(&self.expiring).contains(&attempt) && !finished {
-            return self.give_up_starting(&name, attempt).await;
+        let intent = store::intent(&lock(&self.db), &attempt.to_string())?;
+        if !finished {
+            match intent.as_deref() {
+                Some("requeue") => return self.restart_unstarted(job, &name).await,
+                Some("expire") => return self.give_up_starting(&name, attempt).await,
+                Some("stop:timed_out") if state != JobState::CancelRequested => {
+                    let message = "ran longer than its execution timeout";
+                    let outcome = ended(
+                        OutcomeKind::TimedOut,
+                        Some(ErrorCode::ExecutionTimeout),
+                        message,
+                    );
+                    return self
+                        .stop(&name, attempt, JobState::TimedOut, message, outcome)
+                        .await;
+                }
+                Some("stop:unschedulable") => {
+                    let message = never_fits(workers, &job.request)
+                        .unwrap_or_else(|| "no node can ever fit this job".to_string());
+                    let outcome = ended(
+                        OutcomeKind::Unschedulable,
+                        Some(ErrorCode::Unschedulable),
+                        &message,
+                    );
+                    return self
+                        .stop(&name, attempt, JobState::Unschedulable, &message, outcome)
+                        .await;
+                }
+                _ => {}
+            }
         }
 
         let Some(seen) = seen else {
