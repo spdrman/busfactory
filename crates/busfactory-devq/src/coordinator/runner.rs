@@ -195,7 +195,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         Ok(())
     }
 
@@ -316,7 +316,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         self.wake.notify_one();
         Ok(())
     }

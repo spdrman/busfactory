@@ -9,6 +9,8 @@
 //! | `GET /v1/jobs` | [`ListQuery`] as query | [`ListPage`] |
 //! | `GET /v1/jobs/{id}` | | [`crate::JobStatus`] |
 //! | `GET /v1/jobs/{id}/wait?timeout_ms=` | | [`WaitResponse`] |
+//! | `GET /v1/jobs/wait?jobs=&mode=&timeout_ms=` | | [`WaitManyResponse`] |
+//! | `GET /v1/events?jobs=&since=` | | server-sent [`JobEvent`]s |
 //! | `GET /v1/jobs/{id}/logs?cursor=&max_bytes=` | | [`LogPage`] |
 //! | `POST /v1/jobs/{id}/cancel` | | [`CancelResponse`] |
 //! | `POST /v1/jobs/{id}/retry` | [`RetryRequest`] | [`RetryResponse`] |
@@ -92,6 +94,14 @@ pub struct WaitResponse {
 pub struct WaitManyResponse {
     pub jobs: Vec<WaitResponse>,
     pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum JobEvent {
+    State { job: Box<JobStatus> },
+    Log { job: JobId, chunk: LogChunk },
+    End { job: JobId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

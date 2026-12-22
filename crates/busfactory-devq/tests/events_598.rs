@@ -14,7 +14,12 @@ async fn within<T>(what: &str, seconds: u64, future: impl std::future::Future<Ou
 }
 
 fn token(rig: &Rig) -> String {
-    let path = rig.coordinator.config().server.state_dir.join("client.token");
+    let path = rig
+        .coordinator
+        .config()
+        .server
+        .state_dir
+        .join("client.token");
     std::fs::read_to_string(path).unwrap().trim().to_string()
 }
 
@@ -52,14 +57,21 @@ async fn j598_the_event_stream_needs_a_token_and_jobs_that_are_yours() {
         .await
         .unwrap();
     assert_eq!(without.status(), StatusCode::UNAUTHORIZED);
-    let unknown = open(&rig, &format!("jobs={}", busfactory_devq_core::JobId::new())).await;
+    let unknown = open(
+        &rig,
+        &format!("jobs={}", busfactory_devq_core::JobId::new()),
+    )
+    .await;
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
     let empty = open(&rig, "jobs=").await;
     assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
     let none = open(&rig, "").await;
     assert_eq!(none.status(), StatusCode::BAD_REQUEST);
     let many = vec![a.job.to_string(); 65].join(",");
-    assert_eq!(open(&rig, &format!("jobs={many}")).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        open(&rig, &format!("jobs={many}")).await.status(),
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]
@@ -97,12 +109,18 @@ async fn j598_the_event_stream_tells_the_state_then_each_log_chunk_then_ends_whe
 async fn j598_the_event_stream_skips_output_the_reader_already_has() {
     let rig = rig().await;
     let a = rig.start(request("a", &[])).await;
-    rig.logs(&a, &[chunk(1, "one\n"), chunk(2, "two\n"), chunk(3, "three\n")])
-        .await;
+    rig.logs(
+        &a,
+        &[chunk(1, "one\n"), chunk(2, "two\n"), chunk(3, "three\n")],
+    )
+    .await;
     let mut stream = open(&rig, &format!("jobs={}&since=2", a.job)).await;
     let mut seen = String::new();
     read_until(&mut stream, &mut seen, "three").await;
-    assert!(!seen.contains("one\\n") && !seen.contains("two\\n"), "{seen}");
+    assert!(
+        !seen.contains("one\\n") && !seen.contains("two\\n"),
+        "{seen}"
+    );
 }
 
 #[tokio::test]
