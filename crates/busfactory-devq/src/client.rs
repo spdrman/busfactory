@@ -141,10 +141,23 @@ fn unreachable(e: reqwest::Error) -> DevqError {
 impl HttpClient {
     /// From the `[client]` table: the URL, the token's file and an optional CA of its own.
     pub fn connect(config: &DevqConfig) -> Result<Self, DevqError> {
-        let client = &config.client;
         let (url, source) =
             coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
-        let base = Url::parse(&url).map_err(|e| invalid(format!("{source} {url:?}: {e}")))?;
+        Self::to(config, &url, source, false)
+    }
+
+    pub async fn connect_following(config: &DevqConfig) -> Result<Self, DevqError> {
+        Self::connect(config)
+    }
+
+    fn to(
+        config: &DevqConfig,
+        url: &str,
+        source: &str,
+        only_the_configured_ca: bool,
+    ) -> Result<Self, DevqError> {
+        let client = &config.client;
+        let base = Url::parse(url).map_err(|e| invalid(format!("{source} {url:?}: {e}")))?;
         let loopback = matches!(base.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
             return Err(invalid(format!(
@@ -162,6 +175,7 @@ impl HttpClient {
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());
         if let Some(ca) = &client.ca_file {
+            http = http.tls_built_in_root_certs(!only_the_configured_ca);
             let pem = std::fs::read(ca)
                 .map_err(|e| invalid(format!("cannot read {}: {e}", ca.display())))?;
             let ca_error = |e: reqwest::Error| invalid(format!("{}: {e}", ca.display()));

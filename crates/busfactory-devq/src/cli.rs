@@ -89,6 +89,15 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    /// Change the config file
+    #[command(subcommand)]
+    Config(ConfigAction),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// Write one client setting: client.url, client.token_file or client.ca_file
+    Set { key: String, value: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -206,6 +215,7 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(Action::Config(_)) => not_built("config set"),
         Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
     }
 }
