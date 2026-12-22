@@ -63,6 +63,7 @@ struct Rig {
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
     node: Arc<Node>,
+    config: DevqConfig,
 }
 
 fn alice() -> Principal {
@@ -84,7 +85,7 @@ fn rig() -> Rig {
         "rust".into(),
         Image { reference: format!("{REPO}@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
     );
-    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    let coordinator = Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
     let node = Arc::new(Node::default());
     let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
     nodes.insert("w1".into(), node.clone());
@@ -92,7 +93,7 @@ fn rig() -> Rig {
         nodes,
         policy: Policy { approved: Vec::new(), keep_last: 5, pool_repos: vec![REPO.into()] },
     });
-    Rig { _dir: dir, clock, backend, coordinator, node }
+    Rig { _dir: dir, clock, backend, coordinator, node, config }
 }
 
 fn request() -> JobRequest {
@@ -156,6 +157,24 @@ async fn the_job_record_says_which_node_still_holds_a_container_until_it_is_remo
     rig.coordinator.cleanup_pass().await;
     assert_eq!(rig.note(job), None);
     assert_eq!(rig.coordinator.status(&alice(), job).unwrap().attempt.freed_bytes, Some(4096));
+}
+
+#[tokio::test]
+async fn a_restart_keeps_retrying_the_cleanup_and_clears_the_note() {
+    let rig = rig();
+    let job = rig.submit_and_start().await;
+    let service = service_name("local", job, 1);
+    *rig.node.leftovers.lock().unwrap() = vec![resource("c1", &service, 4096)];
+    rig.node.refusals.store(1, Ordering::SeqCst);
+    rig.finish(job).await;
+    let restarted = Coordinator::open(rig.config.clone(), None, rig.backend.clone(), rig.clock.clone()).unwrap();
+    let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+    nodes.insert("w1".into(), rig.node.clone());
+    restarted.set_janitor(Janitor { nodes, policy: Policy { approved: Vec::new(), keep_last: 5, pool_repos: vec![REPO.into()] } });
+    rig.clock.advance(6 * 60_000);
+    restarted.cleanup_pass().await;
+    assert!(rig.node.leftovers.lock().unwrap().is_empty());
+    assert_eq!(restarted.status(&alice(), job).unwrap().attempt.leftover_note, None);
 }
 
 #[tokio::test]
