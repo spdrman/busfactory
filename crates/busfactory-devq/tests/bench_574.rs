@@ -160,11 +160,71 @@ async fn a_job_name_that_could_break_out_of_a_label_is_refused_before_anything_r
 
 #[test]
 fn the_hook_script_takes_pause_or_resume_and_a_job_and_talks_to_the_manager_only() {
-    let script = hook_script("rom@higara", "mars");
+    let script = hook_script("rom@higara", "mars").unwrap();
     assert!(script.starts_with("#!/bin/sh"));
-    assert!(script.contains("rom@higara"));
+    assert!(script.contains("'rom@higara'"));
     assert!(script.contains("docker node ps mars"));
     assert!(script.contains("--label-add devq.paused_by="));
     assert!(script.contains("--label-rm devq.paused_by"));
     assert!(script.contains("pause|resume"));
+}
+
+#[test]
+fn the_hook_script_refuses_a_node_name_or_ssh_target_that_could_inject() {
+    assert!(hook_script("rom@higara", "mars; rm x").is_err());
+    assert!(hook_script("rom@higara", "$(id)").is_err());
+    assert!(hook_script("-oProxyCommand=x", "mars").is_err());
+    let quoted = hook_script("rom@h'; id #", "mars").unwrap();
+    assert!(quoted.contains("manager='rom@h'\\''; id #'"), "{quoted}");
+}
+
+fn run_hook(fake_ssh: &str, phase: &str) -> (i32, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    std::fs::write(&ssh, fake_ssh).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hook = dir.path().join("hook.sh");
+    std::fs::write(&hook, hook_script("rom@higara", "mars").unwrap()).unwrap();
+    let out = std::process::Command::new("sh")
+        .arg(&hook)
+        .args([phase, "job-1"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()
+        .unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn a_manager_that_cannot_be_asked_never_lets_the_benchmark_start() {
+    let (code, said) = run_hook("#!/bin/sh\nexit 255\n", "pause");
+    assert_eq!(code, 75, "{said}");
+    assert!(said.contains("could not ask the manager"), "{said}");
+}
+
+#[test]
+fn an_ssh_that_dies_while_listing_the_node_is_not_read_as_nothing_running() {
+    let fake = "#!/bin/sh\ncase \"$*\" in\n*inspect*) echo 'n7 active';;\n*update*) exit 0;;\n*) exit 255;;\nesac\n";
+    let (code, said) = run_hook(fake, "pause");
+    assert_eq!(code, 75, "{said}");
+    assert!(said.contains("the benchmark does not start"), "{said}");
+}
+
+#[test]
+fn a_node_with_no_pool_work_lets_the_benchmark_start() {
+    let fake = "#!/bin/sh\ncase \"$*\" in\n*inspect*) echo 'n7 active';;\n*ps*) echo devq-guard-mars.1;;\n*) exit 0;;\nesac\n";
+    let (code, said) = run_hook(fake, "pause");
+    assert_eq!(code, 0, "{said}");
+}
+
+#[tokio::test]
+async fn a_node_name_with_shell_syntax_is_refused_before_anything_runs() {
+    let swarm = swarm("active", "", 1);
+    let mut spec = spec("job-1");
+    spec.hostname = "mars; reboot".into();
+    let failure = pause(&swarm, &spec).await.unwrap_err();
+    assert_eq!(failure.step, "hostname");
+    assert!(swarm.log.lock().unwrap().is_empty());
 }

@@ -4,6 +4,10 @@ use busfactory_devq_core::probe::{HostShell, HostSpec};
 
 use crate::bootstrap::StepFailure;
 
+pub fn plain_host(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 253 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 const OWNER_LABEL: &str = "devq.paused_by";
 
 pub struct BenchSpec {
@@ -29,6 +33,9 @@ fn job_is_label_safe(job: &str) -> bool {
 }
 
 async fn inspect(shell: &dyn HostShell, spec: &BenchSpec, done: &[String]) -> Result<Seen, StepFailure> {
+    if !plain_host(&spec.hostname) {
+        return Err(failure("hostname", done, "a node name is letters, digits, dot, dash and underscore".into()));
+    }
     let command = format!(
         "docker node inspect {} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'",
         spec.hostname
@@ -135,36 +142,49 @@ pub async fn resume(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<Strin
     Ok(done)
 }
 
-pub fn hook_script(manager_ssh: &str, hostname: &str) -> String {
-    format!(
+pub fn hook_script(manager_ssh: &str, hostname: &str) -> Result<String, String> {
+    if !plain_host(hostname) {
+        return Err("a node name is letters, digits, dot, dash and underscore".into());
+    }
+    if manager_ssh.is_empty() || manager_ssh.starts_with('-') {
+        return Err("the manager needs an ssh target that does not start with a dash".into());
+    }
+    let manager_ssh = crate::backup::sh_quote(manager_ssh);
+    Ok(format!(
         r#"#!/bin/sh
 set -eu
-manager='{manager_ssh}'
+manager={manager_ssh}
 phase="${{1:-}}"
 job="${{2:-}}"
 case "$phase" in pause|resume) ;; *) echo "usage: $0 pause|resume JOB" >&2; exit 64;; esac
 case "$job" in ""|*[!A-Za-z0-9._-]*) echo "bad job name" >&2; exit 64;; esac
-id_owner=$(ssh "$manager" "docker node inspect {hostname} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'")
+id_owner=$(ssh -- "$manager" "docker node inspect {hostname} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'") || {{ echo "could not ask the manager" >&2; exit 75; }}
+[ -n "$id_owner" ] || {{ echo "the manager did not know {hostname}" >&2; exit 75; }}
 set -- $id_owner
 id="$1"; availability="$2"; owner="${{3:-}}"
 if [ "$phase" = resume ]; then
   [ "$owner" = "$job" ] || exit 0
-  ssh "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id"
+  ssh -- "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id"
   exit 0
 fi
 if [ -n "$owner" ] && [ "$owner" != "$job" ]; then echo "paused by $owner" >&2; exit 75; fi
 if [ -z "$owner" ] && [ "$availability" != active ]; then echo "{hostname} is $availability, left alone" >&2; exit 75; fi
-ssh "$manager" "docker node update --availability pause --label-add {OWNER_LABEL}=$job $id"
+ssh -- "$manager" "docker node update --availability pause --label-add {OWNER_LABEL}=$job $id" || exit 75
 tries=0
 while [ "$tries" -lt 720 ]; do
-  busy=$(ssh "$manager" "docker node ps {hostname} --filter desired-state=running --format '{{{{.Name}}}}'" | grep '^devq-' | grep -vc '^devq-guard-' || true)
+  listing=$(ssh -- "$manager" "docker node ps {hostname} --filter desired-state=running --format '{{{{.Name}}}}'") || {{
+    ssh -- "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id" || true
+    echo "could not tell what runs on {hostname}, so the benchmark does not start" >&2
+    exit 75
+  }}
+  busy=$(printf '%s\n' "$listing" | grep '^devq-' | grep -vc '^devq-guard-' || true)
   [ "$busy" = 0 ] && exit 0
   tries=$((tries + 1))
   sleep 5
 done
-ssh "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id"
+ssh -- "$manager" "docker node update --availability active --label-rm {OWNER_LABEL} $id" || true
 echo "pool containers still running on {hostname}" >&2
 exit 75
 "#
-    )
+    ))
 }
