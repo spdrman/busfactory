@@ -156,6 +156,13 @@ pub enum Pull {
     Failed(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub service: String,
+    pub worker: String,
+    pub container: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendErrorKind {
     /// The manager cannot be reached. Nothing may be placed, nothing is concluded.
@@ -211,5 +218,16 @@ pub trait Backend: Send + Sync {
     /// starts it and every later one says how it is going, until `Pulled` or `Failed`.
     async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
         Ok(Pull::Pulled)
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_container(&self, _worker: &str, _container: &str) -> Result<(), BackendError> {
+        Err(BackendError::new(
+            BackendErrorKind::Rejected,
+            "this backend cannot reach a node's engine",
+        ))
     }
 }

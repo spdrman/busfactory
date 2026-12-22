@@ -20,7 +20,7 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{LogChunk, Termination};
-use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
+use busfactory_devq_core::resources::{format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
     AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
@@ -561,11 +561,37 @@ impl Coordinator {
             .await;
         if let Err(e) = stopped {
             tracing::warn!(job = %job, error = %e, "settling a forced cancel the backend could not confirm");
+            for left in self.backend.leftovers().await.unwrap_or_default() {
+                if left.service != name {
+                    continue;
+                }
+                match self.backend.remove_container(&left.worker, &left.container).await {
+                    Ok(()) => tracing::info!(job = %job, worker = %left.worker, "removed the leftover container"),
+                    Err(e) => tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container"),
+                }
+            }
             self.settle_cancel(&lock(&self.db), &status, &name)?;
         }
         self.wake.notify_one();
         let state = owned(&lock(&self.db), who, job)?.job.state;
         Ok(CancelResponse { job_id: job, state })
+    }
+
+    pub async fn release_cancel(&self, who: &Principal, job: JobId) -> Result<(), DevqError> {
+        let status = owned(&lock(&self.db), who, job)?.job;
+        if status.state != JobState::CancelRequested {
+            return Ok(());
+        }
+        self.backend.health().await.map_err(backend_error)?;
+        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
+        let stopped = self
+            .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
+            .await;
+        if stopped.is_err() {
+            self.settle_cancel(&lock(&self.db), &status, &name)?;
+        }
+        Ok(())
     }
 
     pub fn retry(
@@ -575,12 +601,7 @@ impl Coordinator {
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DevqError> {
         let mut db = lock(&self.db);
-        let mut status = owned(&db, who, job)?.job;
-        if status.state == JobState::CancelRequested {
-            let name = service_name(&self.config.pool.name, job, status.attempt.number);
-            self.settle_cancel(&db, &status, &name)?;
-            status = owned(&db, who, job)?.job;
-        }
+        let status = owned(&db, who, job)?.job;
         if !status.state.is_settled() {
             return Err(DevqError::new(
                 ErrorCode::InvalidState,
@@ -1649,7 +1670,7 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",
         format_cpu(request.resources.nano_cpus),
-        format_bytes(request.resources.memory_bytes),
+        format_memory(request.resources.memory_bytes),
         request.platform.arch
     ))
 }

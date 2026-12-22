@@ -177,6 +177,10 @@ async fn a_job_stuck_in_cancel_requested_can_be_retried() {
     let pool = pool();
     let never_started = pool.stuck_cancel("a", false).await;
     let first = pool.coordinator.status(&alice(), never_started).unwrap();
+    pool.coordinator
+        .release_cancel(&alice(), never_started)
+        .await
+        .unwrap();
     let reply = pool
         .coordinator
         .retry(&alice(), never_started, false)
@@ -186,6 +190,10 @@ async fn a_job_stuck_in_cancel_requested_can_be_retried() {
     assert_eq!(pool.state(never_started), JobState::Queued);
 
     let started = pool.stuck_cancel("b", true).await;
+    pool.coordinator
+        .release_cancel(&alice(), started)
+        .await
+        .unwrap();
     let refused = pool
         .coordinator
         .retry(&alice(), started, false)
