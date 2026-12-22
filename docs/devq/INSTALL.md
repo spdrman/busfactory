@@ -59,8 +59,7 @@ EOF
 docker config create devq-guard-config guard-config.toml
 ```
 
-`join` mounts them as `/run/secrets/devq-guard-token`, `/etc/devq/ca.pem` and `/etc/devq/config.toml` and sets `DEVQ_CONFIG=/etc/devq/config.toml`. To rotate the token, create the secret under a new token, `docker secret rm` the old one first, and run `join` again.
-
+`join` mounts them as `/run/secrets/devq-guard-token`, `/etc/devq/ca.pem` and `/etc/devq/config.toml` and sets `DEVQ_CONFIG=/etc/devq/config.toml`.
 ## An image
 
 Push it to your registry and take the digest:
