@@ -23,8 +23,6 @@ use crate::swarm::SwarmBackend;
 /// How long one question may take.
 const PROBE: Duration = Duration::from_secs(15);
 
-const STUCK_AFTER: Duration = Duration::from_secs(600);
-
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Verdict {
@@ -151,7 +149,7 @@ async fn examine(config: &DevqConfig) -> Report {
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-                    checks.extend(stuck(&jobs, now_ms, STUCK_AFTER.as_millis() as u64));
+                    checks.extend(stuck(&jobs, now_ms, Duration::from_secs(600).as_millis() as u64));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
