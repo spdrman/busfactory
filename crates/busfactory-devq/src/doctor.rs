@@ -172,6 +172,20 @@ fn services_check(services: &[PoolService]) -> Check {
     }
 }
 
+pub(crate) async fn passes(config: &DevqConfig) -> Result<(), String> {
+    let report = examine(config).await;
+    if report.ok {
+        return Ok(());
+    }
+    let failed: Vec<String> = report
+        .checks
+        .iter()
+        .filter(|c| c.verdict == Verdict::Fail)
+        .map(|c| format!("{}: {}", c.check, c.detail))
+        .collect();
+    Err(failed.join("; "))
+}
+
 pub async fn examine(config: &DevqConfig) -> Report {
     let mut checks = Vec::new();
 
