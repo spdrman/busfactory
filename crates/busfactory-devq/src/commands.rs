@@ -345,7 +345,14 @@ async fn act(
                 }
             }
         }
-        Action::Serve | Action::Tune | Action::LabHost { .. } | Action::DiskProbe { .. } => {
+        Action::Serve
+        | Action::Tune
+        | Action::LabHost { .. }
+        | Action::DiskProbe { .. }
+        | Action::BackupDrill { .. }
+        | Action::BackupRestore { .. }
+        | Action::BackupStatus
+        | Action::Failover { .. } => {
             return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
         }
     }

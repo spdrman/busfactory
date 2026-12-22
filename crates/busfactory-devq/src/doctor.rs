@@ -270,6 +270,22 @@ async fn examine(config: &DevqConfig) -> Report {
         }
     }
 
+    if let Some(settings) = &config.server.backup {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let late = crate::backup::health(settings, now);
+        if late.is_empty() {
+            checks.push(check(
+                "backup",
+                Verdict::Ok,
+                "a recent backup and a passing restore drill",
+            ));
+        } else {
+            checks.extend(late.into_iter().map(|w| check("backup", Verdict::Fail, w)));
+        }
+    }
+
     checks.push(check(
         "register",
         Verdict::Ok,

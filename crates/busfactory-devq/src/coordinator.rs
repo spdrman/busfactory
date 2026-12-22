@@ -18,7 +18,7 @@ use busfactory_devq_core::backend::{
     ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
 };
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig};
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
@@ -30,6 +30,7 @@ use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
 use crate::auth::Principal;
+use crate::backup;
 use crate::journal_health;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -49,6 +50,7 @@ pub struct Coordinator {
     changed: watch::Sender<u64>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
+    backing_up: Arc<std::sync::atomic::AtomicBool>,
     /// One reconciliation at a time.
     tick: tokio::sync::Mutex<()>,
     /// `None` while the backend answers, else what it said.
@@ -203,6 +205,7 @@ impl Coordinator {
             db: Mutex::new(db),
             changed: watch::Sender::new(0),
             wake: Notify::new(),
+            backing_up: Arc::default(),
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
@@ -222,11 +225,45 @@ impl Coordinator {
                 tracing::error!(error = %e, "reconciliation failed");
             }
             self.heartbeat();
+            self.backup_if_due();
             tokio::select! {
                 () = self.wake.notified() => {}
                 () = tokio::time::sleep(TICK) => {}
             }
         }
+    }
+
+    fn backup_if_due(&self) {
+        use std::sync::atomic::Ordering;
+        let Some(settings) = self.config.server.backup.clone() else {
+            return;
+        };
+        let now = self.clock.now_ms();
+        let every_ms = parse_duration_seconds(&settings.every).unwrap_or(900) * 1000;
+        let due = backup::status(&settings.to)
+            .last_backup_ms
+            .is_none_or(|at| now.saturating_sub(at) >= every_ms);
+        if !due || self.backing_up.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state_dir = self.config.server.state_dir.clone();
+        let pool = self.config.pool.name.clone();
+        let running = self.backing_up.clone();
+        tokio::task::spawn_blocking(move || {
+            let docker = |args: &[String]| {
+                let argv: Vec<String> = std::iter::once("docker".to_string())
+                    .chain(args.iter().cloned())
+                    .collect();
+                backup::command(&argv)
+            };
+            match backup::cycle(&state_dir, &settings, &pool, now, &docker) {
+                Ok(done) => {
+                    tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
+                }
+                Err(e) => tracing::error!(error = %e, "backup failed"),
+            }
+            running.store(false, Ordering::SeqCst);
+        });
     }
 
     fn heartbeat(&self) {

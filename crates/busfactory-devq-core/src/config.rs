@@ -328,6 +328,17 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
+        }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
             return Err(invalid(
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use busfactory_devq_core::config::Backup;
+use busfactory_devq_core::config::{parse_duration_seconds, Backup};
 use busfactory_devq_core::{DevqError, ErrorCode};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -226,7 +226,6 @@ pub fn overdue(
     late
 }
 
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub last_backup_ms: Option<u64>,
@@ -252,40 +251,155 @@ pub struct Failover {
     pub pointer_file: Option<String>,
 }
 
-pub fn restore(backup: &Path, state_dir: &Path) -> Result<DrillReport, DevqError> {
-    let _ = (backup, state_dir);
-    todo!()
+fn verified(backup: &Path) -> Result<Manifest, DevqError> {
+    let raw = std::fs::read(backup.join(MANIFEST)).map_err(|e| io("manifest", e))?;
+    let manifest: Manifest = serde_json::from_slice(&raw).map_err(|e| io("manifest", e))?;
+    for (name, digest) in &manifest.files {
+        let found = sha256_file(&backup.join(name))
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("{name}: {}", e.message)))?;
+        if &found != digest {
+            return Err(DevqError::new(
+                ErrorCode::Internal,
+                format!("{name} does not match its digest in the manifest"),
+            ));
+        }
+    }
+    Ok(manifest)
 }
 
-pub fn status(to: &Path) -> Status {
-    let _ = to;
-    todo!()
+const DRILL_FILE: &str = "drill.json";
+const DRILL_EVERY_MS: u64 = 86_400_000;
+
+#[derive(Serialize, Deserialize)]
+struct DrillRecord {
+    at_ms: u64,
+    ok: bool,
+    detail: String,
+    last_passing_ms: Option<u64>,
+}
+
+fn set_aside(path: &Path) -> Result<(), DevqError> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut moved = path.with_file_name(format!("{name}.superseded"));
+    let mut n = 1;
+    while moved.exists() {
+        moved = path.with_file_name(format!("{name}.superseded.{n}"));
+        n += 1;
+    }
+    std::fs::rename(path, &moved).map_err(|e| io(&path.display().to_string(), e))
+}
+
+pub fn restore(backup: &Path, state_dir: &Path) -> Result<DrillReport, DevqError> {
+    let manifest = verified(backup)?;
+    std::fs::create_dir_all(state_dir).map_err(|e| io("state directory", e))?;
+    let sidecars = ["journal.sqlite-wal", "journal.sqlite-shm"];
+    for name in manifest.files.keys().map(String::as_str).chain(sidecars) {
+        let existing = state_dir.join(name);
+        if existing.is_file() {
+            set_aside(&existing)?;
+        }
+    }
+    for name in manifest.files.keys() {
+        let to = state_dir.join(name);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| io("state directory", e))?;
+        }
+        std::fs::copy(backup.join(name), &to).map_err(|e| io(name, e))?;
+    }
+    let db = store::open(&state_dir.join("journal.sqlite"), &manifest.pool)?;
+    let jobs: i64 = db
+        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+        .map_err(|e| io("journal", e))?;
+    Ok(DrillReport {
+        job_count: jobs as u64,
+        files_checked: manifest.files.len(),
+    })
+}
+
+fn newest(to: &Path) -> Option<(u64, std::path::PathBuf)> {
+    std::fs::read_dir(to)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let at = name.strip_prefix(BACKUP_PREFIX)?.parse::<u64>().ok()?;
+            Some((at, entry.path()))
+        })
+        .max_by_key(|(at, _)| *at)
 }
 
 pub fn latest(to: &Path) -> Option<std::path::PathBuf> {
-    let _ = to;
-    todo!()
+    newest(to).map(|(_, path)| path)
 }
 
-pub fn record_drill(to: &Path, at_ms: u64, result: &Result<DrillReport, DevqError>) -> Result<(), DevqError> {
-    let _ = (to, at_ms, result);
-    todo!()
+fn drill_record(to: &Path) -> Option<DrillRecord> {
+    serde_json::from_slice(&std::fs::read(to.join(DRILL_FILE)).ok()?).ok()
+}
+
+pub fn status(to: &Path) -> Status {
+    let record = drill_record(to);
+    Status {
+        last_backup_ms: newest(to).map(|(at, _)| at),
+        last_drill_ms: record.as_ref().map(|r| r.at_ms),
+        last_drill_ok: record.as_ref().map(|r| r.ok),
+        last_passing_drill_ms: record.and_then(|r| r.last_passing_ms),
+    }
+}
+
+pub fn record_drill(
+    to: &Path,
+    at_ms: u64,
+    result: &Result<DrillReport, DevqError>,
+) -> Result<(), DevqError> {
+    let before = drill_record(to).and_then(|r| r.last_passing_ms);
+    let record = DrillRecord {
+        at_ms,
+        ok: result.is_ok(),
+        detail: match result {
+            Ok(report) => format!("{} jobs, {} files", report.job_count, report.files_checked),
+            Err(e) => e.message.clone(),
+        },
+        last_passing_ms: if result.is_ok() { Some(at_ms) } else { before },
+    };
+    std::fs::create_dir_all(to).map_err(|e| io("backup directory", e))?;
+    let json = serde_json::to_vec_pretty(&record).map_err(|e| io("drill record", e))?;
+    std::fs::write(to.join(DRILL_FILE), json).map_err(|e| io("drill record", e))
 }
 
 pub fn drill_container_args(image: &str, backup: &Path) -> Vec<String> {
-    let _ = (image, backup);
-    todo!()
-}
-
-pub fn cycle(
-    state_dir: &Path,
-    settings: &Backup,
-    pool: &str,
-    now_ms: u64,
-    docker: &dyn Fn(&[String]) -> Result<String, String>,
-) -> Result<CycleReport, DevqError> {
-    let _ = (state_dir, settings, pool, now_ms, docker);
-    todo!()
+    [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--read-only",
+        "--tmpfs",
+        "/scratch",
+        "--cpus",
+        "1",
+        "--memory",
+        "512m",
+        "--pids-limit",
+        "128",
+        "-v",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .chain([
+        format!("{}:/backup:ro", backup.display()),
+        image.to_string(),
+        "busfactory".to_string(),
+        "--devq".to_string(),
+        "backup-drill".to_string(),
+        "/backup".to_string(),
+        "--scratch".to_string(),
+        "/scratch".to_string(),
+    ])
+    .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -295,22 +409,143 @@ pub struct CycleReport {
     pub drilled: Option<bool>,
 }
 
+pub fn cycle(
+    state_dir: &Path,
+    settings: &Backup,
+    pool: &str,
+    now_ms: u64,
+    docker: &dyn Fn(&[String]) -> Result<String, String>,
+) -> Result<CycleReport, DevqError> {
+    std::fs::create_dir_all(&settings.to).map_err(|e| io("backup directory", e))?;
+    let name = dir_name(now_ms);
+    let backup = settings.to.join(&name);
+    take(state_dir, &backup, pool, now_ms)?;
+    let pruned = prune(&settings.to, settings.keep)?;
+    let due = status(&settings.to)
+        .last_drill_ms
+        .is_none_or(|at| now_ms.saturating_sub(at) >= DRILL_EVERY_MS);
+    let drilled = if due {
+        let result = match &settings.drill_image {
+            Some(image) => docker(&drill_container_args(image, &backup))
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e))
+                .and_then(|_| {
+                    let raw =
+                        std::fs::read(backup.join(MANIFEST)).map_err(|e| io("manifest", e))?;
+                    let manifest: Manifest =
+                        serde_json::from_slice(&raw).map_err(|e| io("manifest", e))?;
+                    Ok(DrillReport {
+                        job_count: manifest.job_count,
+                        files_checked: manifest.files.len(),
+                    })
+                }),
+            None => {
+                let scratch = tempfile::tempdir().map_err(|e| io("scratch directory", e))?;
+                drill(&backup, scratch.path())
+            }
+        };
+        record_drill(&settings.to, now_ms, &result)?;
+        Some(result.is_ok())
+    } else {
+        None
+    };
+    Ok(CycleReport {
+        backup: name,
+        pruned,
+        drilled,
+    })
+}
+
 pub fn health(settings: &Backup, now_ms: u64) -> Vec<String> {
-    let _ = (settings, now_ms);
-    todo!()
+    let st = status(&settings.to);
+    let every = parse_duration_seconds(&settings.every).unwrap_or(900);
+    overdue(now_ms, st.last_backup_ms, every, st.last_passing_drill_ms)
 }
 
 pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
-    let _ = (plan, backup);
-    todo!()
+    let step = |what: &str, argv: Vec<String>| Step {
+        what: what.to_string(),
+        argv,
+    };
+    let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<String>>();
+    let dir = backup.display().to_string();
+    let mut steps = vec![step(
+        "verify the latest backup restores",
+        words(&["busfactory", "--devq", "backup-drill", &dir]),
+    )];
+    if let Some(old) = &plan.old_host {
+        steps.push(step(
+            "stop the old coordinator",
+            words(&["ssh", old, "sudo", "systemctl", "stop", &plan.unit]),
+        ));
+    }
+    steps.push(step(
+        "copy the backup to the target",
+        words(&[
+            "rsync",
+            "-a",
+            &format!("{dir}/"),
+            &format!("{}:{}/", plan.target_host, plan.restore_dir),
+        ]),
+    ));
+    steps.push(step(
+        "restore it into the state directory",
+        words(&[
+            "ssh",
+            &plan.target_host,
+            "busfactory",
+            "--devq",
+            "backup-restore",
+            &plan.restore_dir,
+            &plan.state_dir,
+        ]),
+    ));
+    steps.push(step(
+        "start the coordinator on the target",
+        words(&[
+            "ssh",
+            &plan.target_host,
+            "sudo",
+            "systemctl",
+            "start",
+            &plan.unit,
+        ]),
+    ));
+    if let Some(file) = &plan.pointer_file {
+        steps.push(step(
+            "publish the new coordinator address",
+            words(&[
+                "sh",
+                "-c",
+                &format!("printf '%s\\n' '{}' > '{file}'", plan.new_url),
+            ]),
+        ));
+    }
+    steps
 }
 
 pub fn run_steps(
     steps: &[Step],
     run: &dyn Fn(&[String]) -> Result<String, String>,
 ) -> Result<Vec<String>, String> {
-    let _ = (steps, run);
-    todo!()
+    let mut done = Vec::new();
+    for step in steps {
+        run(&step.argv).map_err(|e| format!("{}: {e}", step.what))?;
+        done.push(format!("{}: ok", step.what));
+    }
+    Ok(done)
+}
+
+pub fn command(argv: &[String]) -> Result<String, String> {
+    let (program, args) = argv.split_first().ok_or("an empty command")?;
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
 }
 
 #[cfg(test)]
@@ -517,7 +752,9 @@ mod tests {
         assert_eq!(report.job_count, 3);
         assert!(fresh.join("runner.key").exists());
         let db = store::open(&fresh.join("journal.sqlite"), POOL).unwrap();
-        let jobs: i64 = db.query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
+        let jobs: i64 = db
+            .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(jobs, 3);
         drop(db);
 
@@ -550,11 +787,18 @@ mod tests {
             std::fs::create_dir_all(root.path().join(dir_name(ms))).unwrap();
         }
         assert_eq!(status(root.path()).last_backup_ms, Some(5_000));
-        assert_eq!(latest(root.path()).unwrap(), root.path().join(dir_name(5_000)));
+        assert_eq!(
+            latest(root.path()).unwrap(),
+            root.path().join(dir_name(5_000))
+        );
 
-        let ok = Ok(DrillReport { job_count: 1, files_checked: 1 });
+        let ok = Ok(DrillReport {
+            job_count: 1,
+            files_checked: 1,
+        });
         record_drill(root.path(), 6_000, &ok).unwrap();
-        let bad: Result<DrillReport, DevqError> = Err(DevqError::new(ErrorCode::Internal, "digest"));
+        let bad: Result<DrillReport, DevqError> =
+            Err(DevqError::new(ErrorCode::Internal, "digest"));
         record_drill(root.path(), 9_000, &bad).unwrap();
         let s = status(root.path());
         assert_eq!(s.last_drill_ms, Some(9_000));
@@ -579,7 +823,17 @@ mod tests {
         assert_eq!(mounts, ["/mnt/copies/backup-1:/backup:ro"]);
         assert!(args.iter().all(|a| !a.contains("docker.sock")));
         let image = args.iter().position(|a| a == "busfactory-devq:1").unwrap();
-        assert_eq!(&args[image + 1..], ["busfactory", "--devq", "backup-drill", "/backup", "--scratch", "/scratch"]);
+        assert_eq!(
+            &args[image + 1..],
+            [
+                "busfactory",
+                "--devq",
+                "backup-drill",
+                "/backup",
+                "--scratch",
+                "/scratch"
+            ]
+        );
         assert!(args.contains(&"--tmpfs".to_string()));
     }
 
@@ -646,34 +900,70 @@ mod tests {
                 "publish the new coordinator address",
             ]
         );
-        assert_eq!(steps[0].argv, ["busfactory", "--devq", "backup-drill", "/mnt/copies/backup-7"]);
-        assert!(steps[1].argv.contains(&"higara".to_string()) && steps[1].argv.contains(&"stop".to_string()));
-        assert!(steps[2].argv.iter().any(|a| a == "mars:/var/lib/devq/restore/"));
+        assert_eq!(
+            steps[0].argv,
+            [
+                "busfactory",
+                "--devq",
+                "backup-drill",
+                "/mnt/copies/backup-7"
+            ]
+        );
+        assert!(
+            steps[1].argv.contains(&"higara".to_string())
+                && steps[1].argv.contains(&"stop".to_string())
+        );
+        assert!(steps[2]
+            .argv
+            .iter()
+            .any(|a| a == "mars:/var/lib/devq/restore/"));
         assert!(steps[3].argv.contains(&"backup-restore".to_string()));
-        assert!(steps[5].argv.iter().any(|a| a.contains("https://mars:8787") && a.contains("coordinator.url")));
+        assert!(steps[5]
+            .argv
+            .iter()
+            .any(|a| a.contains("https://mars:8787") && a.contains("coordinator.url")));
 
-        let bare = Failover { old_host: None, pointer_file: None, ..plan };
-        let whats: Vec<String> = failover_plan(&bare, Path::new("/b")).into_iter().map(|s| s.what).collect();
+        let bare = Failover {
+            old_host: None,
+            pointer_file: None,
+            ..plan
+        };
+        let whats: Vec<String> = failover_plan(&bare, Path::new("/b"))
+            .into_iter()
+            .map(|s| s.what)
+            .collect();
         assert_eq!(whats.len(), 4);
-        assert!(!whats.iter().any(|w| w.contains("stop") || w.contains("publish")));
+        assert!(!whats
+            .iter()
+            .any(|w| w.contains("stop") || w.contains("publish")));
     }
 
     #[test]
     fn steps_stop_at_the_first_failure() {
         let steps: Vec<Step> = ["a", "b", "c"]
             .iter()
-            .map(|n| Step { what: n.to_string(), argv: vec![n.to_string()] })
+            .map(|n| Step {
+                what: n.to_string(),
+                argv: vec![n.to_string()],
+            })
             .collect();
         let seen = std::cell::RefCell::new(Vec::new());
         let run = |argv: &[String]| -> Result<String, String> {
             seen.borrow_mut().push(argv[0].clone());
-            if argv[0] == "b" { Err("boom".into()) } else { Ok("fine".into()) }
+            if argv[0] == "b" {
+                Err("boom".into())
+            } else {
+                Ok("fine".into())
+            }
         };
         let err = run_steps(&steps, &run).unwrap_err();
         assert!(err.contains("b") && err.contains("boom"));
         assert_eq!(*seen.borrow(), ["a", "b"]);
         let seen2 = std::cell::RefCell::new(0);
-        let ok = |_: &[String]| -> Result<String, String> { *seen2.borrow_mut() += 1; Ok("x".into()) };
+        let ok = |_: &[String]| -> Result<String, String> {
+            *seen2.borrow_mut() += 1;
+            Ok("x".into())
+        };
         assert_eq!(run_steps(&steps, &ok).unwrap().len(), 3);
     }
 
@@ -683,7 +973,10 @@ mod tests {
         let s = settings(root.path());
         assert_eq!(health(&s, 1_000_000).len(), 2);
         std::fs::create_dir_all(root.path().join(dir_name(900_000))).unwrap();
-        let ok = Ok(DrillReport { job_count: 1, files_checked: 1 });
+        let ok = Ok(DrillReport {
+            job_count: 1,
+            files_checked: 1,
+        });
         record_drill(root.path(), 950_000, &ok).unwrap();
         assert!(health(&s, 1_000_000).is_empty());
         let late = health(&s, 900_000 + 1_900_000);

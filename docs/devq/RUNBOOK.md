@@ -76,6 +76,8 @@ The journal syncs to disk on every write, so a slow disk under `server.state_dir
 
 `busfactory --devq tune` reads the durations the journal already holds and says what each timeout and `server.report_grace_seconds` should be, how many past attempts or outages each setting would have cut, and `doctor --devq` warns when a value is too low. If the coordinator is down when a runner finishes, the runner keeps its report in `server.spool_dir` (mounted at `/spool` in every worker) and `devq-runner hand-in /spool` delivers it later.
 
+With `[server.backup]` set (`to`, `every` 15m, `keep` 96, optional `drill_image`), the coordinator takes an online copy of the journal and its keys on that schedule, prunes the old ones, and once a day restores the newest one in a throw-away place and counts the jobs (in a container with no network and no Docker socket when `drill_image` is set). `busfactory --devq backup-status` says what is late, `backup-drill DIR` and `backup-restore DIR STATE_DIR` do it by hand, and `failover --target-host H ...` lists then runs the move to another host from the newest backup (`--dry-run` only prints it). `doctor --devq` fails when the last backup or the last passing drill is overdue.
+
 To move the directory: wait until nothing is running, stop the coordinator, `mv` the old directory aside (`state.superseded`), copy it to the new volume with `cp -a`, point `server.state_dir` at the copy and start. Then run doctor again and compare the numbers with the old volume. The backup and restore steps above cover the copy itself.
 
 ## Install and upgrade
