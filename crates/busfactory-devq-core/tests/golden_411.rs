@@ -173,6 +173,7 @@ fn api_bodies() {
             job_id: job_id(),
             attempt_id: attempt_id(),
             attempt_number: 2,
+            previous_attempt_id: attempt_id(),
             previous_outcome_unknown: true,
         },
     );

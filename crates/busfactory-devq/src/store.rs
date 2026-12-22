@@ -330,6 +330,16 @@ pub fn logs(
     Ok((page, last_log(db, attempt)?, truncated))
 }
 
+pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Option<u64>, DevqError> {
+    db.query_row(
+        "SELECT MAX(at_ms) FROM events WHERE attempt_id = ?1 AND state = ?2",
+        params![attempt, state.as_str()],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .map(|v| v.map(|v| u64::try_from(v).unwrap_or(0)))
+    .map_err(internal)
+}
+
 /// The number of the last chunk kept for an attempt; 0 when there is none.
 pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
     db.query_row(

@@ -93,7 +93,11 @@ pub enum Action {
     #[command(subcommand)]
     Artifacts(ArtifactsAction),
     /// Ask for a job to stop
-    Cancel { job: JobId },
+    Cancel {
+        job: JobId,
+        #[arg(long)]
+        force: bool,
+    },
     /// A new attempt of a finished job
     Retry {
         job: JobId,
