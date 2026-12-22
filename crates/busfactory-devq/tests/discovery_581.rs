@@ -94,7 +94,10 @@ async fn doctor_says_how_it_found_the_coordinator() {
     let rig = rig_with(|_, _| {}).await;
     let checks = checks(&client_config(&rig)).await;
     let found = checks.iter().find(|c| c["check"] == "coordinator").unwrap();
-    assert!(found["detail"].as_str().unwrap().contains("(config)"), "{found}");
+    assert!(
+        found["detail"].as_str().unwrap().contains("(config)"),
+        "{found}"
+    );
 }
 
 #[tokio::test]
@@ -120,5 +123,8 @@ async fn doctor_is_quiet_when_the_pointer_matches() {
     let mut config = client_config(&rig);
     config.client.url = rig.url.clone();
     let checks = checks(&config).await;
-    assert!(checks.iter().all(|c| c["check"] != "discovery"), "{checks:?}");
+    assert!(
+        checks.iter().all(|c| c["check"] != "discovery"),
+        "{checks:?}"
+    );
 }

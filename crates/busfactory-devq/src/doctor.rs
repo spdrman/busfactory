@@ -94,20 +94,17 @@ pub async fn examine(config: &DevqConfig) -> Report {
             checks.push(check("client", Verdict::Ok, "URL and token file read"));
             match tokio::time::timeout(PROBE, client.workers()).await {
                 Ok(Ok(reply)) => {
-                    let (url, source) = coordinator_url(
-                        config,
-                        std::env::var(COORDINATOR_URL_ENV).ok().as_deref(),
-                    );
+                    let (url, source) =
+                        coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
                     checks.push(check(
                         "coordinator",
                         Verdict::Ok,
                         format!("answers at {url} ({source})"),
                     ));
                     if let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, client.pointer()).await {
-                        if let Some(moved) = pointer
-                            .url
-                            .filter(|moved| moved.trim_end_matches('/') != url.trim_end_matches('/'))
-                        {
+                        if let Some(moved) = pointer.url.filter(|moved| {
+                            moved.trim_end_matches('/') != url.trim_end_matches('/')
+                        }) {
                             checks.push(check(
                                 "discovery",
                                 Verdict::Warn,
