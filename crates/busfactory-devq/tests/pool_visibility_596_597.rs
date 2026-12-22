@@ -70,11 +70,22 @@ fn a_finished_job_gets_a_one_line_outcome_596() {
         "failed (exit 101)"
     );
     assert_eq!(
-        outcome(OutcomeKind::InfrastructureFailed, None, Some("the node went away")).summary(),
+        outcome(
+            OutcomeKind::InfrastructureFailed,
+            None,
+            Some("the node went away")
+        )
+        .summary(),
         "infrastructure_failed: the node went away"
     );
-    assert_eq!(outcome(OutcomeKind::Succeeded, Some(0), None).summary(), "succeeded");
-    assert_eq!(outcome(OutcomeKind::Cancelled, None, None).summary(), "cancelled");
+    assert_eq!(
+        outcome(OutcomeKind::Succeeded, Some(0), None).summary(),
+        "succeeded"
+    );
+    assert_eq!(
+        outcome(OutcomeKind::Cancelled, None, None).summary(),
+        "cancelled"
+    );
     assert_eq!(
         outcome(OutcomeKind::TimedOut, None, Some("over 10m")).summary(),
         "timed_out: over 10m"

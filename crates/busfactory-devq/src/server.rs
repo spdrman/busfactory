@@ -236,7 +236,7 @@ impl Api {
             Ok(reply) => reply,
             Err(mut error) => {
                 let correlation = AttemptId::new().to_string();
-                tracing::info!(%method, %path, code = %error.code.as_str(), %correlation, "request refused");
+                tracing::info!(%method, %path, code = %error.code.as_str(), message = %error.message, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 json(status_of(error.code), &error)
             }

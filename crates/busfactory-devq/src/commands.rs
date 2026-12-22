@@ -87,7 +87,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
+            act(
+                action,
+                &config,
+                &client,
+                json,
+                &busfactory_control::default_runtime_dir(),
+            )
+            .await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -249,15 +256,21 @@ async fn act(
                 say_json(&page);
             } else {
                 say(&format!(
-                    "{:<36}  {:<21}  {:<12}  COMMAND",
-                    "JOB", "STATE", "BY"
+                    "{:<36}  {:<21}  {:<12}  {:<28}  COMMAND",
+                    "JOB", "STATE", "BY", "OUTCOME"
                 ));
                 for job in &page.jobs {
                     say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {}",
+                        "{:<36}  {:<21}  {:<12}  {:<28}  {}",
                         job.id.to_string(),
                         job.state.as_str(),
                         plain(&job.principal),
+                        plain(
+                            &job.attempt
+                                .outcome
+                                .as_ref()
+                                .map_or_else(String::new, |o| o.summary())
+                        ),
                         plain(&job.request.argv.join(" "))
                     ));
                 }
@@ -323,17 +336,18 @@ async fn act(
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  RESERVED",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT",
+                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY", "RESERVED"
                 ));
                 for w in &reply.workers {
                     say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {}",
+                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+                        plain(&w.ineligible_reasons.join("; "))
                     ));
                 }
             }

@@ -151,12 +151,8 @@ async fn examine(config: &DevqConfig) -> Report {
         }
         (_, Some(reply)) => {
             for worker in reply.workers {
-                let (eligible, platform) = (worker.eligible, worker.platform);
-                let why = if eligible {
-                    Vec::new()
-                } else {
-                    vec!["not eligible (run doctor on the manager for the reason)".into()]
-                };
+                let platform = worker.platform;
+                let why = worker.ineligible_reasons.clone();
                 let n = node(worker, why);
                 if n.not_taking_jobs.is_empty() {
                     takers.push(platform);

@@ -483,7 +483,7 @@ impl SwarmBackend {
                         arch: arch.unwrap_or_default(),
                     },
                     eligible: why.is_empty(),
-                    ineligible_reasons: Vec::new(),
+                    ineligible_reasons: why.clone(),
                     availability,
                     total: ResourceRequest {
                         nano_cpus: capacity(has.nano_cpus, guarded.nano_cpus),
