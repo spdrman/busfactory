@@ -185,6 +185,7 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
         caches: vec![CacheMount {
             volume: "devq-cache-local-alice-sccache".into(),
             target: "/home/devq/.sccache".into(),
+            options: None,
         }],
     };
     backend.create(&spec).await.unwrap();
