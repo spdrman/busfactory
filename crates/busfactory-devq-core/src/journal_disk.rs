@@ -36,36 +36,118 @@ pub enum DiskVerdict {
 }
 
 pub fn fsync_stats(samples_ms: &[f64]) -> Option<FsyncStats> {
-    let _ = samples_ms;
-    todo!()
+    if samples_ms.is_empty() {
+        return None;
+    }
+    let mut sorted = samples_ms.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let nearest =
+        |q: f64| sorted[((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1];
+    Some(FsyncStats {
+        p50_ms: nearest(0.50),
+        p99_ms: nearest(0.99),
+    })
 }
 
 pub fn parse_io_pressure(text: &str) -> Option<f64> {
-    let _ = text;
-    todo!()
+    let some = text.lines().find(|l| l.starts_with("some "))?;
+    some.split_whitespace()
+        .find_map(|field| field.strip_prefix("avg60="))?
+        .parse()
+        .ok()
+}
+
+fn free_text(bytes: u64) -> String {
+    const GIB: f64 = (1u64 << 30) as f64;
+    let gib = bytes as f64 / GIB;
+    if gib >= 1024.0 {
+        format!("{:.1} TiB", gib / 1024.0)
+    } else {
+        format!("{gib:.1} GiB")
+    }
 }
 
 pub fn describe(probe: &VolumeProbe) -> String {
-    let _ = probe;
-    todo!()
+    let mut line = format!(
+        "{}: p99 fsync {:.0} ms, io some {:.0}%, {} free",
+        probe.path,
+        probe.fsync.p99_ms,
+        probe.io_some_pct,
+        free_text(probe.free_bytes)
+    );
+    if !probe.shared_with.is_empty() {
+        line.push_str(", shared with ");
+        line.push_str(&probe.shared_with.join(", "));
+    }
+    line
 }
 
 pub fn rank(probes: &[VolumeProbe]) -> Vec<Ranked> {
-    let _ = probes;
-    todo!()
+    let mut order: Vec<&VolumeProbe> = probes.iter().collect();
+    order.sort_by(|a, b| {
+        a.fsync
+            .p99_ms
+            .total_cmp(&b.fsync.p99_ms)
+            .then(a.io_some_pct.total_cmp(&b.io_some_pct))
+            .then(b.free_bytes.cmp(&a.free_bytes))
+    });
+    order
+        .into_iter()
+        .map(|p| Ranked {
+            path: p.path.clone(),
+            why: describe(p),
+        })
+        .collect()
 }
 
 pub fn choose<'a>(ranked: &'a [Ranked], pinned: Option<&str>) -> Option<&'a Ranked> {
-    let _ = (ranked, pinned);
-    todo!()
+    match pinned {
+        Some(path) => ranked.iter().find(|r| r.path == path),
+        None => ranked.first(),
+    }
 }
 
 pub fn judge(stats: FsyncStats, io_some_pct: Option<f64>) -> DiskVerdict {
-    let _ = (stats, io_some_pct);
-    todo!()
+    let mut problems = Vec::new();
+    if stats.p99_ms > WARN_P99_FSYNC_MS {
+        problems.push(format!(
+            "p99 fsync {:.0} ms is over {WARN_P99_FSYNC_MS:.0} ms",
+            stats.p99_ms
+        ));
+    }
+    if let Some(io) = io_some_pct.filter(|io| *io > WARN_IO_PRESSURE_PCT) {
+        problems.push(format!(
+            "io pressure {io:.0}% is over {WARN_IO_PRESSURE_PCT:.0}%"
+        ));
+    }
+    if problems.is_empty() {
+        let io = io_some_pct.map_or("unknown".to_string(), |io| format!("{io:.0}%"));
+        DiskVerdict::Ok(format!(
+            "p50 fsync {:.1} ms, p99 fsync {:.0} ms, io pressure {io}",
+            stats.p50_ms, stats.p99_ms
+        ))
+    } else {
+        DiskVerdict::Warn(problems.join("; "))
+    }
 }
 
 pub fn measure_fsync(dir: &Path, rounds: usize) -> std::io::Result<Vec<f64>> {
-    let _ = (dir, rounds, Instant::now, std::io::sink().flush());
-    todo!()
+    let path = dir.join(format!(".devq-fsync-probe-{}", std::process::id()));
+    let mut file = std::fs::File::create(&path)?;
+    let block = [0u8; 4096];
+    let mut samples = Vec::with_capacity(rounds);
+    let outcome = (|| -> std::io::Result<()> {
+        for _ in 0..rounds {
+            file.write_all(&block)?;
+            let started = Instant::now();
+            file.sync_all()?;
+            samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        Ok(())
+    })();
+    drop(file);
+    let removed = std::fs::remove_file(&path);
+    outcome?;
+    removed?;
+    Ok(samples)
 }
