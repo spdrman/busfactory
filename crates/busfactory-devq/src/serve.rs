@@ -78,28 +78,39 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
             "http"
         };
         println!("devq coordinator listening on {scheme}://{local}");
-        let stop = async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{signal, SignalKind};
-                match signal(SignalKind::terminate()) {
-                    Ok(mut term) => {
-                        tokio::select! {
-                            _ = tokio::signal::ctrl_c() => {}
-                            _ = term.recv() => {}
+        let signal_name = Arc::new(std::sync::Mutex::new("none"));
+        let stop = {
+            let signal_name = signal_name.clone();
+            async move {
+                #[cfg(unix)]
+                {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    match signal(SignalKind::terminate()) {
+                        Ok(mut term) => {
+                            tokio::select! {
+                                _ = tokio::signal::ctrl_c() => *signal_name.lock().unwrap_or_else(|e| e.into_inner()) = "SIGINT",
+                                _ = term.recv() => *signal_name.lock().unwrap_or_else(|e| e.into_inner()) = "SIGTERM",
+                            }
+                        }
+                        Err(_) => {
+                            let _ = tokio::signal::ctrl_c().await;
+                            *signal_name.lock().unwrap_or_else(|e| e.into_inner()) = "SIGINT";
                         }
                     }
-                    Err(_) => {
-                        let _ = tokio::signal::ctrl_c().await;
-                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = tokio::signal::ctrl_c().await;
+                    *signal_name.lock().unwrap_or_else(|e| e.into_inner()) = "SIGINT";
                 }
             }
-            #[cfg(not(unix))]
-            let _ = tokio::signal::ctrl_c().await;
         };
-        tokio::select! {
+        let ended = tokio::select! {
             served = server::serve(coordinator.clone(), tokens, listener, stop) => served,
             () = coordinator.run() => Ok(()),
-        }
+        };
+        let signal = *signal_name.lock().unwrap_or_else(|e| e.into_inner());
+        coordinator.record_stop(signal);
+        ended
     })
 }

@@ -118,6 +118,11 @@ pub enum Action {
     Workers,
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
+    Audit {
+        #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
+        since: String,
+    },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
     /// Change the config file
@@ -209,7 +214,23 @@ pub enum Action {
 #[derive(Subcommand, Debug)]
 pub enum NodeAction {
     #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
-    Remove { name: String },
+    Remove {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+    #[command(about = "Put a node in the pool: roster entry in, label on")]
+    Add {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+    #[command(about = "Keep a node in the roster but out of placement until node add: label off")]
+    Maintain {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

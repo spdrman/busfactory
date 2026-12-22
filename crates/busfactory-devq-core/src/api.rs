@@ -189,6 +189,10 @@ pub struct QueueResponse {
     pub profiles: Vec<ProfileQueue>,
     pub head: Option<Placement>,
     pub observed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_passes: Option<String>,
 }
 
 impl QueueResponse {
@@ -247,10 +251,18 @@ impl QueueResponse {
             profiles,
             head,
             observed_at_ms: now,
+            held: None,
+            slow_passes: None,
         }
     }
 
     pub fn warning(&self) -> Option<String> {
+        if let Some(held) = &self.held {
+            return Some(held.clone());
+        }
+        if let Some(slow) = &self.slow_passes {
+            return Some(slow.clone());
+        }
         (self.queued > self.startable_within_timeout).then(|| {
             format!(
                 "{} jobs are queued and the pool can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
