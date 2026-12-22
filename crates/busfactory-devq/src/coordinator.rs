@@ -43,6 +43,7 @@ use crate::journal_health;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
 
+mod budget;
 mod cleaning;
 mod gc;
 mod pool;
@@ -61,6 +62,7 @@ pub struct Coordinator {
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
+    writes: Mutex<journal_health::WriteTimes>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
     activity: AtomicU64,
     live: Mutex<HashMap<JobId, u64>>,
@@ -284,6 +286,7 @@ impl Coordinator {
             backend,
             clock,
             db: Mutex::new(db),
+            writes: Mutex::default(),
             changed: Mutex::default(),
             activity: AtomicU64::new(0),
             live: Mutex::default(),
@@ -386,6 +389,12 @@ impl Coordinator {
             running.store(false, Ordering::SeqCst);
         });
     }
+
+    pub(crate) fn degraded(&self) -> Option<String> {
+        None
+    }
+
+    pub(crate) fn note_pass(&self, _duration_ms: u64) {}
 
     fn heartbeat(&self) {
         let written = journal_health::record_heartbeat(&lock(&self.db), self.clock.now_ms());
@@ -2724,5 +2733,146 @@ mod tests {
             drop(writing);
             assert_eq!(answered.ok(), Some((true, true)));
         });
+    }
+
+    fn open_pool() -> (tempfile::TempDir, Arc<FakeClock>, Arc<FakeBackend>, Arc<Coordinator>) {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::at(1_000_000));
+        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        backend.add_worker(
+            "node",
+            ResourceRequest {
+                nano_cpus: 8_000_000_000,
+                memory_bytes: 16 << 30,
+            },
+        );
+        let mut config = DevqConfig::default();
+        config.server.state_dir = dir.path().join("state");
+        config.images.insert(
+            "rust".into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Default::default(),
+                toolchains: Vec::new(),
+            },
+        );
+        let coordinator =
+            Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+        (dir, clock, backend, coordinator)
+    }
+
+    fn alice() -> Principal {
+        Principal {
+            name: "alice".into(),
+            operator: false,
+        }
+    }
+
+    fn submit(coordinator: &Coordinator, key: &str) -> JobId {
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"],
+            "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": key,
+        }))
+        .unwrap();
+        coordinator.submit(&alice(), &request).unwrap().job_id
+    }
+
+    fn heartbeat_stored(coordinator: &Coordinator) -> String {
+        lock(&coordinator.db)
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'heartbeat_ms'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn the_heartbeat_is_written_at_most_once_a_minute_666() {
+        let (_dir, clock, _backend, coordinator) = open_pool();
+        coordinator.heartbeat();
+        let first = heartbeat_stored(&coordinator);
+        clock.advance(1_000);
+        coordinator.heartbeat();
+        clock.advance(1_000);
+        coordinator.heartbeat();
+        assert_eq!(heartbeat_stored(&coordinator), first);
+        clock.advance(60_000);
+        coordinator.heartbeat();
+        assert_ne!(heartbeat_stored(&coordinator), first);
+    }
+
+    #[tokio::test]
+    async fn a_journalled_state_change_is_timed_666() {
+        let (_dir, clock, _backend, coordinator) = open_pool();
+        submit(&coordinator, "k");
+        coordinator.reconcile().await.unwrap();
+        let now = clock.now_ms();
+        assert!(lock(&coordinator.writes).p50(now).is_some());
+    }
+
+    #[test]
+    fn a_slow_journal_degrades_the_control_plane_until_it_recovers_670() {
+        let (_dir, clock, _backend, coordinator) = open_pool();
+        assert_eq!(coordinator.degraded(), None);
+        for _ in 0..5 {
+            lock(&coordinator.writes).record(clock.now_ms(), 840.0);
+        }
+        let why = coordinator.degraded().unwrap();
+        assert!(why.contains("journal p99 840 ms"), "{why}");
+        clock.advance(120_000);
+        assert_eq!(coordinator.degraded(), None);
+    }
+
+    #[test]
+    fn three_slow_passes_in_a_row_degrade_the_control_plane_670() {
+        let (_dir, _clock, _backend, coordinator) = open_pool();
+        coordinator.note_pass(5_100);
+        coordinator.note_pass(7_000);
+        assert_eq!(coordinator.degraded(), None);
+        coordinator.note_pass(18_622);
+        let why = coordinator.degraded().unwrap();
+        assert!(why.contains("3 passes"), "{why}");
+        coordinator.note_pass(300);
+        assert_eq!(coordinator.degraded(), None);
+    }
+
+    #[test]
+    fn two_slow_passes_and_a_fast_one_do_not_degrade_670() {
+        let (_dir, _clock, _backend, coordinator) = open_pool();
+        coordinator.note_pass(6_000);
+        coordinator.note_pass(300);
+        coordinator.note_pass(6_000);
+        coordinator.note_pass(6_000);
+        assert_eq!(coordinator.degraded(), None);
+    }
+
+    #[tokio::test]
+    async fn dispatch_places_nothing_while_degraded_and_says_so_670() {
+        let (_dir, clock, backend, coordinator) = open_pool();
+        let job = submit(&coordinator, "k");
+        for _ in 0..5 {
+            lock(&coordinator.writes).record(clock.now_ms(), 840.0);
+        }
+        coordinator.reconcile().await.unwrap();
+        coordinator.reconcile().await.unwrap();
+        let status = coordinator.status(&alice(), job).unwrap();
+        assert_eq!(status.state, JobState::Queued);
+        assert!(backend.spec(&service_name("local", job, 1)).is_none());
+        let why = status.reason.unwrap_or_default();
+        assert!(why.contains("held: control plane degraded (journal p99 840 ms)"), "{why}");
+        let queue = coordinator.queue().await.unwrap();
+        assert!(queue
+            .held
+            .unwrap_or_default()
+            .contains("held: control plane degraded (journal p99 840 ms)"));
+        clock.advance(120_000);
+        coordinator.reconcile().await.unwrap();
+        coordinator.reconcile().await.unwrap();
+        assert!(backend.spec(&service_name("local", job, 1)).is_some());
+        assert!(coordinator.queue().await.unwrap().held.is_none());
     }
 }

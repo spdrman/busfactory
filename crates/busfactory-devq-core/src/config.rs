@@ -263,6 +263,7 @@ pub struct Limits {
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
     pub disk_floor_bytes: String,
+    pub pass_budget_ms: u64,
 }
 
 impl Default for Limits {
@@ -286,6 +287,7 @@ impl Default for Limits {
             max_disk: None,
             disk_floor_percent: 10,
             disk_floor_bytes: "20GiB".into(),
+            pass_budget_ms: 2_000,
         }
     }
 }
