@@ -195,3 +195,17 @@ async fn a_pool_with_no_workers_fails_instead_of_passing_with_an_empty_table() {
     assert!(failure.why.contains("no workers"));
     assert!(!f.busfactory.exists());
 }
+
+#[test]
+fn the_users_comments_survive_both_writers() {
+    let devq = "# my pool\n[pool]\nname = \"mine\" # keep this name\n\n# the client\n[client]\nworkspace_roots = [\"/work\"]\n";
+    let out = client_config(devq, &setup()).unwrap();
+    for note in ["# my pool", "# keep this name", "# the client"] {
+        assert!(out.contains(note), "{note} lost in {out}");
+    }
+    let busfactory = "# models\nmodel = \"x\"\n\n# tools\n[tools]\nweb = true # on\n\n# mine\n[[tools.devq_route]]\nmatch = \"make *\"\nprofile = \"build\"\n";
+    let out = routes_config(busfactory, &defaults()).unwrap();
+    for note in ["# models", "# tools", "# on", "# mine"] {
+        assert!(out.contains(note), "{note} lost in {out}");
+    }
+}
