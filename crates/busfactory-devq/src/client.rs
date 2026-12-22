@@ -13,7 +13,9 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus,
+};
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -161,6 +163,14 @@ impl HttpClient {
             .build()
             .map_err(|e| invalid(format!("HTTP client: {e}")))?;
         Ok(Self { http, base, token })
+    }
+
+    pub async fn report_gpu(&self, node: &str, probe: &GpuProbe) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(probe)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("gpu probe: {e}")))?;
+        Self::send(self.call(Method::POST, &["workers", node, "gpu"]).body(body))
+            .await
+            .map(drop)
     }
 
     /// `/v1/<segments>`, each segment encoded.

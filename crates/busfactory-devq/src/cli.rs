@@ -89,6 +89,24 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    /// Ask a throw-away container which cards this node still sees and tell the coordinator
+    GpuProbe {
+        /// The Swarm node id this runs on
+        #[arg(long, value_name = "ID")]
+        node: String,
+        /// An image on this node that has nvidia-smi
+        #[arg(long, value_name = "IMAGE")]
+        image: String,
+        /// How many cards the node should list
+        #[arg(long, value_name = "N", default_value_t = 1)]
+        expect: u32,
+        /// Seconds between reports
+        #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+        interval: u64,
+        /// Report once and exit
+        #[arg(long)]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

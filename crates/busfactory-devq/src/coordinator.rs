@@ -23,7 +23,7 @@ use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
-    AttemptId, Availability, DevqError, ErrorCode, Gpus, JobId, JobOutcome, JobRequest, JobState,
+    AttemptId, Availability, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest, JobState,
     JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
 };
 use rusqlite::{params, Connection};
@@ -620,10 +620,13 @@ impl Coordinator {
                 reserved: held.get(&w.id).copied().unwrap_or(0),
                 problem: (advertised < wanted)
                     .then(|| format!("declared {wanted}, Swarm advertises {advertised}")),
+                unhealthy: None,
             };
         }
         Ok(workers)
     }
+
+    pub fn report_gpu(&self, _node: &str, _probe: GpuProbe) {}
 
     fn gpus_held(&self) -> Result<HashMap<String, u32>, DevqError> {
         let db = lock(&self.db);

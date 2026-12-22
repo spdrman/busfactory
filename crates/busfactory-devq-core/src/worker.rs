@@ -52,6 +52,25 @@ pub struct Gpus {
     pub reserved: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unhealthy: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GpuProbe {
+    pub cards: Vec<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+pub fn parse_cards(_text: &str) -> Vec<String> {
+    Vec::new()
+}
+
+impl GpuProbe {
+    pub fn from_query(_output: Result<String, String>, _expected: u32) -> Self {
+        Self::default()
+    }
 }
 
 impl Gpus {

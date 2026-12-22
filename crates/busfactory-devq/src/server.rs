@@ -12,7 +12,9 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus,
+};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{header, Method, Request, Response, StatusCode};
@@ -282,6 +284,17 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::POST, ["v1", "workers", node, "gpu"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(
+                        ErrorCode::PermissionDenied,
+                        "only an operator token reports a node's GPU probe",
+                    ));
+                }
+                let probe: GpuProbe = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.report_gpu(node, probe);
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;
                 let mut reply = bytes(Bytes::new());

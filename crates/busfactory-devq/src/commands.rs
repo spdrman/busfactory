@@ -87,6 +87,20 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
+            if let Action::GpuProbe {
+                node,
+                image,
+                expect,
+                interval,
+                once,
+            } = &action
+            {
+                let cards = crate::gpu_probe::DockerCards {
+                    image: image.clone(),
+                };
+                let every = Duration::from_secs(*interval);
+                return Ok(crate::gpu_probe::run(&client, node, &cards, *expect, every, *once).await);
+            }
             act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
         })
     });
@@ -362,6 +376,12 @@ async fn act(
             }
         }
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::GpuProbe { .. } => {
+            return Err(DevqError::new(
+                ErrorCode::Internal,
+                "gpu-probe talks to the coordinator over HTTP",
+            ))
+        }
     }
     Ok(0)
 }

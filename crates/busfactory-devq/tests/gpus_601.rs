@@ -6,7 +6,7 @@ use busfactory_devq_core::backend::{service_name, ServiceSpec};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, Node};
 use busfactory_devq_core::fake::FakeBackend;
-use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::{GpuProbe, JobId, JobRequest, JobState, ResourceRequest, WorkerInfo};
 
 const GIB: u64 = 1 << 30;
 
@@ -25,6 +25,7 @@ fn alice() -> Principal {
 }
 
 struct Pool {
+    clock: Arc<FakeClock>,
     _dir: tempfile::TempDir,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
@@ -54,8 +55,9 @@ fn pool(workers: &[(&str, u32, u32)]) -> Pool {
             platform: Default::default(),
         },
     );
-    let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Pool {
+        clock,
         _dir: dir,
         backend,
         coordinator,
@@ -213,4 +215,76 @@ async fn status_says_which_gpu_the_job_got() {
         .assign_gpus(&service_name("local", job, 1), &["GPU-4f2a"]);
     pool.tick().await;
     assert!(pool.reason(job).contains("GPU-4f2a"), "{}", pool.reason(job));
+}
+
+fn failing(why: &str) -> GpuProbe {
+    GpuProbe {
+        cards: Vec::new(),
+        error: Some(why.into()),
+    }
+}
+
+fn healthy(cards: &[&str]) -> GpuProbe {
+    GpuProbe {
+        cards: cards.iter().map(|c| (*c).into()).collect(),
+        error: None,
+    }
+}
+
+#[tokio::test]
+async fn a_failed_probe_stops_gpu_jobs_going_to_the_node_and_says_why() {
+    let pool = pool(&[("mars", 1, 1)]);
+    let why = "the card query failed: Driver/library version mismatch";
+    pool.coordinator.report_gpu("mars", failing(why));
+    let gpu_job = pool.submit("gpu", 1);
+    let cpu_job = pool.submit("cpu", 0);
+    pool.tick().await;
+    assert_eq!(pool.state(gpu_job), JobState::Queued);
+    assert!(pool.handed_over(gpu_job).is_none());
+    let reason = pool.reason(gpu_job);
+    assert!(reason.contains(&format!("mars gpu probe failed: {why}")), "{reason}");
+    assert_eq!(pool.state(cpu_job), JobState::Running);
+    assert_eq!(pool.worker("mars").await.gpus.unhealthy.as_deref(), Some(why));
+}
+
+#[tokio::test]
+async fn the_next_passing_probe_lets_the_waiting_job_go() {
+    let pool = pool(&[("mars", 1, 1)]);
+    pool.coordinator.report_gpu("mars", failing("driver gone"));
+    let job = pool.submit("gpu", 1);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Queued);
+    pool.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Running);
+    assert_eq!(pool.worker("mars").await.gpus.unhealthy, None);
+}
+
+#[tokio::test]
+async fn a_failure_that_nobody_has_repeated_for_minutes_is_not_held_against_the_node() {
+    let pool = pool(&[("mars", 1, 1)]);
+    pool.coordinator.report_gpu("mars", failing("driver gone"));
+    pool.clock.advance(181_000);
+    let job = pool.submit("gpu", 1);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Running);
+}
+
+#[tokio::test]
+async fn a_probe_that_sees_fewer_cards_than_the_node_has_counts_as_failed() {
+    let pool = pool(&[("mars", 2, 2)]);
+    pool.coordinator.report_gpu("mars", healthy(&["GPU-4f2a"]));
+    let job = pool.submit("gpu", 1);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Queued);
+    let unhealthy = pool.worker("mars").await.gpus.unhealthy.unwrap();
+    assert!(unhealthy.contains("1 of 2"), "{unhealthy}");
+}
+
+#[tokio::test]
+async fn a_node_nobody_probed_is_still_trusted() {
+    let pool = pool(&[("mars", 1, 1)]);
+    let job = pool.submit("gpu", 1);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Running);
 }
