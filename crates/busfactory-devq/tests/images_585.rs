@@ -34,6 +34,7 @@ fn profile_using(alias: &str) -> Profile {
         image: Some(alias.into()),
         reserve_memory: None,
         requires: Vec::new(),
+        caches: Vec::new(),
     }
 }
 
