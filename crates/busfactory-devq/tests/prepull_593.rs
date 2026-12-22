@@ -41,6 +41,7 @@ fn pool(workers: &[&str], images: &[(&str, Arch)]) -> Pool {
             Image {
                 reference: reference(name),
                 platform: Platform { arch: *arch },
+                toolchains: Vec::new(),
             },
         );
     }

@@ -54,6 +54,7 @@ async fn pool() -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     config.client.url = url;

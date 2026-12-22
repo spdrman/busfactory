@@ -261,6 +261,7 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
             Image {
                 reference: image(),
                 platform: platform(),
+                toolchains: Vec::new(),
             },
         );
         Coordinator::open(

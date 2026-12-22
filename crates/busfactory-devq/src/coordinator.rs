@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
@@ -50,8 +50,9 @@ pub struct Coordinator {
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
-    /// Bumped on every journalled change, for waiters.
-    changed: watch::Sender<u64>,
+    changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
+    activity: AtomicU64,
+    live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
     /// One reconciliation at a time.
@@ -149,6 +150,23 @@ fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DevqErr
     Ok(record)
 }
 
+#[derive(Clone)]
+pub struct Told {
+    pub state: Option<(JobState, u32)>,
+    pub cursor: u64,
+    pub ended: bool,
+}
+
+fn check_job_count(jobs: &[JobId]) -> Result<(), DevqError> {
+    if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+        ));
+    }
+    Ok(())
+}
+
 fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DevqError> {
     db.query_row(
         "SELECT EXISTS (SELECT 1 FROM snapshots WHERE digest = ?1)",
@@ -236,7 +254,9 @@ impl Coordinator {
             backend,
             clock,
             db: Mutex::new(db),
-            changed: watch::Sender::new(0),
+            changed: Mutex::default(),
+            activity: AtomicU64::new(0),
+            live: Mutex::default(),
             wake: Notify::new(),
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
@@ -268,15 +288,15 @@ impl Coordinator {
             .into_iter()
             .filter(|s| s.is_outstanding() || *s == JobState::Queued)
             .collect();
-        let mut seen = *self.changed.borrow();
+        let mut seen = self.activity.load(Ordering::Relaxed);
         let mut busy_until = tokio::time::Instant::now();
         loop {
             if let Err(e) = self.reconcile().await {
                 tracing::error!(error = %e, "reconciliation failed");
             }
             let now = tokio::time::Instant::now();
-            if *self.changed.borrow() != seen {
-                seen = *self.changed.borrow();
+            if self.activity.load(Ordering::Relaxed) != seen {
+                seen = self.activity.load(Ordering::Relaxed);
                 busy_until = now + BUSY_FOR;
             }
             let working_now = store::in_states(&lock(&self.db), &working)
@@ -293,8 +313,27 @@ impl Coordinator {
         }
     }
 
-    fn touched(&self) {
-        self.changed.send_modify(|n| *n += 1);
+    fn watch(&self, job: JobId) -> watch::Receiver<u64> {
+        let mut channels = lock(&self.changed);
+        channels.retain(|_, channel| channel.receiver_count() > 0);
+        channels
+            .entry(job)
+            .or_insert_with(|| watch::Sender::new(0))
+            .subscribe()
+    }
+
+    fn touch(&self, job: JobId) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
+        if let Some(channel) = lock(&self.changed).get(&job) {
+            channel.send_modify(|n| *n += 1);
+        }
+    }
+
+    fn touch_all(&self) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
+        for channel in lock(&self.changed).values() {
+            channel.send_modify(|n| *n += 1);
+        }
     }
 
     /// Journals a move of an attempt if the transition table allows it from where it is now, which
@@ -354,7 +393,12 @@ impl Coordinator {
             )
             .map_err(internal)?;
         }
-        self.touched();
+        let job: String = db
+            .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .map_err(internal)?;
+        self.touch(job.parse::<JobId>()?);
         Ok(moves)
     }
 
@@ -419,7 +463,7 @@ impl Coordinator {
         self.config.admit(request)?;
         let hint = hint_from(&peaks, request);
         let tx = db.transaction().map_err(internal)?;
-        if let Some(digest) = &request.snapshot {
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
             if !snapshot_known(&tx, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotInvalid,
@@ -463,7 +507,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(SubmitResponse {
             job_id: job,
@@ -552,7 +596,7 @@ impl Coordinator {
         job: JobId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DevqError> {
-        let mut changed = self.changed.subscribe();
+        let mut changed = self.watch(job);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
@@ -568,6 +612,173 @@ impl Coordinator {
                     job: status,
                     terminal,
                 });
+            }
+        }
+    }
+
+    pub async fn wait_change(
+        &self,
+        who: &Principal,
+        job: JobId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DevqError> {
+        let mut changed = self.watch(job);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        let (mut current, mut log) = self.pulse(who, job)?;
+        let seen = (current.state, current.attempt.id, log);
+        loop {
+            let terminal = current.state.is_settled();
+            let moved = (current.state, current.attempt.id, log) != seen;
+            if terminal || moved || tokio::time::Instant::now() >= deadline {
+                return Ok(WaitResponse {
+                    job: current,
+                    terminal,
+                });
+            }
+            let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
+            (current, log) = self.pulse(who, job)?;
+        }
+    }
+
+    fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DevqError> {
+        let db = lock(&self.db);
+        let record = owned(&db, who, job)?;
+        let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
+        let live = lock(&self.live).get(&job).copied().unwrap_or(0);
+        Ok((record.job, last.max(live)))
+    }
+
+    pub async fn wait_many(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        check_job_count(jobs)?;
+        let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            changed.iter_mut().for_each(watch::Receiver::mark_unchanged);
+            let waits = jobs
+                .iter()
+                .map(|&job| {
+                    let status = self.status(who, job)?;
+                    Ok(WaitResponse {
+                        terminal: status.state.is_settled(),
+                        job: status,
+                    })
+                })
+                .collect::<Result<Vec<_>, DevqError>>()?;
+            let done = if all {
+                waits.iter().all(|w| w.terminal)
+            } else {
+                waits.iter().any(|w| w.terminal)
+            };
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if done || tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok(WaitManyResponse { jobs: waits, done });
+            }
+        }
+    }
+
+    pub async fn events(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        seen: &mut [Told],
+        timeout_ms: u64,
+    ) -> Result<(Vec<JobEvent>, bool), DevqError> {
+        check_job_count(jobs)?;
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+            let mut events = Vec::new();
+            let mut again = false;
+            for (&job, seen) in jobs.iter().zip(seen.iter_mut()) {
+                if seen.ended {
+                    continue;
+                }
+                let status = self.status(who, job)?;
+                let now = (status.state, status.attempt.number);
+                if seen.state != Some(now) {
+                    if seen.state.is_some_and(|(_, number)| number != now.1) {
+                        seen.cursor = 0;
+                    }
+                    seen.state = Some(now);
+                    events.push(JobEvent::State {
+                        job: Box::new(status.clone()),
+                    });
+                }
+                loop {
+                    let page = self.logs(who, job, seen.cursor, MAX_LOG_PAGE_BYTES).await?;
+                    seen.cursor = page.next_cursor;
+                    let more = !page.chunks.is_empty();
+                    events.extend(
+                        page.chunks
+                            .into_iter()
+                            .map(|chunk| JobEvent::Log { job, chunk }),
+                    );
+                    if page.eof {
+                        if status.state.is_settled() {
+                            seen.ended = true;
+                            events.push(JobEvent::End { job });
+                        } else {
+                            again = true;
+                        }
+                        break;
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+            }
+            let finished = seen.iter().all(|s| s.ended);
+            if !events.is_empty() || finished {
+                return Ok((events, finished));
+            }
+            if again {
+                continue;
+            }
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok((events, false));
+            }
+        }
+    }
+
+    async fn watch_output(&self) {
+        if self.config.server.worker_url.is_some() {
+            return;
+        }
+        let watched: Vec<JobId> = lock(&self.changed)
+            .iter()
+            .filter(|(_, channel)| channel.receiver_count() > 0)
+            .map(|(&job, _)| job)
+            .collect();
+        lock(&self.live).retain(|job, _| watched.contains(job));
+        for job in watched {
+            let record = {
+                let db = lock(&self.db);
+                store::job(&db, job)
+            };
+            let Ok(Some(record)) = record else { continue };
+            if !record.confirmed || record.job.state.is_settled() {
+                continue;
+            }
+            let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
+            let Ok((chunks, _)) = self.output(&name).await else {
+                continue;
+            };
+            let end = chunks.last().map_or(0, |c| c.seq);
+            let before = lock(&self.live).insert(job, end).unwrap_or(0);
+            if end > before {
+                self.touch(job);
             }
         }
     }
@@ -749,7 +960,12 @@ impl Coordinator {
                 format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
-        if let Some(digest) = &status.request.snapshot {
+        let digests = status
+            .request
+            .snapshot
+            .iter()
+            .chain(status.request.extra_snapshots.values());
+        for digest in digests {
             if !snapshot_known(&db, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotExpired,
@@ -773,7 +989,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(RetryResponse {
             job_id: job,
@@ -966,7 +1182,7 @@ impl Coordinator {
             let now = health.as_ref().err().map(|e| e.message.clone());
             if *error != now {
                 *error = now;
-                self.touched();
+                self.touch_all();
             }
         }
         self.expire_queued()?;
@@ -1077,6 +1293,7 @@ impl Coordinator {
             }
         }
         self.sweep(services.into_values().collect()).await?;
+        self.watch_output().await;
         self.dispatch(&workers).await
     }
 
@@ -1247,7 +1464,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         self.wake.notify_one();
         Ok(())
     }
@@ -1591,7 +1808,7 @@ impl Coordinator {
             tx.commit().map_err(internal)?;
         }
         self.drop_unlisted_blobs(&id)?;
-        self.touched();
+        self.touch(job.id);
         self.remove(name).await.map_err(backend_error)
     }
 
@@ -2037,6 +2254,7 @@ mod tests {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
                 platform: Default::default(),
+                toolchains: Vec::new(),
             },
         );
         let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
