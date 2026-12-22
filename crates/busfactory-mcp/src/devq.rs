@@ -20,7 +20,7 @@ use std::sync::Arc;
 use busfactory_devq_core::api::{ListQuery, MAX_WAIT_MS};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, JobSpec};
-use busfactory_devq_core::{Arch, ArtifactPattern, DevqError, ErrorCode, JobId};
+use busfactory_devq_core::{Arch, ArtifactPattern, DevqError, ErrorCode, JobId, Platform};
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Map, Value};
@@ -73,6 +73,7 @@ fn input_schema(tool: &str) -> Value {
                 "workspace": { "type": "string", "description": "Directory to snapshot, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
                 "profile": string, "cpu": string, "memory": string, "cwd": string, "image": string,
+                "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to what the image alias is built for." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
@@ -383,6 +384,7 @@ async fn answer(
                     "memory",
                     "cwd",
                     "image",
+                    "platform",
                     "timeout",
                     "queue_timeout",
                     "priority",
@@ -415,6 +417,10 @@ async fn answer(
                 cpu: owned("cpu")?,
                 memory: owned("memory")?,
                 image: owned("image")?,
+                platform: string(name, m, "platform")?
+                    .map(|arch| arch.parse().map(|arch| Platform { arch }))
+                    .transpose()
+                    .map_err(|e: String| DevqError::new(ErrorCode::InvalidArgument, e))?,
                 cwd: owned("cwd")?,
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
