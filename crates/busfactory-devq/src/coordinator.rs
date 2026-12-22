@@ -1356,6 +1356,7 @@ impl Coordinator {
             platform: request.platform,
             constraints,
             secrets: Vec::new(),
+            gpus: 0,
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);

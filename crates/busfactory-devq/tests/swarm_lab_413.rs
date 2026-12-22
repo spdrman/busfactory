@@ -45,6 +45,7 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
         platform: Platform::default(),
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
+        gpus: 0,
     }
 }
 

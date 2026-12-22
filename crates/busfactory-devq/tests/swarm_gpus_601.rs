@@ -1,0 +1,108 @@
+#[path = "common/docker_api.rs"]
+mod docker_api;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use busfactory_devq::swarm::SwarmBackend;
+use busfactory_devq_core::backend::{Backend, ServiceSpec};
+use busfactory_devq_core::{AttemptId, JobId, Platform, ResourceRequest};
+use docker_api::{node, service, task, Api, Shared};
+use serde_json::{json, Value};
+
+async fn rig() -> (SwarmBackend, Shared) {
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api.clone()).await;
+    (
+        SwarmBackend::new(Some(address), "local", "devq.enabled=true"),
+        api,
+    )
+}
+
+fn lock(api: &Shared) -> MutexGuard<'_, Api> {
+    api.lock().unwrap()
+}
+
+fn spec(gpus: u32) -> ServiceSpec {
+    ServiceSpec {
+        pool: "local".into(),
+        job_id: JobId::new(),
+        attempt_id: AttemptId::new(),
+        attempt_number: 1,
+        image: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+        command: vec!["nvidia-smi".into(), "-L".into()],
+        env: Default::default(),
+        resources: ResourceRequest {
+            nano_cpus: 1_000_000_000,
+            memory_bytes: 1 << 30,
+        },
+        pids_limit: 64,
+        platform: Platform::default(),
+        constraints: vec!["node.labels.devq.enabled==true".into()],
+        secrets: Vec::new(),
+        gpus,
+    }
+}
+
+#[tokio::test]
+async fn a_gpu_job_reserves_the_generic_resource_and_a_cpu_job_does_not() {
+    let (backend, api) = rig().await;
+    backend.create(&spec(2)).await.unwrap();
+    backend.create(&spec(0)).await.unwrap();
+    let mut api = lock(&api);
+    let with = api.created.remove(0);
+    let without = api.created.remove(0);
+    assert_eq!(
+        with["TaskTemplate"]["Resources"]["Reservations"]["GenericResources"],
+        json!([{"DiscreteResourceSpec": {"Kind": "NVIDIA-GPU", "Value": 2}}])
+    );
+    assert!(without["TaskTemplate"]["Resources"]["Reservations"]
+        .get("GenericResources")
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_node_that_advertises_gpus_reports_how_many() {
+    let (backend, api) = rig().await;
+    {
+        let mut api = lock(&api);
+        let mut counted = node("counted", 4, 8);
+        counted["Description"]["Resources"]["GenericResources"] =
+            json!([{"DiscreteResourceSpec": {"Kind": "NVIDIA-GPU", "Value": 2}}]);
+        let mut named = node("named", 4, 8);
+        named["Description"]["Resources"]["GenericResources"] = json!([
+            {"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-a"}},
+            {"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-b"}},
+            {"NamedResourceSpec": {"Kind": "SSD", "Value": "nvme0"}}
+        ]);
+        api.nodes = vec![node("none", 4, 8), counted, named];
+    }
+    let workers = backend.workers().await.unwrap();
+    let total = |id: &str| workers.iter().find(|w| w.id == id).unwrap().gpus.total;
+    assert_eq!(total("none"), 0);
+    assert_eq!(total("counted"), 2);
+    assert_eq!(total("named"), 2);
+}
+
+#[tokio::test]
+async fn the_cards_a_task_was_given_show_in_what_is_observed() {
+    let (backend, api) = rig().await;
+    {
+        let mut api = lock(&api);
+        let mut s = service(
+            "devq-local-x-a1",
+            json!({"devq.managed": "true", "devq.pool": "local"}),
+        );
+        s["ID"] = json!("id-devq-local-x-a1");
+        let mut t: Value = task(&s, "running", "n1", "");
+        t["AssignedGenericResources"] =
+            json!([{"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-4f2a"}}]);
+        api.services = vec![s];
+        api.tasks = vec![t];
+    }
+    let seen = backend.list_owned().await.unwrap();
+    assert_eq!(seen[0].gpus, ["GPU-4f2a"]);
+}

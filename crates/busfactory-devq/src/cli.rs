@@ -140,6 +140,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// GPUs to reserve, e.g. 1
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub gpus: u32,
     /// A label the worker must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,

@@ -39,6 +39,7 @@ pub struct DevqConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct Node {
     pub labels: Vec<String>,
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,6 +165,8 @@ pub struct Profile {
     pub image: Option<String>,
     #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -212,6 +215,7 @@ pub struct JobSpec {
     pub agent: Option<String>,
     pub priority: Priority,
     pub requires: Vec<String>,
+    pub gpus: u32,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -430,6 +434,7 @@ impl DevqConfig {
                 execution_timeout_seconds: minutes * 60,
                 image: None,
                 requires: Vec::new(),
+                gpus: 0,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -494,6 +499,7 @@ impl DevqConfig {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            gpus: spec.gpus,
         };
         request.check()?;
         Ok(request)

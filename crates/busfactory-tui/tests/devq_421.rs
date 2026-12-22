@@ -88,6 +88,7 @@ fn worker(
         reserved,
         observed_at_ms: T0,
         labels: Vec::new(),
+        gpus: Default::default(),
     }
 }
 

@@ -174,6 +174,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
             target: "devq-token".into(),
             data: Some("tok".into()),
         }],
+        gpus: 0,
     };
     let others = [
         json!({"ID": "f1", "Spec": {"Name": "theirs", "Labels": {

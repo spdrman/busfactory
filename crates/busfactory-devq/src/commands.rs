@@ -559,6 +559,7 @@ async fn send(
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         priority: job.priority,
         requires: job.requires,
+        gpus: job.gpus,
         env,
         artifacts: job
             .artifacts

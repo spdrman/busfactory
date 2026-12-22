@@ -20,6 +20,7 @@ pub const LABEL_MANAGED: &str = "devq.managed";
 pub const LABEL_POOL: &str = "devq.pool";
 pub const LABEL_JOB: &str = "devq.job";
 pub const LABEL_ATTEMPT: &str = "devq.attempt";
+pub const GPU_RESOURCE: &str = "NVIDIA-GPU";
 
 /// Swarm stops service names at 63 characters; this is what is left for the pool name next to
 /// `devq-`, a 32 digit job id and `-a999`.
@@ -67,6 +68,7 @@ pub struct ServiceSpec {
     /// Placement constraints such as `node.labels.devq.enabled==true`.
     pub constraints: Vec<String>,
     pub secrets: Vec<SecretMount>,
+    pub gpus: u32,
 }
 
 impl ServiceSpec {
@@ -147,6 +149,8 @@ pub struct ServiceObservation {
     pub message: Option<String>,
     /// `None` when the manager cannot tell.
     pub oom_killed: Option<bool>,
+    #[serde(default)]
+    pub gpus: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

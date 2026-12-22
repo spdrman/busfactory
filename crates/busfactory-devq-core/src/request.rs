@@ -14,6 +14,7 @@ pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
 pub const MAX_REQUIRES: usize = 16;
+pub const MAX_GPUS: u32 = 8;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
 
@@ -110,6 +111,12 @@ pub struct JobRequest {
     pub priority: Priority,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gpus: u32,
+}
+
+pub fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn dot() -> String {

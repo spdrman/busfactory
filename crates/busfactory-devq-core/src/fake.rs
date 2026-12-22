@@ -36,6 +36,7 @@ struct Service {
     exit_code: Option<i32>,
     oom: Option<bool>,
     logs: Vec<LogChunk>,
+    assigned_gpus: Vec<String>,
 }
 
 impl State {
@@ -115,6 +116,7 @@ impl State {
                 _ => None,
             },
             oom_killed: s.oom,
+            gpus: s.assigned_gpus.clone(),
         }
     }
 }
@@ -157,8 +159,22 @@ impl FakeBackend {
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
             labels: Vec::new(),
+            gpus: Default::default(),
         });
         state.place();
+    }
+
+    pub fn set_gpus(&self, id: &str, total: u32) {
+        let mut state = self.lock();
+        if let Some(w) = state.workers.iter_mut().find(|w| w.id == id) {
+            w.gpus.total = total;
+        }
+    }
+
+    pub fn assign_gpus(&self, name: &str, gpus: &[&str]) {
+        if let Some(s) = self.lock().services.get_mut(name) {
+            s.assigned_gpus = gpus.iter().map(|g| (*g).into()).collect();
+        }
     }
 
     pub fn set_unavailable(&self, unavailable: bool) {
@@ -262,6 +278,7 @@ impl Backend for FakeBackend {
                 exit_code: None,
                 oom: None,
                 logs: Vec::new(),
+                assigned_gpus: Vec::new(),
             },
         );
         state.place();

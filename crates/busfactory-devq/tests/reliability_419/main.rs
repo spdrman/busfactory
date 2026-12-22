@@ -58,6 +58,7 @@ fn worker(id: &str, total: ResourceRequest) -> WorkerInfo {
         reserved: None,
         observed_at_ms: 0,
         labels: Vec::new(),
+        gpus: Default::default(),
     }
 }
 
@@ -87,6 +88,7 @@ fn service() -> ServiceSpec {
         platform: Platform::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        gpus: 0,
     }
 }
 

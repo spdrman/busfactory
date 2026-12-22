@@ -42,6 +42,22 @@ pub struct WorkerInfo {
     pub observed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Gpus::is_none")]
+    pub gpus: Gpus,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Gpus {
+    pub total: u32,
+    pub reserved: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+impl Gpus {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl WorkerInfo {

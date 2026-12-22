@@ -165,6 +165,7 @@ fn observation(
         message,
         // The flag stays on the worker; the runner reads it there (#416).
         oom_killed: None,
+        gpus: Vec::new(),
     }
 }
 
@@ -491,6 +492,7 @@ impl SwarmBackend {
                     reserved: Some(reserved),
                     observed_at_ms: now,
                     labels: Vec::new(),
+                    gpus: Default::default(),
                     id,
                 };
                 Some((worker, why))
