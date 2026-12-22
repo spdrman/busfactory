@@ -323,7 +323,7 @@ async fn setting_a_role_keeps_who_and_why_writes_the_audit_and_leaves_other_node
     assert_eq!(role_of(&rig, "MARS"), Some(Role::Worker));
     assert_eq!(role_of(&rig, "HIGARA"), None);
     let member = rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname == "MARS").unwrap();
-    assert_eq!((member.standing, member.actor.as_str()), (Standing::In, "rom"));
+    assert_eq!((member.standing, member.actor.as_str()), (Standing::In, "coordinator"));
     let trail: Vec<String> = rig
         .coordinator
         .audit_since(0)

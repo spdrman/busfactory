@@ -53,6 +53,7 @@ impl Coordinator {
             .map(|m| m.hostname)
             .collect();
         let config = self.config();
+        self.backend.set_node_roles(config.node_roles().collect());
         let (control, rest): (Vec<WorkerInfo>, Vec<WorkerInfo>) = workers.iter().cloned().partition(|w| config.is_control(w));
         let mut drifting: Vec<(String, bool, bool)> = labels_to_restore(&self.expected(), &rest)
             .into_iter()

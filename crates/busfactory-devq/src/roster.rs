@@ -2,6 +2,8 @@ use busfactory_devq_core::DevqError;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
+use busfactory_devq_core::config::Role;
+
 use crate::audit;
 use crate::store::{int, internal};
 
@@ -38,6 +40,7 @@ pub struct Member {
     pub why: String,
     pub actor: String,
     pub at_ms: u64,
+    pub role: Option<Role>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -46,9 +49,15 @@ pub struct NodeChange {
     pub why: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RoleChange {
+    pub role: Role,
+    pub why: String,
+}
+
 pub fn all(db: &Connection) -> Result<Vec<Member>, DevqError> {
     let mut statement = db
-        .prepare("SELECT hostname, standing, why, actor, at_ms FROM roster ORDER BY hostname")
+        .prepare("SELECT hostname, standing, why, actor, at_ms, role FROM roster ORDER BY hostname")
         .map_err(internal)?;
     let rows = statement
         .query_map([], |r| {
@@ -62,6 +71,11 @@ pub fn all(db: &Connection) -> Result<Vec<Member>, DevqError> {
                 why: r.get(2)?,
                 actor: r.get(3)?,
                 at_ms: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+                role: match r.get::<_, Option<String>>(5)?.as_deref() {
+                    Some("control") => Some(Role::Control),
+                    Some("worker") => Some(Role::Worker),
+                    _ => None,
+                },
             })
         })
         .map_err(internal)?;
@@ -112,6 +126,24 @@ pub fn set(
         hostname,
         serde_json::json!({ "standing": standing.as_str(), "why": why }),
     )
+}
+
+pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChange, actor: &str) -> Result<(), DevqError> {
+    let role = match change.role {
+        Role::Control => "control",
+        Role::Worker => "worker",
+    };
+    db.execute(
+        "INSERT INTO roster (hostname, standing, why, actor, at_ms, role) VALUES (?1, 'out', ?2, ?3, ?4, ?5)
+         ON CONFLICT(hostname) DO UPDATE SET role = excluded.role",
+        params![hostname, change.why, actor, int(now_ms), role],
+    )
+    .map_err(internal)?;
+    audit::record(db, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))
+}
+
+pub fn roles(members: &[Member]) -> impl Iterator<Item = (String, Role)> + '_ {
+    members.iter().filter_map(|m| Some((m.hostname.clone(), m.role?)))
 }
 
 pub fn config_differences(members: &[Member], expected: &[String]) -> Vec<String> {
