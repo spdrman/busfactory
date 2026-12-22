@@ -54,7 +54,12 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
     };
     let (code, ()) = tokio::join!(
         run_with(
-            Action::Wait { job, timeout: None },
+            Action::Wait {
+                jobs: vec![job],
+                any: false,
+                all: false,
+                timeout: None,
+            },
             &config,
             &client,
             false,
