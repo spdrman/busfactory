@@ -59,6 +59,8 @@ fn pool(worker_url: Option<&str>) -> Pool {
             memory: "1GiB".into(),
             execution_timeout_seconds: 600,
             image: None,
+            reserve_memory: None,
+            requires: Vec::new(),
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },
     );
@@ -171,6 +173,7 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
             nano_cpus: 1_000_000_000,
             memory_bytes: GIB,
         },
+        reserve_memory_bytes: None,
         pids_limit: 64,
         platform: Default::default(),
         constraints: Vec::new(),

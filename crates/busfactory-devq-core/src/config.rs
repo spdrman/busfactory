@@ -200,6 +200,7 @@ pub struct Profile {
     pub image: Option<String>,
     #[serde(default)]
     pub caches: Vec<String>,
+    #[serde(default)]
     pub requires: Vec<String>,
 }
 
