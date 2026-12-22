@@ -118,6 +118,10 @@ pub struct HttpClient {
     token: String,
 }
 
+pub fn coordinator_url(config: &DevqConfig, _env: Option<&str>) -> (String, &'static str) {
+    (config.client.url.clone(), "config")
+}
+
 fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
 }
