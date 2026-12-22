@@ -295,7 +295,7 @@ struct DrillRecord {
     last_passing_ms: Option<u64>,
 }
 
-fn set_aside(path: &Path) -> Result<(), DevqError> {
+pub(crate) fn set_aside(path: &Path) -> Result<(), DevqError> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

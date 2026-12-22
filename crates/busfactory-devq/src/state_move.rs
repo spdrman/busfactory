@@ -1,9 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::{DevqError, ErrorCode};
+use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::outcome::exit;
+use busfactory_devq_core::{DevqError, ErrorCode, JobState};
+use rusqlite::Connection;
 
 use crate::store;
+
+const BLOB_DIRS: [&str; 4] = ["snapshots", "artifacts", "staging", "logs"];
+const JOURNAL_FILES: [&str; 3] = ["journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm"];
 
 #[derive(Debug)]
 pub struct Moved {
@@ -11,26 +16,225 @@ pub struct Moved {
     pub attempts: u64,
 }
 
-pub fn run(config: Option<&Path>, _to: &Path, _blobs: Option<&Path>, _json: bool) -> u8 {
-    let _ = config;
-    busfactory_devq_core::outcome::exit::NOT_BUILT
+fn fail(message: impl Into<String>) -> DevqError {
+    DevqError::new(ErrorCode::InvalidConfig, message)
+}
+
+fn io(what: &str, e: impl std::fmt::Display) -> DevqError {
+    fail(format!("{what}: {e}"))
+}
+
+fn count(db: &Connection, table: &str) -> Result<u64, DevqError> {
+    db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get::<_, i64>(0))
+        .map(|n| u64::try_from(n).unwrap_or(0))
+        .map_err(|e| io("journal", e))
+}
+
+fn running_attempts(db: &Connection) -> Result<u64, DevqError> {
+    let live: Vec<String> = JobState::ALL
+        .iter()
+        .filter(|state| !state.is_terminal())
+        .map(|state| format!("'{}'", state.as_str()))
+        .collect();
+    db.query_row(
+        &format!("SELECT COUNT(*) FROM attempts WHERE gone = 0 AND state IN ({})", live.join(",")),
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| u64::try_from(n).unwrap_or(0))
+    .map_err(|e| io("journal", e))
+}
+
+fn require_empty(dir: &Path) -> Result<(), DevqError> {
+    let occupied = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some());
+    if occupied {
+        return Err(fail(format!("{} is not empty, move to a directory that holds nothing", dir.display())));
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<u64, DevqError> {
+    std::fs::create_dir_all(to).map_err(|e| io(&to.display().to_string(), e))?;
+    let mut files = 0;
+    for entry in std::fs::read_dir(from).map_err(|e| io(&from.display().to_string(), e))? {
+        let entry = entry.map_err(|e| io(&from.display().to_string(), e))?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type().map_err(|e| io(&from.display().to_string(), e))?;
+        if kind.is_dir() {
+            files += copy_tree(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target).map_err(|e| io(&target.display().to_string(), e))?;
+            files += 1;
+        }
+    }
+    Ok(files)
+}
+
+fn count_files(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|entry| match entry.file_type() {
+                Ok(kind) if kind.is_dir() => count_files(&entry.path()),
+                Ok(kind) if kind.is_file() => 1,
+                _ => 0,
+            })
+            .sum()
+    })
+}
+
+fn point_config(config: &Path, state_dir: &Path, blob_dir: Option<&Path>) -> Result<(), DevqError> {
+    let text = std::fs::read_to_string(config).map_err(|e| io(&config.display().to_string(), e))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| io("config", e))?;
+    let server = doc
+        .entry("server")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| fail("server is not a table"))?;
+    server["state_dir"] = toml_edit::value(state_dir.to_string_lossy().as_ref());
+    if let Some(blob_dir) = blob_dir {
+        server["blob_dir"] = toml_edit::value(blob_dir.to_string_lossy().as_ref());
+    }
+    let written = doc.to_string();
+    DevqConfig::parse(&written)?;
+    let staged = config.with_extension("toml.moving");
+    std::fs::write(&staged, written).map_err(|e| io(&staged.display().to_string(), e))?;
+    std::fs::rename(&staged, config).map_err(|e| io(&config.display().to_string(), e))
 }
 
 pub fn move_state(
-    _config: &Path,
-    _to: &Path,
-    _blobs: Option<&Path>,
-    _now_ms: u64,
-    _actor: &str,
+    config_path: &Path,
+    to: &Path,
+    blobs: Option<&Path>,
+    now_ms: u64,
+    actor: &str,
 ) -> Result<Moved, DevqError> {
-    Err(DevqError::new(ErrorCode::Internal, "state move is not built"))
+    let config = DevqConfig::load(Some(config_path))?;
+    let old_state = config.server.state_dir.clone();
+    let old_blobs = config.server.blob_dir().to_path_buf();
+    let to = std::path::absolute(to).map_err(|e| io("--to", e))?;
+    let new_blobs = blobs
+        .map(|blobs| std::path::absolute(blobs).map_err(|e| io("--blobs", e)))
+        .transpose()?;
+    let moves_blobs = new_blobs.is_some() || config.server.blob_dir.is_none();
+    let blob_target = new_blobs.clone().unwrap_or_else(|| to.clone());
+
+    let journal = old_state.join("journal.sqlite");
+    let source = Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| io(&journal.display().to_string(), e))?;
+    source.busy_timeout(std::time::Duration::from_secs(30)).map_err(|e| io("journal", e))?;
+    let running = running_attempts(&source)?;
+    if running > 0 {
+        return Err(fail(format!(
+            "{running} attempt(s) are still running or waiting, wait for them to finish and stop the coordinator first"
+        )));
+    }
+    require_empty(&to)?;
+    if moves_blobs && blob_target != to {
+        require_empty(&blob_target)?;
+    }
+    let pool: String = source
+        .query_row("SELECT value FROM meta WHERE key = 'pool'", [], |r| r.get(0))
+        .map_err(|e| io("journal", e))?;
+    let (jobs, attempts) = (count(&source, "jobs")?, count(&source, "attempts")?);
+
+    std::fs::create_dir_all(&to).map_err(|e| io(&to.display().to_string(), e))?;
+    source
+        .execute("VACUUM INTO ?1", [to.join("journal.sqlite").to_string_lossy().as_ref()])
+        .map_err(|e| io("journal copy", e))?;
+    drop(source);
+    for entry in std::fs::read_dir(&old_state).map_err(|e| io(&old_state.display().to_string(), e))? {
+        let entry = entry.map_err(|e| io(&old_state.display().to_string(), e))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if JOURNAL_FILES.contains(&name.as_str()) || BLOB_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        let target = to.join(&name);
+        let kind = entry.file_type().map_err(|e| io(&name, e))?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target).map_err(|e| io(&name, e))?;
+        }
+    }
+    if moves_blobs {
+        for sub in BLOB_DIRS {
+            let from = old_blobs.join(sub);
+            if from.is_dir() {
+                let copied = copy_tree(&from, &blob_target.join(sub))?;
+                let expected = count_files(&from);
+                if copied != expected {
+                    return Err(fail(format!("{sub}: copied {copied} files, the source has {expected}")));
+                }
+            }
+        }
+    }
+
+    let db = store::open(&to.join("journal.sqlite"), &pool)?;
+    let (copied_jobs, copied_attempts) = (count(&db, "jobs")?, count(&db, "attempts")?);
+    if (copied_jobs, copied_attempts) != (jobs, attempts) {
+        return Err(fail(format!(
+            "the copy holds {copied_jobs} jobs and {copied_attempts} attempts, the journal had {jobs} and {attempts}; nothing was switched"
+        )));
+    }
+    crate::audit::record(
+        &db,
+        now_ms,
+        actor,
+        "state-move",
+        &to.display().to_string(),
+        serde_json::json!({
+            "from": old_state.display().to_string(),
+            "to": to.display().to_string(),
+            "blobs": moves_blobs.then(|| blob_target.display().to_string()),
+            "jobs": jobs,
+            "attempts": attempts,
+        }),
+    )?;
+    drop(db);
+
+    point_config(config_path, &to, new_blobs.as_deref())?;
+    if moves_blobs && !old_blobs.starts_with(&old_state) && old_blobs != old_state {
+        crate::backup::set_aside(&old_blobs)?;
+    }
+    crate::backup::set_aside(&old_state)?;
+    Ok(Moved { jobs, attempts })
+}
+
+pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -> u8 {
+    let Some(path) = discover(config) else {
+        eprintln!("devq: no config file found, pass --config");
+        return exit::VALIDATION;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    match move_state(&path, to, blobs, now, &crate::audit::current_actor()) {
+        Ok(moved) if json => {
+            println!("{}", serde_json::json!({"jobs": moved.jobs, "attempts": moved.attempts}));
+            0
+        }
+        Ok(moved) => {
+            println!(
+                "moved {} jobs and {} attempts to {}; the old directory is kept as .superseded, start the coordinator again",
+                moved.jobs,
+                moved.attempts,
+                to.display()
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("devq: {}", e.message);
+            exit::VALIDATION
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rusqlite::params;
-    use std::path::Path;
+    use std::path::PathBuf;
 
     const POOL: &str = "lab";
 
