@@ -484,6 +484,9 @@ fn a_pool_with_nothing_degraded_has_no_banner_599() {
     let mut r = open((120, 40), Theme::recording());
     show(&mut r, pool());
     assert!(!r.text().contains("POOL DEGRADED"));
+}
+
+#[test]
 fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
     let mut r = open((120, 40), Theme::recording());
     let mut p = pool();

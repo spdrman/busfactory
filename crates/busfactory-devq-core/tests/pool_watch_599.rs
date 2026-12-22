@@ -15,6 +15,11 @@ fn worker(host: &str, availability: Availability, reasons: &[&str]) -> WorkerInf
         total: ResourceRequest::default(),
         reserved: None,
         observed_at_ms: 0,
+        labels: Vec::new(),
+        load: None,
+        held_back: None,
+        guard: None,
+        hosts_coordinator: false,
     }
 }
 
