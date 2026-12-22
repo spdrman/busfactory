@@ -555,6 +555,15 @@ impl Coordinator {
             .await;
         if let Err(e) = stopped {
             tracing::warn!(job = %job, error = %e, "settling a forced cancel the backend could not confirm");
+            for left in self.backend.leftovers().await.unwrap_or_default() {
+                if left.service != name {
+                    continue;
+                }
+                match self.backend.remove_container(&left.worker, &left.container).await {
+                    Ok(()) => tracing::info!(job = %job, worker = %left.worker, "removed the leftover container"),
+                    Err(e) => tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container"),
+                }
+            }
             self.settle_cancel(&lock(&self.db), &status, &name)?;
         }
         self.wake.notify_one();

@@ -19,7 +19,7 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    LogsOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
@@ -757,6 +757,32 @@ impl Backend for SwarmBackend {
 
     /// Succeeds only once the manager has no task record left, which is when the container is
     /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
+    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+        let Some(host) = self.engines.get(worker) else {
+            return Err(BackendError::new(
+                BackendErrorKind::Rejected,
+                format!("pool.node_engines has no address for {worker}"),
+            ));
+        };
+        let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
+        let found = engine
+            .inspect_container(container, None)
+            .await
+            .map_err(unavailable("inspect the container"))?;
+        let labels = found.config.and_then(|c| c.labels);
+        if !self.ours(labels.as_ref()) {
+            return Err(BackendError::new(
+                BackendErrorKind::NotOwned,
+                format!("{container} is not this pool's container; it was left alone"),
+            ));
+        }
+        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+        engine
+            .remove_container(container, Some(options))
+            .await
+            .map_err(unavailable("remove the container"))
+    }
+
     async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
         let docker = self.docker().await?;
         let live: HashSet<String> = docker
