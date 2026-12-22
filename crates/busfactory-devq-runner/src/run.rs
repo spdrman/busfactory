@@ -89,6 +89,7 @@ pub async fn attempt() -> Result<u8, String> {
             .collect(),
         oom_killed: false,
         peak_memory_bytes: None,
+        cpu_usec: None,
         message: None,
         collection_error: None,
     };
@@ -108,6 +109,7 @@ pub async fn attempt() -> Result<u8, String> {
         }
         Some(Ok(())) => {
             let oom_before = oom_kills();
+            let cpu_before = cpu_usec();
             match spawn(&manifest, &dir, &source) {
                 Err(message) => {
                     report.termination = Termination::SpawnFailed;
@@ -165,6 +167,9 @@ pub async fn attempt() -> Result<u8, String> {
             }
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
+            report.cpu_usec = cpu_usec()
+                .zip(cpu_before)
+                .map(|(after, before)| after.saturating_sub(before));
             // Not after a stop from outside: there is no time left to send anything.
             if matches!(
                 report.termination,
@@ -560,6 +565,18 @@ fn peak_memory() -> Option<u64> {
     let path = std::env::var_os("DEVQ_MEMORY_PEAK")
         .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn cpu_usec() -> Option<u64> {
+    let path =
+        std::env::var_os("DEVQ_CPU_STAT").unwrap_or_else(|| "/sys/fs/cgroup/cpu.stat".into());
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("usage_usec "))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn now_ms() -> u64 {

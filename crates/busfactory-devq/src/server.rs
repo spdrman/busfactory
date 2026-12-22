@@ -12,6 +12,7 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -188,6 +189,14 @@ fn ok(body: &impl Serialize) -> Result<Reply, DevqError> {
     Ok(json(StatusCode::OK, body))
 }
 
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DevqError> + Send + 'static,
+) -> Result<T, DevqError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| DevqError::new(ErrorCode::Internal, format!("journal task: {e}")))?
+}
+
 fn status_of(code: ErrorCode) -> StatusCode {
     use ErrorCode as E;
     match code {
@@ -283,6 +292,17 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::POST, ["v1", "workers", node, "load"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(
+                        ErrorCode::PermissionDenied,
+                        "only an operator token reports a node's load",
+                    ));
+                }
+                let load: NodeLoad = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.report_load(node, load);
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
                 ErrorCode::PermissionDenied,
                 "the pool status and metrics are for operators",
@@ -311,7 +331,8 @@ impl Api {
             }
             (&Method::POST, ["v1", "jobs"]) => {
                 let body: JobRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                ok(&c.submit(&who, &body)?)
+                let coordinator = c.clone();
+                ok(&blocking(move || coordinator.submit(&who, &body)).await?)
             }
             (&Method::GET, ["v1", "jobs"]) => {
                 let list = ListQuery {
@@ -334,11 +355,18 @@ impl Api {
                     .map_or(MAX_LOG_PAGE_BYTES, |n| u32::try_from(n).unwrap_or(u32::MAX));
                 ok(&c.logs(&who, job(id)?, cursor, max).await?)
             }
-            (&Method::POST, ["v1", "jobs", id, "cancel"]) => ok(&c.cancel(&who, job(id)?)?),
+            (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
+                let (coordinator, id) = (c.clone(), job(id)?);
+                ok(&blocking(move || coordinator.cancel(&who, id)).await?)
+            }
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                ok(&c.retry(&who, id, body.acknowledge_unknown)?)
+                let coordinator = c.clone();
+                ok(
+                    &blocking(move || coordinator.retry(&who, id, body.acknowledge_unknown))
+                        .await?,
+                )
             }
             (&Method::GET, ["v1", "jobs", id, "artifacts"]) => ok(&c.artifacts(&who, job(id)?)?),
             (&Method::GET, ["v1", "jobs", id, "artifacts", artifact]) => {
@@ -383,13 +411,15 @@ impl Api {
             (&Method::POST, ["logs"]) => {
                 let chunks: Vec<LogChunk> =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
-                c.runner_logs(&job, &chunks)?;
+                let coordinator = c.clone();
+                blocking(move || coordinator.runner_logs(&job, &chunks)).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::POST, ["report"]) => {
                 let report: FinalReport =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
-                c.runner_report(&job, &report)?;
+                let coordinator = c.clone();
+                blocking(move || coordinator.runner_report(&job, &report)).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::PUT, ["artifacts", digest]) => {

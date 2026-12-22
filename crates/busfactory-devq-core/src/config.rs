@@ -13,8 +13,10 @@ use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
-use crate::worker::Platform;
+use crate::resources::{
+    format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
+use crate::worker::{NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -42,6 +44,24 @@ pub struct Pool {
     pub node_label: String,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub max_memory_overcommit: f64,
+    pub manager_takes_jobs: bool,
+    pub max_cpu_pressure: u32,
+    pub max_io_pressure: u32,
+    pub max_memory_pressure: u32,
+}
+
+impl Pool {
+    pub fn holds_back(&self, load: &NodeLoad) -> Option<String> {
+        [
+            ("io", load.io_pct, self.max_io_pressure),
+            ("cpu", load.cpu_pct, self.max_cpu_pressure),
+            ("memory", load.memory_pct, self.max_memory_pressure),
+        ]
+        .into_iter()
+        .find(|(_, now, limit)| now > limit)
+        .map(|(what, now, _)| format!("{what} pressure {now}%"))
+    }
 }
 
 impl Default for Pool {
@@ -51,6 +71,11 @@ impl Default for Pool {
             node_label: "devq.enabled=true".into(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            max_memory_overcommit: 1.0,
+            manager_takes_jobs: true,
+            max_cpu_pressure: 80,
+            max_io_pressure: 30,
+            max_memory_pressure: 30,
         }
     }
 }
@@ -70,6 +95,14 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub reserve: Option<Reserve>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reserve {
+    pub cpu: String,
+    pub memory: String,
 }
 
 impl Default for Server {
@@ -82,6 +115,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            reserve: None,
         }
     }
 }
@@ -152,6 +186,8 @@ pub struct Profile {
     #[serde(deserialize_with = "cpu_text")]
     pub cpu: String,
     pub memory: String,
+    #[serde(default)]
+    pub reserve_memory: Option<String>,
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
@@ -254,6 +290,33 @@ pub fn discover(flag: Option<&Path>) -> Option<PathBuf> {
     config_path(flag, var(CONFIG_ENV).as_deref(), home.as_deref())
 }
 
+const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
+    ("lint", "1", "2GiB", 10),
+    ("unit-test", "2", "4GiB", 30),
+    ("build", "4", "8GiB", 45),
+    ("integration", "4", "8GiB", 45),
+    ("e2e", "4", "8GiB", 60),
+    ("release-build", "8", "16GiB", 90),
+];
+
+fn check_reserve(memory: u64, reserve: u64, overcommit: f64) -> Result<(), DevqError> {
+    if reserve > memory {
+        return Err(DevqError::new(
+            ErrorCode::InvalidResourceRequest,
+            format!("reserve_memory {reserve} is above the memory limit {memory}"),
+        ));
+    }
+    if (reserve as f64) * overcommit < memory as f64 {
+        return Err(DevqError::new(
+            ErrorCode::InvalidResourceRequest,
+            format!(
+                "reserve_memory {reserve} against a limit of {memory} is deeper than pool.max_memory_overcommit {overcommit} allows"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
 }
@@ -323,6 +386,13 @@ impl DevqConfig {
                 )));
             }
         }
+        self.server_reserve()?;
+        let overcommit = self.pool.max_memory_overcommit;
+        if !overcommit.is_finite() || overcommit < 1.0 {
+            return Err(invalid(
+                "pool.max_memory_overcommit must be a number of at least 1".into(),
+            ));
+        }
         let cap = self.cap()?;
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
@@ -358,6 +428,10 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(reserve) = &profile.reserve_memory {
+                let reserve = parse_bytes(reserve).map_err(at)?;
+                check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
+            }
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
                 return Err(invalid(format!(
                     "profiles.{name}: needs a lower case name and a positive timeout"
@@ -365,6 +439,17 @@ impl DevqConfig {
             }
         }
         Ok(())
+    }
+
+    pub fn server_reserve(&self) -> Result<Option<ResourceRequest>, DevqError> {
+        self.server
+            .reserve
+            .as_ref()
+            .map(|r| {
+                ResourceRequest::parse(&r.cpu, &r.memory)
+                    .map_err(|e| invalid(format!("server.reserve: {e}")))
+            })
+            .transpose()
     }
 
     /// The per-job resource ceiling.
@@ -379,15 +464,6 @@ impl DevqConfig {
 
     /// A profile of this config, else the built-in one.
     pub fn profile(&self, name: &str) -> Result<Profile, DevqError> {
-        // The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
-        const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
-            ("lint", "1", "2GiB", 10),
-            ("unit-test", "2", "4GiB", 30),
-            ("build", "4", "8GiB", 45),
-            ("integration", "4", "8GiB", 45),
-            ("e2e", "4", "16GiB", 60),
-            ("release-build", "8", "16GiB", 90),
-        ];
         if let Some(p) = self.profiles.get(name) {
             return Ok(p.clone());
         }
@@ -397,6 +473,7 @@ impl DevqConfig {
             .map(|&(_, cpu, memory, minutes)| Profile {
                 cpu: cpu.into(),
                 memory: memory.into(),
+                reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
             })
@@ -410,6 +487,66 @@ impl DevqConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn manager_guard_warning(&self, nodes: &[WorkerInfo]) -> Option<String> {
+        const PLAIN_GUARD_CPUS: u64 = NANOS_PER_CPU;
+        const PLAIN_GUARD_BYTES: u64 = 4 << 30;
+        if !self.pool.manager_takes_jobs || self.server.reserve.is_some() {
+            return None;
+        }
+        nodes
+            .iter()
+            .filter(|n| n.eligible && n.hosts_coordinator)
+            .find_map(|n| {
+                let guard = n.guard?;
+                (guard.nano_cpus <= PLAIN_GUARD_CPUS && guard.memory_bytes <= PLAIN_GUARD_BYTES)
+                    .then(|| {
+                        format!(
+                            "{} runs the coordinator and takes jobs, but its guard ({} cpu, {}) is no bigger than a plain worker's: set server.reserve, or pool.manager_takes_jobs = false",
+                            n.hostname,
+                            format_cpu(guard.nano_cpus),
+                            format_bytes(guard.memory_bytes)
+                        )
+                    })
+            })
+    }
+
+    pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {
+        const GIB: f64 = (1u64 << 30) as f64;
+        const SLACK: f64 = 1.5;
+        let per_cpu = |r: &ResourceRequest| {
+            r.memory_bytes as f64 / GIB / (r.nano_cpus as f64 / NANOS_PER_CPU as f64)
+        };
+        let shapes: Vec<f64> = nodes
+            .iter()
+            .filter(|n| n.eligible && n.total.nano_cpus > 0)
+            .map(|n| per_cpu(&n.total))
+            .collect();
+        if shapes.is_empty() {
+            return Vec::new();
+        }
+        let roomiest = shapes.iter().copied().fold(0.0, f64::max);
+        let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
+        names.extend(self.profiles.keys().map(String::as_str));
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let profile = self.profile(name).ok()?;
+                let mut asks = ResourceRequest::parse(&profile.cpu, &profile.memory).ok()?;
+                if let Some(reserve) = profile.reserve_memory.as_deref().and_then(|r| parse_bytes(r).ok()) {
+                    asks.memory_bytes = reserve;
+                }
+                let ratio = per_cpu(&asks);
+                (ratio > roomiest * SLACK).then(|| {
+                    format!(
+                        "profile {name:?} reserves {ratio:.1} GiB per CPU and no eligible node offers more than {roomiest:.1} GiB per CPU, so its CPUs will sit idle"
+                    )
+                })
+            })
+            .collect()
     }
 
     /// What a client sends: the profile with the flags laid over it, then checked.
@@ -462,6 +599,11 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            reserve_memory_bytes: profile
+                .as_ref()
+                .and_then(|p| p.reserve_memory.as_deref())
+                .map(parse_bytes)
+                .transpose()?,
         };
         request.check()?;
         Ok(request)
@@ -495,6 +637,13 @@ impl DevqConfig {
             ));
         }
         request.resources.check_cap(&self.cap()?)?;
+        if let Some(reserve) = request.reserve_memory_bytes {
+            check_reserve(
+                request.resources.memory_bytes,
+                reserve,
+                self.pool.max_memory_overcommit,
+            )?;
+        }
         if request.execution_timeout_seconds > self.limits.max_execution_timeout_seconds {
             return Err(DevqError::new(
                 ErrorCode::ResourceCapExceeded,
