@@ -108,6 +108,10 @@ const MIGRATIONS: &[&str] = &["
 ", "
     ALTER TABLE attempts ADD COLUMN intent TEXT;
     CREATE TABLE cooling (worker TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
+", "
+    ALTER TABLE attempts ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
+    ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.

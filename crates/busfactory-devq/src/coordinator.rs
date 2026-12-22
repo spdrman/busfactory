@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -62,6 +62,8 @@ const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
 
 type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
+const AUTO_RETRY_BASE_MS: i64 = 30_000;
+const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
 
 
@@ -611,6 +613,10 @@ impl Coordinator {
         let now = int(self.clock.now_ms());
         let started = matches!(next, JobState::Running | JobState::Collecting).then_some(now);
         let finished = next.is_terminal().then_some(now);
+        let ran_out = change
+            .outcome
+            .as_ref()
+            .is_some_and(|o| o.error_code == Some(ErrorCode::ExecutionTimeout));
         let outcome = change
             .outcome
             .map(|o| serde_json::to_string(&o))
@@ -655,8 +661,95 @@ impl Coordinator {
                 r.get(0)
             })
             .map_err(internal)?;
+        if moves && (next == JobState::InfrastructureFailed || (next == JobState::TimedOut && ran_out)) {
+            self.retry_automatically(db, &id, next)?;
+        }
         self.touch(job.parse::<JobId>()?);
         Ok(moves)
+    }
+
+    fn retry_automatically(
+        &self,
+        db: &Connection,
+        attempt: &str,
+        ended: JobState,
+    ) -> Result<(), DevqError> {
+        let (job, number, worker, request): (String, u32, Option<String>, String) = db
+            .query_row(
+                "SELECT a.job_id, a.number, a.worker_id, j.request
+                 FROM attempts a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?1",
+                [attempt],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(internal)?;
+        let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+        if ended == JobState::TimedOut && !request.retry_on_timeout {
+            return Ok(());
+        }
+        let limits = &self.config.limits;
+        let budget = request.retries.min(limits.max_auto_retries);
+        let used: u32 = db
+            .query_row(
+                "SELECT COUNT(*) FROM attempts WHERE job_id = ?1 AND auto = 1",
+                [&job],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if used >= budget || number >= MAX_ATTEMPTS {
+            return Ok(());
+        }
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
+            if !snapshot_known(db, digest)? {
+                return Ok(());
+            }
+        }
+        let now = int(self.clock.now_ms());
+        let delay = AUTO_RETRY_BASE_MS << used.min(10);
+        let jitter = attempt.bytes().map(i64::from).sum::<i64>() % (delay / 5);
+        let mut not_before = now + delay + jitter;
+        let mut reason = format!(
+            "attempt {} of {}, an automatic retry after {}",
+            number + 1,
+            budget + 1,
+            ended.as_str()
+        );
+        let mut recent: Vec<i64> = db
+            .prepare("SELECT created_ms FROM attempts WHERE auto = 1 AND created_ms > ?1 ORDER BY created_ms")
+            .map_err(internal)?
+            .query_map([now - AUTO_RETRY_WINDOW_MS], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?;
+        let per_hour = limits.max_auto_retries_per_hour as usize;
+        if recent.len() >= per_hour {
+            recent.reverse();
+            let frees = recent
+                .get(per_hour.saturating_sub(1))
+                .map_or(now, |oldest| oldest + AUTO_RETRY_WINDOW_MS);
+            not_before = not_before.max(frees);
+            reason.push_str(&format!(
+                "; {RETRY_BRAKE_REASON} {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
+            ));
+        }
+        let next = self.insert_attempt(db, job.parse()?, number + 1)?;
+        db.execute(
+            "UPDATE attempts SET auto = 1, not_before_ms = ?2, avoid_worker = ?3, reason = ?4 WHERE id = ?1",
+            params![next.to_string(), not_before, worker, reason],
+        )
+        .map_err(internal)?;
+        db.execute(
+            "UPDATE events SET reason = ?2 WHERE attempt_id = ?1 AND state = 'queued'",
+            params![next.to_string(), reason],
+        )
+        .map_err(internal)?;
+        db.execute(
+            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+            [&job, &next.to_string()],
+        )
+        .map_err(internal)?;
+        tracing::info!(job = %job, attempt = number + 1, "{reason}");
+        self.wake.notify_one();
+        Ok(())
     }
 
     fn insert_attempt(
@@ -2679,6 +2772,16 @@ impl Coordinator {
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
+            let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
+                .query_row(
+                    "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
+                    [job.attempt.id.to_string()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(internal)?;
+            if not_before.is_some_and(|until| until > int(now)) {
+                continue;
+            }
             if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
@@ -2708,9 +2811,12 @@ impl Coordinator {
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
                 })
                 .min_by_key(|(_, n)| {
-                    Reverse(
+                    (
+                        avoid.as_deref() == Some(n.id.as_str()),
+                        Reverse(
                         placement_score(&self.config.pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
+                        ),
                     )
                 })
                 .map(|(i, _)| i);

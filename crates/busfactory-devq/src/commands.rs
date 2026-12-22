@@ -1023,6 +1023,8 @@ async fn send_all(
         priority: job.priority,
         requires: job.requires,
         gpus: job.gpus,
+        retries: job.retries,
+        retry_on_timeout: job.retry_on.is_some(),
         env,
         artifacts: job
             .artifacts

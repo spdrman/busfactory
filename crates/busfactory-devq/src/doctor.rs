@@ -10,7 +10,7 @@ use std::time::Duration;
 use busfactory_devq_core::api::ListQuery;
 use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::config::{discover, DevqConfig, RETRY_BRAKE_REASON};
 use busfactory_devq_core::journal_disk;
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::{
@@ -110,6 +110,26 @@ fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
             )
         })
         .collect()
+}
+
+fn held_retries(jobs: &[JobStatus]) -> Option<Check> {
+    let held: Vec<String> = jobs
+        .iter()
+        .filter(|j| j.state == JobState::Queued)
+        .filter(|j| j.reason.as_deref().is_some_and(|r| r.contains(RETRY_BRAKE_REASON)))
+        .map(|j| j.id.to_string())
+        .collect();
+    (!held.is_empty()).then(|| {
+        check(
+            "automatic retries",
+            Verdict::Warn,
+            format!(
+                "the hourly brake (limits.max_auto_retries_per_hour) is holding {} retries back, which usually means a node or an image is failing jobs: {}",
+                held.len(),
+                held.join(", ")
+            ),
+        )
+    })
 }
 
 fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
@@ -270,6 +290,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
                     checks.extend(stuck(&jobs, now_ms, Duration::from_secs(600).as_millis() as u64));
+                    checks.extend(held_retries(&jobs));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
@@ -797,6 +818,18 @@ mod tests {
             .contains(&format!("busfactory --devq cancel --force {}", stuck_cancel.id)));
         assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
         assert!(found[1].detail.contains("starting"));
+    }
+
+    #[test]
+    fn a_tripped_retry_brake_is_a_warning_662() {
+        let mut held = job(JobState::Queued, 0);
+        held.reason = Some(format!("attempt 2 of 3; {RETRY_BRAKE_REASON} 20 automatic retries an hour"));
+        let plain = job(JobState::Queued, 0);
+        let warning = held_retries(&[held.clone(), plain.clone()]).unwrap();
+        assert!(warning.verdict == Verdict::Warn);
+        assert!(warning.detail.contains(&held.id.to_string()));
+        assert!(!warning.detail.contains(&plain.id.to_string()));
+        assert!(held_retries(&[plain]).is_none());
     }
 
     #[test]
