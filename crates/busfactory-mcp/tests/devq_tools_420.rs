@@ -587,3 +587,32 @@ fn submit_passes_a_priority_on_to_the_pool() {
     );
     assert!(refused.map_or(true, |res| res.is_error == Some(true)));
 }
+
+#[test]
+fn submit_passes_retries_and_retry_on_on_to_the_pool_662() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "again", "retries": 2, "retry_on": "timed_out"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["retries"], 2);
+    assert_eq!(status["request"]["retry_on_timeout"], true);
+    let plain = r.ok(
+        "devq_status",
+        json!({"job_id": r.submit("plain-retry")["job_id"]}),
+    );
+    assert!(plain["request"].get("retries").is_none());
+    assert!(plain["request"].get("retry_on_timeout").is_none());
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    assert_eq!(
+        submit.input_schema["properties"]["retry_on"]["enum"],
+        json!(["timed_out"])
+    );
+    let refused = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "retry_on": "failed"}),
+    );
+    assert!(refused.map_or(true, |res| res.is_error == Some(true)));
+}

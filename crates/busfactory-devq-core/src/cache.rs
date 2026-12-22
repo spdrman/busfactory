@@ -14,6 +14,8 @@ const SCCACHE_CACHE_SIZE: &str = "10G";
 pub struct CacheMount {
     pub volume: String,
     pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -60,6 +62,7 @@ pub fn plan(
     let mount = |cache: &str, part: &str, target: String| CacheMount {
         volume: format!("devq-cache-{owner}-{cache}{part}"),
         target,
+        options: None,
     };
     let mut mounts = Vec::new();
     let mut env = BTreeMap::new();

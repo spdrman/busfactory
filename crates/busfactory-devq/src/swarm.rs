@@ -13,7 +13,8 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
-    self, Limit, Mount, MountType, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState,
+    self, Limit, Mount, MountType, MountVolumeOptions, MountVolumeOptionsDriverConfig,
+    NodeSpecAvailabilityEnum, NodeState,
     ResourceObject, Service, ServiceSpecMode, ServiceSpecModeReplicatedJob, Task, TaskSpec,
     TaskSpecContainerSpec, TaskSpecContainerSpecFile, TaskSpecContainerSpecPrivileges,
     TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
@@ -21,12 +22,12 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_MANAGED, LABEL_POOL,
+    ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
@@ -34,6 +35,8 @@ use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
 use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
+
+const WORK_VOLUME_PREFIX: &str = "devq-work-";
 
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "devq.service";
@@ -49,6 +52,7 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     reserve: ResourceRequest,
@@ -267,6 +271,7 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            work_volumes: Mutex::default(),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
@@ -460,6 +465,46 @@ impl SwarmBackend {
                 return Err(failed(kind, &format!("create secret {}", mount.secret), &e));
             }
         }
+        Ok(())
+    }
+
+    async fn drop_work_volume(&self, name: &str) -> Result<(), BackendError> {
+        let pending = self
+            .work_volumes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned();
+        let Some((volume, node_ids)) = pending else {
+            return Ok(());
+        };
+        let hostnames: HashMap<String, String> = self
+            .docker()
+            .await?
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        for id in &node_ids {
+            let hostname = hostnames.get(id).unwrap_or(id);
+            let Some(host) = self.engines.get(hostname) else {
+                tracing::warn!(service = %name, node = %hostname, volume = %volume, "pool.node_engines has no address for the node, so its work volume stays");
+                continue;
+            };
+            let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
+            let options = RemoveVolumeOptionsBuilder::new().force(true).build();
+            match engine.remove_volume(&volume, Some(options)).await {
+                Ok(()) => {}
+                Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) => return Err(failed(BackendErrorKind::Unavailable, "remove the work volume", &e)),
+            }
+        }
+        self.work_volumes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
         Ok(())
     }
 
@@ -1017,8 +1062,22 @@ impl Backend for SwarmBackend {
                                     labels: Some(HashMap::from([
                                         (LABEL_MANAGED.to_string(), "true".to_string()),
                                         (LABEL_POOL.to_string(), self.pool.clone()),
-                                        ("devq.cache".to_string(), "true".to_string()),
+                                        (
+                                            if cache.volume.starts_with(WORK_VOLUME_PREFIX) {
+                                                "devq.work"
+                                            } else {
+                                                "devq.cache"
+                                            }
+                                            .to_string(),
+                                            "true".to_string(),
+                                        ),
                                     ])),
+                                    driver_config: cache.options.as_ref().map(|options| {
+                                        MountVolumeOptionsDriverConfig {
+                                            name: Some("local".into()),
+                                            options: Some(options.clone().into_iter().collect()),
+                                        }
+                                    }),
                                     ..Default::default()
                                 }),
                                 ..Default::default()
@@ -1320,6 +1379,13 @@ impl Backend for SwarmBackend {
                 ));
             }
             let tasks = self.tasks(service.id.as_deref()).await?;
+            if let Some(attempt) = labels_of(&service).and_then(|l| l.get(LABEL_ATTEMPT)) {
+                let node_ids: Vec<String> = tasks.iter().filter_map(|t| t.node_id.clone()).collect();
+                self.work_volumes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(name.to_string(), (format!("{WORK_VOLUME_PREFIX}{attempt}"), node_ids));
+            }
             let ready = self.ready_nodes().await?;
             let away: Vec<String> = tasks
                 .iter()
@@ -1380,6 +1446,7 @@ impl Backend for SwarmBackend {
             }
             doubtful.remove(name);
         }
+        self.drop_work_volume(name).await?;
         self.drop_secrets(name).await
     }
 }

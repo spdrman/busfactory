@@ -25,7 +25,7 @@ pub const GPU_RESOURCE: &str = "NVIDIA-GPU";
 /// Swarm stops service names at 63 characters; this is what is left for the pool name next to
 /// `devq-`, a 32 digit job id and `-a999`.
 pub const MAX_POOL_NAME: usize = 20;
-pub const MAX_ATTEMPTS: u32 = 999;
+pub const MAX_ATTEMPTS: u32 = 50;
 
 /// `devq-<pool>-<job>-a<attempt>`. Deterministic, so a crash after create is found again by name.
 /// The job id goes in without hyphens, because Swarm stops service names at 63 characters.

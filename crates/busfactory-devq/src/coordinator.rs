@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -62,6 +62,8 @@ const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
 
 type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
+const AUTO_RETRY_BASE_MS: i64 = 30_000;
+const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
 
 
@@ -92,15 +94,12 @@ pub struct Coordinator {
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
-    restarting: Mutex<HashSet<AttemptId>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
-    /// Attempts past their start deadline whose stop is not confirmed yet.
-    expiring: Mutex<HashSet<AttemptId>>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
@@ -260,9 +259,12 @@ impl Coordinator {
                 )
             })
         };
-        make(&dir.join("snapshots"))?;
-        make(&dir.join("staging"))?;
-        make(&dir.join("artifacts"))?;
+        make(dir)?;
+        let blobs = config.server.blob_dir();
+        make(&blobs.join("snapshots"))?;
+        make(&blobs.join("staging"))?;
+        make(&blobs.join("artifacts"))?;
+        make(&blobs.join("logs"))?;
         let mut locks = vec![exclusive(&dir.join("coordinator.lock"))?];
         if let Some(pool_locks) = pool_locks {
             make(pool_locks)?;
@@ -271,9 +273,10 @@ impl Coordinator {
             )?);
         }
         let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        store::clamp_logs(&db, blobs)?;
         let reader = store::open_reader(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
-        for left in std::fs::read_dir(dir.join("staging"))
+        for left in std::fs::read_dir(blobs.join("staging"))
             .into_iter()
             .flatten()
             .flatten()
@@ -314,6 +317,7 @@ impl Coordinator {
                 })
             })
             .transpose()?;
+        let cooling = store::cooling(&db, clock.now_ms())?;
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
@@ -338,13 +342,11 @@ impl Coordinator {
             seen_workers: Mutex::default(),
             gpu_reports: Mutex::default(),
             warned: Mutex::default(),
-            cooling: Mutex::default(),
+            cooling: Mutex::new(cooling),
             holding: Mutex::default(),
             pulls: Mutex::default(),
-            restarting: Mutex::default(),
             loads: Mutex::default(),
             reader: Mutex::new(reader),
-            expiring: Default::default(),
             janitor: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
@@ -470,6 +472,7 @@ impl Coordinator {
             return;
         }
         let state_dir = self.config.server.state_dir.clone();
+        let blob_dir = self.config.server.blob_dir().to_path_buf();
         let pool = self.config.pool.name.clone();
         let running = self.backing_up.clone();
         tokio::task::spawn_blocking(move || {
@@ -479,7 +482,7 @@ impl Coordinator {
                     .collect();
                 backup::command(&argv)
             };
-            match backup::cycle(&state_dir, &settings, &pool, now, &docker) {
+            match backup::cycle(&state_dir, &blob_dir, &settings, &pool, now, &docker) {
                 Ok(done) => {
                     tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
                 }
@@ -610,6 +613,10 @@ impl Coordinator {
         let now = int(self.clock.now_ms());
         let started = matches!(next, JobState::Running | JobState::Collecting).then_some(now);
         let finished = next.is_terminal().then_some(now);
+        let ran_out = change
+            .outcome
+            .as_ref()
+            .is_some_and(|o| o.error_code == Some(ErrorCode::ExecutionTimeout));
         let outcome = change
             .outcome
             .map(|o| serde_json::to_string(&o))
@@ -620,7 +627,8 @@ impl Coordinator {
         db.execute(
             "UPDATE attempts SET state = ?2, reason = ?3, worker_id = COALESCE(?4, worker_id),
                  updated_ms = ?5, started_ms = COALESCE(started_ms, ?6),
-                 finished_ms = COALESCE(finished_ms, ?7), outcome = COALESCE(?8, outcome)
+                 finished_ms = COALESCE(finished_ms, ?7), outcome = COALESCE(?8, outcome),
+                 intent = CASE WHEN ?9 THEN NULL ELSE intent END
              WHERE id = ?1",
             params![
                 id,
@@ -630,7 +638,8 @@ impl Coordinator {
                 now,
                 started,
                 finished,
-                outcome
+                outcome,
+                moves && next.is_terminal()
             ],
         )
         .map_err(internal)?;
@@ -652,8 +661,95 @@ impl Coordinator {
                 r.get(0)
             })
             .map_err(internal)?;
+        if moves && (next == JobState::InfrastructureFailed || (next == JobState::TimedOut && ran_out)) {
+            self.retry_automatically(db, &id, next)?;
+        }
         self.touch(job.parse::<JobId>()?);
         Ok(moves)
+    }
+
+    fn retry_automatically(
+        &self,
+        db: &Connection,
+        attempt: &str,
+        ended: JobState,
+    ) -> Result<(), DevqError> {
+        let (job, number, worker, request): (String, u32, Option<String>, String) = db
+            .query_row(
+                "SELECT a.job_id, a.number, a.worker_id, j.request
+                 FROM attempts a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?1",
+                [attempt],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(internal)?;
+        let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+        if ended == JobState::TimedOut && !request.retry_on_timeout {
+            return Ok(());
+        }
+        let limits = &self.config.limits;
+        let budget = request.retries.min(limits.max_auto_retries);
+        let used: u32 = db
+            .query_row(
+                "SELECT COUNT(*) FROM attempts WHERE job_id = ?1 AND auto = 1",
+                [&job],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if used >= budget || number >= MAX_ATTEMPTS {
+            return Ok(());
+        }
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
+            if !snapshot_known(db, digest)? {
+                return Ok(());
+            }
+        }
+        let now = int(self.clock.now_ms());
+        let delay = AUTO_RETRY_BASE_MS << used.min(10);
+        let jitter = attempt.bytes().map(i64::from).sum::<i64>() % (delay / 5);
+        let mut not_before = now + delay + jitter;
+        let mut reason = format!(
+            "attempt {} of {}, an automatic retry after {}",
+            number + 1,
+            budget + 1,
+            ended.as_str()
+        );
+        let mut recent: Vec<i64> = db
+            .prepare("SELECT created_ms FROM attempts WHERE auto = 1 AND created_ms > ?1 ORDER BY created_ms")
+            .map_err(internal)?
+            .query_map([now - AUTO_RETRY_WINDOW_MS], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?;
+        let per_hour = limits.max_auto_retries_per_hour as usize;
+        if recent.len() >= per_hour {
+            recent.reverse();
+            let frees = recent
+                .get(per_hour.saturating_sub(1))
+                .map_or(now, |oldest| oldest + AUTO_RETRY_WINDOW_MS);
+            not_before = not_before.max(frees);
+            reason.push_str(&format!(
+                "; {RETRY_BRAKE_REASON} {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
+            ));
+        }
+        let next = self.insert_attempt(db, job.parse()?, number + 1)?;
+        db.execute(
+            "UPDATE attempts SET auto = 1, not_before_ms = ?2, avoid_worker = ?3, reason = ?4 WHERE id = ?1",
+            params![next.to_string(), not_before, worker, reason],
+        )
+        .map_err(internal)?;
+        db.execute(
+            "UPDATE events SET reason = ?2 WHERE attempt_id = ?1 AND state = 'queued'",
+            params![next.to_string(), reason],
+        )
+        .map_err(internal)?;
+        db.execute(
+            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+            [&job, &next.to_string()],
+        )
+        .map_err(internal)?;
+        tracing::info!(job = %job, attempt = number + 1, "{reason}");
+        self.wake.notify_one();
+        Ok(())
     }
 
     fn insert_attempt(
@@ -1114,7 +1210,13 @@ impl Coordinator {
         let (record, (mut page, mut end, mut truncated)) = {
             let db = lock(&self.reader);
             let record = owned(&db, who, job)?;
-            let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
+            let kept = store::logs(
+                &db,
+                self.config.server.blob_dir(),
+                &record.job.attempt.id.to_string(),
+                cursor,
+                max,
+            )?;
             (record, kept)
         };
         let settled = record.job.state.is_settled();
@@ -1533,7 +1635,7 @@ impl Coordinator {
             ..SnapshotLimits::default()
         };
         unpack(archive, manifest, digest, None, &limits)?;
-        let dir = self.config.server.state_dir.join("snapshots");
+        let dir = self.config.server.blob_dir().join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
         };
@@ -1568,7 +1670,7 @@ impl Coordinator {
 
     /// Where uploads are written before [`Self::stage`] takes them.
     pub fn staging_dir(&self) -> PathBuf {
-        self.config.server.state_dir.join("staging")
+        self.config.server.blob_dir().join("staging")
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
@@ -1876,22 +1978,40 @@ impl Coordinator {
             .map(drop)
     }
 
-    /// Keeps what output there is, stops the service, then journals the end with what the runner
-    /// said on its way out. If the stop fails nothing is concluded.
     async fn stop(
         &self,
         name: &str,
         attempt: AttemptId,
         state: JobState,
         reason: &str,
-        mut outcome: JobOutcome,
+        outcome: JobOutcome,
     ) -> Result<(), DevqError> {
+        store::keep_intent(
+            &lock(&self.db),
+            &attempt.to_string(),
+            &format!("stop:{}", state.as_str()),
+        )?;
+        let outcome = self.stop_service(name, attempt, outcome).await?;
+        self.finish(attempt, state, reason, outcome)
+    }
+
+    async fn stop_service(
+        &self,
+        name: &str,
+        attempt: AttemptId,
+        mut outcome: JobOutcome,
+    ) -> Result<JobOutcome, DevqError> {
         // Best effort: a stop must not hang on output nobody may be able to read.
         if let Err(e) = self.keep_output(attempt, name).await {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
-        self.remove(name).await.map_err(backend_error)?;
         let worker = self.worker_of(attempt);
+        if let Err(e) = self.remove(name).await {
+            if let (BackendErrorKind::Ambiguous, Some(node)) = (e.kind, &worker) {
+                store::note_doubtful(&lock(&self.db), &attempt.to_string(), node)?;
+            }
+            return Err(backend_error(e));
+        }
         self.clean_after(name, attempt, worker.as_deref()).await;
         if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
@@ -1899,7 +2019,7 @@ impl Coordinator {
                 outcome.oom = OomEvidence::Proven;
             }
         }
-        self.finish(attempt, state, reason, outcome)
+        Ok(outcome)
     }
 
     async fn signed_report(
@@ -1953,7 +2073,7 @@ impl Coordinator {
             let stored = if seen_last == 0 {
                 Vec::new()
             } else {
-                store::logs(&db, &id, 0, usize::MAX)?.0
+                store::logs(&db, self.config.server.blob_dir(), &id, 0, usize::MAX)?.0
             };
             (seen_last, stored)
         };
@@ -1963,7 +2083,7 @@ impl Coordinator {
         let last = store::last_log(&tx, &id)?;
         if last == 0 {
             for chunk in &chunks {
-                store::add_log(&tx, &id, chunk)?;
+                store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
             }
             let settled = store::report(&tx, &id)?.map(|report| {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
@@ -1992,7 +2112,7 @@ impl Coordinator {
                         data: line.to_string(),
                         at_ms: self.clock.now_ms(),
                     };
-                    store::add_log(&tx, &id, &chunk)?;
+                    store::add_log(&tx, self.config.server.blob_dir(), &id, &chunk)?;
                 }
                 let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(
@@ -2040,30 +2160,36 @@ impl Coordinator {
 
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
-        lock(&self.restarting).insert(attempt);
-        if let Some(worker) = &job.attempt.worker_id {
+        let id = attempt.to_string();
+        let resumed = store::intent(&lock(&self.db), &id)?.is_some();
+        store::keep_intent(&lock(&self.db), &id, "requeue")?;
+        if let (false, Some(worker)) = (resumed, &job.attempt.worker_id) {
             let until = self.clock.now_ms().saturating_add(
                 self.config.limits.start_timeout_seconds.saturating_mul(1000),
             );
+            store::set_cooling(&lock(&self.db), worker, until)?;
             lock(&self.cooling).insert(worker.clone(), until);
         }
         let message = "did not start within its start timeout";
         let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
-        self.stop(name, attempt, JobState::TimedOut, message, outcome)
-            .await?;
-        lock(&self.restarting).remove(&attempt);
+        let outcome = self.stop_service(name, attempt, outcome).await?;
         let next = job.attempt.number + 1;
-        if next > 3 {
-            return Ok(());
-        }
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
-        let created = self.insert_attempt(&tx, job.id, next)?;
-        tx.execute(
-            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-            [job.id.to_string(), created.to_string()],
-        )
-        .map_err(internal)?;
+        let change = Change {
+            reason: Some(message),
+            outcome: Some(outcome),
+            ..Change::default()
+        };
+        self.advance(&tx, attempt, JobState::TimedOut, change)?;
+        if next <= 3 {
+            let created = self.insert_attempt(&tx, job.id, next)?;
+            tx.execute(
+                "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+                [job.id.to_string(), created.to_string()],
+            )
+            .map_err(internal)?;
+        }
         tx.commit().map_err(internal)?;
         drop(db);
         self.touch(job.id);
@@ -2115,10 +2241,8 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
-    /// is remembered until the stop is confirmed, which can take several passes.
     async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
-        lock(&self.expiring).insert(attempt);
+        store::keep_intent(&lock(&self.db), &attempt.to_string(), "expire")?;
         let message = "did not start within its queue timeout";
         let outcome = ended(
             OutcomeKind::TimedOut,
@@ -2126,9 +2250,7 @@ impl Coordinator {
             message,
         );
         self.stop(name, attempt, JobState::TimedOut, message, outcome)
-            .await?;
-        lock(&self.expiring).remove(&attempt);
-        Ok(())
+            .await
     }
 
     /// Brings one outstanding attempt up to date with the backend.
@@ -2202,13 +2324,50 @@ impl Coordinator {
             return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
-        if lock(&self.restarting).contains(&attempt) && !finished {
-            return self.restart_unstarted(job, &name).await;
+        let intent = store::intent(&lock(&self.db), &attempt.to_string())?;
+        let (intent, doubtful) = match intent.as_deref().map(|i| i.split_once('|')) {
+            Some(Some((base, node))) => (Some(base), node.strip_prefix("doubtful:")),
+            Some(None) => (intent.as_deref(), None),
+            None => (None, None),
+        };
+        let unanswered = doubtful.is_some_and(|node| {
+            workers
+                .iter()
+                .find(|w| w.id == node)
+                .is_none_or(|w| w.availability != Availability::Ready)
+        });
+        if !finished && unanswered {
+            return Ok(());
         }
-
-        // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
-        if lock(&self.expiring).contains(&attempt) && !finished {
-            return self.give_up_starting(&name, attempt).await;
+        if !finished {
+            match intent {
+                Some("requeue") => return self.restart_unstarted(job, &name).await,
+                Some("expire") => return self.give_up_starting(&name, attempt).await,
+                Some("stop:timed_out") if state != JobState::CancelRequested => {
+                    let message = "ran longer than its execution timeout";
+                    let outcome = ended(
+                        OutcomeKind::TimedOut,
+                        Some(ErrorCode::ExecutionTimeout),
+                        message,
+                    );
+                    return self
+                        .stop(&name, attempt, JobState::TimedOut, message, outcome)
+                        .await;
+                }
+                Some("stop:unschedulable") => {
+                    let message = never_fits(workers, &self.expected(), &job.request)
+                        .unwrap_or_else(|| "no node can ever fit this job".to_string());
+                    let outcome = ended(
+                        OutcomeKind::Unschedulable,
+                        Some(ErrorCode::Unschedulable),
+                        &message,
+                    );
+                    return self
+                        .stop(&name, attempt, JobState::Unschedulable, &message, outcome)
+                        .await;
+                }
+                _ => {}
+            }
         }
 
         let Some(seen) = seen else {
@@ -2613,6 +2772,16 @@ impl Coordinator {
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
+            let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
+                .query_row(
+                    "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
+                    [job.attempt.id.to_string()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(internal)?;
+            if not_before.is_some_and(|until| until > int(now)) {
+                continue;
+            }
             if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
@@ -2642,9 +2811,12 @@ impl Coordinator {
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
                 })
                 .min_by_key(|(_, n)| {
-                    Reverse(
+                    (
+                        avoid.as_deref() == Some(n.id.as_str()),
+                        Reverse(
                         placement_score(&self.config.pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
+                        ),
                     )
                 })
                 .map(|(i, _)| i);
@@ -2761,6 +2933,25 @@ impl Coordinator {
         busfactory_devq_core::cache::plan(&self.config.pool.name, &job.principal, &caches)
     }
 
+    async fn work_volume_options(&self, node: &str) -> Option<Option<BTreeMap<String, String>>> {
+        let workers = self.backend.workers().await.ok()?;
+        let hostname = workers
+            .iter()
+            .find(|w| w.id == node)
+            .map_or(node, |w| w.hostname.as_str());
+        let cleanable = self.config.pool.node_engines.contains_key(hostname)
+            || lock(&self.janitor)
+                .as_ref()
+                .is_some_and(|janitor| janitor.nodes.contains_key(hostname));
+        if !cleanable {
+            return None;
+        }
+        let declared = [hostname, node]
+            .into_iter()
+            .find_map(|name| self.config.nodes.get(name));
+        Some(declared.and_then(|declared| declared.work_volume.clone()))
+    }
+
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let refuse = |message: String, code: ErrorCode| {
@@ -2801,6 +2992,18 @@ impl Coordinator {
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);
+            if let Some(options) = match node {
+                Some(id) => self.work_volume_options(id).await,
+                None => None,
+            } {
+                spec.caches.push(CacheMount {
+                    volume: format!("devq-work-{attempt}"),
+                    target: "/work".into(),
+                    options,
+                });
+                spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
+                spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
+            }
         }
         match self.backend.create(&spec).await {
             Ok(()) => self.confirm(attempt),

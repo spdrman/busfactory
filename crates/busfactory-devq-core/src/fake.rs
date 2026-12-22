@@ -235,6 +235,12 @@ impl FakeBackend {
         self.lock().workers.retain(|w| w.id != id);
     }
 
+    pub fn set_availability(&self, id: &str, availability: Availability) {
+        for worker in self.lock().workers.iter_mut().filter(|w| w.id == id) {
+            worker.availability = availability;
+        }
+    }
+
     pub fn set_removals_fail(&self, fail: bool) {
         self.lock().removals_fail = fail;
     }
