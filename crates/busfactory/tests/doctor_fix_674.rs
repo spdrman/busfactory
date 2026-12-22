@@ -41,7 +41,7 @@ fn every_check_has_a_stable_id_and_a_fix_674() {
 fn fix_of_a_check_doctor_may_not_run_prints_the_command_and_fails_674() {
     let (out, _) = doctor(&["--fix", "coordinator"]);
     assert_ne!(out.status.code(), Some(0));
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8_lossy(&out.stdout);
     assert!(stderr.contains("run this yourself"), "{stderr}");
     assert!(stderr.contains("busfactory --devq"), "{stderr}");
 }
@@ -50,7 +50,7 @@ fn fix_of_a_check_doctor_may_not_run_prints_the_command_and_fails_674() {
 fn fix_of_a_check_that_is_fine_or_unknown_changes_nothing_674() {
     let (out, _) = doctor(&["--fix", "register"]);
     assert_ne!(out.status.code(), Some(0));
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stderr = String::from_utf8_lossy(&out.stdout);
     assert!(stderr.contains("no check register"), "{stderr}");
     let (out, _) = doctor(&["--fix", "no-such-check"]);
     assert_ne!(out.status.code(), Some(0));

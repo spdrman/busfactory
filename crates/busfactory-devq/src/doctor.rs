@@ -1,4 +1,3 @@
-
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
@@ -45,28 +44,45 @@ const FIXES: &[(&str, &str)] = &[
     ("discovery", "busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url>"),
     ("queue", "busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds"),
     ("stuck", "busfactory --devq cancel --force <job>, then busfactory --devq retry <job>"),
-    ("manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
     ("leftover", "ssh <worker> docker rm -f <container>"),
     ("pool-services", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
     ("gpu", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
     ("gone-nodes", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
-    ("guard-without-label", "docker node update --label-add devq.enabled=true <node>, or remove the guard service on that node"),
+    ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
+    ("control-eligible", "busfactory --devq node role <node> control for the node that runs the coordinator, so jobs are not placed there"),
+    ("no-load-report", "busfactory --devq guard update <node> so the guard on that node reports load"),
+    ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
+    ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
     ("nodes", "busfactory --devq workers for the reason per node"),
-    ("manager-guard", "set pool.manager_takes_jobs = true on the coordinator, or run the guard on the manager so it reports load"),
+    ("manager-guard", "start the guard service on the manager so the pool sees its load, then run busfactory doctor --devq again"),
+    ("manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
     ("profiles", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
     ("images-drift", "remove [images] from this config, the coordinator's list is used"),
     ("images", "add [images.<alias>] to the coordinator's config"),
     ("image", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
     ("profile", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
-    ("journal-disk", "busfactory --devq disk-probe, then set server.journal_volume to the best volume and move the state directory as RUNBOOK says"),
+    ("journal-slow", "busfactory --devq disk-probe, then set server.journal_volume to the best volume and move the state directory as RUNBOOK says"),
     ("timeouts", "busfactory --devq tune, then set the timeouts it names"),
     ("backup", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
     ("register", "nothing to fix"),
 ];
 
+const RENAMED: &[(&str, &str)] = &[
+    ("journal-disk", "journal-slow"),
+    ("guard-without-label", "label-drift"),
+    ("load-report", "no-load-report"),
+    ("control-node", "control-eligible"),
+    ("last-start", "restart-unexplained"),
+    ("roster", "roster-config-diff"),
+];
+
 fn slug(name: &str) -> String {
-    name.to_lowercase().replace(' ', "-")
+    let plain = name.to_lowercase().replace(' ', "-");
+    RENAMED
+        .iter()
+        .find(|(from, _)| *from == plain)
+        .map_or(plain, |(_, to)| (*to).to_owned())
 }
 
 fn fix_text(id: &str) -> &'static str {
@@ -611,7 +627,7 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
         }
     };
     if let Some(id) = fix {
-        return apply_fix(&report, id, config);
+        return apply_fix(&report, id, config, json);
     }
     let plain = |s: &str| -> String {
         s.chars()
@@ -653,41 +669,51 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
     }
 }
 
-fn apply_fix(report: &Report, id: &str, config: Option<&Path>) -> u8 {
+fn apply_fix(report: &Report, id: &str, config: Option<&Path>, json: bool) -> u8 {
+    let say = |applied: bool, fix: &str, message: String| {
+        if json {
+            println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
+        } else if applied {
+            println!("{message}");
+        } else {
+            eprintln!("devq: {message}");
+        }
+    };
     let Some(found) = report.checks.iter().find(|c| c.id == id && c.verdict != Verdict::Ok) else {
-        eprintln!("devq: no check {id} is failing or warning");
+        say(false, "", format!("no check {id} is failing or warning"));
         return exit::VALIDATION;
     };
     let Some((key, value)) = &found.auto else {
-        eprintln!("devq: {id} is not fixed by doctor, run this yourself: {}", found.fix);
+        say(
+            false,
+            &found.fix,
+            format!("{id} is not fixed by doctor, run this yourself: {}", found.fix),
+        );
         return exit::VALIDATION;
     };
     match crate::cli::set_client_setting(config, key, value) {
         Ok(path) => {
-            println!("{key} is set in {}", path.display());
-            let line = format!("{} {id} config set {key} {value}\n", unix_seconds());
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let line = format!("{at} {id} config set {key} {value}\n");
             let log = path.with_file_name("doctor-fixes.log");
             let recorded = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&log)
                 .and_then(|mut f| f.write_all(line.as_bytes()));
+            say(true, &found.fix, format!("{key} is set in {}", path.display()));
             if let Err(e) = recorded {
                 eprintln!("devq: the fix is applied but {} cannot be written: {e}", log.display());
             }
             0
         }
         Err(e) => {
-            eprintln!("devq: {}", e.message);
+            say(false, &found.fix, e.message);
             exit::VALIDATION
         }
     }
-}
-
-fn unix_seconds() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -901,7 +927,9 @@ mod tests {
 
     #[test]
     fn the_manager_guard_fix_does_not_tell_people_to_let_the_manager_take_jobs_674() {
-        assert!(!fix_text("manager-guard").contains("manager_takes_jobs"));
+        let fix = fix_text("manager-guard");
+        assert!(!fix.contains("manager_takes_jobs"));
+        assert_ne!(fix, fix_text("manager"));
     }
 
     #[test]
