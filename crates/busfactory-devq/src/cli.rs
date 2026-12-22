@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{Arch, JobId, JobState, Priority};
+use busfactory_devq_core::{JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -219,9 +219,9 @@ pub struct JobArgs {
     #[arg(
         long,
         value_name = "ARCH",
-        help = "amd64 or arm64 (default: what the image alias is built for)"
+        help = "amd64, arm64 or any (default: what the image alias is built for)"
     )]
-    pub platform: Option<Arch>,
+    pub platform: Option<PlatformChoice>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
@@ -285,6 +285,13 @@ pub struct JobArgs {
     /// The command, after `--`; it runs without a shell
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub argv: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PlatformChoice {
+    Amd64,
+    Arm64,
+    Any,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]

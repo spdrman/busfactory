@@ -16,7 +16,7 @@ use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PID
 use crate::resources::{
     format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
-use crate::worker::{NodeLoad, Platform, WorkerInfo};
+use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -719,6 +719,39 @@ impl DevqConfig {
         Ok(request)
     }
 
+    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        let key = spec.idempotency_key.clone();
+        let first = self.request(spec)?;
+        let family = first.image.clone();
+        let mut found: Vec<(String, Platform)> = Vec::new();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            let suffixed = format!("{family}-{}", arch.as_str());
+            let alias = [suffixed, family.clone()]
+                .into_iter()
+                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
+            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
+                found.push((alias, Platform { arch }));
+            }
+        }
+        if found.len() < 2 {
+            return Ok(vec![first]);
+        }
+        found
+            .into_iter()
+            .map(|(image, platform)| {
+                let mut request = first.clone();
+                request.image = image;
+                request.platform = platform;
+                request.idempotency_key = match &key {
+                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
+                    None => JobId::new().to_string(),
+                };
+                request.check()?;
+                Ok(request)
+            })
+            .collect()
+    }
+
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
@@ -741,8 +774,12 @@ impl DevqConfig {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {:?}, the job asks for {:?}",
-                    request.image, image.platform.arch, request.platform.arch
+                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    request.image,
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str(),
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str()
                 ),
             ));
         }
