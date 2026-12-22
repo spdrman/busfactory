@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, Pool, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -68,7 +68,7 @@ const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
 
 pub struct Coordinator {
-    config: DevqConfig,
+    config: RwLock<Arc<DevqConfig>>,
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
@@ -321,7 +321,7 @@ impl Coordinator {
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
-            config,
+            config: RwLock::new(Arc::new(config)),
             backend,
             clock,
             db: Mutex::new(db),
@@ -405,6 +405,23 @@ impl Coordinator {
         if !plain {
             return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
         }
+        if change.standing == roster::Standing::In {
+            let config = self.config();
+            let by_role = config
+                .node_roles()
+                .any(|(node, role)| role == busfactory_devq_core::config::Role::Control && node.eq_ignore_ascii_case(name));
+            let by_host = self
+                .backend
+                .workers()
+                .await
+                .is_ok_and(|workers| workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(name) && config.is_control(w)));
+            if by_role || by_host {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{name} is a control node, so it cannot be added to the roster: give it nodes.{name}.role = \"worker\" together with server.reserve first"),
+                ));
+            }
+        }
         roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
@@ -419,8 +436,26 @@ impl Coordinator {
         }
     }
 
-    pub fn config(&self) -> &DevqConfig {
-        &self.config
+    pub fn config(&self) -> Arc<DevqConfig> {
+        self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
+        let next = DevqConfig::load(discover(path).as_deref())?;
+        let reloaded = self.config().reloaded(next);
+        let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
+        *lock(&self.janitor) = janitor.map(Arc::new);
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(reloaded.config.clone());
+        if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
+            self.audit(
+                "coordinator",
+                "config_reload",
+                &reloaded.config.pool.name,
+                serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
+            );
+        }
+        self.wake.notify_one();
+        Ok(reloaded)
     }
 
     /// Reconciles until the future is dropped.
@@ -460,7 +495,7 @@ impl Coordinator {
 
     fn backup_if_due(&self) {
         use std::sync::atomic::Ordering;
-        let Some(settings) = self.config.server.backup.clone() else {
+        let Some(settings) = self.config().server.backup.clone() else {
             return;
         };
         let now = self.clock.now_ms();
@@ -471,9 +506,9 @@ impl Coordinator {
         if !due || self.backing_up.swap(true, Ordering::SeqCst) {
             return;
         }
-        let state_dir = self.config.server.state_dir.clone();
-        let blob_dir = self.config.server.blob_dir().to_path_buf();
-        let pool = self.config.pool.name.clone();
+        let state_dir = self.config().server.state_dir.clone();
+        let blob_dir = self.config().server.blob_dir().to_path_buf();
+        let pool = self.config().pool.name.clone();
         let running = self.backing_up.clone();
         tokio::task::spawn_blocking(move || {
             let docker = |args: &[String]| {
@@ -505,7 +540,7 @@ impl Coordinator {
 
     fn track_budget(&self, duration_ms: u64, slowest: Option<(Phase, u64)>) {
         let mut over = lock(&self.over_budget);
-        if duration_ms < self.config.limits.pass_budget_ms {
+        if duration_ms < self.config().limits.pass_budget_ms {
             *over = None;
             return;
         }
@@ -525,7 +560,7 @@ impl Coordinator {
         });
         Some(format!(
             "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes{phase}",
-            self.config.limits.pass_budget_ms
+            self.config().limits.pass_budget_ms
         ))
     }
 
@@ -686,7 +721,7 @@ impl Coordinator {
         if ended == JobState::TimedOut && !request.retry_on_timeout {
             return Ok(());
         }
-        let limits = &self.config.limits;
+        let limits = &self.config().limits;
         let budget = request.retries.min(limits.max_auto_retries);
         let used: u32 = db
             .query_row(
@@ -810,7 +845,7 @@ impl Coordinator {
         let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
         let derived = self.derived_reserve(request, &peaks);
         let request = derived.as_ref().unwrap_or(request);
-        self.config.admit(request)?;
+        self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
         let tx = db.transaction().map_err(internal)?;
         for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
@@ -829,7 +864,7 @@ impl Coordinator {
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if open >= self.config.pool.max_accepted_jobs {
+        if open >= self.config().pool.max_accepted_jobs {
             return Err(DevqError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
@@ -847,7 +882,7 @@ impl Coordinator {
                 |r| r.get(0),
             )
             .map_err(internal)?;
-        if held >= self.config.pool.max_jobs_per_project {
+        if held >= self.config().pool.max_jobs_per_project {
             return Err(DevqError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
@@ -909,7 +944,7 @@ impl Coordinator {
             .first()
             .map(|j| self.placement_of(&j.request, Some(1)));
         let mut response = QueueResponse::build(
-            &self.config,
+            &self.config(),
             &workers,
             &queued,
             head,
@@ -924,7 +959,7 @@ impl Coordinator {
     fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
         let nodes = lock(&self.seen_workers)
             .iter()
-            .map(|w| node_fit(&self.config.pool, w, request))
+            .map(|w| node_fit(&self.config().pool, w, request))
             .collect();
         Placement {
             queue_position,
@@ -968,7 +1003,7 @@ impl Coordinator {
     }
 
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
-        let overcommit = self.config.pool.max_memory_overcommit;
+        let overcommit = self.config().pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
             || request.profile.is_none()
             || overcommit <= 1.0
@@ -1167,7 +1202,7 @@ impl Coordinator {
     }
 
     async fn watch_output(&self) {
-        if self.config.server.worker_url.is_some() {
+        if self.config().server.worker_url.is_some() {
             return;
         }
         let watched: Vec<JobId> = lock(&self.changed)
@@ -1185,7 +1220,7 @@ impl Coordinator {
             if !record.confirmed || record.job.state.is_settled() {
                 continue;
             }
-            let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
+            let name = service_name(&self.config().pool.name, job, record.job.attempt.number);
             let Ok((chunks, _)) = self.output(&name).await else {
                 continue;
             };
@@ -1212,7 +1247,7 @@ impl Coordinator {
             let record = owned(&db, who, job)?;
             let kept = store::logs(
                 &db,
-                self.config.server.blob_dir(),
+                self.config().server.blob_dir(),
                 &record.job.attempt.id.to_string(),
                 cursor,
                 max,
@@ -1220,9 +1255,9 @@ impl Coordinator {
             (record, kept)
         };
         let settled = record.job.state.is_settled();
-        let engine_only = self.config.server.worker_url.is_none();
+        let engine_only = self.config().server.worker_url.is_none();
         if engine_only && end == 0 && !settled && record.confirmed {
-            let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
+            let name = service_name(&self.config().pool.name, job, record.job.attempt.number);
             let (live, cut) = self.output(&name).await.map_err(|e| {
                 DevqError::new(
                     ErrorCode::ManagerUnavailable,
@@ -1251,7 +1286,7 @@ impl Coordinator {
 
     /// A task's output up to the pool's log limit, and whether the limit cut it.
     async fn output(&self, name: &str) -> Result<(Vec<LogChunk>, bool), BackendError> {
-        let limit = parse_bytes(&self.config.limits.max_log_per_job).unwrap_or(0);
+        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         // Ask for a little more than is kept, so a cut shows.
         let ask = u32::try_from(limit.saturating_add(64 * 1024)).unwrap_or(u32::MAX);
@@ -1315,7 +1350,7 @@ impl Coordinator {
             let db = lock(&self.db);
             self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
         }
-        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let name = service_name(&self.config().pool.name, job, status.attempt.number);
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
@@ -1345,7 +1380,7 @@ impl Coordinator {
             return Ok(());
         }
         self.backend.health().await.map_err(backend_error)?;
-        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let name = service_name(&self.config().pool.name, job, status.attempt.number);
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
@@ -1434,7 +1469,7 @@ impl Coordinator {
     pub fn health(&self) -> HealthResponse {
         let backend_error = lock(&self.backend_error).clone();
         HealthResponse {
-            pool: self.config.pool.name.clone(),
+            pool: self.config().pool.name.clone(),
             api_version: API_VERSION.into(),
             backend_healthy: backend_error.is_none(),
             backend_error,
@@ -1450,12 +1485,13 @@ impl Coordinator {
     }
 
     fn overlay_disk(&self, workers: &mut [WorkerInfo], placed: &[Record]) {
-        let limits = &self.config.limits;
+        let config = self.config();
+        let limits = &config.limits;
         let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
         for w in workers {
             let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
                 .into_iter()
-                .find_map(|name| self.config.nodes.get(name))
+                .find_map(|name| config.nodes.get(name))
                 .and_then(|node| parse_bytes(node.disk.as_deref()?).ok());
             let reserved: u64 = placed
                 .iter()
@@ -1526,12 +1562,12 @@ impl Coordinator {
             worker.held_back = worker
                 .load
                 .as_ref()
-                .and_then(|load| self.config.pool.holds_back(load));
-            let declared = self
-                .config
+                .and_then(|load| self.config().pool.holds_back(load));
+            let config = self.config();
+            let declared = config
                 .nodes
                 .get(&worker.hostname)
-                .or_else(|| self.config.nodes.get(&worker.id));
+                .or_else(|| config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
             let wanted = declared.map_or(0, |n| n.gpus);
             let advertised = worker.gpus.total;
@@ -1631,11 +1667,11 @@ impl Coordinator {
         bytes: u64,
     ) -> Result<StageResponse, DevqError> {
         let limits = SnapshotLimits {
-            max_bytes: parse_bytes(&self.config.limits.max_snapshot)?,
+            max_bytes: parse_bytes(&self.config().limits.max_snapshot)?,
             ..SnapshotLimits::default()
         };
         unpack(archive, manifest, digest, None, &limits)?;
-        let dir = self.config.server.blob_dir().join("snapshots");
+        let dir = self.config().server.blob_dir().join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
         };
@@ -1670,7 +1706,7 @@ impl Coordinator {
 
     /// Where uploads are written before [`Self::stage`] takes them.
     pub fn staging_dir(&self) -> PathBuf {
-        self.config.server.blob_dir().join("staging")
+        self.config().server.blob_dir().join("staging")
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
@@ -1689,7 +1725,7 @@ impl Coordinator {
             .load(Ordering::Relaxed)
             .saturating_sub(journal_before)
             / 1000;
-        if duration_ms >= self.config.limits.pass_budget_ms {
+        if duration_ms >= self.config().limits.pass_budget_ms {
             let (slowest, slowest_ms) = budget::slowest(&timings).unzip();
             tracing::warn!(
                 duration_ms,
@@ -1732,7 +1768,7 @@ impl Coordinator {
     ) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let budget = Duration::from_millis(self.config.limits.pass_budget_ms);
+        let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
         let health = self.backend.health().await;
         {
             let mut error = lock(&self.backend_error);
@@ -1767,7 +1803,7 @@ impl Coordinator {
         for record in records {
             let key = record.job.id.to_string();
             let name = service_name(
-                &self.config.pool.name,
+                &self.config().pool.name,
                 record.job.id,
                 record.job.attempt.number,
             );
@@ -1877,12 +1913,12 @@ impl Coordinator {
             .map(|((_, worker), _)| worker.clone())
             .collect();
         for worker in workers.iter().filter(|w| {
-            self.config.limits.prepull_images
+            self.config().limits.prepull_images
                 && w.eligible
                 && w.availability == Availability::Ready
         }) {
             for image in self
-                .config
+                .config()
                 .images
                 .values()
                 .filter(|i| i.platform == worker.platform)
@@ -1924,7 +1960,7 @@ impl Coordinator {
         let limit = job
             .request
             .queue_timeout_seconds
-            .unwrap_or(self.config.limits.queue_timeout_seconds);
+            .unwrap_or(self.config().limits.queue_timeout_seconds);
         self.clock
             .now_ms()
             .saturating_sub(job.attempt.created_at_ms)
@@ -2061,7 +2097,7 @@ impl Coordinator {
                 b.len() > 64 && b[..64].iter().all(u8::is_ascii_hexdigit) && b[64] == b' '
             })
         });
-        let limit = parse_bytes(&self.config.limits.max_log_per_job).unwrap_or(0);
+        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
         let engine: String = chunks
             .iter()
             .map(|c| c.data.as_str())
@@ -2073,7 +2109,7 @@ impl Coordinator {
             let stored = if seen_last == 0 {
                 Vec::new()
             } else {
-                store::logs(&db, self.config.server.blob_dir(), &id, 0, usize::MAX)?.0
+                store::logs(&db, self.config().server.blob_dir(), &id, 0, usize::MAX)?.0
             };
             (seen_last, stored)
         };
@@ -2083,7 +2119,7 @@ impl Coordinator {
         let last = store::last_log(&tx, &id)?;
         if last == 0 {
             for chunk in &chunks {
-                store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
+                store::add_log(&tx, self.config().server.blob_dir(), &id, chunk)?;
             }
             let settled = store::report(&tx, &id)?.map(|report| {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
@@ -2112,7 +2148,7 @@ impl Coordinator {
                         data: line.to_string(),
                         at_ms: self.clock.now_ms(),
                     };
-                    store::add_log(&tx, self.config.server.blob_dir(), &id, &chunk)?;
+                    store::add_log(&tx, self.config().server.blob_dir(), &id, &chunk)?;
                 }
                 let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(
@@ -2165,7 +2201,7 @@ impl Coordinator {
         store::keep_intent(&lock(&self.db), &id, "requeue")?;
         if let (false, Some(worker)) = (resumed, &job.attempt.worker_id) {
             let until = self.clock.now_ms().saturating_add(
-                self.config.limits.start_timeout_seconds.saturating_mul(1000),
+                self.config().limits.start_timeout_seconds.saturating_mul(1000),
             );
             store::set_cooling(&lock(&self.db), worker, until)?;
             lock(&self.cooling).insert(worker.clone(), until);
@@ -2262,7 +2298,7 @@ impl Coordinator {
     ) -> Result<(), DevqError> {
         let job = &record.job;
         let attempt = job.attempt.id;
-        let name = service_name(&self.config.pool.name, job.id, job.attempt.number);
+        let name = service_name(&self.config().pool.name, job.id, job.attempt.number);
         if let Some(seen) = &seen {
             if seen.labels.get(LABEL_ATTEMPT) != Some(&attempt.to_string()) {
                 let message = format!("service {name} is not this attempt's; it was left alone");
@@ -2316,7 +2352,7 @@ impl Coordinator {
                 &attempt.to_string(),
                 JobState::CancelRequested,
             )?;
-            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
             if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
                 return Err(e);
             }
@@ -2423,7 +2459,7 @@ impl Coordinator {
             });
             if ran_out {
                 let reported = store::report(&lock(&self.db), &attempt.to_string())?.is_some();
-                let line = if reported || self.config.server.worker_url.is_none() {
+                let line = if reported || self.config().server.worker_url.is_none() {
                     None
                 } else {
                     self.signed_report(&name, attempt).await.ok().flatten()
@@ -2456,7 +2492,7 @@ impl Coordinator {
                     &attempt.to_string(),
                     JobState::Starting,
                 )?;
-                let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+                let limit = self.config().limits.start_timeout_seconds.saturating_mul(1000);
                 if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
                     return self.restart_unstarted(job, &name).await;
                 }
@@ -2552,7 +2588,7 @@ impl Coordinator {
             self.advance(&db, attempt, JobState::Collecting, change)?;
             asked
         };
-        if self.config.server.worker_url.is_some() && store::report(&lock(&self.db), &id)?.is_none()
+        if self.config().server.worker_url.is_some() && store::report(&lock(&self.db), &id)?.is_none()
         {
             match self.signed_report(name, attempt).await {
                 Ok(Some(report)) => {
@@ -2573,7 +2609,7 @@ impl Coordinator {
         {
             let mut db = lock(&self.db);
             let tx = db.transaction().map_err(internal)?;
-            let (mut state, outcome) = match &self.config.server.worker_url {
+            let (mut state, outcome) = match &self.config().server.worker_url {
                 Some(_) => self.reported(&tx, job, seen)?,
                 None => engine_result(job, seen),
             };
@@ -2768,7 +2804,7 @@ impl Coordinator {
                 }
             })
             .collect();
-        let ceiling = self.config.pool.max_outstanding_services as usize;
+        let ceiling = self.config().pool.max_outstanding_services as usize;
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
@@ -2814,7 +2850,7 @@ impl Coordinator {
                     (
                         avoid.as_deref() == Some(n.id.as_str()),
                         Reverse(
-                        placement_score(&self.config.pool, n.total, minus(n.free, want), n.load)
+                        placement_score(&self.config().pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
                         ),
                     )
@@ -2913,8 +2949,8 @@ impl Coordinator {
     }
 
     fn runner_grace_seconds(&self) -> u64 {
-        match self.config.server.worker_url {
-            Some(_) => self.config.limits.report_retry_seconds,
+        match self.config().server.worker_url {
+            Some(_) => self.config().limits.report_retry_seconds,
             None => 0,
         }
     }
@@ -2927,10 +2963,10 @@ impl Coordinator {
             .request
             .profile
             .as_deref()
-            .and_then(|name| self.config.profile(name).ok())
+            .and_then(|name| self.config().profile(name).ok())
             .map(|profile| profile.caches)
             .unwrap_or_default();
-        busfactory_devq_core::cache::plan(&self.config.pool.name, &job.principal, &caches)
+        busfactory_devq_core::cache::plan(&self.config().pool.name, &job.principal, &caches)
     }
 
     async fn work_volume_options(&self, node: &str) -> Option<Option<BTreeMap<String, String>>> {
@@ -2939,7 +2975,8 @@ impl Coordinator {
             .iter()
             .find(|w| w.id == node)
             .map_or(node, |w| w.hostname.as_str());
-        let cleanable = self.config.pool.node_engines.contains_key(hostname)
+        let config = self.config();
+        let cleanable = config.pool.node_engines.contains_key(hostname)
             || lock(&self.janitor)
                 .as_ref()
                 .is_some_and(|janitor| janitor.nodes.contains_key(hostname));
@@ -2948,7 +2985,7 @@ impl Coordinator {
         }
         let declared = [hostname, node]
             .into_iter()
-            .find_map(|name| self.config.nodes.get(name));
+            .find_map(|name| config.nodes.get(name));
         Some(declared.and_then(|declared| declared.work_volume.clone()))
     }
 
@@ -2959,12 +2996,12 @@ impl Coordinator {
             self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
         };
         let request = &job.request;
-        let image = match self.config.admit(request) {
+        let image = match self.config().admit(request) {
             Ok(image) => image.reference.clone(),
             Err(e) => return refuse(e.message, e.code),
         };
-        let (key, value) = self
-            .config
+        let config = self.config();
+        let (key, value) = config
             .pool
             .node_label
             .split_once('=')
@@ -2973,7 +3010,7 @@ impl Coordinator {
         constraints.extend(node.map(|id| format!("node.id=={id}")));
         let (caches, cache_env) = self.cache_plan(job);
         let mut spec = ServiceSpec {
-            pool: self.config.pool.name.clone(),
+            pool: self.config().pool.name.clone(),
             job_id: job.id,
             attempt_id: attempt,
             attempt_number: job.attempt.number,
@@ -2990,7 +3027,7 @@ impl Coordinator {
             caches,
             binds: Vec::new(),
         };
-        if let Some(url) = &self.config.server.worker_url {
+        if let Some(url) = &self.config().server.worker_url {
             self.for_runner(&mut spec, url);
             if let Some(options) = match node {
                 Some(id) => self.work_volume_options(id).await,

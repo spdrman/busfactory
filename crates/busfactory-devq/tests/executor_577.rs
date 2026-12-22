@@ -237,7 +237,8 @@ async fn every_image_is_built_where_the_plan_said_and_lands_in_the_coordinator_c
 
     let text = rig.lab.config.lock().unwrap().clone();
     let parsed = DevqConfig::parse(&text).unwrap();
-    assert_eq!(rig.lab.count("docker restart devq-coordinator"), 4);
+    assert_eq!(rig.lab.count("docker restart devq-coordinator"), 0);
+    assert_eq!(rig.lab.count("docker kill --signal=HUP devq-coordinator"), 4);
     for alias in ["rust-amd64", "rust-arm64", "playwright-amd64", "playwright-arm64"] {
         let image = &parsed.images[alias];
         assert!(image.reference.contains("@sha256:"), "{alias}");

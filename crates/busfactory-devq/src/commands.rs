@@ -213,6 +213,9 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
                         .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
                     return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
                 }
+                if let Action::Restart { reason } = &action {
+                    return crate::restart::restart(&client, reason).await;
+                }
                 act(
                     action,
                     &config,
@@ -234,6 +237,7 @@ async fn act(
     sessions: &Path,
 ) -> Result<u8, DevqError> {
     match action {
+        Action::Reload | Action::Restart { .. } => unreachable!("handled before a client is built"),
         Action::Run {
             job,
             cancel_on_interrupt,

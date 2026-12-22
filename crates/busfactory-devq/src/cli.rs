@@ -116,6 +116,13 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /devq/config.toml)")]
+    Reload,
+    #[command(about = "Restart the coordinator and record why (run on the manager, with an operator token in the client config)")]
+    Restart {
+        #[arg(long, value_name = "WHY")]
+        reason: String,
+    },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
     #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
@@ -438,6 +445,7 @@ pub fn run(cli: DevqCli) -> u8 {
             | Action::BackupStatus
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,

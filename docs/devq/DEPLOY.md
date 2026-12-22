@@ -6,7 +6,7 @@ I've run devq on a two node lab (Docker-in-Docker on one x86_64 box) and not on 
 
 | Name here | Role |
 |---|---|
-| `manager` | Swarm manager, coordinator, registry, and a worker too |
+| `manager` | Swarm manager, coordinator and registry (a control node: it takes no jobs unless you set `server.reserve` and make it a worker) |
 | `worker` | Swarm worker |
 | client | wherever you or your agents run `busfactory --devq` |
 

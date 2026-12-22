@@ -129,7 +129,7 @@ async fn only_what_is_over_and_old_is_deleted() {
 #[tokio::test]
 async fn an_upload_left_behind_by_a_dead_coordinator_is_cleared_on_start() {
     let rig = rig().await;
-    let config = rig.coordinator.config().clone();
+    let config = rig.coordinator.config().as_ref().clone();
     let dir = tempfile::tempdir().unwrap();
     let mut config = config;
     config.server.state_dir = dir.path().to_path_buf();

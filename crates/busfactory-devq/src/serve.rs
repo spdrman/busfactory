@@ -12,9 +12,8 @@ use crate::coordinator::Coordinator;
 use crate::server;
 use crate::swarm::SwarmBackend;
 
-/// Runs until SIGINT or SIGTERM. Jobs and their state stay in the journal.
-pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
-    let config = DevqConfig::load(discover(config).as_deref())?;
+pub fn serve(config_flag: Option<&Path>) -> Result<(), DevqError> {
+    let config = DevqConfig::load(discover(config_flag).as_deref())?;
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .try_init();
@@ -23,17 +22,15 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
         .enable_all()
         .build()
         .map_err(failed)?;
-    // One coordinator per pool name for this user, whatever its state directory.
     let pool_locks = std::env::var_os("XDG_RUNTIME_DIR")
         .or_else(|| std::env::var_os("HOME"))
         .map(|dir| PathBuf::from(dir).join(".devq-locks"));
     runtime.block_on(async move {
         let listen = config.server.listen.clone();
-        // `DOCKER_HOST` or the local socket. A manager that is away makes the pool unhealthy; there
-        // is no local fallback.
         let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
             .with_reserve(config.server_reserve()?.unwrap_or_default())
             .with_manager_takes_jobs(config.pool.manager_takes_jobs)
+            .with_node_roles(config.node_roles())
             .with_node_engines(config.pool.node_engines.clone());
         let coordinator = Coordinator::open(
             config,
@@ -41,25 +38,22 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
             Arc::new(backend),
             Arc::new(SystemClock),
         )?;
-        let cleanup = coordinator.config().cleanup.clone();
-        if !cleanup.docker_hosts.is_empty() {
-            let nodes = crate::cleanup_docker::connect(&cleanup.docker_hosts, &coordinator.config().pool.name)
-                .map_err(|e| DevqError::new(ErrorCode::InvalidConfig, format!("cleanup.docker_hosts: {e}")))?;
-            let approved = coordinator
-                .config()
-                .images
-                .values()
-                .filter_map(|image| image.reference.split_once("@sha256:").map(|(_, digest)| digest.to_owned()))
-                .collect();
-            coordinator.set_janitor(crate::cleanup::Janitor {
-                nodes,
-                policy: crate::cleanup::Policy {
-                    approved,
-                    keep_last: cleanup.keep_last_images as usize,
-                    pool_repos: crate::cleanup::pool_repos(coordinator.config().images.values().map(|image| image.reference.as_str())),
-                },
-            });
+        if let Some(janitor) = crate::cleanup_docker::janitor(&coordinator.config())? {
+            coordinator.set_janitor(janitor);
         }
+        let config_path = discover(config_flag);
+        let reloading = coordinator.clone();
+        tokio::spawn(async move {
+            #[cfg(unix)]
+            if let Ok(mut hup) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
+                while hup.recv().await.is_some() {
+                    match reloading.reload(config_path.as_deref()) {
+                        Ok(done) => tracing::info!(changed = %done.changed.join(", "), restart_needed = %done.restart_needed.join(", "), "reloaded the config"),
+                        Err(e) => tracing::warn!(error = %e, "could not reload the config, still running on the old one"),
+                    }
+                }
+            }
+        });
         let server_config = &coordinator.config().server;
         let tokens = match &server_config.tokens_file {
             Some(path) => Tokens::load(path)?,

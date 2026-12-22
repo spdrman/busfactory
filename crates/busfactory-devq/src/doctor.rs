@@ -50,13 +50,12 @@ const FIXES: &[(&str, &str)] = &[
     ("gone-nodes", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then restart the coordinator"),
+    ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then busfactory --devq reload"),
     ("no-load-report", "restart the guard service on that node with a guard image set so it reports load, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
     ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
     ("nodes", "busfactory --devq workers for the reason per node"),
-    ("manager-guard", "start the guard service on the manager so the pool sees its load, then run busfactory doctor --devq again"),
     ("manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
     ("profiles", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
     ("images-drift", "remove [images] from this config, the coordinator's list is used"),
@@ -373,7 +372,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
         .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
-        .with_manager_takes_jobs(config.pool.manager_takes_jobs);
+        .with_manager_takes_jobs(config.pool.manager_takes_jobs)
+        .with_node_roles(config.node_roles());
     let local = timed(swarm.health()).await;
     let managed_elsewhere = seen.as_ref().is_some_and(|s| s.backend_healthy);
     checks.push(match (&seen, &local) {
@@ -477,8 +477,9 @@ pub async fn examine(config: &DevqConfig) -> Report {
         ));
     }
 
-    if let Some(warning) = config.manager_guard_warning(&seen_workers) {
-        checks.push(check("manager guard", Verdict::Warn, warning));
+    if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
+        let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
+        checks.push(check("control node", verdict, failure));
     }
     let shape = config.profile_shape_warnings(&seen_workers);
     if !shape.is_empty() {
@@ -996,9 +997,9 @@ mod tests {
     }
 
     #[test]
-    fn the_manager_guard_fix_does_not_tell_people_to_let_the_manager_take_jobs_674() {
-        let fix = fix_text("manager-guard");
-        assert!(!fix.contains("manager_takes_jobs"));
+    fn the_control_node_fix_names_reload_and_is_not_the_manager_fix_674() {
+        let fix = fix_text("control-eligible");
+        assert!(fix.contains("--devq reload"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 

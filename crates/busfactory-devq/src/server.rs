@@ -95,7 +95,7 @@ pub async fn serve(
     listener: TcpListener,
     stop: impl Future<Output = ()>,
 ) -> Result<(), DevqError> {
-    let acceptor = tls(coordinator.config())?;
+    let acceptor = tls(&coordinator.config())?;
     let staging = Semaphore::new(coordinator.config().limits.max_concurrent_staging as usize);
     let api = Arc::new(Api {
         coordinator,

@@ -16,6 +16,7 @@ struct Scripted {
     inner: Arc<FakeBackend>,
     workers: Mutex<Vec<WorkerInfo>>,
     restored: Mutex<Vec<String>>,
+    dropped: Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -57,6 +58,11 @@ impl Backend for Scripted {
         self.restored.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
+
+    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+        self.dropped.lock().unwrap().push(hostname.to_owned());
+        Ok(())
+    }
 }
 
 fn worker(host: &str, availability: Availability, reasons: &[&str]) -> WorkerInfo {
@@ -91,7 +97,7 @@ struct Rig {
 fn rig(expected: &[&str], restore: bool, workers: Vec<WorkerInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let scripted = Arc::new(Scripted { inner: Arc::new(FakeBackend::new(clock.clone())), workers: Mutex::new(workers), restored: Mutex::default() });
+    let scripted = Arc::new(Scripted { inner: Arc::new(FakeBackend::new(clock.clone())), workers: Mutex::new(workers), restored: Mutex::default(), dropped: Mutex::default() });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
@@ -106,6 +112,27 @@ async fn take_out(rig: &Rig, host: &str) {
     let change = busfactory_devq::roster::NodeChange { standing: busfactory_devq::roster::Standing::Out, why: "test".into() };
     rig.coordinator.set_node(&operator, host, &change).await.unwrap();
     rig.scripted.restored.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn adding_a_control_node_to_the_roster_is_refused_by_role_and_by_hosting_the_coordinator() {
+    let operator = busfactory_devq::auth::Principal { name: "rom".into(), operator: true };
+    let add = busfactory_devq::roster::NodeChange { standing: busfactory_devq::roster::Standing::In, why: "test".into() };
+    let mut hosting = worker("HIGARA", Availability::Ready, &[]);
+    hosting.hosts_coordinator = true;
+    let rig = rig(&[], true, vec![hosting, worker("MARS", Availability::Ready, &[])]);
+    let refused = rig.coordinator.set_node(&operator, "HIGARA", &add).await.unwrap_err();
+    assert!(refused.message.contains("control node"), "{}", refused.message);
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
+    rig.coordinator.set_node(&operator, "MARS", &add).await.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = DevqConfig::parse("[nodes.NAS]\nrole = \"control\"\n").unwrap();
+    config.server.state_dir = dir.path().join("state");
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let by_role = Coordinator::open(config, None, backend, clock).unwrap();
+    assert!(by_role.set_node(&operator, "nas", &add).await.is_err());
 }
 
 #[tokio::test]
@@ -132,6 +159,25 @@ async fn with_restore_on_a_lost_label_is_put_back_and_only_for_that_node() {
     );
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.scripted.restored.lock().unwrap(), ["HIGARA"]);
+}
+
+#[tokio::test]
+async fn the_label_is_never_put_back_on_the_coordinators_node_664() {
+    let mut coordinator_node = worker("HIGARA", Availability::Ready, &[NO_LABEL]);
+    coordinator_node.hosts_coordinator = true;
+    let rig = rig(&["HIGARA", "MARS"], true, vec![coordinator_node, worker("MARS", Availability::Ready, &[NO_LABEL])]);
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.scripted.restored.lock().unwrap(), ["MARS"]);
+}
+
+#[tokio::test]
+async fn a_label_found_on_the_coordinators_node_is_taken_off_and_a_worker_keeps_its_own_664() {
+    let mut coordinator_node = worker("HIGARA", Availability::Ready, &["pool.manager_takes_jobs is false and the coordinator runs here"]);
+    coordinator_node.hosts_coordinator = true;
+    let rig = rig(&["MARS"], true, vec![coordinator_node, worker("MARS", Availability::Ready, &[])]);
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.scripted.dropped.lock().unwrap(), ["HIGARA"]);
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

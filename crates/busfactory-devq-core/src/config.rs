@@ -15,7 +15,7 @@ use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{
-    format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+    format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
 use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
@@ -44,9 +44,43 @@ pub struct DevqConfig {
     pub nodes: BTreeMap<String, Node>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reloaded {
+    pub config: DevqConfig,
+    pub changed: Vec<String>,
+    pub restart_needed: Vec<String>,
+}
+
+fn differing(path: String, old: &serde_json::Value, new: &serde_json::Value, out: &mut Vec<String>) {
+    use serde_json::Value;
+    if old == new {
+        return;
+    }
+    if old.is_object() || new.is_object() {
+        let empty = serde_json::Map::new();
+        let a = old.as_object().unwrap_or(&empty);
+        let b = new.as_object().unwrap_or(&empty);
+        let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        for key in keys {
+            let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+            differing(child, a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
+        }
+    } else {
+        out.push(path);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Control,
+    Worker,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Node {
+    pub role: Option<Role>,
     pub labels: Vec<String>,
     pub disk: Option<String>,
     pub gpus: u32,
@@ -101,7 +135,7 @@ impl Default for Pool {
             label_drift_grace_seconds: 600,
             max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
-            manager_takes_jobs: true,
+            manager_takes_jobs: false,
             max_cpu_pressure: 80,
             max_io_pressure: 30,
             max_memory_pressure: 30,
@@ -622,6 +656,23 @@ impl DevqConfig {
                 )));
             }
         }
+        if self.pool.manager_takes_jobs && self.server.reserve.is_none() {
+            return Err(invalid(
+                "pool.manager_takes_jobs = true makes the coordinator's node a worker, which needs server.reserve to hold the control plane's share back: set server.reserve, or remove pool.manager_takes_jobs"
+                    .into(),
+            ));
+        }
+        for name in &self.pool.expected_workers {
+            let control = self
+                .nodes
+                .iter()
+                .any(|(node, n)| node.eq_ignore_ascii_case(name) && n.role == Some(Role::Control));
+            if control {
+                return Err(invalid(format!(
+                    "pool.expected_workers lists {name:?}, but nodes.{name}.role is \"control\": a control node never takes jobs"
+                )));
+            }
+        }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
             invalid(format!(
                 "server.listen {:?} must be `IP:PORT`",
@@ -827,27 +878,59 @@ impl DevqConfig {
             })
     }
 
-    pub fn manager_guard_warning(&self, nodes: &[WorkerInfo]) -> Option<String> {
-        const PLAIN_GUARD_CPUS: u64 = NANOS_PER_CPU;
-        const PLAIN_GUARD_BYTES: u64 = 4 << 30;
-        if !self.pool.manager_takes_jobs || self.server.reserve.is_some() {
-            return None;
+    pub fn reloaded(&self, mut next: DevqConfig) -> Reloaded {
+        let wanted = serde_json::to_value(&next).unwrap_or_default();
+        next.server = self.server.clone();
+        next.client = self.client.clone();
+        next.coordinators = self.coordinators.clone();
+        next.pool.name = self.pool.name.clone();
+        next.pool.node_label = self.pool.node_label.clone();
+        next.pool.node_engines = self.pool.node_engines.clone();
+        next.pool.manager_takes_jobs = self.pool.manager_takes_jobs;
+        for (name, node) in &mut next.nodes {
+            node.role = self.nodes.get(name).and_then(|n| n.role);
         }
-        nodes
-            .iter()
-            .filter(|n| n.eligible && n.hosts_coordinator)
-            .find_map(|n| {
-                let guard = n.guard?;
-                (guard.nano_cpus <= PLAIN_GUARD_CPUS && guard.memory_bytes <= PLAIN_GUARD_BYTES)
-                    .then(|| {
-                        format!(
-                            "{} runs the coordinator and takes jobs, but its guard ({} cpu, {}) is no bigger than a plain worker's: set server.reserve, or pool.manager_takes_jobs = false",
-                            n.hostname,
-                            format_cpu(guard.nano_cpus),
-                            format_bytes(guard.memory_bytes)
-                        )
-                    })
-            })
+        for (name, node) in &self.nodes {
+            if node.role.is_some() && !next.nodes.contains_key(name) {
+                next.nodes.insert(name.clone(), Node { role: node.role, ..Node::default() });
+            }
+        }
+        let old = serde_json::to_value(self).unwrap_or_default();
+        let kept = serde_json::to_value(&next).unwrap_or_default();
+        let mut changed = Vec::new();
+        differing(String::new(), &old, &kept, &mut changed);
+        let mut asked = Vec::new();
+        differing(String::new(), &old, &wanted, &mut asked);
+        let pinned = |key: &String| {
+            key.starts_with("server.")
+                || matches!(key.as_str(), "pool.name" | "pool.node_label" | "pool.node_engines" | "pool.manager_takes_jobs")
+                || (key.starts_with("nodes.") && key.ends_with(".role"))
+        };
+        Reloaded { config: next, changed, restart_needed: asked.into_iter().filter(pinned).collect() }
+    }
+
+    pub fn node_roles(&self) -> impl Iterator<Item = (String, Role)> + '_ {
+        self.nodes.iter().filter_map(|(name, node)| Some((name.clone(), node.role?)))
+    }
+
+    pub fn is_control(&self, node: &WorkerInfo) -> bool {
+        let role = self
+            .node_roles()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&node.hostname))
+            .map(|(_, role)| role);
+        match role {
+            Some(role) => role == Role::Control,
+            None => node.hosts_coordinator && !self.pool.manager_takes_jobs,
+        }
+    }
+
+    pub fn coordinator_eligible_failure(&self, nodes: &[WorkerInfo]) -> Option<String> {
+        nodes.iter().find(|n| n.eligible && n.hosts_coordinator && self.is_control(n)).map(|n| {
+            format!(
+                "{} runs the coordinator and takes jobs: set pool.manager_takes_jobs = false (the default), or give it nodes.{}.role = \"worker\" together with server.reserve",
+                n.hostname, n.hostname
+            )
+        })
     }
 
     pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {

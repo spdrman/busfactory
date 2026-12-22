@@ -29,6 +29,29 @@ pub fn connect(hosts: &BTreeMap<String, String>, pool: &str) -> Result<BTreeMap<
     Ok(nodes)
 }
 
+pub fn janitor(config: &busfactory_devq_core::config::DevqConfig) -> Result<Option<crate::cleanup::Janitor>, busfactory_devq_core::DevqError> {
+    let cleanup = &config.cleanup;
+    if cleanup.docker_hosts.is_empty() {
+        return Ok(None);
+    }
+    let nodes = connect(&cleanup.docker_hosts, &config.pool.name).map_err(|e| {
+        busfactory_devq_core::DevqError::new(busfactory_devq_core::ErrorCode::InvalidConfig, format!("cleanup.docker_hosts: {e}"))
+    })?;
+    let approved = config
+        .images
+        .values()
+        .filter_map(|image| image.reference.split_once("@sha256:").map(|(_, digest)| digest.to_owned()))
+        .collect();
+    Ok(Some(crate::cleanup::Janitor {
+        nodes,
+        policy: crate::cleanup::Policy {
+            approved,
+            keep_last: cleanup.keep_last_images as usize,
+            pool_repos: crate::cleanup::pool_repos(config.images.values().map(|image| image.reference.as_str())),
+        },
+    }))
+}
+
 fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{what}: {e}")
 }

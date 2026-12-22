@@ -124,12 +124,12 @@ async fn the_start_names_the_node_the_coordinator_runs_on_not_the_container() {
 #[tokio::test]
 async fn a_label_the_coordinator_puts_back_is_in_the_audit_with_the_node_and_the_label() {
     let dir = tempfile::tempdir().unwrap();
-    let coordinator = open(&dir.path().join("state"), &["HIGARA"], vec![worker("HIGARA", &[NO_LABEL])]);
+    let coordinator = open(&dir.path().join("state"), &["MARS"], vec![worker("MARS", &[NO_LABEL])]);
     coordinator.reconcile().await.unwrap();
     let restored: Vec<Entry> = entries(&coordinator).into_iter().filter(|e| e.kind == "label_restore").collect();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].actor, "coordinator");
-    assert_eq!(restored[0].subject, "HIGARA");
+    assert_eq!(restored[0].subject, "MARS");
     assert_eq!(restored[0].detail["label"], DevqConfig::default().pool.node_label);
 }
 
