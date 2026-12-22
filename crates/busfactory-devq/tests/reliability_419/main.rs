@@ -132,6 +132,7 @@ fn pool_with(workers: &[(&str, ResourceRequest)], change: impl FnOnce(&mut DevqC
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     change(&mut config);

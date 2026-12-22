@@ -57,6 +57,7 @@ impl Default for FakeClient {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
                 platform: Default::default(),
+                toolchains: Vec::new(),
             },
         );
         Self::new(config)
