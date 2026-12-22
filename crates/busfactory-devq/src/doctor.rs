@@ -183,6 +183,21 @@ async fn examine(config: &DevqConfig) -> Report {
         (None, Err(e)) => check("manager", Verdict::Fail, e.clone()),
     });
 
+    if local.is_ok() {
+        if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.leftovers()).await {
+            for l in left {
+                checks.push(check(
+                    "leftover container",
+                    Verdict::Warn,
+                    format!(
+                        "{} is still running on {} although its service is gone: ssh {} docker rm -f {}",
+                        l.service, l.worker, l.worker, l.container
+                    ),
+                ));
+            }
+        }
+    }
+
     let mut nodes = Vec::new();
     let explained = match &local {
         Ok(_) => Some(timed(swarm.nodes()).await),

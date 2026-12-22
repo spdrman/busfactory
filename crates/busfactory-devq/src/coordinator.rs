@@ -14,7 +14,7 @@ use busfactory_devq_core::api::{
     MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
-    service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
+    service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
     ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
 };
 use busfactory_devq_core::clock::Clock;
@@ -64,6 +64,7 @@ pub struct Coordinator {
     worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
+    pulls: Mutex<HashMap<(String, String), bool>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -209,6 +210,7 @@ impl Coordinator {
             warned: Mutex::default(),
             cooling: Mutex::default(),
             holding: Mutex::default(),
+            pulls: Mutex::default(),
             restarting: Mutex::default(),
             expiring: Default::default(),
             _locks: locks,
@@ -846,6 +848,52 @@ impl Coordinator {
                 Err(_) => {}
             }
         }
+        let mut busy: HashSet<String> = lock(&self.pulls)
+            .iter()
+            .filter(|(_, done)| !**done)
+            .map(|((_, worker), _)| worker.clone())
+            .collect();
+        for worker in workers
+            .iter()
+            .filter(|w| w.eligible && w.availability == Availability::Ready)
+        {
+            for image in self
+                .config
+                .images
+                .values()
+                .filter(|i| i.platform == worker.platform)
+            {
+                let key = (image.reference.clone(), worker.id.clone());
+                let known = lock(&self.pulls).get(&key).copied();
+                if known == Some(true) || (known.is_none() && busy.contains(&worker.id)) {
+                    continue;
+                }
+                match self.backend.prepull(&image.reference, &worker.id).await {
+                    Ok(Pull::Pulled) => {
+                        lock(&self.pulls).insert(key, true);
+                        busy.remove(&worker.id);
+                    }
+                    Ok(Pull::Pulling) => {
+                        lock(&self.pulls).insert(key, false);
+                        busy.insert(worker.id.clone());
+                    }
+                    Ok(Pull::Failed(why)) => {
+                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %why, "could not pull an approved image ahead; the first job there will pull it");
+                        lock(&self.pulls).insert(key, true);
+                        busy.remove(&worker.id);
+                    }
+                    Err(e)
+                        if self.news(
+                            &format!("pull {} {}", image.reference, worker.id),
+                            &e.message,
+                        ) =>
+                    {
+                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %e, "could not pull an approved image ahead");
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
         self.sweep(services.into_values().collect()).await?;
         self.dispatch(&workers).await
     }
@@ -1146,7 +1194,7 @@ impl Coordinator {
                 JobState::CancelRequested,
             )?;
             let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
-            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+            if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
