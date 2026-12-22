@@ -365,13 +365,19 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
+                let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY", "RESERVED"
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND{}",
+                    "WORKER",
+                    "STATE",
+                    "ELIGIBLE",
+                    "CAPACITY",
+                    "RESERVED",
+                    if labelled { "  LABELS" } else { "" }
                 ));
                 for w in &reply.workers {
                     say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}",
+                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}{}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
@@ -383,6 +389,11 @@ async fn act(
                             w.bound().unwrap_or_default()
                         } else {
                             plain(&w.ineligible_reasons.join("; "))
+                        },
+                        if labelled {
+                            format!("  {}", plain(&w.labels.join(",")))
+                        } else {
+                            String::new()
                         }
                     ));
                 }
@@ -739,6 +750,7 @@ async fn send(
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         priority: job.priority,
+        requires: job.requires,
         env,
         artifacts: job
             .artifacts
