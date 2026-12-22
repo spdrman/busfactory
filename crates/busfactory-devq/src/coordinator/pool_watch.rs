@@ -31,6 +31,13 @@ impl Coordinator {
                 }
             }
         }
+        if let Some(host) = workers.iter().find(|w| w.hosts_coordinator) {
+            if !self.host_named.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Err(e) = crate::audit::set_start_host(&lock(&self.db), &host.hostname) {
+                    tracing::warn!(error = %e, "could not name the node in the start entry");
+                }
+            }
+        }
         let state_dir = &self.config.server.state_dir;
         for name in crate::nodes::removed(state_dir) {
             if workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(&name) && w.eligible) {

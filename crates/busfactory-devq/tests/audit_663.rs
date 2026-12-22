@@ -182,7 +182,7 @@ fn a_restart_intent_posted_before_a_stop_is_carried_by_the_next_start_and_doctor
     first.record_stop("SIGTERM");
     drop(first);
     let second = open(&state, &[], Vec::new());
-    let start = entries(&second).into_iter().filter(|e| e.kind == "start").last().unwrap();
+    let start = entries(&second).into_iter().rfind(|e| e.kind == "start").unwrap();
     assert_eq!(start.detail["intent"]["reason"], "image step");
     assert_eq!(start.detail["intent"]["actor"], "rom");
 }

@@ -76,6 +76,19 @@ pub fn record_start(
     let started_before: bool = db
         .query_row("SELECT EXISTS (SELECT 1 FROM audit WHERE kind = 'start')", [], |r| r.get(0))
         .map_err(internal)?;
+    let intent: Option<serde_json::Value> = db
+        .query_row(
+            "SELECT at_ms, actor, detail FROM audit
+             WHERE kind = 'restart_intent' AND id > COALESCE((SELECT MAX(id) FROM audit WHERE kind = 'start'), 0)
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        )
+        .ok()
+        .map(|(at_ms, actor, detail)| {
+            let detail: serde_json::Value = serde_json::from_str(&detail).unwrap_or_default();
+            serde_json::json!({ "at_ms": at_ms, "actor": actor, "reason": detail["reason"] })
+        });
     let previous_stop = match meta(db, "clean_stop").as_deref() {
         Some("1") => "clean",
         _ if started_before => "unclean",
@@ -92,6 +105,7 @@ pub fn record_start(
             "pool": pool,
             "host": serde_json::Value::Null,
             "previous_stop": previous_stop,
+            "intent": intent,
             "last_heartbeat_ms": meta(db, "heartbeat_ms").and_then(|v| v.parse::<u64>().ok()),
         }),
     };
@@ -108,13 +122,17 @@ pub struct Posted {
 }
 
 pub fn set_start_host(db: &Connection, host: &str) -> Result<(), DevqError> {
-    let _ = (db, host);
-    unimplemented!()
+    db.execute(
+        "UPDATE audit SET detail = json_set(detail, '$.host', ?1)
+         WHERE id = (SELECT MAX(id) FROM audit WHERE kind = 'start')",
+        [host],
+    )
+    .map(drop)
+    .map_err(internal)
 }
 
 pub fn record_intent(db: &Connection, now_ms: u64, actor: &str, reason: &str) -> Result<(), DevqError> {
-    let _ = (db, now_ms, actor, reason);
-    unimplemented!()
+    record(db, now_ms, actor, "restart_intent", "coordinator", serde_json::json!({ "reason": reason }))
 }
 
 pub fn record_stop(db: &Connection, now_ms: u64, signal: &str) -> Result<(), DevqError> {
@@ -135,14 +153,20 @@ pub fn last_start_warning(db: &Connection) -> Result<Option<String>, DevqError> 
             other => Err(other),
         })
         .map_err(internal)?;
-    Ok(last
-        .filter(|start| start.detail["previous_stop"] == "unclean")
-        .map(|start| {
-            format!(
-                "the coordinator started at {} with no known cause: the run before it never recorded a stop (killed, crashed or restarted from outside); see busfactory --devq audit",
-                utc(start.at_ms)
-            )
-        }))
+    Ok(last.and_then(|start| {
+        let at = utc(start.at_ms);
+        if start.detail["previous_stop"] == "unclean" {
+            Some(format!(
+                "the coordinator started at {at} with no known cause: the run before it never recorded a stop (killed, crashed or restarted from outside); see busfactory --devq audit"
+            ))
+        } else if start.detail["previous_stop"] == "clean" && start.detail["intent"].is_null() {
+            Some(format!(
+                "the coordinator started at {at} with no recorded intent: the run before it stopped cleanly but nobody said why; restart it with a reason, see busfactory --devq audit"
+            ))
+        } else {
+            None
+        }
+    }))
 }
 
 pub fn utc(ms: u64) -> String {

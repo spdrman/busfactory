@@ -247,13 +247,13 @@ impl HttpClient {
     }
 
     pub async fn audit(&self, from_ms: u64) -> Result<Vec<crate::audit::Entry>, DevqError> {
-        let _ = from_ms;
-        unimplemented!()
+        Self::json(self.call(Method::GET, &["audit"]).query(&[("since_ms", from_ms.to_string())])).await
     }
 
     pub async fn post_audit(&self, posted: &crate::audit::Posted) -> Result<(), DevqError> {
-        let _ = posted;
-        unimplemented!()
+        let body = serde_json::to_vec(posted)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("audit: {e}")))?;
+        Self::send(self.call(Method::POST, &["audit"]).body(body)).await.map(drop)
     }
 
     /// `/v1/<segments>`, each segment encoded.

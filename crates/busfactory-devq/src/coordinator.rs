@@ -98,6 +98,7 @@ pub struct Coordinator {
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
+    host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -320,6 +321,7 @@ impl Coordinator {
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
+            host_named: std::sync::atomic::AtomicBool::new(false),
             _locks: locks,
         }))
     }
@@ -331,13 +333,26 @@ impl Coordinator {
     }
 
     pub fn audit_since(&self, from_ms: u64) -> Result<Vec<audit::Entry>, DevqError> {
-        let _ = from_ms;
-        unimplemented!()
+        audit::since(&lock(&self.reader), from_ms)
     }
 
     pub fn post_audit(&self, who: &Principal, posted: &audit::Posted) -> Result<(), DevqError> {
-        let _ = (who, posted);
-        unimplemented!()
+        if !who.operator {
+            return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token writes to the audit"));
+        }
+        let db = lock(&self.db);
+        let now = self.clock.now_ms();
+        if posted.kind == "restart_intent" {
+            let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
+            return audit::record_intent(&db, now, &who.name, reason);
+        }
+        if !posted.kind.starts_with("node_") {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+            ));
+        }
+        audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
