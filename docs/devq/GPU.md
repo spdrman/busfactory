@@ -36,6 +36,14 @@ The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` 
 * On the manager: `docker node inspect <node> --format '{{json .Description.Resources.GenericResources}}'` shows the `NVIDIA-GPU` entries.
 * Through devq: set `[nodes.<hostname>] gpus = N` in the pool config, restart the coordinator, then `busfactory --devq workers` should show `0/N` with no problem text, and `busfactory --devq run --gpus 1 -- nvidia-smi -L` should list the card inside the job.
 
+## The GPU job image
+
+`gpu-amd64` is the image for jobs that ask for `--gpus`. `docker/devq-gpu/Dockerfile` builds it on top of the `devq-rust` image you already have (the base is the `BASE` build argument, so nothing new is pulled): it adds the Vulkan loader and `vulkaninfo`, a `nvidia_icd.json` that points the loader at the driver the runtime injects, and `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics` so the runtime injects the graphics libraries and not only the compute ones. It is amd64 only, since the card is. It is opt-in: it is not in the shipped pool defaults, because then every setup with an amd64 host would build it. Copy `docker/devq-gpu/pool.toml` into your user or project pool defaults to add it. The image does not set `NVIDIA_VISIBLE_DEVICES`, so a job without `--gpus` sees no card and Swarm's `swarm-resource` setting stays what hands cards out.
+
+Build it natively on an amd64 host, from the repository root: `docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:1 -t 192.168.0.10:5000/devq-gpu:1 .` (the base also defaults to that reference, since setup passes none; change both if your devq-rust image has another tag). Then push it to the registry, approve it by digest in the pool config like the others, and hand the same reference to the probe as `--gpu-image`, so the probe and the jobs run one image.
+
+Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list should show the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. None of this has been run on MARS: the image has not been built, pushed or pinned, and the two tests have not been run through it.
+
 ## Rolling back
 
 Remove the `node-generic-resources`, `default-runtime` and `runtimes` lines you added, restart Docker, and drop `gpus` from the node's config. Jobs that ask for cards go back to `unschedulable`.

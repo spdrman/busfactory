@@ -106,6 +106,7 @@ pub struct Coordinator {
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
+    uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
@@ -261,9 +262,12 @@ impl Coordinator {
                 )
             })
         };
-        make(&dir.join("snapshots"))?;
-        make(&dir.join("staging"))?;
-        make(&dir.join("artifacts"))?;
+        make(dir)?;
+        let blobs = config.server.blob_dir();
+        make(&blobs.join("snapshots"))?;
+        make(&blobs.join("staging"))?;
+        make(&blobs.join("artifacts"))?;
+        make(&blobs.join("logs"))?;
         let mut locks = vec![exclusive(&dir.join("coordinator.lock"))?];
         if let Some(pool_locks) = pool_locks {
             make(pool_locks)?;
@@ -272,9 +276,10 @@ impl Coordinator {
             )?);
         }
         let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        store::clamp_logs(&db, blobs)?;
         let reader = store::open_reader(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
-        for left in std::fs::read_dir(dir.join("staging"))
+        for left in std::fs::read_dir(blobs.join("staging"))
             .into_iter()
             .flatten()
             .flatten()
@@ -349,6 +354,7 @@ impl Coordinator {
             janitor: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
+            uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
@@ -470,6 +476,7 @@ impl Coordinator {
             return;
         }
         let state_dir = self.config.server.state_dir.clone();
+        let blob_dir = self.config.server.blob_dir().to_path_buf();
         let pool = self.config.pool.name.clone();
         let running = self.backing_up.clone();
         tokio::task::spawn_blocking(move || {
@@ -479,7 +486,7 @@ impl Coordinator {
                     .collect();
                 backup::command(&argv)
             };
-            match backup::cycle(&state_dir, &settings, &pool, now, &docker) {
+            match backup::cycle(&state_dir, &blob_dir, &settings, &pool, now, &docker) {
                 Ok(done) => {
                     tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
                 }
@@ -1205,7 +1212,13 @@ impl Coordinator {
         let (record, (mut page, mut end, mut truncated)) = {
             let db = lock(&self.reader);
             let record = owned(&db, who, job)?;
-            let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
+            let kept = store::logs(
+                &db,
+                self.config.server.blob_dir(),
+                &record.job.attempt.id.to_string(),
+                cursor,
+                max,
+            )?;
             (record, kept)
         };
         let settled = record.job.state.is_settled();
@@ -1624,7 +1637,7 @@ impl Coordinator {
             ..SnapshotLimits::default()
         };
         unpack(archive, manifest, digest, None, &limits)?;
-        let dir = self.config.server.state_dir.join("snapshots");
+        let dir = self.config.server.blob_dir().join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
         };
@@ -1659,7 +1672,7 @@ impl Coordinator {
 
     /// Where uploads are written before [`Self::stage`] takes them.
     pub fn staging_dir(&self) -> PathBuf {
-        self.config.server.state_dir.join("staging")
+        self.config.server.blob_dir().join("staging")
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
@@ -2044,7 +2057,7 @@ impl Coordinator {
             let stored = if seen_last == 0 {
                 Vec::new()
             } else {
-                store::logs(&db, &id, 0, usize::MAX)?.0
+                store::logs(&db, self.config.server.blob_dir(), &id, 0, usize::MAX)?.0
             };
             (seen_last, stored)
         };
@@ -2054,7 +2067,7 @@ impl Coordinator {
         let last = store::last_log(&tx, &id)?;
         if last == 0 {
             for chunk in &chunks {
-                store::add_log(&tx, &id, chunk)?;
+                store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
             }
             let settled = store::report(&tx, &id)?.map(|report| {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
@@ -2083,7 +2096,7 @@ impl Coordinator {
                         data: line.to_string(),
                         at_ms: self.clock.now_ms(),
                     };
-                    store::add_log(&tx, &id, &chunk)?;
+                    store::add_log(&tx, self.config.server.blob_dir(), &id, &chunk)?;
                 }
                 let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(

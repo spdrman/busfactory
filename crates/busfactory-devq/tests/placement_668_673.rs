@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq::roster::{NodeChange, Standing};
 use busfactory_devq_core::backend::{service_name, Backend};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
@@ -35,7 +36,7 @@ fn load(io_pct: u32, cpu_pct: u32) -> NodeLoad {
 }
 
 struct Pool {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
@@ -66,7 +67,7 @@ fn pool_with(workers: &[(&str, ResourceRequest)], expected: &[&str], ceiling: u3
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Pool {
-        dir,
+        _dir: dir,
         clock,
         backend,
         coordinator,
@@ -85,10 +86,6 @@ fn request(key: &str, cpus: u64) -> JobRequest {
 }
 
 impl Pool {
-    fn state_dir(&self) -> std::path::PathBuf {
-        self.dir.path().join("state")
-    }
-
     fn submit(&self, key: &str, cpus: u64) -> JobId {
         self.coordinator
             .submit(&alice(), &request(key, cpus))
@@ -277,7 +274,15 @@ async fn a_node_removed_on_purpose_does_not_keep_a_big_job_waiting() {
         &["small", "mars"],
     );
     pool.take_out("mars", "no node label devq.enabled=true").await;
-    busfactory_devq::nodes::set_removed(&pool.state_dir(), "mars", true).unwrap();
+    let operator = Principal {
+        name: "root".into(),
+        operator: true,
+    };
+    let out = NodeChange {
+        standing: Standing::Out,
+        why: "test".into(),
+    };
+    pool.coordinator.set_node(&operator, "mars", &out).await.unwrap();
     let job = pool.submit("big", 10);
     pool.tick().await;
     assert_eq!(pool.state(job), JobState::Unschedulable);

@@ -130,6 +130,7 @@ pub struct Server {
     pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
     pub journal_volume: Option<PathBuf>,
+    pub blob_dir: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -167,6 +168,12 @@ impl Server {
         }
     }
 }
+impl Server {
+    pub fn blob_dir(&self) -> &std::path::Path {
+        self.blob_dir.as_deref().unwrap_or(&self.state_dir)
+    }
+}
+
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -182,6 +189,7 @@ impl Default for Server {
             report_wait_seconds: None,
             spool_dir: None,
             journal_volume: None,
+            blob_dir: None,
             reserve: None,
         }
     }
