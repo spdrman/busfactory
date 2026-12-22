@@ -254,6 +254,7 @@ pub struct Limits {
     pub start_timeout_seconds: u64,
     pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
+    pub max_memory_stall_minutes: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
     /// How long one artifact upload from a runner may take, start to end.
@@ -278,6 +279,7 @@ impl Default for Limits {
             start_timeout_seconds: 600,
             prepull_images: true,
             max_execution_timeout_seconds: 86_400,
+            max_memory_stall_minutes: 15,
             max_concurrent_staging: 4,
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,

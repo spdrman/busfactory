@@ -56,6 +56,8 @@ fn job(
             outcome: None,
             peak_memory_bytes: None,
             cpu_usec: None,
+            memory_stall_percent: None,
+            refault_bytes: None,
             freed_bytes: None,
         },
         request,
