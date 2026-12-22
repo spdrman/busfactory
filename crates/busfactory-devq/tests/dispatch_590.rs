@@ -3,11 +3,11 @@ use std::sync::Arc;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::cli::{Action, DevqCli};
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq_core::backend::{service_name, Backend};
+use busfactory_devq_core::backend::{service_name, Backend, ServiceSpec, TaskState};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
-use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_devq_core::{AttemptId, JobId, JobRequest, JobState, ResourceRequest};
 use clap::Parser;
 
 const GIB: u64 = 1 << 30;
@@ -73,6 +73,24 @@ fn request(key: &str, cpus: u64, timeout_seconds: u64, priority: Option<&str>) -
 }
 
 impl Pool {
+    async fn foreign(&self, cpus: u64) {
+        let other = ServiceSpec {
+            pool: "other".into(),
+            job_id: JobId::new(),
+            attempt_id: AttemptId::new(),
+            attempt_number: 1,
+            image: format!("registry.local/other@sha256:{}", "b".repeat(64)),
+            command: vec!["sleep".into(), "infinity".into()],
+            env: Default::default(),
+            resources: size(cpus, 2),
+            pids_limit: 64,
+            platform: Default::default(),
+            constraints: Vec::new(),
+            secrets: Vec::new(),
+        };
+        self.backend.create(&other).await.unwrap();
+    }
+
     fn submit(&self, key: &str, cpus: u64) -> JobId {
         self.send(request(key, cpus, 600, None))
     }
@@ -334,4 +352,39 @@ fn run_and_submit_take_a_priority() {
             DevqCli::try_parse_from(["devq", action, "--priority", "urgent", "--", "true"]);
         assert!(refused.is_err());
     }
+}
+
+#[tokio::test]
+async fn a_head_that_cannot_tell_when_it_starts_does_not_hold_up_the_queue() {
+    let pool = pool(&[("w1", size(8, 16))]);
+    pool.foreign(4).await;
+    let big = pool.submit("big", 6);
+    let small = pool.submit("small", 1);
+    pool.tick().await;
+    assert_eq!(pool.state(big), JobState::Queued);
+    assert_eq!(
+        pool.state(small),
+        JobState::Running,
+        "devq can't see when the other pool's 4 CPUs come back, so it must not reserve for the big job"
+    );
+}
+
+#[tokio::test]
+async fn room_held_outside_devq_counts_on_top_of_devq_jobs() {
+    let pool = pool(&[("w1", size(8, 16))]);
+    let lost = pool.submit("lost", 2);
+    pool.tick().await;
+    pool.backend
+        .set_task(&service_name("local", lost, 1), TaskState::Orphaned, None);
+    pool.tick().await;
+    assert_eq!(pool.state(lost), JobState::OutcomeUnknown);
+    pool.foreign(4).await;
+    let next = pool.submit("next", 3);
+    pool.tick().await;
+    assert_eq!(
+        pool.state(next),
+        JobState::Queued,
+        "2 CPUs may still run the lost job and 4 belong to another pool, so 2 are left"
+    );
+    assert!(!pool.handed_over(next));
 }
