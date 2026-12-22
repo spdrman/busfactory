@@ -71,6 +71,9 @@ pub struct Server {
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
     pub backup: Option<Backup>,
+    pub report_grace_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -92,6 +95,14 @@ fn backup_keep() -> usize {
     96
 }
 
+impl Server {
+    pub fn report_grace(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_grace_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -103,6 +114,9 @@ impl Default for Server {
             worker_url: None,
             worker_ca: None,
             backup: None,
+            report_grace_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
         }
     }
 }

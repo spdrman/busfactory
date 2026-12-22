@@ -10,6 +10,7 @@ use std::time::Duration;
 use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::journal_disk;
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::{Availability, DevqError, ErrorCode, WorkerInfo};
 use serde::Serialize;
@@ -219,6 +220,54 @@ async fn examine(config: &DevqConfig) -> Report {
                 format!("{} is in its registry", image.reference),
             ),
         });
+    }
+
+    let state_dir = &config.server.state_dir;
+    if state_dir.is_dir() {
+        let samples = journal_disk::measure_fsync(state_dir, 200);
+        checks.push(match samples.map(|s| journal_disk::fsync_stats(&s)) {
+            Ok(Some(stats)) => {
+                let pressure = std::fs::read_to_string("/proc/pressure/io")
+                    .ok()
+                    .and_then(|text| journal_disk::parse_io_pressure(&text));
+                match journal_disk::judge(stats, pressure) {
+                    journal_disk::DiskVerdict::Ok(detail) => {
+                        check("journal disk", Verdict::Ok, detail)
+                    }
+                    journal_disk::DiskVerdict::Warn(detail) => {
+                        check("journal disk", Verdict::Warn, detail)
+                    }
+                }
+            }
+            Ok(None) => check("journal disk", Verdict::Warn, "no fsync samples taken"),
+            Err(e) => check(
+                "journal disk",
+                Verdict::Warn,
+                format!("cannot measure {}: {e}", state_dir.display()),
+            ),
+        });
+    }
+
+    let journal = state_dir.join("journal.sqlite");
+    if let Ok(db) =
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        match crate::tuning::warnings(&db, config, now) {
+            Ok(found) if found.is_empty() => checks.push(check(
+                "timeouts",
+                Verdict::Ok,
+                "the recorded durations fit the timeouts",
+            )),
+            Ok(found) => checks.extend(
+                found
+                    .into_iter()
+                    .map(|w| check("timeouts", Verdict::Warn, w)),
+            ),
+            Err(e) => checks.push(check("timeouts", Verdict::Warn, e.message)),
+        }
     }
 
     checks.push(check(
