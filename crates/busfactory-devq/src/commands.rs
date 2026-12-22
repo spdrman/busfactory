@@ -560,6 +560,12 @@ async fn send(
         agent: job.agent,
         ..JobSpec::default()
     })?;
+    if let Some(said) = root
+        .as_deref()
+        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &request.image, root))
+    {
+        eprintln!("devq: warning: {said}");
+    }
     match root {
         Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
         None => eprintln!(
