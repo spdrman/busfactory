@@ -1,5 +1,3 @@
-//! #598: a client that waits on jobs holds one open request, not a polling loop. A wait can end on a
-//! change of the job, not only on its end, and one request can wait on several jobs.
 
 #[path = "common/runner_rig.rs"]
 mod rig;

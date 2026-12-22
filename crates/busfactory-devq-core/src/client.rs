@@ -35,12 +35,8 @@ pub trait DevqClient: Send + Sync {
     /// dropping the future, never cancels the job.
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
 
-    /// Like [`DevqClient::wait`], and it also returns, unsettled, when the job's state or output
-    /// changes, so a follower holds one request instead of asking again every half second.
     async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
 
-    /// One request for several jobs: `all` waits until every job has settled, otherwise until one has.
-    /// At most [`crate::api::MAX_WAIT_JOBS`] jobs.
     async fn wait_many(
         &self,
         jobs: &[JobId],

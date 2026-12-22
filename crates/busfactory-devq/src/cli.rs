@@ -62,11 +62,16 @@ pub enum Action {
     Wait {
         #[arg(required = true, value_name = "JOB")]
         jobs: Vec<JobId>,
-        /// Return when the first of the jobs settles
-        #[arg(long, conflicts_with = "all")]
+        #[arg(
+            long,
+            conflicts_with = "all",
+            help = "Return when the first of the jobs settles"
+        )]
         any: bool,
-        /// Return when every job has settled (the default with several jobs)
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Return when every job has settled (the default with several jobs)"
+        )]
         all: bool,
         /// e.g. 45s, 30m, 2h
         #[arg(long, value_name = "DURATION")]

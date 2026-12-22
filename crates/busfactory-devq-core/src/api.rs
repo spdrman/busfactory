@@ -90,9 +90,7 @@ pub struct WaitResponse {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WaitManyResponse {
-    /// Every job asked about, in the order asked, as they stood when the wait ended.
     pub jobs: Vec<WaitResponse>,
-    /// The condition held: one job settled for `any`, every job for `all`. `false` means the wait expired.
     pub done: bool,
 }
 
