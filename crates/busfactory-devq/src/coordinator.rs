@@ -3084,4 +3084,18 @@ mod tests {
         coordinator.track_budget(300, None);
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
     }
+
+    #[tokio::test]
+    async fn a_steadily_slow_but_working_journal_still_places_jobs_670() {
+        let (_dir, clock, backend, coordinator) = open_pool();
+        let job = submit(&coordinator, "k");
+        for _ in 0..20 {
+            lock(&coordinator.writes).record(clock.now_ms(), 840.0);
+        }
+        assert_eq!(coordinator.degraded(), None);
+        coordinator.reconcile().await.unwrap();
+        coordinator.reconcile().await.unwrap();
+        assert!(backend.spec(&service_name("local", job, 1)).is_some());
+        assert!(coordinator.queue().await.unwrap().held.is_none());
+    }
 }
