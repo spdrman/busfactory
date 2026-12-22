@@ -194,6 +194,10 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
+pub fn held_back(guarded: ResourceRequest, _reserve: ResourceRequest, _is_local: bool) -> ResourceRequest {
+    guarded
+}
+
 impl SwarmBackend {
     /// Nothing is contacted until the first call, so a manager that is down at start-up only makes
     /// the pool unhealthy.

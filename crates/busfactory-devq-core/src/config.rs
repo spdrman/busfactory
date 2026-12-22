@@ -70,6 +70,14 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub reserve: Option<Reserve>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reserve {
+    pub cpu: String,
+    pub memory: String,
 }
 
 impl Default for Server {
@@ -82,6 +90,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            reserve: None,
         }
     }
 }
@@ -364,6 +373,10 @@ impl DevqConfig {
             }
         }
         Ok(())
+    }
+
+    pub fn server_reserve(&self) -> Result<Option<ResourceRequest>, DevqError> {
+        Ok(None)
     }
 
     /// The per-job resource ceiling.
