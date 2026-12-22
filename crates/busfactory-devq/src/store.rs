@@ -68,12 +68,14 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+", "
+    ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
 const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
-    a.started_ms, a.finished_ms, a.outcome, a.confirmed
+    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.freed_bytes
     FROM jobs j JOIN attempts a ON a.id = j.attempt_id";
 
 /// A job and whether the backend has been seen to hold its current attempt.
@@ -164,6 +166,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 started_at_ms: maybe_ms(11)?,
                 finished_at_ms: maybe_ms(12)?,
                 outcome,
+                freed_bytes: r.get::<_, Option<i64>>(15)?.map(|b| u64::try_from(b).unwrap_or(0)),
             },
             request,
             principal: r.get(1)?,

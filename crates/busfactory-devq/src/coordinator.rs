@@ -670,6 +670,10 @@ impl Coordinator {
         self.config.server.state_dir.join("staging")
     }
 
+    pub fn set_janitor(&self, _janitor: crate::cleanup::Janitor) {}
+
+    pub async fn cleanup_pass(&self) {}
+
     /// One pass: expire, follow what was submitted, tidy up, then submit more.
     pub async fn reconcile(&self) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;

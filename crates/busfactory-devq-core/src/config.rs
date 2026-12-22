@@ -319,6 +319,14 @@ impl DevqConfig {
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
             ));
         }
+        if !(1..=90).contains(&self.cleanup.free_floor_percent) {
+            return Err(invalid(format!(
+                "cleanup.free_floor_percent {} must be 1 to 90",
+                self.cleanup.free_floor_percent
+            )));
+        }
+        parse_bytes(&self.cleanup.state_dir_ceiling)
+            .map_err(|e| invalid(format!("cleanup.state_dir_ceiling: {}", e.message)))?;
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
             invalid(format!(
                 "server.listen {:?} must be `IP:PORT`",
