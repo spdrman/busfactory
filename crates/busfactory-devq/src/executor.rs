@@ -168,7 +168,7 @@ impl PoolExecutor {
         self.shell
             .run_with_input(manager, &format!("sh -c 'umask 077; cat > {file}'"), &next)
             .await?;
-        self.shell.run(manager, "docker restart devq-coordinator").await.map(drop)
+        self.shell.run(manager, "docker kill --signal=HUP devq-coordinator").await.map(drop)
     }
 
     async fn hook(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {

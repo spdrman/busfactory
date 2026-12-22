@@ -116,6 +116,13 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "Make the running coordinator re-read its config file (run on the manager)")]
+    Reload,
+    #[command(about = "Restart the coordinator and record why (run on the manager)")]
+    Restart {
+        #[arg(long, value_name = "WHY")]
+        reason: String,
+    },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
@@ -404,6 +411,8 @@ pub fn run(cli: DevqCli) -> u8 {
             | Action::BackupStatus
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
+        Some(Action::Restart { reason }) => crate::restart::restart(cli.config.as_deref(), &reason),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,

@@ -75,7 +75,7 @@ impl Coordinator {
             target: "devq-token".into(),
             data: Some(self.job_token(attempt)),
         }];
-        if let Some(dir) = &self.config.server.spool_dir {
+        if let Some(dir) = &self.config().server.spool_dir {
             let own = dir.join(attempt.to_string());
             if let Err(e) = std::fs::create_dir_all(&own).and_then(|()| {
                 std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o777))
@@ -127,7 +127,7 @@ impl Coordinator {
             .job;
         let past_grace = job.state == JobState::OutcomeUnknown
             && self.clock.now_ms().saturating_sub(job.updated_at_ms)
-                >= self.config.limits.report_grace_seconds.saturating_mul(1000);
+                >= self.config().limits.report_grace_seconds.saturating_mul(1000);
         if job.attempt.id != attempt || job.state.is_terminal() || past_grace {
             return Err(DevqError::new(
                 ErrorCode::InvalidState,
@@ -150,9 +150,9 @@ impl Coordinator {
             extra_snapshots: request.extra_snapshots.clone(),
             execution_timeout_seconds: request.execution_timeout_seconds,
             artifacts: request.artifacts.clone(),
-            max_log_bytes: parse_bytes(&self.config.limits.max_log_per_job)?,
-            max_artifact_bytes: parse_bytes(&self.config.limits.max_artifacts_per_job)?,
-            report_retry_seconds: self.config.limits.report_retry_seconds,
+            max_log_bytes: parse_bytes(&self.config().limits.max_log_per_job)?,
+            max_artifact_bytes: parse_bytes(&self.config().limits.max_artifacts_per_job)?,
+            report_retry_seconds: self.config().limits.report_retry_seconds,
         })
     }
 
@@ -180,7 +180,7 @@ impl Coordinator {
     }
 
     fn snapshot_file(&self, digest: &str, suffix: &str) -> PathBuf {
-        self.config
+        self.config()
             .server
             .state_dir
             .join("snapshots")
@@ -188,7 +188,7 @@ impl Coordinator {
     }
 
     pub fn runner_logs(&self, job: &JobStatus, chunks: &[LogChunk]) -> Result<LogAck, DevqError> {
-        let limit = parse_bytes(&self.config.limits.max_log_per_job)?;
+        let limit = parse_bytes(&self.config().limits.max_log_per_job)?;
         let most = (limit / 64).max(1024);
         let id = job.attempt.id.to_string();
         let mut db = lock(&self.db);
@@ -231,12 +231,12 @@ impl Coordinator {
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {
-        self.config.server.state_dir.join("artifacts").join(attempt)
+        self.config().server.state_dir.join("artifacts").join(attempt)
     }
 
     /// How many bytes an attempt may still upload.
     pub fn artifact_room(&self, job: &JobStatus) -> Result<u64, DevqError> {
-        let limit = parse_bytes(&self.config.limits.max_artifacts_per_job)?;
+        let limit = parse_bytes(&self.config().limits.max_artifacts_per_job)?;
         let (used, files) = std::fs::read_dir(self.artifact_dir(&job.attempt.id.to_string()))
             .into_iter()
             .flatten()

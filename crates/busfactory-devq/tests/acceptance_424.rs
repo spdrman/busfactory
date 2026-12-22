@@ -152,7 +152,7 @@ async fn a_source_upload_waits_for_a_free_staging_slot() {
     std::fs::write(source.path().join("main.rs"), "fn main() {}").unwrap();
     let sent = busfactory_devq::commands::stage_workspace(
         &rig.client(),
-        rig.coordinator.config(),
+        &rig.coordinator.config(),
         source.path().to_path_buf(),
     )
     .await;

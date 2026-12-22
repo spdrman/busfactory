@@ -25,7 +25,7 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
 
 impl Coordinator {
     fn retention_days_within_ceiling(&self) -> Result<u32, DevqError> {
-        let ceiling = busfactory_devq_core::resources::parse_bytes(&self.config.cleanup.state_dir_ceiling)?;
+        let ceiling = busfactory_devq_core::resources::parse_bytes(&self.config().cleanup.state_dir_ceiling)?;
         let now = self.clock.now_ms();
         let db = lock(&self.db);
         let mut statement = db
@@ -50,7 +50,7 @@ impl Coordinator {
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let entries = crate::cleanup::ceiling_entries(&attempts, &snapshots, now);
-        Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config.limits.retention_days))
+        Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config().limits.retention_days))
     }
 
     /// Deletes what has expired and returns the service names of the attempts that were purged.
@@ -103,7 +103,7 @@ impl Coordinator {
             )
             .map_err(internal)?;
             names.push(service_name(
-                &self.config.pool.name,
+                &self.config().pool.name,
                 job.parse::<JobId>()?,
                 number,
             ));
@@ -122,7 +122,7 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let snapshots = self.config.server.state_dir.join("snapshots");
+        let snapshots = self.config().server.state_dir.join("snapshots");
         for digest in unused {
             db.execute("DELETE FROM snapshots WHERE digest = ?1", [&digest])
                 .map_err(internal)?;

@@ -168,6 +168,7 @@ async fn act(
     sessions: &Path,
 ) -> Result<u8, DevqError> {
     match action {
+        Action::Reload | Action::Restart { .. } => unreachable!("handled before a client is built"),
         Action::Run {
             job,
             cancel_on_interrupt,

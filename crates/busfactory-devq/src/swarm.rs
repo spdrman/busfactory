@@ -29,6 +29,7 @@ use busfactory_devq_core::backend::{
     ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
+use busfactory_devq_core::config::Role;
 use busfactory_devq_core::report::{LogChunk, LogStream};
 use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
 use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
@@ -52,6 +53,7 @@ pub struct SwarmBackend {
     calls: AtomicU64,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
+    roles: HashMap<String, Role>,
     engines: HashMap<String, String>,
 }
 
@@ -262,6 +264,7 @@ impl SwarmBackend {
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
+            roles: HashMap::new(),
             engines: HashMap::new(),
         }
     }
@@ -269,6 +272,23 @@ impl SwarmBackend {
     pub fn with_manager_takes_jobs(mut self, takes: bool) -> Self {
         self.manager_takes_jobs = takes;
         self
+    }
+
+    pub fn with_node_roles(mut self, roles: impl IntoIterator<Item = (String, Role)>) -> Self {
+        self.roles = roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect();
+        self
+    }
+
+    fn role_reason(&self, hostname: &str, is_local: bool) -> Option<String> {
+        let role = self.roles.get(&hostname.to_ascii_lowercase()).copied();
+        match (role, is_local) {
+            (Some(Role::Control), _) => Some(format!("nodes.{hostname}.role is control")),
+            (Some(Role::Worker), true) if self.reserve == ResourceRequest::default() => Some(format!(
+                "nodes.{hostname}.role is worker and the coordinator runs here, which needs server.reserve"
+            )),
+            (Some(Role::Worker), _) => None,
+            (None, _) => not_taking_jobs(self.manager_takes_jobs, is_local),
+        }
     }
 
     pub fn with_node_engines(mut self, engines: impl IntoIterator<Item = (String, String)>) -> Self {
@@ -591,7 +611,7 @@ impl SwarmBackend {
                 if arch.is_none() {
                     why.push("unsupported CPU architecture".to_string());
                 }
-                why.extend(not_taking_jobs(self.manager_takes_jobs, is_local));
+                why.extend(self.role_reason(description.hostname.as_deref().unwrap_or_default(), is_local));
                 let worker = WorkerInfo {
                     hostname: description.hostname.unwrap_or_default(),
                     platform: Platform {
@@ -778,6 +798,10 @@ impl SwarmBackend {
 impl Backend for SwarmBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
         self.change_labels(hostname, true).await
+    }
+
+    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+        self.change_labels(hostname, false).await
     }
 
     async fn health(&self) -> Result<String, BackendError> {

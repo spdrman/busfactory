@@ -216,7 +216,7 @@ pub fn plan(b: &Bootstrap, m: &Material) -> Vec<Step> {
         )
     };
     let config = format!(
-        "[pool]\nname = {pool:?}\n\n[server]\nlisten = \"0.0.0.0:{API_PORT}\"\nstate_dir = \"/devq/state\"\ntls_cert = \"/devq/tls/server.crt\"\ntls_key = \"/devq/tls/server.key\"\ntokens_file = \"/devq/tokens.json\"\nworker_url = \"https://{name}:{API_PORT}\"\nworker_ca = \"/devq/tls/ca.crt\"\n",
+        "[pool]\nname = {pool:?}\n\n[server]\nlisten = \"0.0.0.0:{API_PORT}\"\nstate_dir = \"/devq/state\"\ntls_cert = \"/devq/tls/server.crt\"\ntls_key = \"/devq/tls/server.key\"\ntokens_file = \"/devq/tokens.json\"\nworker_url = \"https://{name}:{API_PORT}\"\nworker_ca = \"/devq/tls/ca.crt\"\n\n[nodes.{name}]\nrole = \"control\"\n",
         pool = b.pool,
         name = b.name,
     );

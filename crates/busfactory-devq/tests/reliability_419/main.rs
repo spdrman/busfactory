@@ -202,7 +202,7 @@ impl Pool {
 
     /// A new coordinator on the same state and the same pool, as after a kill.
     fn restart(self) -> Pool {
-        let config = self.coordinator.config().clone();
+        let config = (*self.coordinator.config()).clone();
         self.chaos.hang_at(None);
         drop(self.coordinator);
         let coordinator = open(config, &self.chaos, &self.clock);

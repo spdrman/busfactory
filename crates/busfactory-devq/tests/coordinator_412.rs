@@ -134,7 +134,7 @@ impl Rig {
             backend,
             coordinator,
         } = self;
-        let config = coordinator.config().clone();
+        let config = coordinator.config().as_ref().clone();
         drop(coordinator);
         let coordinator = open(config, &backend, &clock);
         Rig {
@@ -400,7 +400,7 @@ async fn wait_is_bounded_and_leaves_the_job_alone() {
 async fn a_second_coordinator_is_refused() {
     let rig = rig();
     let refused = Coordinator::open(
-        rig.coordinator.config().clone(),
+        rig.coordinator.config().as_ref().clone(),
         None,
         rig.backend.clone(),
         rig.clock.clone(),
@@ -427,7 +427,7 @@ async fn a_second_coordinator_is_refused() {
     assert_eq!(second.err().unwrap().code, ErrorCode::InvalidState);
 
     // A state directory stays with its pool.
-    let mut renamed = rig.coordinator.config().clone();
+    let mut renamed = rig.coordinator.config().as_ref().clone();
     let (backend, clock) = (rig.backend.clone(), rig.clock.clone());
     drop(rig.coordinator);
     renamed.pool.name = "other".into();

@@ -56,7 +56,7 @@ impl Coordinator {
     }
 
     fn shortfall_of(&self, hostname: &str) -> u64 {
-        let limits = &self.config.limits;
+        let limits = &self.config().limits;
         let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
         lock(&self.seen_workers)
             .iter()
