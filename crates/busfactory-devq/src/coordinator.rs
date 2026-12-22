@@ -644,6 +644,7 @@ impl Coordinator {
             gone,
             pool_now,
             pool_peak_24h,
+            degraded: Vec::new(),
         }
     }
 

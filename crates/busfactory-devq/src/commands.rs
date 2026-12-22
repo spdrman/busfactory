@@ -332,6 +332,9 @@ async fn act(
                 say(&format!("{}  {}", reply.job_id, reply.state.as_str()));
             }
         }
+        Action::Node(_) => {
+            return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
+        }
         Action::Workers => {
             let reply = client.workers().await?;
             if !reply.backend_healthy {

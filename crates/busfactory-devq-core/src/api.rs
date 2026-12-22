@@ -151,6 +151,8 @@ pub struct WorkersResponse {
     pub pool_now: ResourceRequest,
     #[serde(default)]
     pub pool_peak_24h: ResourceRequest,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded: Vec<crate::pool_watch::Degraded>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

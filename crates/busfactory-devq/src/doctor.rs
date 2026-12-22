@@ -97,6 +97,10 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     (nodes, takers)
 }
 
+fn expected_check(_expected: &[String], _workers: &[WorkerInfo]) -> Option<Check> {
+    None
+}
+
 fn services_check(services: &[PoolService]) -> Check {
     let down: Vec<String> = services
         .iter()
@@ -350,6 +354,27 @@ mod tests {
             reserved: None,
             observed_at_ms: 0,
         }
+    }
+
+    #[test]
+    fn a_pool_that_lost_an_expected_node_fails_the_check_and_names_why() {
+        let lost = worker(false, &["no node label devq.enabled=true"]);
+        let mut named = lost.clone();
+        named.hostname = "HIGARA".into();
+        let c = expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
+        assert!(c.verdict == Verdict::Fail);
+        assert!(c.detail.contains("HIGARA"), "{}", c.detail);
+        assert!(c.detail.contains("no node label devq.enabled=true"), "{}", c.detail);
+        assert!(c.detail.contains("MARS"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_pool_with_every_expected_node_passes_and_one_with_no_list_says_nothing() {
+        let mut ok = worker(true, &[]);
+        ok.hostname = "HIGARA".into();
+        let c = expected_check(&["HIGARA".to_owned()], &[ok.clone()]).expect("a check");
+        assert!(c.verdict == Verdict::Ok);
+        assert!(expected_check(&[], &[ok]).is_none());
     }
 
     fn service(name: &str, running: u32, failed: &[&str]) -> PoolService {

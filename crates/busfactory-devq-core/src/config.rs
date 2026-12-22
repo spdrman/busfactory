@@ -42,6 +42,8 @@ pub struct Pool {
     pub node_label: String,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub expected_workers: Vec<String>,
+    pub restore_label: bool,
 }
 
 impl Default for Pool {
@@ -51,6 +53,8 @@ impl Default for Pool {
             node_label: "devq.enabled=true".into(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            expected_workers: Vec::new(),
+            restore_label: false,
         }
     }
 }

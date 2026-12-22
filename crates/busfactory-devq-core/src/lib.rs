@@ -15,6 +15,7 @@ pub mod fake_client;
 pub mod id;
 pub mod job;
 pub mod outcome;
+pub mod pool_watch;
 pub mod report;
 pub mod request;
 pub mod resources;
