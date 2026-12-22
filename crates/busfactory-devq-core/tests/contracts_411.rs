@@ -398,6 +398,7 @@ fn service(job: JobId, cpu: &str, memory: &str) -> ServiceSpec {
         platform: Default::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
@@ -430,7 +431,7 @@ async fn the_fake_pool_queues_by_reservation_and_places_when_room_frees() {
     assert_eq!(workers[0].reserved, Some(specs[0].resources));
     assert!(!workers
         .iter()
-        .any(|w| w.could_fit(&specs[3].resources, Default::default())));
+        .any(|w| w.could_fit(&specs[3].resources, Default::default(), &[])));
     pool.finish(&specs[0].name(), 0);
     assert_eq!(task(2).await.task, TaskState::Running);
     assert_eq!(task(0).await.task.job_state(), JobState::Collecting);
@@ -583,4 +584,14 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
     let e = client.status(job).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::CoordinatorUnavailable);
     assert!(e.retryable);
+}
+
+#[test]
+fn memory_is_always_whole_gib_582() {
+    use busfactory_devq_core::resources::format_memory;
+    assert_eq!(format_memory(0), "0GiB");
+    assert_eq!(format_memory(28_504_420 << 10), "27GiB");
+    assert_eq!(format_memory(93_402_920 << 10), "89GiB");
+    assert_eq!(format_memory(1536 << 20), "2GiB");
+    assert_eq!(format_memory(6 << 20), "0GiB");
 }
