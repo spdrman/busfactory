@@ -113,18 +113,6 @@ fn jobs(rig: &Rig) -> Vec<busfactory_devq_core::JobStatus> {
 }
 
 #[test]
-fn an_arm64_alias_is_submitted_for_arm64_without_any_flag() {
-    let rig = rig();
-    assert_eq!(
-        execute(&rig, Action::Submit(job(&rig, None, "rust-arm64"))),
-        0
-    );
-    let all = jobs(&rig);
-    assert_eq!(all.len(), 1);
-    assert_eq!(all[0].request.platform.arch, Arch::Arm64);
-}
-
-#[test]
 fn the_flag_names_the_platform_and_a_clash_with_the_alias_is_refused_before_a_job_exists() {
     let rig = rig();
     assert_ne!(

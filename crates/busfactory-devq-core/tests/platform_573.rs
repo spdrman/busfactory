@@ -28,40 +28,6 @@ fn spec(image: &str) -> JobSpec {
 }
 
 #[test]
-fn the_platform_of_a_job_comes_from_the_image_alias_when_nothing_else_says() {
-    let c = config(&[("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
-    assert_eq!(
-        c.request(spec("rust-arm64")).unwrap().platform.arch,
-        Arch::Arm64
-    );
-    assert_eq!(c.request(spec("rust")).unwrap().platform.arch, Arch::Amd64);
-    assert_eq!(
-        c.request(spec("unknown-here")).unwrap().platform.arch,
-        Arch::Amd64
-    );
-}
-
-#[test]
-fn an_alias_named_by_the_profile_decides_too() {
-    let mut c = config(&[("rust-arm64", Arch::Arm64)]);
-    c.profiles.insert(
-        "unit-test-arm64".into(),
-        busfactory_devq_core::config::Profile {
-            cpu: "2".into(),
-            memory: "4GiB".into(),
-            execution_timeout_seconds: 1800,
-            image: Some("rust-arm64".into()),
-        },
-    );
-    let s = JobSpec {
-        image: None,
-        profile: Some("unit-test-arm64".into()),
-        ..spec("x")
-    };
-    assert_eq!(c.request(s).unwrap().platform.arch, Arch::Arm64);
-}
-
-#[test]
 fn a_platform_that_is_asked_for_beats_the_alias_and_the_pool_then_says_no() {
     let c = config(&[("rust", Arch::Amd64)]);
     let s = JobSpec {

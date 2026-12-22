@@ -121,7 +121,11 @@ pub struct JobArgs {
     /// An approved image alias
     #[arg(long, value_name = "ALIAS")]
     pub image: Option<String>,
-    #[arg(long, value_name = "ARCH")]
+    #[arg(
+        long,
+        value_name = "ARCH",
+        help = "amd64, arm64 or any (default: what the image alias is built for)"
+    )]
     pub platform: Option<PlatformChoice>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]

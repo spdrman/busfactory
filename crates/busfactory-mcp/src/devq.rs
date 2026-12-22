@@ -73,7 +73,7 @@ fn input_schema(tool: &str) -> Value {
                 "workspace": { "type": "string", "description": "Directory to snapshot, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
                 "profile": string, "cpu": string, "memory": string, "cwd": string, "image": string,
-                "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "The architecture to run on; by default the one the image alias is built for." },
+                "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to what the image alias is built for." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
@@ -416,15 +416,9 @@ async fn answer(
                 memory: owned("memory")?,
                 image: owned("image")?,
                 platform: string(name, m, "platform")?
-                    .map(|p| match p {
-                        "amd64" => Ok(Platform { arch: Arch::Amd64 }),
-                        "arm64" => Ok(Platform { arch: Arch::Arm64 }),
-                        _ => Err(ErrorData::invalid_params(
-                            "platform is amd64 or arm64",
-                            None,
-                        )),
-                    })
-                    .transpose()?,
+                    .map(|arch| arch.parse().map(|arch| Platform { arch }))
+                    .transpose()
+                    .map_err(|e: String| DevqError::new(ErrorCode::InvalidArgument, e))?,
                 cwd: owned("cwd")?,
                 execution_timeout_seconds: seconds("timeout")?,
                 queue_timeout_seconds: seconds("queue_timeout")?,
@@ -540,10 +534,7 @@ impl Server {
         self
     }
 
-    pub fn with_host_shell(
-        mut self,
-        shell: Arc<dyn busfactory_devq_core::probe::HostShell>,
-    ) -> Self {
+    pub fn with_host_shell(mut self, shell: Arc<dyn busfactory_devq_core::probe::HostShell>) -> Self {
         self.host_shell = Some(shell);
         self.shared
             .hosts
