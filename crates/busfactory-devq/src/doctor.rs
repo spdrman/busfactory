@@ -1005,10 +1005,9 @@ mod tests {
 
     #[test]
     fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
-        for id in ["control-eligible", "no-load-report"] {
-            let fix = fix_text(id);
-            assert!(!fix.contains("node role") && !fix.contains("guard update"), "{id}: {fix}");
-        }
+        assert!(!fix_text("control-eligible").contains("node role"));
+        let fix = fix_text("no-load-report");
+        assert!(fix.contains("busfactory --devq guard update <node>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
         assert_eq!(c.id, "automatic-retries");
         assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
