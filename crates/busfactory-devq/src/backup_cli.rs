@@ -136,7 +136,9 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             if dry_run {
                 for step in &steps {
                     match &step.write {
-                        Some((file, text)) => println!("{}: write {:?} to {file}", step.what, text.trim_end()),
+                        Some((file, text)) => {
+                            println!("{}: write {:?} to {file}", step.what, text.trim_end())
+                        }
                         None => println!("{}: {}", step.what, step.argv.join(" ")),
                     }
                 }

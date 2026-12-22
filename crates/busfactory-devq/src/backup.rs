@@ -478,7 +478,11 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
             "ssh".to_string(),
             "--".to_string(),
             host.to_string(),
-            command.iter().map(|w| sh_quote(w)).collect::<Vec<_>>().join(" "),
+            command
+                .iter()
+                .map(|w| sh_quote(w))
+                .collect::<Vec<_>>()
+                .join(" "),
         ]
     };
     let dir = backup.display().to_string();
@@ -507,12 +511,21 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
         "restore it into the state directory",
         remote(
             &plan.target_host,
-            &["busfactory", "--devq", "backup-restore", &plan.restore_dir, &plan.state_dir],
+            &[
+                "busfactory",
+                "--devq",
+                "backup-restore",
+                &plan.restore_dir,
+                &plan.state_dir,
+            ],
         ),
     ));
     steps.push(step(
         "start the coordinator on the target",
-        remote(&plan.target_host, &["sudo", "systemctl", "start", &plan.unit]),
+        remote(
+            &plan.target_host,
+            &["sudo", "systemctl", "start", &plan.unit],
+        ),
     ));
     if let Some(file) = &plan.pointer_file {
         steps.push(Step {
@@ -923,7 +936,10 @@ mod tests {
         assert!(steps[3].argv.last().unwrap().contains("backup-restore"));
         assert_eq!(
             steps[5].write,
-            Some(("/srv/devq/coordinator.url".to_string(), "https://mars:8787\n".to_string()))
+            Some((
+                "/srv/devq/coordinator.url".to_string(),
+                "https://mars:8787\n".to_string()
+            ))
         );
         assert!(steps[5].argv.is_empty());
 
@@ -960,20 +976,31 @@ mod tests {
         let pointer = steps.last().unwrap();
         assert_eq!(
             pointer.write,
-            Some(("/srv/url'; id; '".to_string(), "https://x'; touch /tmp/pwned; '\n".to_string()))
+            Some((
+                "/srv/url'; id; '".to_string(),
+                "https://x'; touch /tmp/pwned; '\n".to_string()
+            ))
         );
         assert!(pointer.argv.is_empty());
-        assert!(!steps.iter().any(|s| s.argv.first().is_some_and(|a| a == "sh")));
+        assert!(!steps
+            .iter()
+            .any(|s| s.argv.first().is_some_and(|a| a == "sh")));
     }
 
     #[test]
     fn remote_steps_end_the_options_and_quote_every_word_the_far_shell_sees() {
         let steps = failover_plan(&hostile(), Path::new("/b"));
-        for step in steps.iter().filter(|s| s.argv.first().is_some_and(|a| a == "ssh")) {
+        for step in steps
+            .iter()
+            .filter(|s| s.argv.first().is_some_and(|a| a == "ssh"))
+        {
             assert_eq!(step.argv[1], "--", "{step:?}");
             assert_eq!(step.argv.len(), 4, "host and one command string: {step:?}");
         }
-        let restore = steps.iter().find(|s| s.what.contains("restore it")).unwrap();
+        let restore = steps
+            .iter()
+            .find(|s| s.what.contains("restore it"))
+            .unwrap();
         let remote = restore.argv.last().unwrap();
         assert!(remote.contains("'/var/lib/d s; rm -rf /x'"), "{remote}");
         assert!(remote.contains("'/r'\\''; id; '\\'''"), "{remote}");
@@ -982,8 +1009,12 @@ mod tests {
         let copy = steps.iter().find(|s| s.what.contains("copy")).unwrap();
         let dashes = copy.argv.iter().position(|a| a == "--").unwrap();
         assert!(copy.argv.contains(&"-s".to_string()));
-        assert!(copy.argv[..dashes].iter().all(|a| a == "rsync" || a.starts_with('-')));
-        assert!(copy.argv[dashes + 1..].iter().any(|a| a.starts_with("-oProxyCommand")));
+        assert!(copy.argv[..dashes]
+            .iter()
+            .all(|a| a == "rsync" || a.starts_with('-')));
+        assert!(copy.argv[dashes + 1..]
+            .iter()
+            .any(|a| a.starts_with("-oProxyCommand")));
     }
 
     #[test]
