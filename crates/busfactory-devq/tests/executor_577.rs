@@ -48,6 +48,7 @@ struct Lab {
     inputs: Mutex<Vec<(String, String, String)>>,
     joined: Mutex<BTreeSet<String>>,
     fail_on: Mutex<Option<String>>,
+    config: Mutex<String>,
 }
 
 impl Lab {
@@ -66,6 +67,9 @@ impl HostShell for Lab {
         self.ran.lock().unwrap().push((host.name.clone(), command.to_owned()));
         if self.fail_on.lock().unwrap().as_deref().is_some_and(|f| command.contains(f)) {
             return Err(format!("the daemon refused with token {TOKEN}"));
+        }
+        if command == "cat /srv/devq/config.toml" {
+            return Ok(self.config.lock().unwrap().clone());
         }
         let member = host.name == "higara" || self.joined.lock().unwrap().contains(&host.name);
         let alias = command.split("devq/").nth(1).and_then(|r| r.split(':').next()).unwrap_or("").to_owned();
@@ -93,6 +97,9 @@ impl HostShell for Lab {
 
     async fn run_with_input(&self, host: &HostSpec, command: &str, input: &str) -> Result<String, String> {
         self.inputs.lock().unwrap().push((host.name.clone(), command.to_owned(), input.to_owned()));
+        if command.contains("config.toml") {
+            *self.config.lock().unwrap() = input.to_owned();
+        }
         if command.contains("swarm join") {
             self.joined.lock().unwrap().insert(host.name.clone());
         }
@@ -138,14 +145,13 @@ fn rig(verify_ref: Option<&str>) -> Rig {
         .into_iter()
         .map(|r| (HostSpec { name: r.name.clone(), ssh: Some(r.name.clone()), address: None }, r))
         .collect();
-    let config = dir.path().join("coordinator.toml");
-    std::fs::write(&config, "[pool]\nname = \"lab\"\n").unwrap();
     let executor = PoolExecutor {
         shell: lab.clone(),
         hosts,
         defaults: defaults(),
         pool: "lab".into(),
         address: "higara".into(),
+        public_name: "higara".into(),
         material_dir: dir.path().join("material"),
         scratch: "/srv/devq".into(),
         coordinator_image: "higara:5000/busfactory:lab".into(),
@@ -156,7 +162,6 @@ fn rig(verify_ref: Option<&str>) -> Rig {
         queue: Some("bench-queue.sh run setup --".into()),
         node_label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
-        coordinator_config: config,
         hook_path: "/home/rom/.busfactory/devq-bench-hook.sh".into(),
         files: Files { devq: dir.path().join("client/devq.toml"), busfactory: dir.path().join("client/busfactory.toml") },
         client: ClientSetup { url: "https://higara:8787".into(), token_file: dir.path().join("material/token"), ca_file: Some(dir.path().join("material/ca.crt")) },
@@ -208,8 +213,9 @@ async fn every_image_is_built_where_the_plan_said_and_lands_in_the_coordinator_c
     assert!(local.iter().any(|c| c.contains("docker --host ssh://higara build") && c.contains("devq/rust-amd64:setup") && !c.contains("bench-queue")));
     assert!(!local.iter().any(|c| c.contains("ssh://mercury") && c.contains("devq/rust-amd64")));
 
-    let text = std::fs::read_to_string(&rig.executor.coordinator_config).unwrap();
+    let text = rig.lab.config.lock().unwrap().clone();
     let parsed = DevqConfig::parse(&text).unwrap();
+    assert_eq!(rig.lab.count("docker restart devq-coordinator"), 4);
     for alias in ["rust-amd64", "rust-arm64", "playwright-amd64", "playwright-arm64"] {
         let image = &parsed.images[alias];
         assert!(image.reference.contains("@sha256:"), "{alias}");
