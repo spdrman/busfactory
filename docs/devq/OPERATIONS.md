@@ -43,7 +43,9 @@ Keep `server.state_dir` private and back it up as one piece: the journal, `token
 
 ## Cleanup
 
-A service is removed after its output and result are journalled, and its secrets with it. Half uploads go when the coordinator starts. Output, reports and artifacts expire after `limits.retention_days`; job records stay.
+A service is removed after its output and result are journalled, and its secrets with it. Half uploads go when the coordinator starts. Output, reports and artifacts expire after `limits.retention_days`; job records stay. Each job record also carries `freed_bytes`, what the node gave back when the task's container and anonymous volumes were removed.
+
+The worker hosts' image stores are cleaned too, through each node's Docker API, once `[cleanup.docker_hosts]` names how to reach them (node name to a Docker host URL). Every five minutes the coordinator checks each node's free space against `cleanup.free_floor_percent` (20). Below it, it removes in this order: images that are not approved and not in use, the build cache, stopped containers the pool created, unused volumes the pool created. It stops as soon as there is room and logs what it removed. If that is not enough the node is paused and carries the label `devq.disk_full=true` until it recovers. Once an hour it also keeps the approved digests plus the last `cleanup.keep_last_images` used and removes the rest, with build cache older than `cleanup.build_cache_max_age_hours`. It never removes the registry, the guard image or an image a running task uses. The coordinator's own `state_dir` is held under `cleanup.state_dir_ceiling` by shortening retention until it fits.
 
 ## What the lab showed
 

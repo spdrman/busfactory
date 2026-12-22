@@ -119,6 +119,8 @@ pub struct Cleanup {
     pub keep_last_images: u32,
     pub build_cache_max_age_hours: u32,
     pub state_dir_ceiling: String,
+    pub docker_hosts: BTreeMap<String, String>,
+    pub helper_image: String,
 }
 
 impl Default for Cleanup {
@@ -128,6 +130,8 @@ impl Default for Cleanup {
             keep_last_images: 3,
             build_cache_max_age_hours: 72,
             state_dir_ceiling: "50GiB".into(),
+            docker_hosts: BTreeMap::new(),
+            helper_image: "alpine:3.20".into(),
         }
     }
 }

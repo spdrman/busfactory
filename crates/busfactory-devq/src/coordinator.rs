@@ -32,6 +32,7 @@ use tokio::sync::{watch, Notify};
 use crate::auth::Principal;
 use crate::store::{self, int, internal, Record};
 
+mod cleaning;
 mod gc;
 mod runner;
 
@@ -58,6 +59,10 @@ pub struct Coordinator {
     worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
+    janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
+    disk_paused: Mutex<HashSet<String>>,
+    last_cleanup_ms: Mutex<Option<u64>>,
+    last_trim_ms: Mutex<Option<u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -195,6 +200,10 @@ impl Coordinator {
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
             expiring: Default::default(),
+            janitor: Mutex::default(),
+            disk_paused: Mutex::default(),
+            last_cleanup_ms: Mutex::default(),
+            last_trim_ms: Mutex::default(),
             _locks: locks,
         }))
     }
@@ -670,10 +679,6 @@ impl Coordinator {
         self.config.server.state_dir.join("staging")
     }
 
-    pub fn set_janitor(&self, _janitor: crate::cleanup::Janitor) {}
-
-    pub async fn cleanup_pass(&self) {}
-
     /// One pass: expire, follow what was submitted, tidy up, then submit more.
     pub async fn reconcile(&self) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
@@ -719,6 +724,7 @@ impl Coordinator {
             }
         }
         self.sweep().await?;
+        self.cleanup_pass().await;
         self.dispatch().await
     }
 
@@ -795,6 +801,8 @@ impl Coordinator {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
         self.backend.remove(name).await.map_err(backend_error)?;
+        let worker = self.worker_of(attempt);
+        self.clean_after(name, attempt, worker.as_deref()).await;
         if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
             if report.oom_killed {
@@ -1085,7 +1093,10 @@ impl Coordinator {
         }
         self.drop_unlisted_blobs(&id)?;
         self.touched();
-        self.backend.remove(name).await.map_err(backend_error)
+        self.backend.remove(name).await.map_err(backend_error)?;
+        let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
+        self.clean_after(name, attempt, worker.as_deref()).await;
+        Ok(())
     }
 
     /// Whether the service carries an attempt this journal made for the job it names.

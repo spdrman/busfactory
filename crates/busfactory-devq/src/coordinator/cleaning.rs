@@ -1,0 +1,102 @@
+use std::sync::Arc;
+
+use busfactory_devq_core::AttemptId;
+
+use super::{lock, Coordinator};
+use crate::cleanup::{after_task, sweep, trim_images, Janitor};
+use crate::store;
+
+const SWEEP_EVERY_MS: u64 = 300_000;
+const TRIM_EVERY_MS: u64 = 3_600_000;
+
+fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
+    if last.is_some_and(|at| now.saturating_sub(at) < every) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+impl Coordinator {
+    pub fn set_janitor(&self, janitor: Janitor) {
+        *lock(&self.janitor) = Some(Arc::new(janitor));
+    }
+
+    pub(super) fn worker_of(&self, attempt: AttemptId) -> Option<String> {
+        lock(&self.db)
+            .query_row("SELECT worker_id FROM attempts WHERE id = ?1", [attempt.to_string()], |r| r.get(0))
+            .ok()
+            .flatten()
+    }
+
+    fn hostname_of(&self, worker_id: &str) -> Option<String> {
+        lock(&self.seen_workers).iter().find(|w| w.id == worker_id).map(|w| w.hostname.clone())
+    }
+
+    pub(super) async fn clean_after(&self, service: &str, attempt: AttemptId, worker_id: Option<&str>) {
+        let Some(janitor) = lock(&self.janitor).clone() else { return };
+        let Some(hostname) = worker_id.and_then(|id| self.hostname_of(id)) else { return };
+        let Some(node) = janitor.nodes.get(&hostname) else { return };
+        match after_task(node.as_ref(), service).await {
+            Ok(freed) => {
+                if let Err(e) = store::set_freed(&lock(&self.db), &attempt.to_string(), freed.bytes) {
+                    tracing::warn!(service, error = %e, "could not record the bytes freed");
+                }
+                if freed.bytes > 0 {
+                    tracing::info!(service, node = %hostname, bytes = freed.bytes, removed = ?freed.removed, "cleaned up after a task");
+                }
+            }
+            Err(why) => tracing::warn!(service, node = %hostname, error = %why, "clean-up after a task did not finish"),
+        }
+    }
+
+    pub async fn cleanup_pass(&self) {
+        let Some(janitor) = lock(&self.janitor).clone() else { return };
+        let now = self.clock.now_ms();
+        if !due(&mut lock(&self.last_cleanup_ms), now, SWEEP_EVERY_MS) {
+            return;
+        }
+        let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
+        for (hostname, node) in &janitor.nodes {
+            if trim {
+                match trim_images(node.as_ref(), &janitor.policy).await {
+                    Ok(report) if !report.removed.is_empty() => {
+                        tracing::info!(node = %hostname, freed = report.freed, removed = ?report.removed, "trimmed the image store");
+                    }
+                    Ok(_) => {}
+                    Err(why) => tracing::warn!(node = %hostname, error = %why, "could not trim the image store"),
+                }
+            }
+            let report = match sweep(node.as_ref(), &janitor.policy).await {
+                Ok(report) => report,
+                Err(why) => {
+                    tracing::warn!(node = %hostname, error = %why, "could not check the free space");
+                    continue;
+                }
+            };
+            if !report.removed.is_empty() || !report.failed.is_empty() {
+                tracing::info!(
+                    node = %hostname,
+                    before = report.free_before_percent,
+                    after = report.free_after_percent,
+                    freed = report.freed,
+                    removed = ?report.removed,
+                    failed = ?report.failed,
+                    "swept a node below its free-space floor"
+                );
+            }
+            let paused = lock(&self.disk_paused).contains(hostname);
+            if report.disk_full && !paused {
+                tracing::warn!(node = %hostname, free = report.free_after_percent, "disk full: the node takes no new tasks");
+                if self.backend.set_node_paused(hostname, true).await.is_ok() {
+                    lock(&self.disk_paused).insert(hostname.clone());
+                }
+            } else if !report.disk_full && paused {
+                tracing::info!(node = %hostname, free = report.free_after_percent, "room again: the node takes tasks");
+                if self.backend.set_node_paused(hostname, false).await.is_ok() {
+                    lock(&self.disk_paused).remove(hostname);
+                }
+            }
+        }
+    }
+}

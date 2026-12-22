@@ -10,10 +10,46 @@ use rusqlite::params;
 use super::{lock, Coordinator};
 use crate::store::{int, internal};
 
+fn dir_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(m) if m.is_dir() => dir_bytes(&entry.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
 impl Coordinator {
+    fn retention_days_within_ceiling(&self) -> Result<u32, DevqError> {
+        let ceiling = busfactory_devq_core::resources::parse_bytes(&self.config.cleanup.state_dir_ceiling)?;
+        let now = self.clock.now_ms();
+        let db = lock(&self.db);
+        let mut statement = db
+            .prepare("SELECT id, finished_ms, log_bytes FROM attempts WHERE purged = 0 AND finished_ms IS NOT NULL")
+            .map_err(internal)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        let entries: Vec<(u64, u64)> = rows
+            .into_iter()
+            .map(|(attempt, finished, logs)| {
+                let age_days = now.saturating_sub(u64::try_from(finished).unwrap_or(0)) / 86_400_000;
+                let bytes = u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt));
+                (age_days, bytes)
+            })
+            .collect();
+        Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config.limits.retention_days))
+    }
+
     /// Deletes what has expired and returns the service names of the attempts that were purged.
     pub(super) fn gc(&self) -> Result<Vec<String>, DevqError> {
-        let keep_ms = u64::from(self.config.limits.retention_days) * 86_400_000;
+        let keep_ms = u64::from(self.retention_days_within_ceiling()?) * 86_400_000;
         let Some(cutoff) = self.clock.now_ms().checked_sub(keep_ms) else {
             return Ok(Vec::new());
         };

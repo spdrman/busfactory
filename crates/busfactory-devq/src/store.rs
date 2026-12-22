@@ -326,6 +326,15 @@ pub fn add_log(db: &Connection, attempt: &str, chunk: &LogChunk) -> Result<(), D
     Ok(())
 }
 
+pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
+        params![attempt, int(bytes)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DevqError> {
     db.query_row(
         "SELECT report FROM attempts WHERE id = ?1",

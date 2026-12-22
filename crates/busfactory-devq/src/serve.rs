@@ -38,6 +38,27 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
             Arc::new(backend),
             Arc::new(SystemClock),
         )?;
+        let cleanup = coordinator.config().cleanup.clone();
+        if !cleanup.docker_hosts.is_empty() {
+            let nodes = crate::cleanup_docker::connect(&cleanup.docker_hosts, &coordinator.config().pool.name, &cleanup.helper_image)
+                .map_err(|e| DevqError::new(ErrorCode::InvalidConfig, format!("cleanup.docker_hosts: {e}")))?;
+            let approved = coordinator
+                .config()
+                .images
+                .values()
+                .filter_map(|image| image.reference.split_once("@sha256:").map(|(_, digest)| digest.to_owned()))
+                .collect();
+            coordinator.set_janitor(crate::cleanup::Janitor {
+                nodes,
+                policy: crate::cleanup::Policy {
+                    approved,
+                    keep_last: cleanup.keep_last_images as usize,
+                    protected: vec![cleanup.helper_image.clone(), "registry".into(), "busfactory".into()],
+                    free_floor_percent: cleanup.free_floor_percent,
+                    cache_max_age_hours: cleanup.build_cache_max_age_hours,
+                },
+            });
+        }
         let server_config = &coordinator.config().server;
         let tokens = match &server_config.tokens_file {
             Some(path) => Tokens::load(path)?,
