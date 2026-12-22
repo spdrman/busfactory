@@ -8,6 +8,7 @@ pub mod client;
 pub mod commands;
 pub mod coordinator;
 mod doctor;
+mod lab_hosts;
 pub mod serve;
 pub mod register;
 pub mod server;

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 const GIB: u64 = 1 << 30;
@@ -184,4 +186,91 @@ pub fn choose(
             probe.arch
         ),
     })
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn four() -> u64 {
+    4
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostEntry {
+    pub class: String,
+    #[serde(default)]
+    pub privileged_lab: bool,
+    pub excluded: Option<Exclusion>,
+    pub docker: Option<String>,
+    #[serde(default = "one")]
+    pub guard_cpus: u32,
+    #[serde(default = "four")]
+    pub guard_memory_gib: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Inventory {
+    pub hosts: BTreeMap<String, HostEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockerInfo {
+    pub arch: String,
+    pub cpus: u32,
+    pub memory_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Busy {
+    pub pinned_cpus: BTreeSet<u32>,
+    pub quota_cpus: f64,
+    pub memory_bytes: u64,
+}
+
+impl Inventory {
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let _ = text;
+        todo!()
+    }
+
+    pub fn policy(&self, name: &str) -> Option<HostPolicy> {
+        let _ = name;
+        todo!()
+    }
+}
+
+pub fn exclusion_active(exclusion: &Exclusion, today: &str) -> bool {
+    let _ = (exclusion, today);
+    todo!()
+}
+
+pub fn parse_cpuset(text: &str) -> Vec<u32> {
+    let _ = text;
+    todo!()
+}
+
+pub fn parse_docker_info(json: &str) -> Result<DockerInfo, String> {
+    let _ = json;
+    todo!()
+}
+
+pub fn parse_busy(inspect_json: &str) -> Result<Busy, String> {
+    let _ = inspect_json;
+    todo!()
+}
+
+pub fn host_probe(
+    info: &DockerInfo,
+    busy: &Busy,
+    guard_cpus: u32,
+    guard_memory_bytes: u64,
+) -> HostProbe {
+    let _ = (info, busy, guard_cpus, guard_memory_bytes);
+    todo!()
+}
+
+pub fn env_lines(choice: &Choice, docker: Option<&str>, agreed_in_inventory: bool) -> String {
+    let _ = (choice, docker, agreed_in_inventory);
+    todo!()
 }
