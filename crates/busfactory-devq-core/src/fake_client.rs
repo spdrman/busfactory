@@ -11,8 +11,8 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
+    ImagesResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -397,6 +397,13 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
+        })
+    }
+
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        self.up()?;
+        Ok(ImagesResponse {
+            images: self.config.images.clone(),
         })
     }
 

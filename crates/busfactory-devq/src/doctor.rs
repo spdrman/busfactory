@@ -87,6 +87,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     // What a client of this pool sees.
     let mut seen = None;
+    let mut pool_images = None;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
@@ -99,6 +100,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         format!("answers at {}", config.client.url),
                     ));
                     seen = Some(reply);
+                    pool_images = timed(client.images()).await.ok().map(|r| r.images);
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
@@ -180,8 +182,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
         ));
     }
 
-    // The registry is asked through the local manager, which is what pulls the image.
-    if config.images.is_empty() {
+    let approved = pool_images.as_ref().unwrap_or(&config.images);
+    if approved.is_empty() {
         let verdict = if local.is_ok() || !managed_elsewhere {
             Verdict::Fail
         } else {
@@ -190,10 +192,49 @@ pub async fn examine(config: &DevqConfig) -> Report {
         checks.push(check(
             "images",
             verdict,
-            "no image is approved: add [images.<alias>] to the config",
+            "no image is approved: add [images.<alias>] to the coordinator's config",
         ));
+    } else if pool_images.is_some() {
+        let names: Vec<&str> = approved.keys().map(String::as_str).collect();
+        checks.push(check(
+            "images",
+            Verdict::Ok,
+            format!("the coordinator approves {}", names.join(", ")),
+        ));
+        let drifted: Vec<&str> = config
+            .images
+            .iter()
+            .filter(|(alias, image)| approved.get(*alias) != Some(*image))
+            .map(|(alias, _)| alias.as_str())
+            .collect();
+        if !drifted.is_empty() {
+            checks.push(check(
+                "images drift",
+                Verdict::Warn,
+                format!(
+                    "[images] in this config differ from the coordinator's for {}; remove them, the coordinator's list is used",
+                    drifted.join(", ")
+                ),
+            ));
+        }
     }
-    for (alias, image) in &config.images {
+    for (name, profile) in &config.profiles {
+        let Some(alias) = profile.image.as_deref() else {
+            continue;
+        };
+        if !approved.is_empty() && !approved.contains_key(alias) {
+            let names: Vec<&str> = approved.keys().map(String::as_str).collect();
+            checks.push(check(
+                format!("profile {name}"),
+                Verdict::Fail,
+                format!(
+                    "image {alias:?} is not approved by the pool; it approves {}",
+                    names.join(", ")
+                ),
+            ));
+        }
+    }
+    for (alias, image) in approved {
         let name = format!("image {alias}");
         if local.is_err() {
             checks.push(check(

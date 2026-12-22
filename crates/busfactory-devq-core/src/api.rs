@@ -15,10 +15,14 @@
 //! | `GET /v1/jobs/{id}/artifacts` | | [`ArtifactList`] |
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
+//! | `GET /v1/images` | | [`ImagesResponse`] |
+
+use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::config::Image;
 use crate::id::{AttemptId, JobId};
 use crate::job::JobStatus;
 use crate::report::LogChunk;
@@ -133,6 +137,11 @@ pub struct ArtifactInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactList {
     pub artifacts: Vec<ArtifactInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ImagesResponse {
+    pub images: BTreeMap<String, Image>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

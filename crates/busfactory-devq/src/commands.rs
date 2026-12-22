@@ -10,7 +10,9 @@ use busfactory_devq_core::api::{
     ListQuery, LogPage, SubmitResponse, WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
+use busfactory_devq_core::config::{
+    discover, parse_duration_seconds, unknown_image_alias, DevqConfig, JobSpec,
+};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::resources::parse_bytes;
@@ -459,6 +461,12 @@ pub async fn stage_workspace(
     })
     .await
     .map_err(|e| internal(e.to_string()))??;
+    eprintln!(
+        "devq: packed {} files, {} bytes (limits.max_snapshot is {} bytes)",
+        packed.manifest.file_count(),
+        packed.manifest.total_bytes(),
+        limits.max_bytes
+    );
     if !packed.excluded.is_empty() {
         eprintln!(
             "devq: left out {} paths (secret patterns, nested repositories): {}",
@@ -560,6 +568,11 @@ async fn send(
         agent: job.agent,
         ..JobSpec::default()
     })?;
+    if let Ok(pool) = client.images().await {
+        if !pool.images.contains_key(&request.image) {
+            return Err(unknown_image_alias(&request.image, &pool.images));
+        }
+    }
     match root {
         Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
         None => eprintln!(
