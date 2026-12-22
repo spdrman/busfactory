@@ -26,6 +26,7 @@ fn worker(total: ResourceRequest, reserved: Option<ResourceRequest>) -> WorkerIn
         hosts_coordinator: false,
         host: None,
         availability_reason: None,
+        labels: Vec::new(),
         load: None,
         ineligible_reasons: Vec::new(),
     }

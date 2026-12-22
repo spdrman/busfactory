@@ -550,6 +550,7 @@ impl SwarmBackend {
                     observed_at_ms: now,
                     host: labels.get("devq.host").cloned(),
                     availability_reason: availability_reason(spec_availability, &labels),
+                    labels: Vec::new(),
                     load: None,
                     held_back: None,
                     guard: Some(guard_service),

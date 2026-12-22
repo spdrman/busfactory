@@ -179,6 +179,7 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
         reserved: None,
         observed_at_ms: 0,
         ineligible_reasons: Vec::new(),
+        labels: Vec::new(),
         load: None,
         held_back: None,
         guard: None,

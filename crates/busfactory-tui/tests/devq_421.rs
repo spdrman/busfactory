@@ -94,6 +94,7 @@ fn worker(
         observed_at_ms: T0,
         host: None,
         availability_reason: None,
+        labels: Vec::new(),
         guard: None,
         held_back: None,
         hosts_coordinator: false,

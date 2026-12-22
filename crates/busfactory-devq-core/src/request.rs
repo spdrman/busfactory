@@ -13,6 +13,8 @@ use crate::worker::Platform;
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
+pub const MAX_EXTRA_SNAPSHOTS: usize = 8;
+pub const MAX_REQUIRES: usize = 16;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
 
@@ -100,6 +102,8 @@ pub struct JobRequest {
     /// Digest of a staged [`crate::snapshot::SnapshotManifest`]; `None` runs on the image alone.
     #[serde(default)]
     pub snapshot: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_snapshots: BTreeMap<String, String>,
     #[serde(default)]
     pub profile: Option<String>,
     /// Labels for filtering only; they grant nothing.
@@ -109,6 +113,8 @@ pub struct JobRequest {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Priority::is_normal")]
     pub priority: Priority,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
 }
 
 fn dot() -> String {
@@ -133,6 +139,12 @@ pub fn is_name(s: &str) -> bool {
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+pub fn is_env_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && !name.starts_with("DEVQ_")
 }
 
 impl JobRequest {
@@ -188,11 +200,17 @@ impl JobRequest {
             return invalid(format!("at most {MAX_ENV_VARS} environment variables"));
         }
         for (k, v) in &self.env {
-            let name_ok = k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && k.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
-            if !name_ok || k.starts_with("DEVQ_") || v.contains('\0') {
+            if !is_env_name(k) || v.contains('\0') {
                 return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
             }
+        }
+        if self.requires.len() > MAX_REQUIRES {
+            return invalid(format!("at most {MAX_REQUIRES} required labels"));
+        }
+        if let Some(label) = self.requires.iter().find(|l| !is_name(l)) {
+            return invalid(format!(
+                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+            ));
         }
         if self.artifacts.len() > MAX_ARTIFACT_PATTERNS {
             return invalid(format!("at most {MAX_ARTIFACT_PATTERNS} artifact patterns"));
@@ -208,6 +226,22 @@ impl JobRequest {
             return invalid(
                 "the idempotency key is 1 to 128 printable ASCII characters without spaces".into(),
             );
+        }
+        if self.extra_snapshots.len() > MAX_EXTRA_SNAPSHOTS {
+            return invalid(format!("at most {MAX_EXTRA_SNAPSHOTS} extra snapshots"));
+        }
+        for (name, digest) in &self.extra_snapshots {
+            if !is_env_name(name) || self.env.contains_key(name) {
+                return invalid(format!(
+                    "extra snapshot {name:?} must be a variable name that the job env does not set (letters, digits and `_`; `DEVQ_` is reserved)"
+                ));
+            }
+            if !crate::snapshot::is_digest(digest) {
+                return Err(DevqError::new(
+                    ErrorCode::SnapshotInvalid,
+                    format!("{digest:?} is not a sha256 digest"),
+                ));
+            }
         }
         if let Some(d) = &self.snapshot {
             if !crate::snapshot::is_digest(d) {

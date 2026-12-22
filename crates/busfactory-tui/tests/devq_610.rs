@@ -87,6 +87,7 @@ fn worker(
         hosts_coordinator: false,
         host: None,
         availability_reason: None,
+        labels: Vec::new(),
         load: None,
     }
 }
