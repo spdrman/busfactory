@@ -13,8 +13,9 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::resources::{format_memory, parse_bytes};
+use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
     ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
     Platform, ResourceRequest,
@@ -88,6 +89,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
+            if let Action::Probe {
+                node,
+                interval,
+                once,
+            } = &action
+            {
+                return probe(&client, node, Path::new("/proc"), *interval, *once).await;
+            }
             act(
                 action,
                 &config,
@@ -257,15 +266,24 @@ async fn act(
                 say_json(&page);
             } else {
                 say(&format!(
-                    "{:<36}  {:<21}  {:<12}  COMMAND",
-                    "JOB", "STATE", "BY"
+                    "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  COMMAND",
+                    "JOB", "STATE", "BY", "OUTCOME", "PEAK"
                 ));
                 for job in &page.jobs {
                     say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {}",
+                        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {}",
                         job.id.to_string(),
                         job.state.as_str(),
                         plain(&job.principal),
+                        plain(
+                            &job.attempt
+                                .outcome
+                                .as_ref()
+                                .map_or_else(String::new, |o| o.summary())
+                        ),
+                        job.attempt
+                            .peak_memory_bytes
+                            .map_or_else(|| "-".into(), format_bytes),
                         plain(&job.request.argv.join(" "))
                     ));
                 }
@@ -282,7 +300,15 @@ async fn act(
                 }
             }
         }
-        Action::Status { job } => {
+        Action::Status { job: None } => {
+            let pool = client.pool_status().await?;
+            if json {
+                say_json(&pool);
+            } else {
+                say(&plain(&pool.render()));
+            }
+        }
+        Action::Status { job: Some(job) } => {
             let status = client.status(job).await?;
             if json {
                 say_json(&status);
@@ -339,19 +365,34 @@ async fn act(
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  RESERVED",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND",
+                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY", "RESERVED"
                 ));
                 for w in &reply.workers {
                     say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {}",
+                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+                        if let Some(why) = w.held_back.as_deref() {
+                            format!("held back: {why}")
+                        } else if w.ineligible_reasons.is_empty() {
+                            w.bound().unwrap_or_default()
+                        } else {
+                            plain(&w.ineligible_reasons.join("; "))
+                        }
                     ));
                 }
+                for gone in &reply.gone {
+                    say(&plain(&gone.describe()));
+                }
+                say(&format!(
+                    "pool now {}, most in the last 24h {}",
+                    size(&reply.pool_now),
+                    size(&reply.pool_peak_24h)
+                ));
             }
         }
         Action::Queue => {
@@ -381,8 +422,62 @@ async fn act(
             }
         }
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Probe { .. } => {
+            return Err(DevqError::new(
+                ErrorCode::Internal,
+                "probe talks to the coordinator over HTTP",
+            ))
+        }
     }
     Ok(0)
+}
+
+pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
+    let read = |name: &str| std::fs::read_to_string(proc_root.join(name)).ok();
+    NodeLoad::from_proc(
+        &read("pressure/cpu")?,
+        &read("pressure/io")?,
+        &read("pressure/memory")?,
+        &read("loadavg")?,
+    )
+}
+
+pub async fn probe(
+    client: &HttpClient,
+    node: &str,
+    proc_root: &Path,
+    interval: u64,
+    once: bool,
+) -> Result<u8, DevqError> {
+    loop {
+        match read_load(proc_root) {
+            Some(load) => {
+                if let Err(e) = client.report_load(node, &load).await {
+                    if once {
+                        return Err(e);
+                    }
+                    eprintln!("devq probe: {}", plain(&e.message));
+                }
+            }
+            None if once => {
+                return Err(DevqError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "cannot read pressure and load under {}",
+                        proc_root.display()
+                    ),
+                ))
+            }
+            None => eprintln!(
+                "devq probe: cannot read pressure and load under {}",
+                proc_root.display()
+            ),
+        }
+        if once {
+            return Ok(0);
+        }
+        tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+    }
 }
 
 fn size(r: &ResourceRequest) -> String {
@@ -447,6 +542,15 @@ fn describe(job: &JobStatus) {
     say(&format!("command  {}", plain(&job.request.argv.join(" "))));
     say(&format!("wants    {}", size(&job.request.resources)));
     say(&format!("attempt  {}", job.attempt.number));
+    if let Some(peak) = job.attempt.peak_memory_bytes {
+        say(&format!("peak     {}", format_bytes(peak)));
+    }
+    if let Some(usec) = job.attempt.cpu_usec {
+        say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
+    }
+    if let Some(hint) = &job.hint {
+        say(&format!("hint     {}", plain(hint)));
+    }
     if let Some(placement) = &job.placement {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
