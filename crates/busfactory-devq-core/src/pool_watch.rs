@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::DevqError;
-use crate::worker::WorkerInfo;
+use crate::error::{DevqError, ErrorCode};
+use crate::worker::{Availability, WorkerInfo};
 
 pub const REPEAT_WARN_MS: u64 = 1_800_000;
+
+const NO_LABEL: &str = "no node label";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Degraded {
@@ -25,24 +27,103 @@ pub struct NodeWatch {
     seen: BTreeMap<String, (bool, u64)>,
 }
 
-impl NodeWatch {
-    pub fn observe(&mut self, _now_ms: u64, _workers: &[WorkerInfo]) -> Vec<NodeEvent> {
-        Vec::new()
+fn reasons_of(worker: &WorkerInfo) -> Vec<String> {
+    if worker.ineligible_reasons.is_empty() {
+        vec!["ineligible".to_owned()]
+    } else {
+        worker.ineligible_reasons.clone()
     }
 }
 
-pub fn degraded(_expected: &[String], _workers: &[WorkerInfo]) -> Vec<Degraded> {
-    Vec::new()
+impl NodeWatch {
+    pub fn observe(&mut self, now_ms: u64, workers: &[WorkerInfo]) -> Vec<NodeEvent> {
+        let mut events = Vec::new();
+        for worker in workers {
+            let hostname = worker.hostname.clone();
+            match self.seen.get(&hostname).copied() {
+                None if worker.eligible => {
+                    self.seen.insert(hostname, (true, now_ms));
+                }
+                Some((true, _)) if worker.eligible => {}
+                None | Some((true, _)) => {
+                    self.seen.insert(hostname.clone(), (false, now_ms));
+                    events.push(NodeEvent::Out { hostname, reasons: reasons_of(worker) });
+                }
+                Some((false, said)) if worker.eligible => {
+                    let _ = said;
+                    self.seen.insert(hostname.clone(), (true, now_ms));
+                    events.push(NodeEvent::Back { hostname });
+                }
+                Some((false, said)) => {
+                    if now_ms.saturating_sub(said) >= REPEAT_WARN_MS {
+                        self.seen.insert(hostname.clone(), (false, now_ms));
+                        events.push(NodeEvent::StillOut { hostname, reasons: reasons_of(worker) });
+                    }
+                }
+            }
+        }
+        events
+    }
 }
 
-pub fn labels_to_restore(_expected: &[String], _workers: &[WorkerInfo]) -> Vec<String> {
-    Vec::new()
+pub fn degraded(expected: &[String], workers: &[WorkerInfo]) -> Vec<Degraded> {
+    expected
+        .iter()
+        .filter_map(|name| {
+            let found = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(name));
+            let why = match found {
+                None => vec!["not in the swarm".to_owned()],
+                Some(w) => {
+                    let mut why = if w.eligible { Vec::new() } else { reasons_of(w) };
+                    match w.availability {
+                        Availability::Ready => {}
+                        Availability::Draining => why.push("drained or paused".into()),
+                        Availability::Down => why.push("down".into()),
+                        Availability::Unknown => why.push("state unknown".into()),
+                    }
+                    why
+                }
+            };
+            (!why.is_empty()).then(|| Degraded { hostname: name.clone(), why })
+        })
+        .collect()
 }
 
-pub fn guard_without_label(_workers: &[WorkerInfo], _guard_services: &[String]) -> Vec<String> {
-    Vec::new()
+pub fn labels_to_restore(expected: &[String], workers: &[WorkerInfo]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|w| expected.iter().any(|name| w.hostname.eq_ignore_ascii_case(name)))
+        .filter(|w| w.availability == Availability::Ready && !w.eligible)
+        .filter(|w| w.ineligible_reasons.len() == 1 && w.ineligible_reasons[0].starts_with(NO_LABEL))
+        .map(|w| w.hostname.clone())
+        .collect()
 }
 
-pub fn without_expected(config: &str, _name: &str) -> Result<String, DevqError> {
-    Ok(config.to_owned())
+pub fn guard_without_label(workers: &[WorkerInfo], guard_services: &[String]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|w| w.ineligible_reasons.iter().any(|r| r.starts_with(NO_LABEL)))
+        .filter(|w| guard_services.iter().any(|g| *g == format!("devq-guard-{}", w.hostname)))
+        .map(|w| format!("{} has a guard service but no node label, which is how a label lost after joining looks", w.hostname))
+        .collect()
+}
+
+pub fn without_expected(config: &str, name: &str) -> Result<String, DevqError> {
+    let mut table: toml::Table = config
+        .parse()
+        .map_err(|e| DevqError::new(ErrorCode::InvalidConfig, format!("devq config: {e}")))?;
+    let Some(list) = table
+        .get_mut("pool")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|pool| pool.get_mut("expected_workers"))
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return Ok(config.to_owned());
+    };
+    let before = list.len();
+    list.retain(|v| v.as_str().is_none_or(|n| !n.eq_ignore_ascii_case(name)));
+    if list.len() == before {
+        return Ok(config.to_owned());
+    }
+    toml::to_string_pretty(&table).map_err(|e| DevqError::new(ErrorCode::InvalidConfig, e.to_string()))
 }

@@ -2,7 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,7 @@ use crate::store::{self, int, internal, Record};
 
 mod gc;
 mod pool;
+mod pool_watch;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -64,6 +65,9 @@ pub struct Coordinator {
     removal_failures: AtomicU64,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
+    node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
+    last_watch_ms: Mutex<Option<u64>>,
+    last_restore_ms: Mutex<HashMap<String, u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -204,6 +208,9 @@ impl Coordinator {
             removal_failures: AtomicU64::new(0),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
+            node_watch: Mutex::default(),
+            last_watch_ms: Mutex::default(),
+            last_restore_ms: Mutex::default(),
             _locks: locks,
         }))
     }
@@ -630,10 +637,12 @@ impl Coordinator {
                 if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
                     tracing::warn!(error = %e, "could not journal the nodes");
                 }
+                self.watch_pool(&workers).await;
                 (workers, None)
             }
             Err(e) => (lock(&self.seen_workers).clone(), Some(e.message)),
         };
+        let seen = workers.clone();
         let now = self.clock.now_ms();
         let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
         WorkersResponse {
@@ -644,7 +653,7 @@ impl Coordinator {
             gone,
             pool_now,
             pool_peak_24h,
-            degraded: Vec::new(),
+            degraded: busfactory_devq_core::pool_watch::degraded(&self.config.pool.expected_workers, &seen),
         }
     }
 
@@ -768,6 +777,7 @@ impl Coordinator {
             }
         }
         self.sweep().await?;
+        self.watch_pool_pass().await;
         self.dispatch().await
     }
 

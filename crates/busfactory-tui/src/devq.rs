@@ -655,6 +655,17 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     );
     body.line(buf, &eligible, fg);
     body.line(buf, &reserved, fg);
+    if let Some(pool) = &d.pool {
+        if !pool.workers.degraded.is_empty() {
+            let said: Vec<String> = pool
+                .workers
+                .degraded
+                .iter()
+                .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
+                .collect();
+            body.line(buf, &format!("POOL DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
+        }
+    }
     let Some(pool) = &d.pool else { return };
     let count = |show: Show| pool.jobs.iter().filter(|j| show.takes(j.state)).count();
     body.line(
@@ -757,7 +768,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                     (12, &cpu_bar, Style::new().fg(th.swarm)),
                     (11, &cpu, fg),
                     (12, &mem_bar, Style::new().fg(th.swarm)),
-                    (0, &format!("{mem} reserved"), fg),
+                    (0, &format!("{mem} reserved{}", why_not(w)), fg),
                 ],
             );
         } else {
@@ -772,10 +783,18 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                     (host_w, &host, fg),
                     (state_w, state, state_style),
                     (9, &cpu, fg),
-                    (0, &format!("{mem} rsvd"), fg),
+                    (0, &format!("{mem} rsvd{}", why_not(w)), fg),
                 ],
             );
         }
+    }
+}
+
+fn why_not(w: &WorkerInfo) -> String {
+    if w.eligible || w.ineligible_reasons.is_empty() {
+        String::new()
+    } else {
+        format!("  {}", clean(&w.ineligible_reasons.join("; "), 80))
     }
 }
 

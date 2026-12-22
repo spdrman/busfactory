@@ -302,6 +302,16 @@ impl DevqConfig {
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
             ));
         }
+        let mut listed = std::collections::BTreeSet::new();
+        for name in &self.pool.expected_workers {
+            let plain = !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            if !plain || !listed.insert(name.to_ascii_lowercase()) {
+                return Err(invalid(format!(
+                    "pool.expected_workers entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"
+                )));
+            }
+        }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
             invalid(format!(
                 "server.listen {:?} must be `IP:PORT`",
