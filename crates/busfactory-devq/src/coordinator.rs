@@ -562,7 +562,20 @@ impl Coordinator {
         Ok(CancelResponse { job_id: job, state })
     }
 
-    pub async fn release_cancel(&self, _who: &Principal, _job: JobId) -> Result<(), DevqError> {
+    pub async fn release_cancel(&self, who: &Principal, job: JobId) -> Result<(), DevqError> {
+        let status = owned(&lock(&self.db), who, job)?.job;
+        if status.state != JobState::CancelRequested {
+            return Ok(());
+        }
+        self.backend.health().await.map_err(backend_error)?;
+        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
+        let stopped = self
+            .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
+            .await;
+        if stopped.is_err() {
+            self.settle_cancel(&lock(&self.db), &status, &name)?;
+        }
         Ok(())
     }
 
@@ -573,12 +586,7 @@ impl Coordinator {
         acknowledge_unknown: bool,
     ) -> Result<RetryResponse, DevqError> {
         let mut db = lock(&self.db);
-        let mut status = owned(&db, who, job)?.job;
-        if status.state == JobState::CancelRequested {
-            let name = service_name(&self.config.pool.name, job, status.attempt.number);
-            self.settle_cancel(&db, &status, &name)?;
-            status = owned(&db, who, job)?.job;
-        }
+        let status = owned(&db, who, job)?.job;
         if !status.state.is_settled() {
             return Err(DevqError::new(
                 ErrorCode::InvalidState,
