@@ -87,6 +87,8 @@ pub async fn attempt() -> Result<u8, String> {
             .map(|a| a.glob.clone())
             .collect(),
         oom_killed: false,
+        peak_memory_bytes: None,
+        cpu_usec: None,
         message: None,
         collection_error: None,
     };

@@ -90,6 +90,8 @@ impl Job {
             .env("DEVQ_CA_FILE", self.dir.path().join("ca"))
             .env("DEVQ_WORK_DIR", self.dir.path().join("work"))
             .env("DEVQ_MEMORY_EVENTS", self.dir.path().join("memory.events"))
+            .env("DEVQ_MEMORY_PEAK", self.dir.path().join("memory.peak"))
+            .env("DEVQ_CPU_STAT", self.dir.path().join("cpu.stat"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         command
@@ -357,6 +359,35 @@ fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
     assert!(report.oom_killed);
     assert_eq!(report.outcome().oom, OomEvidence::Proven);
     assert_eq!(report.outcome().error_code, Some(ErrorCode::OutOfMemory));
+}
+
+#[test]
+fn the_peak_memory_and_cpu_time_of_the_job_are_reported() {
+    let job = Job::new(
+        &["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\"; echo 734003200 > \"$PEAK\""],
+        false,
+    );
+    let cpu = job.dir.path().join("cpu.stat");
+    let peak = job.dir.path().join("memory.peak");
+    std::fs::write(&cpu, "usage_usec 100\nuser_usec 60\nsystem_usec 40\n").unwrap();
+    std::fs::write(&peak, "1024\n").unwrap();
+    job.edit(|m| {
+        m.env.insert("CPU".into(), cpu.display().to_string());
+        m.env.insert("PEAK".into(), peak.display().to_string());
+    });
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.peak_memory_bytes, Some(734003200));
+    assert_eq!(report.cpu_usec, Some(1500000));
+}
+
+#[test]
+fn a_cgroup_that_cannot_be_read_leaves_the_numbers_out() {
+    let job = Job::new(&["true"], false);
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.peak_memory_bytes, None);
+    assert_eq!(report.cpu_usec, None);
 }
 
 #[test]
