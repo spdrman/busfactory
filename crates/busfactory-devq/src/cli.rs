@@ -89,7 +89,7 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
-    /// How deep the queue is, the oldest wait per profile and why the head waits
+    #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
 }
 

@@ -85,10 +85,7 @@ impl Pending {
         match (told, self.mode) {
             (Ok(_), _) => Ok(true),
             (Err(why), Some(RegisterMode::Optional)) => {
-                eprintln!(
-                    "devq: the session was not told about job {}: {why}",
-                    reply.job_id
-                );
+                eprintln!("devq: the session was not told about job {}: {why}", reply.job_id);
                 Ok(false)
             }
             (Err(why), _) => {

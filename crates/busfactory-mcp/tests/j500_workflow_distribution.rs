@@ -46,9 +46,9 @@ impl SessionLink for Fake {
             Some("capabilities") => Ok(
                 json!({"rev": 0, "locked": false, "accepted": false, "allowed": [], "denied": [], "own": []}),
             ),
-            Some("status") => Ok(
-                json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}),
-            ),
+            Some("status") => {
+                Ok(json!({"attached_sessions": self.attached, "attached_capacity": self.attached, "attached_queue": self.queue}))
+            }
             Some("attached_run_status") => Err("no run".into()),
             _ => {
                 self.sent.lock().unwrap().push(request);
@@ -96,17 +96,11 @@ fn call(s: &busfactory_mcp::Server, tool: &str, args: Value) -> Result<Value, rm
 /// structured content against the schema rejects such an answer.
 fn undeclared_in_schema(s: &busfactory_mcp::Server, tool: &str, answer: &Value) {
     let tools = s.tools();
-    let listed = tools
-        .iter()
-        .find(|t| t.name == tool)
-        .expect("the tool is listed");
+    let listed = tools.iter().find(|t| t.name == tool).expect("the tool is listed");
     let schema = serde_json::to_value(listed).unwrap()["outputSchema"].clone();
     let mut out = Vec::new();
     common::undeclared(&schema, answer, "", &mut out);
-    assert!(
-        out.is_empty(),
-        "{tool} returns {answer} but does not declare {out:?}"
-    );
+    assert!(out.is_empty(), "{tool} returns {answer} but does not declare {out:?}");
 }
 
 fn rows(panel: &Value) -> Vec<Vec<String>> {
@@ -486,12 +480,7 @@ fn j500_a_live_run_on_two_attached_sessions_shows_each_steps_state_and_run_statu
 fn j518_the_present_request_carries_the_diagram_and_a_runs_states() {
     let link = fake(0);
     let (s, _home) = server(&["present"], link.clone());
-    call(
-        &s,
-        "workflow_show_in_session",
-        json!({ "name": "lanes-32" }),
-    )
-    .unwrap();
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap();
     let flow = link.sent.lock().unwrap()[0]["flow"].clone();
     assert_eq!(flow["name"], "lanes-32", "{flow}");
     assert_eq!(flow["steps"].as_array().unwrap().len(), 32, "{flow}");
@@ -521,10 +510,7 @@ fn j518_the_present_request_carries_the_diagram_and_a_runs_states() {
         .is_array()
         && Instant::now() < until
     {}
-    ask(
-        "workflow_show_in_session",
-        json!({ "name": "pool-fanout", "run": run }),
-    );
+    ask("workflow_show_in_session", json!({ "name": "pool-fanout", "run": run }));
     let flow = link.sent.lock().unwrap()[0]["flow"].clone();
     assert!(flow["run"].is_string(), "{flow}");
     let step = |key: &str| {
@@ -573,10 +559,8 @@ fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_
     undeclared_in_schema(&s, "run_status", &status);
     let steps = status["scheduler"]["steps"].as_array().unwrap();
     let session = |key: &str| {
-        steps
-            .iter()
-            .find(|r| r["step"] == key)
-            .unwrap_or_else(|| panic!("no {key}: {status}"))["session"]
+        steps.iter().find(|r| r["step"] == key).unwrap_or_else(|| panic!("no {key}: {status}"))
+            ["session"]
             .clone()
     };
     assert_eq!(session("lane-a"), "workspace-a", "{status}");
@@ -584,10 +568,7 @@ fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_
     // A step that is not running has no session yet, and a step that is not attached never has one.
     assert!(session("lane-c").is_null(), "{status}");
     assert!(session("split").is_null(), "{status}");
-    let shown = ask(
-        "workflow_show_in_session",
-        json!({ "name": "pool-fanout", "run": run }),
-    );
+    let shown = ask("workflow_show_in_session", json!({ "name": "pool-fanout", "run": run }));
     assert_ne!(shown.is_error, Some(true), "{shown:?}");
     let sent = link.sent.lock().unwrap().clone();
     let tree = rows(&sent[0]);
@@ -596,10 +577,7 @@ fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_
     assert_eq!(state("lane-b"), "running on workspace-b");
     assert_eq!(state("lane-c"), "queued");
     let message = sent[0]["message"].as_str().unwrap();
-    assert!(
-        message.contains("not reported by run_status"),
-        "the host is still said to be unknown: {message}"
-    );
+    assert!(message.contains("not reported by run_status"), "the host is still said to be unknown: {message}");
 }
 
 /// #528: the pin argument rides on the diagram the screen draws; without it nothing is pinned.
@@ -607,45 +585,18 @@ fn j500_a_running_attached_step_names_the_session_it_is_on_in_run_status_and_on_
 fn pin_528_the_pin_argument_marks_the_diagram_and_defaults_off() {
     let link = fake(0);
     let (s, _home) = server(&["present"], link.clone());
-    let tool = s
-        .tools()
-        .into_iter()
-        .find(|t| t.name == "workflow_show_in_session")
-        .unwrap();
+    let tool = s.tools().into_iter().find(|t| t.name == "workflow_show_in_session").unwrap();
     assert_eq!(tool.input_schema["properties"]["pin"]["type"], "boolean");
-    assert!(!tool.input_schema["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r == "pin"));
-    call(
-        &s,
-        "workflow_show_in_session",
-        json!({ "name": "lanes-32" }),
-    )
-    .unwrap();
-    call(
-        &s,
-        "workflow_show_in_session",
-        json!({ "name": "lanes-32", "pin": false }),
-    )
-    .unwrap();
-    call(
-        &s,
-        "workflow_show_in_session",
-        json!({ "name": "lanes-32", "pin": true }),
-    )
-    .unwrap();
+    assert!(!tool.input_schema["required"].as_array().unwrap().iter().any(|r| r == "pin"));
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32" })).unwrap();
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": false })).unwrap();
+    call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": true })).unwrap();
     let sent = link.sent.lock().unwrap().clone();
     assert_ne!(sent[0]["flow"]["pin"], true, "{}", sent[0]["flow"]);
     assert_ne!(sent[1]["flow"]["pin"], true, "{}", sent[1]["flow"]);
     assert_eq!(sent[2]["flow"]["pin"], true, "{}", sent[2]["flow"]);
     // A pin that is not a boolean is refused before anything reaches the screen.
-    let bad = call(
-        &s,
-        "workflow_show_in_session",
-        json!({ "name": "lanes-32", "pin": "yes" }),
-    );
+    let bad = call(&s, "workflow_show_in_session", json!({ "name": "lanes-32", "pin": "yes" }));
     assert!(bad.is_err(), "{bad:?}");
     assert_eq!(link.sent.lock().unwrap().len(), 3);
 }

@@ -359,13 +359,13 @@ impl Coordinator {
                 ),
             ));
         }
-        let share = request.project.as_deref().unwrap_or(&who.name);
+        let project = request.project.as_deref().unwrap_or("");
         let held: u32 = tx
             .query_row(
                 "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
-                 WHERE a.finished_ms IS NULL AND a.gone = 0
-                   AND COALESCE(json_extract(j.request, '$.project'), j.principal) = ?1",
-                [share],
+                 WHERE a.finished_ms IS NULL AND a.gone = 0 AND j.principal = ?1
+                   AND COALESCE(json_extract(j.request, '$.project'), '') = ?2",
+                [who.name.as_str(), project],
                 |r| r.get(0),
             )
             .map_err(internal)?;
@@ -373,7 +373,8 @@ impl Coordinator {
             return Err(DevqError::new(
                 ErrorCode::QuotaExceeded,
                 format!(
-                    "project {share:?} already holds {held} unfinished jobs, its share of the pool (pool.max_jobs_per_project); retry in about {RETRY_AFTER_SECONDS}s"
+                    "{} already holds {held} unfinished jobs in project {project:?}, its share of the pool (pool.max_jobs_per_project); retry in about {RETRY_AFTER_SECONDS}s",
+                    who.name
                 ),
             ));
         }
@@ -423,14 +424,30 @@ impl Coordinator {
                 store::in_states(&db, &outstanding)?.len(),
             )
         };
-        let queued: Vec<JobStatus> = queued.into_iter().map(|r| r.job).collect();
+        let mut queued: Vec<JobStatus> = queued.into_iter().map(|r| r.job).collect();
+        queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
+        let head = queued
+            .first()
+            .map(|j| self.placement_of(&j.request, Some(1)));
         Ok(QueueResponse::build(
             &self.config,
             &workers,
             &queued,
+            head,
             outstanding,
             self.clock.now_ms(),
         ))
+    }
+
+    fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
+        let nodes = lock(&self.seen_workers)
+            .iter()
+            .map(|w| node_fit(w, request))
+            .collect();
+        Placement {
+            queue_position,
+            nodes,
+        }
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
@@ -450,14 +467,7 @@ impl Coordinator {
             } else {
                 None
             };
-            let nodes = lock(&self.seen_workers)
-                .iter()
-                .map(|w| node_fit(w, &status.request))
-                .collect();
-            status.placement = Some(Placement {
-                queue_position,
-                nodes,
-            });
+            status.placement = Some(self.placement_of(&status.request, queue_position));
         }
         Ok(status)
     }
@@ -637,7 +647,7 @@ impl Coordinator {
         let number = status.attempt.number + 1;
         if number > MAX_ATTEMPTS {
             return Err(DevqError::new(
-                ErrorCode::QuotaExceeded,
+                ErrorCode::InvalidState,
                 format!("job {job} is out of attempts"),
             ));
         }
@@ -1330,38 +1340,7 @@ impl Coordinator {
                     }
                 }
                 waiting += 1;
-                let place = if outstanding >= ceiling {
-                    format!(
-                        "the pool already runs {ceiling} services (pool.max_outstanding_services)"
-                    )
-                } else {
-                    let views: Vec<String> = nodes
-                        .iter()
-                        .filter(|n| n.platform == platform)
-                        .map(|n| {
-                            if want.fits(&n.free) {
-                                format!("{} has room but is kept free for the job ahead", n.id)
-                            } else {
-                                format!(
-                                    "{} has {} cpu and {} free",
-                                    n.id,
-                                    format_cpu(n.free.nano_cpus),
-                                    format_bytes(n.free.memory_bytes)
-                                )
-                            }
-                        })
-                        .collect();
-                    if views.is_empty() {
-                        "no worker of its platform is taking jobs".to_string()
-                    } else {
-                        views.join("; ")
-                    }
-                };
-                let reason = format!(
-                    "number {waiting} in the queue, needs {} cpu and {}: {place}",
-                    format_cpu(want.nano_cpus),
-                    format_bytes(want.memory_bytes)
-                );
+                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
                 let change = Change {
                     reason: Some(&reason),
                     ..Change::default()

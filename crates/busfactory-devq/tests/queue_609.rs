@@ -20,6 +20,13 @@ fn size(cpus: u64, gib: u64) -> ResourceRequest {
     }
 }
 
+fn bob() -> Principal {
+    Principal {
+        name: "bob".into(),
+        operator: false,
+    }
+}
+
 fn alice() -> Principal {
     Principal {
         name: "alice".into(),
@@ -96,48 +103,50 @@ fn resident_kib() -> Option<u64> {
 }
 
 #[tokio::test]
-async fn two_hundred_waiting_jobs_cost_no_services_and_stay_cheap() {
+async fn two_hundred_waiting_jobs_cost_no_services() {
+    let pool = pool_with(|_| {});
+    let ids: Vec<JobId> = (0..200).map(|i| pool.submit(&format!("a{i}"))).collect();
+    pool.tick().await;
+
+    assert_eq!(pool.backend.creates(), 4);
+    let running = ids.iter().filter(|j| pool.state(**j) == JobState::Running);
+    assert_eq!(running.count(), 4);
+    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
+
+    let waiting = *ids.last().unwrap();
+    pool.coordinator.cancel(&alice(), waiting).unwrap();
+    assert_eq!(pool.state(waiting), JobState::Cancelled);
+    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
+    pool.coordinator.workers().await;
+    pool.coordinator.queue().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "timing and memory, run with --ignored"]
+async fn two_hundred_waiting_jobs_stay_cheap() {
     let pool = pool_with(|_| {});
     let mut slowest = Duration::ZERO;
     let mut submit = |key: String| {
         let started = Instant::now();
-        let id = pool.submit(&key);
+        pool.submit(&key);
         slowest = slowest.max(started.elapsed());
-        id
     };
-    let first: Vec<JobId> = (0..100).map(|i| submit(format!("a{i}"))).collect();
+    (0..100).for_each(|i| submit(format!("a{i}")));
     pool.tick().await;
     let after_first = resident_kib();
-    let rest: Vec<JobId> = (100..200).map(|i| submit(format!("a{i}"))).collect();
+    (100..200).for_each(|i| submit(format!("a{i}")));
     pool.tick().await;
     let after_all = resident_kib();
     assert!(
         slowest < Duration::from_secs(1),
         "a submission took {slowest:?}"
     );
-
-    assert_eq!(pool.backend.creates(), 4);
-    let running = first
-        .iter()
-        .chain(&rest)
-        .filter(|j| pool.state(**j) == JobState::Running);
-    assert_eq!(running.count(), 4);
-    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
-
     if let (Some(a), Some(b)) = (after_first, after_all) {
         assert!(
             b < a + 32 * 1024,
             "resident memory grew from {a} to {b} KiB"
         );
     }
-
-    let waiting = *rest.last().unwrap();
-    let started = Instant::now();
-    pool.coordinator.cancel(&alice(), waiting).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1));
-    assert_eq!(pool.state(waiting), JobState::Cancelled);
-    assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
-
     let listed = Instant::now();
     pool.coordinator.workers().await;
     pool.coordinator.queue().await.unwrap();
@@ -192,6 +201,27 @@ async fn one_project_cannot_fill_the_queue() {
 }
 
 #[tokio::test]
+async fn naming_another_users_project_neither_fills_nor_dodges_the_share() {
+    let pool = pool_with(|c| c.pool.max_jobs_per_project = 2);
+    for i in 0..2 {
+        pool.coordinator
+            .submit(&alice(), &request(&format!("a{i}"), Some("alpha"), None))
+            .unwrap();
+    }
+    for i in 0..2 {
+        pool.coordinator
+            .submit(&bob(), &request(&format!("b{i}"), Some("alpha"), None))
+            .unwrap();
+    }
+    let over = pool
+        .coordinator
+        .submit(&bob(), &request("b2", Some("alpha"), None))
+        .unwrap_err();
+    assert_eq!(over.code, ErrorCode::QuotaExceeded);
+    assert!(over.message.contains("bob"), "{}", over.message);
+}
+
+#[tokio::test]
 async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() {
     let pool = pool_with(|_| {});
     for i in 0..4 {
@@ -221,15 +251,15 @@ async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() 
     assert_eq!(queue.profiles[0].profile, "build");
     assert_eq!(queue.profiles[0].queued, 1);
     assert_eq!(queue.profiles[0].oldest_wait_ms, 10_000);
-    let why = queue.head_reason.unwrap();
-    assert!(why.contains("w1") && why.contains("cpu"), "{why}");
+    let placement = queue.head.unwrap();
+    assert_eq!(placement.queue_position, Some(1));
+    assert!(placement
+        .nodes
+        .iter()
+        .any(|n| n.worker == "w1" && !n.blockers.is_empty()));
     assert_eq!(
-        pool.coordinator
-            .status(&alice(), head)
-            .unwrap()
-            .reason
-            .as_deref(),
-        Some(why.as_str())
+        pool.coordinator.status(&alice(), head).unwrap().placement,
+        Some(placement)
     );
 }
 

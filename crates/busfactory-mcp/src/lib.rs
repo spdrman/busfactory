@@ -206,10 +206,7 @@ impl Caps {
 
     /// Some live-session tool is on, so the server needs a way into a session.
     pub fn session(&self) -> bool {
-        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag))
-            || self.attach
-            || self.present
-            || self.attach_run
+        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag)) || self.attach || self.present || self.attach_run
     }
 }
 

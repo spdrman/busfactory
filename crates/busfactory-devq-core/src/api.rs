@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::DevqConfig;
 use crate::id::{AttemptId, JobId};
-use crate::job::JobStatus;
+use crate::job::{JobStatus, Placement};
 use crate::report::LogChunk;
 use crate::request::JobRequest;
 use crate::state::JobState;
@@ -155,7 +155,7 @@ pub struct QueueResponse {
     pub queue_timeout_seconds: u64,
     pub startable_within_timeout: u32,
     pub profiles: Vec<ProfileQueue>,
-    pub head_reason: Option<String>,
+    pub head: Option<Placement>,
     pub observed_at_ms: u64,
 }
 
@@ -164,6 +164,7 @@ impl QueueResponse {
         config: &DevqConfig,
         workers: &[WorkerInfo],
         queued: &[JobStatus],
+        head: Option<Placement>,
         outstanding: usize,
         now: u64,
     ) -> Self {
@@ -212,7 +213,7 @@ impl QueueResponse {
             queue_timeout_seconds: timeout,
             startable_within_timeout: startable,
             profiles,
-            head_reason: queued.first().and_then(|j| j.reason.clone()),
+            head,
             observed_at_ms: now,
         }
     }

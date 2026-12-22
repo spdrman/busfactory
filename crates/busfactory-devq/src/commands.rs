@@ -16,8 +16,8 @@ use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::resources::{format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::{
-    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
-    ResourceRequest,
+    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
+    Platform, ResourceRequest,
 };
 use serde::Serialize;
 
@@ -371,8 +371,9 @@ async fn act(
                         p.oldest_wait_ms / 1000
                     ));
                 }
-                if let Some(why) = &reply.head_reason {
-                    say(&format!("head of the queue: {}", plain(why)));
+                if let Some(head) = &reply.head {
+                    say("head of the queue:");
+                    say_nodes(head);
                 }
                 if let Some(warning) = reply.warning() {
                     say(&format!("warning: {warning}"));
@@ -390,6 +391,21 @@ fn size(r: &ResourceRequest) -> String {
         r.nano_cpus as f64 / 1e9,
         format_memory(r.memory_bytes)
     )
+}
+
+fn say_nodes(placement: &Placement) {
+    for node in &placement.nodes {
+        let why = if node.blockers.is_empty() {
+            "has room now".to_string()
+        } else {
+            node.blockers
+                .iter()
+                .map(blocker)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        say(&format!("node     {}: {why}", plain(&node.worker)));
+    }
 }
 
 fn blocker(b: &Blocker) -> String {
@@ -435,14 +451,7 @@ fn describe(job: &JobStatus) {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        for node in &placement.nodes {
-            let why = if node.blockers.is_empty() {
-                "has room now".to_string()
-            } else {
-                node.blockers.iter().map(blocker).collect::<Vec<_>>().join(", ")
-            };
-            say(&format!("node     {}: {why}", plain(&node.worker)));
-        }
+        say_nodes(placement);
     }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));

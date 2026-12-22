@@ -419,6 +419,7 @@ impl DevqClient for FakeClient {
             &self.config,
             &state.workers,
             &queued,
+            None,
             outstanding,
             self.clock.now_ms(),
         ))
