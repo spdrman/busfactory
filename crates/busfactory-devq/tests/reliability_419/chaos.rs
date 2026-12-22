@@ -188,6 +188,11 @@ impl Backend for Chaos {
         self.inner.logs(name, max_bytes).await
     }
 
+    async fn last_lines(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+        self.reach()?;
+        self.inner.last_lines(name, lines).await
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         self.reach()?;
         self.reached(Point::BeforeRemove).await;

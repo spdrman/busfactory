@@ -25,6 +25,9 @@ pub struct Attempt {
     pub busy_uploads: u32,
     /// Digests of the artifact uploads that were taken.
     pub uploaded: Vec<String>,
+    pub down: bool,
+    pub ack: bool,
+    pub forget_posts: u32,
 }
 
 impl Attempt {
@@ -163,6 +166,9 @@ fn route(
     if token != attempt.token {
         return (401, Vec::new());
     }
+    if attempt.down {
+        return (503, Vec::new());
+    }
     let found = |bytes: Option<Vec<u8>>| bytes.map_or((404, Vec::new()), |b| (200, b));
     match (method, tail) {
         ("GET", "manifest") => found(
@@ -193,6 +199,20 @@ fn route(
                 .map(|(m, _)| serde_json::to_vec(m).unwrap()),
         ),
         ("GET", "snapshot/archive") => found(attempt.snapshot.as_ref().map(|(_, a)| a.clone())),
+        ("POST", "logs") if attempt.ack => {
+            let chunks: Vec<LogChunk> = serde_json::from_slice(body).unwrap();
+            if attempt.forget_posts > 0 {
+                attempt.forget_posts -= 1;
+            } else {
+                for chunk in chunks {
+                    if chunk.seq == attempt.logs.len() as u64 + 1 {
+                        attempt.logs.push(chunk);
+                    }
+                }
+            }
+            let reply = serde_json::json!({ "stored_seq": attempt.logs.len() });
+            (200, serde_json::to_vec(&reply).unwrap())
+        }
         ("POST", "logs") => {
             let chunks: Vec<LogChunk> = serde_json::from_slice(body).unwrap();
             attempt.logs.extend(chunks);

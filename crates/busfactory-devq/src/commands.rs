@@ -1047,12 +1047,13 @@ async fn follow(
     to: To,
 ) -> Result<(u64, bool), DevqError> {
     let mut lost: Option<tokio::time::Instant> = None;
+    let mut reached = false;
     let mut state: Option<JobState> = None;
     let mut cut = false;
     loop {
         let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
             Ok(page) => page,
-            Err(e) if forever && cursor > 0 && e.code == ErrorCode::CoordinatorUnavailable => {
+            Err(e) if forever && reached && e.code == ErrorCode::CoordinatorUnavailable => {
                 let since = *lost.get_or_insert_with(|| {
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
                     tokio::time::Instant::now()
@@ -1066,6 +1067,7 @@ async fn follow(
             Err(e) => return Err(e),
         };
         lost = None;
+        reached = true;
         let quiet = page.chunks.is_empty();
         if !quiet || (to == To::Pages && (page.eof || !forever)) {
             print(&page, to);

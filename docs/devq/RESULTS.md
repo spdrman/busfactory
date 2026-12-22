@@ -29,15 +29,16 @@ engine's own copy is kept instead.
 | report: exit 0, a required file couldn't be sent | `infrastructure_failed`, `artifact_missing` | the message says why |
 | report: timed out | `timed_out` | |
 | report: cancelled, and nobody asked | `infrastructure_failed` | |
-| no report, container over | `infrastructure_failed`, `runner_report_missing` | never a success |
+| no report, but a signed report line in the container's output | what that report says | the coordinator reads the last lines of the service's logs before it removes the service |
+| no report and no line, container over | `outcome_unknown`, `runner_report_missing` | never a success, never `infrastructure_failed`; a report that still arrives within `limits.report_grace_seconds` settles it |
 | report, then the worker or service is lost | what the report says | |
 | no report, worker or service lost | `outcome_unknown` | |
 
 `oom` is `proven` when the runner saw the kernel's kill count go up in its cgroup, and `suspected`
 for exit 137 or SIGKILL without that.
 
-The coordinator only stops a runner itself ten minutes after the execution timeout, so a runner has
-time to time the command out and send what it made.
+The coordinator only stops a runner itself `limits.report_retry_seconds` after the execution timeout,
+so a runner has time to time the command out and send what it made.
 
 ## Artifacts
 

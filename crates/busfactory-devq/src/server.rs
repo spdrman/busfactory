@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,7 +14,9 @@ use busfactory_devq_core::api::{
 };
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
-use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
+use busfactory_devq_core::report::{
+    FinalReport, LogChunk, PROTOCOL_HEADER, PROTOCOL_VERSION, RUNNER_API,
+};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
 use busfactory_devq_core::{
@@ -60,6 +63,7 @@ struct Api {
     /// Attempts with an artifact upload in flight. A job holds its own runner token, so it gets
     /// one of the shared slots at a time and no more.
     uploading: Mutex<HashSet<AttemptId>>,
+    stopping: AtomicBool,
 }
 
 /// The TLS side of the listener, when the configuration names a certificate.
@@ -100,7 +104,10 @@ pub async fn serve(
         // Artifact uploads being written at once; more wait.
         uploads: Semaphore::new(8),
         uploading: Mutex::default(),
+        stopping: AtomicBool::new(false),
     });
+    const DRAIN: Duration = Duration::from_secs(5);
+    let mut drain_ends = None;
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks = tokio::task::JoinSet::new();
     tokio::pin!(stop);
@@ -110,8 +117,20 @@ pub async fn serve(
             let permit = connections.clone().acquire_owned().await;
             (permit, listener.accept().await)
         };
+        let ends = drain_ends;
+        let drained = async move {
+            match ends {
+                Some(end) => tokio::time::sleep_until(end).await,
+                None => std::future::pending().await,
+            }
+        };
         let (permit, accepted) = tokio::select! {
-            () = &mut stop => return Ok(()),
+            () = &mut stop, if drain_ends.is_none() => {
+                api.stopping.store(true, Ordering::Relaxed);
+                drain_ends = Some(tokio::time::Instant::now() + DRAIN);
+                continue;
+            }
+            () = drained => return Ok(()),
             a = accept => a,
         };
         let stream = match accepted {
@@ -191,6 +210,27 @@ fn json(status: StatusCode, body: &impl Serialize) -> Reply {
     response
 }
 
+fn check_protocol(request: &Request<Incoming>) -> Result<(), DevqError> {
+    let Some(value) = request.headers().get(PROTOCOL_HEADER) else {
+        return Ok(());
+    };
+    let version: u32 = value
+        .to_str()
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .ok_or_else(|| bad(format!("{PROTOCOL_HEADER} must be a number")))?;
+    if version > PROTOCOL_VERSION || version + 1 < PROTOCOL_VERSION {
+        return Err(DevqError::new(
+            ErrorCode::UnsupportedProtocol,
+            format!(
+                "this coordinator speaks protocol {} and {PROTOCOL_VERSION}, not {version}",
+                PROTOCOL_VERSION - 1
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn ok(body: &impl Serialize) -> Result<Reply, DevqError> {
     Ok(json(StatusCode::OK, body))
 }
@@ -217,6 +257,7 @@ fn status_of(code: ErrorCode) -> StatusCode {
         E::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         E::CoordinatorUnavailable | E::ManagerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
         E::NotImplemented => StatusCode::NOT_IMPLEMENTED,
+        E::UnsupportedProtocol => StatusCode::UPGRADE_REQUIRED,
         E::Internal | E::BackendError => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     }
@@ -247,7 +288,18 @@ impl Api {
     async fn respond(&self, request: Request<Incoming>) -> Reply {
         let method = request.method().clone();
         let path = request.uri().path().to_string();
-        match self.route(request).await {
+        let routed = if self.stopping.load(Ordering::Relaxed) {
+            Err(DevqError::new(
+                ErrorCode::CoordinatorUnavailable,
+                "the coordinator is stopping",
+            ))
+        } else {
+            match check_protocol(&request) {
+                Ok(()) => self.route(request).await,
+                Err(e) => Err(e),
+            }
+        };
+        let mut reply = match routed {
             Ok(reply) => reply,
             Err(mut error) => {
                 let correlation = AttemptId::new().to_string();
@@ -255,14 +307,24 @@ impl Api {
                 tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 let mut reply = json(status_of(error.code), &error);
-                if error.code == ErrorCode::QuotaExceeded {
+                let retry_after = match error.code {
+                    ErrorCode::QuotaExceeded => Some(RETRY_AFTER_SECONDS),
+                    _ if reply.status() == StatusCode::SERVICE_UNAVAILABLE => Some(5),
+                    _ => None,
+                };
+                if let Some(seconds) = retry_after {
                     reply
                         .headers_mut()
-                        .insert(header::RETRY_AFTER, RETRY_AFTER_SECONDS.into());
+                        .insert(header::RETRY_AFTER, seconds.into());
                 }
                 reply
             }
-        }
+        };
+        reply.headers_mut().insert(
+            header::HeaderName::from_static(PROTOCOL_HEADER),
+            header::HeaderValue::from(PROTOCOL_VERSION),
+        );
+        reply
     }
 
     async fn route(&self, request: Request<Incoming>) -> Result<Reply, DevqError> {
@@ -469,8 +531,8 @@ impl Api {
                 let chunks: Vec<LogChunk> =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
                 let coordinator = c.clone();
-                blocking(move || coordinator.runner_logs(&job, &chunks)).await?;
-                Ok(bytes(Bytes::new()))
+                let ack = blocking(move || coordinator.runner_logs(&job, &chunks)).await?;
+                ok(&ack)
             }
             (&Method::POST, ["report"]) => {
                 let report: FinalReport =
