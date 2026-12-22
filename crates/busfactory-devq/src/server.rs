@@ -7,7 +7,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use busfactory_devq_core::api::{ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS};
+use busfactory_devq_core::api::{
+    JobEvent, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+};
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
@@ -32,8 +34,8 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::io::ReaderStream;
 
-use crate::auth::Tokens;
-use crate::coordinator::Coordinator;
+use crate::auth::{Principal, Tokens};
+use crate::coordinator::{Coordinator, Told};
 
 /// The largest JSON request body.
 const MAX_JSON_BYTES: usize = 1024 * 1024;
@@ -45,6 +47,7 @@ const MAX_CONNECTIONS: usize = 256;
 const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// A peer that sends nothing for this long is dropped.
 const IDLE: Duration = Duration::from_secs(60);
+const EVENTS_MAX: Duration = Duration::from_secs(600);
 
 struct Api {
     coordinator: Arc<Coordinator>,
@@ -344,10 +347,36 @@ impl Api {
                 };
                 ok(&c.list(&who, &list)?)
             }
+            (&Method::GET, ["v1", "events"]) => {
+                let jobs = query("jobs")
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(&job)
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.events(who, jobs, number("since")?.unwrap_or(0)).await
+            }
+            (&Method::GET, ["v1", "jobs", "wait"]) => {
+                let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
+                let jobs = query("jobs")
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(&job)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let all = match query("mode").as_deref() {
+                    Some("all") => true,
+                    Some("any") | None => false,
+                    Some(_) => return Err(bad("mode is any or all")),
+                };
+                ok(&c.wait_many(&who, &jobs, all, timeout).await?)
+            }
             (&Method::GET, ["v1", "jobs", id]) => ok(&c.status(&who, job(id)?)?),
             (&Method::GET, ["v1", "jobs", id, "wait"]) => {
                 let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
-                ok(&c.wait(&who, job(id)?, timeout).await?)
+                match query("until").as_deref() {
+                    Some("change") => ok(&c.wait_change(&who, job(id)?, timeout).await?),
+                    None | Some("settled") => ok(&c.wait(&who, job(id)?, timeout).await?),
+                    Some(_) => Err(bad("until is settled or change")),
+                }
             }
             (&Method::GET, ["v1", "jobs", id, "logs"]) => {
                 let cursor = number("cursor")?.unwrap_or(0);
@@ -523,6 +552,79 @@ impl Api {
 
     /// `PUT /v1/snapshots/{digest}`: eight bytes of manifest length (big endian), the manifest's
     /// JSON, then the archive. Limits apply while the bytes arrive, not after.
+    async fn events(
+        &self,
+        who: Principal,
+        jobs: Vec<JobId>,
+        since: u64,
+    ) -> Result<Reply, DevqError> {
+        let coordinator = self.coordinator.clone();
+        let mut seen = vec![
+            Told {
+                state: None,
+                cursor: since,
+                ended: false
+            };
+            jobs.len()
+        ];
+        let first = coordinator.events(&who, &jobs, &mut seen, 0).await?;
+        let started = tokio::time::Instant::now();
+        let stream = futures_util::stream::unfold(
+            (Some(first), seen, false),
+            move |(batch, mut seen, over)| {
+                let coordinator = coordinator.clone();
+                let who = who.clone();
+                let jobs = jobs.clone();
+                async move {
+                    if over {
+                        return None;
+                    }
+                    let (events, finished, failed) = match batch {
+                        Some((events, finished)) => (events, finished, None),
+                        None if started.elapsed() >= EVENTS_MAX => return None,
+                        None => match coordinator
+                            .events(&who, &jobs, &mut seen, MAX_WAIT_MS)
+                            .await
+                        {
+                            Ok((events, finished)) => (events, finished, None),
+                            Err(e) => (Vec::new(), true, Some(e)),
+                        },
+                    };
+                    let mut text = String::new();
+                    for event in &events {
+                        let name = match event {
+                            JobEvent::State { .. } => "state",
+                            JobEvent::Log { .. } => "log",
+                            JobEvent::End { .. } => "end",
+                        };
+                        let data = serde_json::to_string(event).unwrap_or_default();
+                        text.push_str(&format!("event: {name}\ndata: {data}\n\n"));
+                    }
+                    if let Some(e) = failed {
+                        let data = serde_json::to_string(&e).unwrap_or_default();
+                        text.push_str(&format!("event: error\ndata: {data}\n\n"));
+                    }
+                    if text.is_empty() {
+                        text.push_str(": keepalive\n\n");
+                    }
+                    let frame: Result<Frame<Bytes>, std::io::Error> =
+                        Ok(Frame::data(Bytes::from(text)));
+                    Some((frame, (None, seen, finished)))
+                }
+            },
+        );
+        let mut response = Response::new(StreamBody::new(stream).boxed_unsync());
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/event-stream"),
+        );
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-cache"),
+        );
+        Ok(response)
+    }
+
     async fn upload(&self, digest: &str, mut body: Incoming) -> Result<Reply, DevqError> {
         if !is_digest(digest) {
             return Err(DevqError::new(
