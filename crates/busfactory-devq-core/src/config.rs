@@ -193,7 +193,7 @@ pub struct JobSpec {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
-    pub platform: Platform,
+    pub platform: Option<Platform>,
     pub execution_timeout_seconds: Option<u64>,
     pub queue_timeout_seconds: Option<u64>,
     pub env: BTreeMap<String, String>,
@@ -436,15 +436,20 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let image = spec
+            .image
+            .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
+            .unwrap_or_else(|| DEFAULT_IMAGE.into());
+        let platform = spec
+            .platform
+            .or_else(|| self.images.get(&image).map(|i| i.platform))
+            .unwrap_or_default();
         let request = JobRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
-            image: spec
-                .image
-                .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
-                .unwrap_or_else(|| DEFAULT_IMAGE.into()),
+            image,
             resources: ResourceRequest::parse(&cpu, &memory)?,
-            platform: spec.platform,
+            platform,
             queue_timeout_seconds: spec.queue_timeout_seconds,
             execution_timeout_seconds: spec
                 .execution_timeout_seconds

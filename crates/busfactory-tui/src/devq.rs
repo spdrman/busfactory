@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use busfactory_core::{KeyCode, KeyEvent};
 use busfactory_devq_core::api::{ListQuery, WorkersResponse, MAX_LIST_LIMIT};
 use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::resources::{format_bytes, format_cpu};
+use busfactory_devq_core::resources::{format_cpu, format_memory};
 use busfactory_devq_core::{
     AttemptId, Availability, DevqError, JobId, JobState, JobStatus, WorkerInfo,
 };
@@ -641,7 +641,7 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     let mut reserved = format!(
         "reserved on them: {} cpu {}",
         format_cpu(total(|w| w.reserved.map_or(0, |r| r.nano_cpus))),
-        format_bytes(total(|w| w.reserved.map_or(0, |r| r.memory_bytes))),
+        format_memory(total(|w| w.reserved.map_or(0, |r| r.memory_bytes))),
     );
     if unknown > 0 {
         reserved.push_str(&format!(" (+ {unknown} unknown)"));
@@ -649,7 +649,7 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     let eligible = format!(
         "eligible {} cpu {} on {} of {} workers",
         format_cpu(total(|w| w.total.nano_cpus)),
-        format_bytes(total(|w| w.total.memory_bytes)),
+        format_memory(total(|w| w.total.memory_bytes)),
         open.len(),
         d.workers().len(),
     );
@@ -729,13 +729,13 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                 ),
                 format!(
                     "{}/{}",
-                    format_bytes(r.memory_bytes),
-                    format_bytes(w.total.memory_bytes)
+                    format_memory(r.memory_bytes),
+                    format_memory(w.total.memory_bytes)
                 ),
             ),
             None => (
                 format!("?/{} cpu", format_cpu(w.total.nano_cpus)),
-                format!("?/{}", format_bytes(w.total.memory_bytes)),
+                format!("?/{}", format_memory(w.total.memory_bytes)),
             ),
         };
         let row = body.next();
@@ -852,7 +852,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         let res = format!(
             "{} {}",
             format_cpu(r.nano_cpus),
-            format_bytes(r.memory_bytes)
+            format_memory(r.memory_bytes)
         );
         let mut command = clean(&j.request.argv.join(" "), 200);
         if res_w > 0 {
