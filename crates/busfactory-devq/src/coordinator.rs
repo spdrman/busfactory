@@ -384,10 +384,10 @@ impl Coordinator {
             let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
             return audit::record_intent(&db, now, &who.name, reason);
         }
-        if !posted.kind.starts_with("node_") {
+        if !posted.kind.starts_with("node_") && posted.kind != "doctor_fix" {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
-                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+                format!("{:?} is not a kind a client may post: node_*, doctor_fix or restart_intent", posted.kind),
             ));
         }
         audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
