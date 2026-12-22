@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::restart::{start_record, write_intent, Intent};
+use busfactory_devq::restart::{config_command, intent_command, start_record, write_intent, Intent};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -78,4 +78,23 @@ fn restart_needs_a_reason_and_reload_takes_none() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(DevqCli::try_parse_from(["devq", "reload"]).unwrap().action, Some(Action::Reload)));
+}
+
+#[test]
+fn the_intent_path_is_one_argument_of_its_own_so_nothing_in_it_reaches_the_shell() {
+    let hostile = std::path::Path::new("/devq/state'; touch /x; '");
+    let argv = intent_command(hostile);
+    assert_eq!(argv.last().unwrap(), "/devq/state'; touch /x; '/restart-intent.json");
+    assert!(argv.iter().filter(|a| a.contains("touch")).count() == 1);
+    let script = &argv[argv.iter().position(|a| a == "-c").unwrap() + 1];
+    assert!(!script.contains("touch"), "{script}");
+}
+
+#[test]
+fn the_config_is_read_from_inside_the_container_not_from_this_host() {
+    assert_eq!(config_command(None), ["exec", "devq-coordinator", "cat", "/devq/config.toml"]);
+    assert_eq!(
+        config_command(Some(std::path::Path::new("/etc/devq.toml"))),
+        ["exec", "devq-coordinator", "cat", "/etc/devq.toml"]
+    );
 }
