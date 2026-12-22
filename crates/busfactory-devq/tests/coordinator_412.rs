@@ -157,7 +157,7 @@ async fn accepted_jobs_survive_a_restart_and_run_once() {
     assert_eq!(rig.state(waiting), JobState::Queued);
     rig.tick().await;
     rig.tick().await;
-    assert_eq!(rig.state(waiting), JobState::PendingCapacity);
+    assert_eq!(rig.state(waiting), JobState::Queued);
     rig.backend.push_log(&rig.name(running), "ok\n");
     rig.backend.finish(&rig.name(running), 0);
     rig.tick().await;
@@ -502,7 +502,7 @@ async fn deadlines_follow_the_clock() {
     rig.tick().await;
     rig.clock.advance(29_000);
     rig.tick().await;
-    assert_eq!(rig.state(waiting), JobState::PendingCapacity);
+    assert_eq!(rig.state(waiting), JobState::Queued);
     rig.clock.advance(2_000);
     rig.tick().await;
     assert_eq!(rig.state(waiting), JobState::TimedOut);

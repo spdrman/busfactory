@@ -105,7 +105,7 @@ async fn a_job_that_fits_only_the_sum_of_two_workers_waits() {
     assert_eq!(rig.state(first.job), JobState::Running);
     assert_eq!(rig.state(second.job), JobState::Running);
     let split = rig.start(wants("split", 1_250_000_000)).await;
-    assert_eq!(rig.state(split.job), JobState::PendingCapacity);
+    assert_eq!(rig.state(split.job), JobState::Queued);
     assert_eq!(rig.status(split.job).attempt.worker_id, None);
 
     rig.finish(&second, 0).await;

@@ -512,3 +512,30 @@ fn devq_calls_are_audited_like_any_other() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn submit_passes_a_priority_on_to_the_pool() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "urgent", "priority": "high"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["priority"], "high");
+    let plain = r.ok(
+        "devq_status",
+        json!({"job_id": r.submit("plain")["job_id"]}),
+    );
+    assert!(plain["request"].get("priority").is_none());
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    assert_eq!(
+        submit.input_schema["properties"]["priority"]["enum"],
+        json!(["low", "normal", "high"])
+    );
+    let refused = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "priority": "urgent"}),
+    );
+    assert!(refused.map_or(true, |res| res.is_error == Some(true)));
+}
