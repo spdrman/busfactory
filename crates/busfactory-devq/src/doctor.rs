@@ -326,7 +326,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
-    for snapshot in &seen {
+    if let Some(snapshot) = &seen {
         checks.extend(gpu_checks(&snapshot.workers));
     }
     let mut takers = Vec::new();
