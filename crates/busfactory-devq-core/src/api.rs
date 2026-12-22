@@ -16,12 +16,12 @@
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use std::collections::BTreeMap;
-
-use crate::config::DevqConfig;
+use crate::config::{DevqConfig, Image};
 use crate::id::{AttemptId, JobId};
 use crate::job::{JobStatus, Placement};
 use crate::report::LogChunk;
@@ -141,6 +141,7 @@ pub struct RetryResponse {
     pub job_id: JobId,
     pub attempt_id: AttemptId,
     pub attempt_number: u32,
+    pub previous_attempt_id: AttemptId,
     pub previous_outcome_unknown: bool,
 }
 
@@ -157,6 +158,17 @@ pub struct ArtifactInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ArtifactList {
     pub artifacts: Vec<ArtifactInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ImagesResponse {
+    pub images: BTreeMap<String, Image>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveryResponse {
+    pub pool: String,
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -92,6 +92,7 @@ pub(crate) struct Shared {
     mirror: RwLock<Mirror>,
     pub(crate) link: OnceLock<Arc<dyn SessionLink>>,
     pub(crate) devq: AtomicBool,
+    pub(crate) hosts: AtomicBool,
     /// Bumped by every change this process learns of, so a caller can tell one happened.
     pub(crate) epoch: AtomicU64,
     peers: Mutex<Vec<(Peer<RoleServer>, String)>>,
@@ -105,6 +106,7 @@ impl Shared {
             mirror: RwLock::default(),
             link: OnceLock::new(),
             devq: AtomicBool::new(false),
+            hosts: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
             peers: Mutex::default(),
             ticking: AtomicBool::new(false),
@@ -155,6 +157,7 @@ impl Shared {
             caps,
             self.linked(),
             self.devq.load(Ordering::Relaxed),
+            self.hosts.load(Ordering::Relaxed),
             changeable,
         )
     }

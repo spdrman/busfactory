@@ -17,29 +17,36 @@ pub struct Coordinator {
     client: reqwest::Client,
     /// The same without a read timeout, which would also count while a large file is being sent.
     uploads: reqwest::Client,
-    base: String,
-    token: String,
+    pub base: String,
+    pub token: String,
+    pub ca_pem: Option<String>,
 }
 
 impl Coordinator {
     pub fn connect(url: &str, attempt: &str) -> Result<Self, String> {
-        let url = Url::parse(url).map_err(|e| format!("bad coordinator URL: {e}"))?;
-        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-        if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-            return Err("the coordinator URL has to be https".into());
-        }
         let token_file =
             std::env::var_os("DEVQ_TOKEN_FILE").unwrap_or_else(|| TOKEN_SECRET_PATH.into());
         let token = std::fs::read_to_string(&token_file)
             .map_err(|e| format!("cannot read the job token: {e}"))?;
         let ca_file = std::env::var_os("DEVQ_CA_FILE").unwrap_or_else(|| CA_SECRET_PATH.into());
-        let ca = Path::new(&ca_file)
+        let ca_pem = Path::new(&ca_file)
             .exists()
             .then(|| {
-                let pem =
-                    std::fs::read(&ca_file).map_err(|e| format!("cannot read the CA: {e}"))?;
-                Certificate::from_pem(&pem).map_err(|e| format!("bad CA: {e}"))
+                std::fs::read_to_string(&ca_file).map_err(|e| format!("cannot read the CA: {e}"))
             })
+            .transpose()?;
+        let base = format!("{}{RUNNER_API}/{attempt}", url.trim_end_matches('/'));
+        Self::resume(&base, token.trim(), ca_pem.as_deref())
+    }
+
+    pub fn resume(base: &str, token: &str, ca_pem: Option<&str>) -> Result<Self, String> {
+        let url = Url::parse(base).map_err(|e| format!("bad coordinator URL: {e}"))?;
+        let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+        if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+            return Err("the coordinator URL has to be https".into());
+        }
+        let ca = ca_pem
+            .map(|pem| Certificate::from_pem(pem.as_bytes()).map_err(|e| format!("bad CA: {e}")))
             .transpose()?;
         let builder = || {
             let builder = reqwest::Client::builder()
@@ -60,11 +67,9 @@ impl Coordinator {
                 .build()
                 .map_err(no_client)?,
             uploads: builder().build().map_err(no_client)?,
-            base: format!(
-                "{}{RUNNER_API}/{attempt}",
-                url.as_str().trim_end_matches('/')
-            ),
-            token: token.trim().to_string(),
+            base: base.to_string(),
+            token: token.to_string(),
+            ca_pem: ca_pem.map(str::to_string),
         })
     }
 

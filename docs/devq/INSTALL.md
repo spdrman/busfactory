@@ -97,6 +97,12 @@ busfactory doctor --devq
 
 It reports the coordinator, the manager, each node (and why it takes no jobs, if it doesn't) and whether every approved image is in its registry. The node reasons and the registry check need to run on the manager. Add `--json` for scripts: `busfactory --json doctor --devq`.
 
+### Finding the coordinator
+
+A client takes the address from `DEVQ_COORDINATOR_URL` when it is set, else from `client.url`; `doctor --devq` says which one it used. Set `server.public_url` on the coordinator (https, or loopback) and it publishes that address, with its pool name and nothing else, at `GET /.well-known/devq`. No token is needed to read it and none is ever in it. When the coordinator a client reaches publishes a different address than the one the client used, doctor warns and names the new one. A client follows that address by itself, once, and says so on stderr, but only when the new address answers over TLS with a certificate from the CA in `client.ca_file` and accepts your token. Otherwise it stays where it was. Make the move stick with `busfactory --devq config set client.url <address>` (it also writes `client.token_file` and `client.ca_file`, and rewrites the file without its comments). The guard services (`devq-guard-*`) may carry the address as a label, `--label devq.coordinator=<address>`, so `docker service inspect` on any node shows where the coordinator is; the client does not read it.
+
+A `busfactory mcp` started without `--devq` has no devq tools; its instructions and the refusal of a `devq_*` call say to start it as `busfactory mcp --devq`.
+
 ## Use it
 
 ```sh
@@ -123,7 +129,7 @@ workspace_roots = ["/home/me/src"]   # replaces the default
 exclude = ["notes/", "!testdata/fixture.pem"]   # gitignore lines, after the built-in ones
 ```
 
-`limits.max_snapshot` (default 1GiB) caps the size. Both sides check it.
+`limits.max_snapshot` (default 1GiB) caps the size, counted as the sum of the file sizes before compression. Both sides check it, and a refusal names the limit, its value and the size and file count that went over. Before it uploads, the client prints how many files and bytes it packed. Ignored directories such as `node_modules`, build output and `test-results` are not sent; one the repository does not ignore can be left out with `client.exclude`. A JavaScript monorepo with its dependencies ignored is usually tens of megabytes; one that tracks generated output can reach hundreds, which is when to raise `limits.max_snapshot` on the coordinator and add `exclude` lines. A `quota_exceeded` on upload means all `limits.max_concurrent_staging` slots were busy for a minute, not that the snapshot was too big.
 
 With `--json`, stdout holds the answer and nothing else. Diagnostics and errors go to stderr, errors as one JSON object. Nothing ever prompts.
 

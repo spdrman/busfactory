@@ -53,6 +53,7 @@ fn pool_with(change: impl FnOnce(&mut DevqConfig)) -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     change(&mut config);

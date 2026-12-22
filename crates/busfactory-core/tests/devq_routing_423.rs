@@ -50,10 +50,12 @@ fn tools() -> Tools {
             DevqRoute {
                 pattern: "touch heavy*".into(),
                 profile: "build".into(),
+                platform: None,
             },
             DevqRoute {
                 pattern: "touch *".into(),
                 profile: "unit-test".into(),
+                platform: None,
             },
         ],
         devq_local: vec!["touch local*".into()],
