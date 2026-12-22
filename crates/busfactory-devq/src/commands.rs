@@ -167,7 +167,7 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
 
 /// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    if let Action::Node(crate::cli::NodeAction::Remove { name }) = &action {
+    if let Action::Node(crate::cli::NodeAction::Remove { name, .. }) = &action {
         return remove_node(name, config, json);
     }
     if let Action::Audit { since } = &action {

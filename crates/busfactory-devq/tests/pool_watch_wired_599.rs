@@ -177,7 +177,7 @@ fn node_remove_is_a_devq_action_with_a_name() {
     use clap::Parser;
     let cli = DevqCli::try_parse_from(["devq", "node", "remove", "MARS"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Remove { name })) => assert_eq!(name, "MARS"),
+        Some(Action::Node(NodeAction::Remove { name, .. })) => assert_eq!(name, "MARS"),
         other => panic!("{other:?}"),
     }
     assert!(DevqCli::try_parse_from(["devq", "node", "remove"]).is_err());
