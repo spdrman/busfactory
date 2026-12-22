@@ -613,8 +613,8 @@ pub fn handle<G: Graph>(
                     | Ask::AttachedRun { .. }
                     | Ask::AttachedRunResume { .. }
             )
-                .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
-                .flatten();
+            .then(|| ui.attach.in_flight(&name).map(|s| s.token.clone()))
+            .flatten();
             // A screen command is answered from the session's state, and nothing opens (#471).
             let shown = match &ask {
                 Ask::Command { line } => crate::remote_answer::answer(app, &cx, line.trim()),
@@ -822,11 +822,16 @@ pub fn handle<G: Graph>(
                     );
                     Ok(out)
                 }
-                Ask::Transcript { run, limit, since } => transcript(app, run.as_deref(), *limit, *since),
+                Ask::Transcript { run, limit, since } => {
+                    transcript(app, run.as_deref(), *limit, *since)
+                }
                 _ => match msgs(&ask, &cx, permission, busy) {
                     Ok(msgs) => {
                         let n = msgs.len();
-                        let before = app.graph.read_key(RUNS_ORDER).map_or(0, |l| as_list(l).len());
+                        let before = app
+                            .graph
+                            .read_key(RUNS_ORDER)
+                            .map_or(0, |l| as_list(l).len());
                         for m in msgs {
                             step(
                                 app,
@@ -974,7 +979,9 @@ fn attached<G: Graph>(
             | Ask::AttachedRunResume { .. }
     ) {
         if !ui.attach.attach_on() {
-            return Ok(Err("this session was not started with --control-attach".to_owned()));
+            return Ok(Err(
+                "this session was not started with --control-attach".to_owned()
+            ));
         }
         if let Err(why) = ui.attach.holds(client) {
             return Ok(Err(why));
@@ -982,9 +989,20 @@ fn attached<G: Graph>(
     }
     Ok(match ask {
         Ask::AttachedRun { name, input } => {
-            note_row(app, step, client, format!("attached ({client}): asked to start the workflow {}", short(name, 64)))?;
+            note_row(
+                app,
+                step,
+                client,
+                format!(
+                    "attached ({client}): asked to start the workflow {}",
+                    short(name, 64)
+                ),
+            )?;
             if !cx.workflows.iter().any(|w| w == name) {
-                Err(format!("no workflow {} (workflow_list names them)", short(name, 64)))
+                Err(format!(
+                    "no workflow {} (workflow_list names them)",
+                    short(name, 64)
+                ))
             } else if !cx.attached_workflows.iter().any(|w| w == name) {
                 // A step that runs on busfactory would go to the lead and its account, which this
                 // tool does not reach: `workflow_run` (--allow run) or the keyboard start those.
@@ -996,13 +1014,23 @@ fn attached<G: Graph>(
                 // The same command the keyboard's `/workflow run` sends: with no lead running the
                 // workflow tool takes it (#530). Only a run this start added is its handle, so an
                 // older run of the same workflow is never named, and with a lead running there is none.
-                let before = ui.leadless.as_ref().map_or(0, |(tool, _)| tool.leadless_runs().len());
+                let before = ui
+                    .leadless
+                    .as_ref()
+                    .map_or(0, |(tool, _)| tool.leadless_runs().len());
                 step(
                     app,
-                    Msg::Command(Command::Workflow { name: name.clone(), input: input.clone() }),
+                    Msg::Command(Command::Workflow {
+                        name: name.clone(),
+                        input: input.clone(),
+                    }),
                 )?;
                 let run = ui.leadless.as_ref().and_then(|(tool, _)| {
-                    tool.leadless_runs().get(before..)?.iter().find(|r| r.workflow == *name).map(|r| r.run.to_string())
+                    tool.leadless_runs()
+                        .get(before..)?
+                        .iter()
+                        .find(|r| r.workflow == *name)
+                        .map(|r| r.run.to_string())
                 });
                 Ok(json!({
                     "state": "starting",
@@ -1033,30 +1061,56 @@ fn attached<G: Graph>(
         }
         Ask::AttachedRunCancel { run } => {
             let found = ui.leadless.as_ref().and_then(|(tool, _)| {
-                let id = tool.leadless_runs().into_iter().find(|r| r.run.to_string() == *run)?.run;
+                let id = tool
+                    .leadless_runs()
+                    .into_iter()
+                    .find(|r| r.run.to_string() == *run)?
+                    .run;
                 Some(tool.cancel_run(id))
             });
             match found {
                 None => Err(format!("no run {}", short(run, 64))),
-                Some(false) => Err(format!("run {} is not running, so there is nothing to cancel", short(run, 64))),
+                Some(false) => Err(format!(
+                    "run {} is not running, so there is nothing to cancel",
+                    short(run, 64)
+                )),
                 Some(true) => {
-                    note_row(app, step, client, format!("attached ({client}): cancelled run {}", short(run, 64)))?;
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!("attached ({client}): cancelled run {}", short(run, 64)),
+                    )?;
                     Ok(json!({"run": run, "state": "cancelling", "final": true}))
                 }
             }
         }
         Ask::AttachedRunResume { run_id, reconcile } => {
             let Some((tool, stop)) = ui.leadless.as_ref() else {
-                return Ok(Err("this session has no run host, so a run cannot be resumed".into()));
+                return Ok(Err(
+                    "this session has no run host, so a run cannot be resumed".into(),
+                ));
             };
             let journal: uuid::Uuid = match run_id.parse() {
                 Ok(j) => j,
-                Err(_) => return Ok(Err("run_id is the journal id (a uuid) the status answer shows as journal".into())),
+                Err(_) => {
+                    return Ok(Err(
+                        "run_id is the journal id (a uuid) the status answer shows as journal"
+                            .into(),
+                    ))
+                }
             };
             match tool.resume_without_lead(journal, reconcile, stop) {
                 Ok(run) => {
-                    note_row(app, step, client, format!("attached ({client}): resumed journal {journal} as run {run}"))?;
-                    Ok(json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}))
+                    note_row(
+                        app,
+                        step,
+                        client,
+                        format!("attached ({client}): resumed journal {journal} as run {run}"),
+                    )?;
+                    Ok(
+                        json!({"run": run.to_string(), "state": "running", "journal": journal.to_string()}),
+                    )
                 }
                 Err(why) => Err(why),
             }
@@ -1268,8 +1322,11 @@ pub fn keyboard<G: Graph>(
             Ok(McpCmd::Save) => {
                 let caps = ui.mcp.allowed();
                 let named = caps.iter().cloned().collect::<Vec<_>>().join(", ");
-                save(ui.config_file.as_deref(), [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())])
-                    .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
+                save(
+                    ui.config_file.as_deref(),
+                    [("mcp_allow", caps.iter().cloned().collect::<Vec<_>>().into())],
+                )
+                .map(|file| format!("saved mcp_allow = [{named}] to {file}"))
             }
             Ok(cmd @ (McpCmd::Lock | McpCmd::Unlock)) => {
                 let lock = cmd == McpCmd::Lock;

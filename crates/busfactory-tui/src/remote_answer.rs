@@ -60,7 +60,15 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             let found = rows(
                 app,
                 WORKFLOWS,
-                &["name", "scope", "description", "agents", "error", "runner", "bundle"],
+                &[
+                    "name",
+                    "scope",
+                    "description",
+                    "agents",
+                    "error",
+                    "runner",
+                    "bundle",
+                ],
             )
             .into_iter()
             .find(|w| w["name"] == name.as_str());
@@ -91,7 +99,12 @@ pub fn answer<G: Graph>(app: &App<G>, cx: &Context, line: &str) -> Option<Result
             json!({"accounts": rows(app, ACCOUNTS, &["name", "provider", "default_model", "models"])})
         }
         Command::OpenTranscript(run) => {
-            return Some(crate::remote::transcript(app, Some(&run.to_string()), None, None))
+            return Some(crate::remote::transcript(
+                app,
+                Some(&run.to_string()),
+                None,
+                None,
+            ))
         }
         _ => return None,
     };

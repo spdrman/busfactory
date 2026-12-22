@@ -76,7 +76,11 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 flow["run"] = seen["run_id"].clone();
                 let over = ui.flow.as_ref().is_some_and(|f| f.pinned);
                 ui.open_flow(&flow, None);
-                if let Some(f) = if over { ui.over.as_mut() } else { ui.flow.as_mut() } {
+                if let Some(f) = if over {
+                    ui.over.as_mut()
+                } else {
+                    ui.flow.as_mut()
+                } {
                     f.timeline = true;
                     f.routing = false;
                 }
@@ -84,7 +88,10 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
                 f.timeline = true;
                 f.routing = false;
             } else {
-                return toast(ui, "no workflow is drawn, give a run: /workflow timeline <run>");
+                return toast(
+                    ui,
+                    "no workflow is drawn, give a run: /workflow timeline <run>",
+                );
             }
             ui.refresh_flow();
         }
@@ -93,7 +100,9 @@ pub fn follow<G: Graph>(m: &Msg, ui: &mut Ui, app: &App<G>, files: Option<&Workf
         )) => {
             let (name, run) = words
                 .split_once(' ')
-                .map_or((words.as_str(), None), |(name, run)| (name, Some(run.trim())));
+                .map_or((words.as_str(), None), |(name, run)| {
+                    (name, Some(run.trim()))
+                });
             let Some(plan) = found(name).and_then(|w| w.text).and_then(|text| {
                 workflow::distribution::plan_with_roster(&text, name, &roster(app))
             }) else {
@@ -178,7 +187,11 @@ pub fn apply<G: Graph>(
         WorkflowFile::List => vec![loaded(None, None), open(Screen::Workflows)],
         WorkflowFile::Pin(_) | WorkflowFile::Unpin | WorkflowFile::Timeline(_) => Vec::new(),
         WorkflowFile::Show(words) => {
-            let name = &words.split_whitespace().next().unwrap_or_default().to_owned();
+            let name = &words
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
             let Some(found) = workflow::list(&files.dirs)
                 .into_iter()
                 .find(|f| f.name == *name)
@@ -218,14 +231,25 @@ pub fn apply<G: Graph>(
                     .iter()
                     .map(|r| {
                         let cell = |i: usize| r[i].as_str().unwrap_or("");
-                        format!("{:<40} {:<10} {:<10} {} {}", cell(0), cell(1), cell(3), cell(5), cell(6))
-                            .trim_end()
-                            .to_owned()
+                        format!(
+                            "{:<40} {:<10} {:<10} {} {}",
+                            cell(0),
+                            cell(1),
+                            cell(3),
+                            cell(5),
+                            cell(6)
+                        )
+                        .trim_end()
+                        .to_owned()
                     })
                     .collect();
                 let message = view["message"].as_str().unwrap_or("");
-                let block = format!("# how the work is spread\n{message}\n\n{}\n", tree.join("\n"));
-                let block = busfactory_core::text::strip_ansi(&files.redactor.redact(&block)).into_owned();
+                let block = format!(
+                    "# how the work is spread\n{message}\n\n{}\n",
+                    tree.join("\n")
+                );
+                let block =
+                    busfactory_core::text::strip_ansi(&files.redactor.redact(&block)).into_owned();
                 text = format!("{block}\n{text}");
             }
             let line = busfactory_core::text::strip_ansi(&line).into_owned();
