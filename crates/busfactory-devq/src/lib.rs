@@ -8,6 +8,7 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod coordinator;
+pub mod images;
 pub mod join;
 mod doctor;
 pub mod serve;
