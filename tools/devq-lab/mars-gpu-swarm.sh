@@ -13,7 +13,7 @@ need_root() {
 }
 
 busy() {
-  docker ps --filter name=devq-home --format '{{.Names}}' | grep -c . || true
+  docker ps --filter label=devq.managed=true --format '{{.Names}}' | grep -c . || true
 }
 
 card_uuids() {
