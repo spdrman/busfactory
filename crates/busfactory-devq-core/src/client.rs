@@ -40,6 +40,8 @@ pub trait DevqClient: Send + Sync {
 
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError>;
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError>;
+
     async fn retry(
         &self,
         job: JobId,

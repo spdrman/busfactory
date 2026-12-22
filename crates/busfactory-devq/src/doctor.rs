@@ -11,7 +11,9 @@ use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{Availability, DevqError, ErrorCode, WorkerInfo};
+use busfactory_devq_core::{
+    Availability, DevqError, ErrorCode, JobState, JobStatus, WorkerInfo,
+};
 use serde::Serialize;
 
 use crate::client::HttpClient;
@@ -65,6 +67,11 @@ async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<
         Ok(answer) => answer.map_err(|e| e.message),
         Err(_) => Err(format!("no answer in {}s", PROBE.as_secs())),
     }
+}
+
+fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
+    let _ = (jobs, now_ms, limit_ms, JobState::Queued);
+    Vec::new()
 }
 
 fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
@@ -286,5 +293,72 @@ pub fn run(config: Option<&Path>, json: bool) -> u8 {
         0
     } else {
         exit::INFRASTRUCTURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use busfactory_devq_core::{AttemptId, AttemptStatus, JobId, JobRequest};
+
+    fn job(state: JobState, updated_at_ms: u64) -> JobStatus {
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"],
+            "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": "k",
+        }))
+        .unwrap();
+        JobStatus {
+            id: JobId::new(),
+            state,
+            reason: None,
+            attempt: AttemptStatus {
+                id: AttemptId::new(),
+                number: 1,
+                state,
+                worker_id: None,
+                created_at_ms: 0,
+                started_at_ms: None,
+                finished_at_ms: None,
+                outcome: None,
+            },
+            request,
+            principal: "alice".into(),
+            created_at_ms: 0,
+            updated_at_ms,
+        }
+    }
+
+    #[test]
+    fn a_job_stuck_in_a_transitional_state_is_listed_with_the_command_that_clears_it() {
+        let now = 10_000_000;
+        let limit = 600_000;
+        let stuck_cancel = job(JobState::CancelRequested, now - 3_600_000);
+        let stuck_starting = job(JobState::Starting, now - 1_800_000);
+        let fresh = job(JobState::CancelRequested, now - 1_000);
+        let waiting = job(JobState::PendingCapacity, now - 3_600_000);
+        let running = job(JobState::Running, now - 3_600_000);
+        let found = stuck(
+            &[stuck_cancel.clone(), stuck_starting.clone(), fresh, waiting, running],
+            now,
+            limit,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|c| c.verdict == Verdict::Warn));
+        assert!(found[0].detail.contains(&stuck_cancel.id.to_string()));
+        assert!(found[0]
+            .detail
+            .contains(&format!("busfactory --devq cancel --force {}", stuck_cancel.id)));
+        assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
+        assert!(found[1].detail.contains("starting"));
+    }
+
+    #[test]
+    fn nothing_stuck_lists_nothing() {
+        let now = 10_000_000;
+        let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
+        assert!(stuck(&jobs, now, 600_000).is_empty());
     }
 }

@@ -533,6 +533,15 @@ impl Coordinator {
         Ok(CancelResponse { job_id: job, state })
     }
 
+    pub async fn cancel_force(
+        &self,
+        who: &Principal,
+        job: JobId,
+    ) -> Result<CancelResponse, DevqError> {
+        owned(&lock(&self.db), who, job)?;
+        Err(DevqError::new(ErrorCode::Internal, "not implemented"))
+    }
+
     pub fn retry(
         &self,
         who: &Principal,
@@ -587,6 +596,7 @@ impl Coordinator {
             job_id: job,
             attempt_id: attempt,
             attempt_number: number,
+            previous_attempt_id: status.attempt.id,
             previous_outcome_unknown: unknown,
         })
     }
