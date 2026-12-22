@@ -92,6 +92,8 @@ fn worker(
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        host: None,
+        availability_reason: None,
         labels: Vec::new(),
         gpus: Default::default(),
         guard: None,
@@ -201,6 +203,20 @@ fn the_screen_at_80x24_120x40_and_narrow() {
         show(&mut r, pool());
         snapshot(&r, name);
     }
+}
+
+#[test]
+fn a_host_label_and_a_pause_reason_are_on_the_worker_row() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    p.workers.workers[0].host = Some("benchhost".into());
+    p.workers.workers[0].availability_reason = Some("benchmark".into());
+    let hostname = p.workers.workers[0].hostname.clone();
+    show(&mut r, p);
+    let text = r.text();
+    assert!(text.contains("benchhost"), "{text}");
+    assert!(text.contains(&format!("[{hostname}]")), "{text}");
+    assert!(text.contains("(benchmark)"), "{text}");
 }
 
 #[test]

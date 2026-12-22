@@ -194,6 +194,8 @@ fn api_bodies() {
                 },
                 reserved: None,
                 observed_at_ms: 4000,
+                host: None,
+                availability_reason: None,
                 labels: Vec::new(),
                 gpus: Default::default(),
                 guard: None,

@@ -30,6 +30,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
+use busfactory_devq_core::worker::availability_reason;
 use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
@@ -529,6 +530,12 @@ impl SwarmBackend {
                     Some(NodeState::DOWN | NodeState::DISCONNECTED) => Availability::Down,
                     _ => Availability::Unknown,
                 };
+                let spec_availability = match spec.availability {
+                    Some(NodeSpecAvailabilityEnum::DRAIN) => Some("drain"),
+                    Some(NodeSpecAvailabilityEnum::PAUSE) => Some("pause"),
+                    _ => None,
+                };
+                let labels = spec.labels.clone().unwrap_or_default();
                 let mut guarded = ResourceRequest::default();
                 let mut reserved = ResourceRequest::default();
                 for task in tasks.iter().filter(|t| t.node_id.as_ref() == Some(&id)) {
@@ -599,6 +606,8 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    host: labels.get("devq.host").cloned(),
+                    availability_reason: availability_reason(spec_availability, &labels),
                     labels: Vec::new(),
                     gpus: Gpus {
                         total: u32::try_from(advertised).unwrap_or(0),

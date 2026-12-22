@@ -189,6 +189,8 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
         held_back: None,
         guard: None,
         hosts_coordinator: false,
+        host: None,
+        availability_reason: None,
     };
     pool.backend
         .add_worker_info(worker("arm", Arch::Arm64, true, Availability::Ready));

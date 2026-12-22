@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, MAX_LOG_PAGE_BYTES,
+    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    MAX_LOG_PAGE_BYTES,
     MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
@@ -77,42 +78,48 @@ pub async fn run_with(
         .unwrap_or_else(|e| failed(&e, json))
 }
 
-pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
-    let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        runtime.block_on(async {
-            let client = HttpClient::connect_following(&config).await?;
-            if let Action::Probe {
-                node,
-                interval,
-                once,
-                gpu_image,
-                gpu_expect,
-            } = &action
-            {
-                let cards = gpu_image
-                    .as_ref()
-                    .map(|image| crate::gpu_probe::DockerCards {
-                        image: image.clone(),
-                    });
-                let gpu = cards
-                    .as_ref()
-                    .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
-                return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
-            }
-            act(
-                action,
-                &config,
-                &client,
-                json,
-                &busfactory_control::default_runtime_dir(),
-            )
-            .await
+/// Runs one of the client actions; `cli::run` keeps `serve`.
+pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let outcome = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
         })
-    });
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            runtime.block_on(async {
+                let client = HttpClient::connect_following(&config).await?;
+                if let Action::Probe {
+                    node,
+                    interval,
+                    once,
+                    gpu_image,
+                    gpu_expect,
+                } = &action
+                {
+                    let cards = gpu_image
+                        .as_ref()
+                        .map(|image| crate::gpu_probe::DockerCards {
+                            image: image.clone(),
+                        });
+                    let gpu = cards
+                        .as_ref()
+                        .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
+                    return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
+                }
+                act(
+                    action,
+                    &config,
+                    &client,
+                    json,
+                    &busfactory_control::default_runtime_dir(),
+                )
+                .await
+            })
+        });
     outcome.unwrap_or_else(|e| failed(&e, json))
 }
 
@@ -408,48 +415,8 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
-                let carded = reply.workers.iter().any(|w| !w.gpus.is_none());
-                say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND{}{}",
-                    "WORKER",
-                    "STATE",
-                    "ELIGIBLE",
-                    "CAPACITY",
-                    "RESERVED",
-                    if carded { "  GPUS (reserved/total)" } else { "" },
-                    if labelled { "  LABELS" } else { "" }
-                ));
-                for w in &reply.workers {
-                    say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}{}{}",
-                        plain(&w.hostname),
-                        format!("{:?}", w.availability).to_lowercase(),
-                        if w.eligible { "yes" } else { "no" },
-                        size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
-                        if let Some(why) = w.held_back.as_deref() {
-                            format!("held back: {why}")
-                        } else if w.ineligible_reasons.is_empty() {
-                            w.bound().unwrap_or_default()
-                        } else {
-                            plain(&w.ineligible_reasons.join("; "))
-                        },
-                        if carded {
-                            let mut gpus = format!("  {}/{}", w.gpus.reserved, w.gpus.total);
-                            if let Some(problem) = w.gpus.unhealthy.as_ref().or(w.gpus.problem.as_ref()) {
-                                gpus.push_str(&format!(" ({})", plain(problem)));
-                            }
-                            gpus
-                        } else {
-                            String::new()
-                        },
-                        if labelled {
-                            format!("  {}", plain(&w.labels.join(",")))
-                        } else {
-                            String::new()
-                        }
-                    ));
+                for line in worker_lines(&reply) {
+                    say(&line);
                 }
                 for gone in &reply.gone {
                     say(&plain(&gone.describe()));
@@ -506,6 +473,52 @@ async fn act(
         }
     }
     Ok(0)
+}
+
+pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  RESERVED",
+        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY"
+    )];
+    for w in &reply.workers {
+        let reason = w
+            .availability_reason
+            .as_deref()
+            .map_or_else(String::new, |r| format!("  ({})", plain(r)));
+        let note = if let Some(held) = w.held_back.as_deref() {
+            format!("  held back: {}", plain(held))
+        } else if !w.ineligible_reasons.is_empty() {
+            format!("  {}", plain(&w.ineligible_reasons.join("; ")))
+        } else {
+            w.bound().map_or_else(String::new, |b| format!("  {b}"))
+        };
+        let tags = if w.labels.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", plain(&w.labels.join(",")))
+        };
+        let gpus = if w.gpus.is_none() {
+            String::new()
+        } else {
+            let mut gpus = format!("  gpus {}/{}", w.gpus.reserved, w.gpus.total);
+            if let Some(problem) = w.gpus.unhealthy.as_ref().or(w.gpus.problem.as_ref()) {
+                gpus.push_str(&format!(" ({})", plain(problem)));
+            }
+            gpus
+        };
+        let why = format!("{reason}{note}{gpus}{tags}");
+        lines.push(format!(
+            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {}{why}",
+            plain(w.display_name()),
+            plain(&w.hostname),
+            format!("{:?}", w.platform.arch).to_lowercase(),
+            format!("{:?}", w.availability).to_lowercase(),
+            if w.eligible { "yes" } else { "no" },
+            size(&w.total),
+            w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+        ));
+    }
+    lines
 }
 
 pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {

@@ -105,6 +105,10 @@ pub struct WorkerInfo {
     #[serde(default, skip_serializing_if = "Gpus::is_none")]
     pub gpus: Gpus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<NodeLoad>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_back: Option<String>,
@@ -112,6 +116,23 @@ pub struct WorkerInfo {
     pub guard: Option<ResourceRequest>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hosts_coordinator: bool,
+}
+
+pub fn availability_reason(
+    spec: Option<&str>,
+    labels: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let default = match spec {
+        Some("drain") => "drained",
+        Some("pause") => "paused",
+        _ => return None,
+    };
+    Some(
+        labels
+            .get("devq.reason")
+            .map_or(default, String::as_str)
+            .to_string(),
+    )
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -166,6 +187,10 @@ impl Gpus {
 }
 
 impl WorkerInfo {
+    pub fn display_name(&self) -> &str {
+        self.host.as_deref().unwrap_or(&self.hostname)
+    }
+
     pub fn bound(&self) -> Option<String> {
         let held = self.reserved?;
         let percent = |held: u64, total: u64| {

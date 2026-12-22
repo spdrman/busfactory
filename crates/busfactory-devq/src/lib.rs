@@ -18,6 +18,7 @@ mod journal_health;
 mod lab_hosts;
 pub mod gpu_probe;
 pub mod register;
+pub mod reload;
 pub mod serve;
 pub mod server;
 mod store;

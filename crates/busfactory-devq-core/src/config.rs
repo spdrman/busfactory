@@ -35,6 +35,11 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub coordinators: BTreeMap<String, Client>,
+    #[serde(skip)]
+    pub source: Option<PathBuf>,
+    #[serde(skip)]
+    pub chosen: Option<String>,
     pub nodes: BTreeMap<String, Node>,
 }
 
@@ -446,7 +451,37 @@ impl DevqConfig {
         };
         let text = std::fs::read_to_string(path)
             .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?;
-        Self::parse(&text).map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))
+        let mut config = Self::parse(&text)
+            .map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))?;
+        config.source = Some(path.to_path_buf());
+        Ok(config)
+    }
+
+    pub fn select(&self, name: &str) -> Result<Self, DevqError> {
+        let chosen = self.coordinators.get(name).ok_or_else(|| {
+            let known: Vec<&str> = self.coordinators.keys().map(String::as_str).collect();
+            let known = if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            };
+            invalid(format!(
+                "no coordinator {name:?} in {}; its [coordinators.<name>] tables: {known}",
+                self.where_from()
+            ))
+        })?;
+        Ok(Self {
+            client: chosen.clone(),
+            chosen: Some(name.to_string()),
+            ..self.clone()
+        })
+    }
+
+    pub fn where_from(&self) -> String {
+        match &self.source {
+            Some(path) => path.display().to_string(),
+            None => "no devq config file (looked for $DEVQ_CONFIG, then <config home>/devq/config.toml, so the defaults apply)".to_string(),
+        }
     }
 
     pub fn validate(&self) -> Result<(), DevqError> {

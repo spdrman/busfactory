@@ -117,6 +117,9 @@ pub struct HttpClient {
 pub const COORDINATOR_URL_ENV: &str = "DEVQ_COORDINATOR_URL";
 
 pub fn coordinator_url(config: &DevqConfig, env: Option<&str>) -> (String, &'static str) {
+    if config.chosen.is_some() {
+        return (config.client.url.clone(), "--coordinator");
+    }
     match env.filter(|url| !url.is_empty()) {
         Some(url) => (url.to_string(), COORDINATOR_URL_ENV),
         None => (config.client.url.clone(), "config"),
@@ -189,10 +192,19 @@ impl HttpClient {
             )));
         }
         let path = client.token_file.as_ref().ok_or_else(|| {
-            invalid("client.token_file is not set; it names the file holding your token".into())
+            invalid(format!(
+                "client.token_file is not set in {}; it names the file holding your token",
+                config.where_from()
+            ))
         })?;
         let token = std::fs::read_to_string(path)
-            .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?
+            .map_err(|e| {
+                invalid(format!(
+                    "cannot read {} (client.token_file of {}): {e}",
+                    path.display(),
+                    config.where_from()
+                ))
+            })?
             .trim()
             .to_string();
         let mut http = reqwest::Client::builder()

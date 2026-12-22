@@ -23,6 +23,13 @@ pub struct DevqCli {
     /// devq config file (default: $DEVQ_CONFIG, else <config home>/devq/config.toml)
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        help = "A pool named in the config's [coordinators.<name>] tables instead of [client]"
+    )]
+    pub coordinator: Option<String>,
     /// Machine output on stdout, diagnostics on stderr
     #[arg(long, global = true)]
     pub json: bool,
@@ -404,11 +411,16 @@ pub fn run(cli: DevqCli) -> u8 {
             docker,
             iscsi_config,
         ),
-        Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
+        Some(action) => crate::commands::run(
+            action,
+            cli.config.as_deref(),
+            cli.coordinator.as_deref(),
+            cli.json,
+        ),
     }
 }
 
 /// `busfactory doctor --devq`.
-pub fn doctor(config: Option<&Path>, json: bool) -> u8 {
-    crate::doctor::run(config, json)
+pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    crate::doctor::run(config, coordinator, json)
 }
