@@ -453,6 +453,14 @@ pub fn set_leftover(db: &Connection, attempt: &str, note: Option<&str>) -> Resul
         .map_err(internal)
 }
 
+pub fn leftover_notes(db: &Connection) -> Result<Vec<(String, String)>, DevqError> {
+    let mut statement = db
+        .prepare("SELECT id, leftover_note FROM attempts WHERE leftover_note IS NOT NULL")
+        .map_err(internal)?;
+    let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    rows.collect::<Result<_, _>>().map_err(internal)
+}
+
 pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DevqError> {
     db.query_row(
         "SELECT report FROM attempts WHERE id = ?1",
