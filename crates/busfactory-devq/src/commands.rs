@@ -1186,7 +1186,7 @@ async fn wait(
 ) -> Result<WaitResponse, DevqError> {
     let started = tokio::time::Instant::now();
     client.status(job).await?;
-    let mut lost = false;
+    let mut lost: Option<tokio::time::Instant> = None;
     loop {
         let left = limit.map(|l| l.saturating_sub(started.elapsed()));
         let slice = left.map_or(MAX_WAIT_MS, |l| {
@@ -1196,7 +1196,7 @@ async fn wait(
         match client.wait(job, slice).await {
             Ok(reply) if reply.terminal => return Ok(reply),
             Ok(reply) => {
-                lost = false;
+                lost = None;
                 if left.is_some_and(|l| l.is_zero()) {
                     return Ok(reply);
                 }
@@ -1205,11 +1205,11 @@ async fn wait(
                 }
             }
             Err(e) if e.code == ErrorCode::CoordinatorUnavailable => {
-                if !lost {
-                    lost = true;
+                let since = *lost.get_or_insert_with(|| {
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
-                }
-                if left.is_some_and(|l| l.is_zero()) {
+                    asked
+                });
+                if since.elapsed() >= RECONNECT || left.is_some_and(|l| l.is_zero()) {
                     return Err(e);
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
