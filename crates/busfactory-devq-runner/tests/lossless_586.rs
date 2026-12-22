@@ -215,3 +215,33 @@ fn a_coordinator_that_never_acks_counts_as_having_everything() {
     assert_eq!(job.output(), "a\nb\nc\n");
     assert_eq!(job.reports().len(), 1, "{stderr}");
 }
+
+#[test]
+fn a_command_that_ends_mid_line_still_leaves_the_report_on_its_own_line() {
+    let job = Job::new("printf partial", true);
+    let (code, stdout, stderr) = finish(job.spawn());
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.starts_with("partial\ndevq-report "), "{stdout:?}");
+}
+
+#[test]
+fn a_term_after_the_command_ended_leaves_the_signed_line_and_goes() {
+    let job = Job::new("sleep 1; echo hi", true);
+    job.with_report_retry(20);
+    let child = job.spawn();
+    std::thread::sleep(Duration::from_millis(500));
+    job.set(|a| a.down = true);
+    std::thread::sleep(Duration::from_millis(2000));
+    let sent = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let started = Instant::now();
+    let (code, stdout, _) = finish(child);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_ne!(code, 0);
+    let last = stdout.lines().last().unwrap_or_default();
+    assert!(last.starts_with("devq-report "), "{stdout:?}");
+}

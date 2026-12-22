@@ -292,3 +292,39 @@ async fn a_task_lost_with_no_report_is_unknown_not_failed() {
     rig.tick().await;
     assert_eq!(rig.state(a.job), JobState::OutcomeUnknown);
 }
+
+#[tokio::test]
+async fn a_recovered_success_line_survives_the_runner_leaving_with_205() {
+    let rig = rig().await;
+    let a = rig.start(request("a", &[])).await;
+    rig.backend.push_log(&a.name, "building\n");
+    let mut report = a.exited(&rig, 0);
+    report.last_log_seq = 1;
+    rig.backend.push_log(&a.name, &signed(&a.token, &report));
+    rig.finish(&a, 205).await;
+    assert_eq!(rig.state(a.job), JobState::Succeeded);
+}
+
+#[tokio::test]
+async fn a_report_line_the_engine_cut_into_chunks_still_verifies() {
+    let rig = rig().await;
+    let a = rig.start(request("a", &[])).await;
+    let line = signed(&a.token, &a.exited(&rig, 0));
+    let (head, tail) = line.split_at(line.len() / 2);
+    rig.backend.push_log(&a.name, head);
+    rig.backend.push_log(&a.name, tail);
+    rig.finish(&a, 0).await;
+    assert_eq!(rig.state(a.job), JobState::Succeeded);
+}
+
+#[tokio::test]
+async fn a_running_attempt_past_its_timeout_is_settled_from_its_signed_line() {
+    let rig = rig().await;
+    let a = rig.start(request("a", &[])).await;
+    rig.backend
+        .push_log(&a.name, &signed(&a.token, &a.exited(&rig, 0)));
+    rig.clock.advance(2 * 3_600_000);
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(a.job), JobState::Succeeded);
+}
