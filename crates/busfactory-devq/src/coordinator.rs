@@ -315,6 +315,11 @@ impl Coordinator {
         }))
     }
 
+    pub fn record_stop(&self, signal: &str) {
+        let _ = signal;
+        unimplemented!()
+    }
+
     pub fn config(&self) -> &DevqConfig {
         &self.config
     }

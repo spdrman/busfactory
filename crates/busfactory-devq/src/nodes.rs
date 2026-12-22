@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::error::{DevqError, ErrorCode};
 use busfactory_devq_core::pool_watch::without_expected;
 
@@ -14,6 +15,11 @@ pub fn remove_from_config(config: &Path, name: &str) -> Result<bool, DevqError> 
     std::fs::write(config, after)
         .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot write {}: {e}", config.display())))?;
     Ok(true)
+}
+
+pub fn record_removal(config: &DevqConfig, name: &str, dropped_from_expected: bool, now_ms: u64) -> Result<(), DevqError> {
+    let _ = (config, name, dropped_from_expected, now_ms);
+    unimplemented!()
 }
 
 fn removed_file(state_dir: &Path) -> PathBuf {

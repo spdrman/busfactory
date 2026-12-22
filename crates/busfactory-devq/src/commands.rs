@@ -78,6 +78,16 @@ pub async fn run_with(
         .unwrap_or_else(|e| failed(&e, json))
 }
 
+pub fn audit_floor_ms(since: &str, now_ms: u64) -> Result<u64, DevqError> {
+    let _ = (since, now_ms);
+    unimplemented!()
+}
+
+pub fn audit_line(entry: &crate::audit::Entry) -> String {
+    let _ = entry;
+    unimplemented!()
+}
+
 fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
     let path = discover(config_path);
     let done = DevqConfig::load(path.as_deref()).and_then(|config| {
@@ -440,6 +450,9 @@ async fn act(
             } else {
                 say(&format!("{}  {}", reply.job_id, reply.state.as_str()));
             }
+        }
+        Action::Audit { .. } => {
+            return Err(DevqError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
         }
         Action::Node(_) => {
             return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
