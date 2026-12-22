@@ -27,6 +27,20 @@ pub enum Availability {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NodeLoad {
+    pub cpu_pct: u32,
+    pub io_pct: u32,
+    pub memory_pct: u32,
+    pub load1_x100: u32,
+}
+
+impl NodeLoad {
+    pub fn from_proc(_cpu: &str, _io: &str, _memory: &str, _loadavg: &str) -> Option<Self> {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkerInfo {
     pub id: String,
@@ -40,6 +54,14 @@ pub struct WorkerInfo {
     /// Declared reservations of the tasks placed on it, never measured use. `None` is unknown.
     pub reserved: Option<ResourceRequest>,
     pub observed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<NodeLoad>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<ResourceRequest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosts_coordinator: bool,
 }
 
 impl WorkerInfo {

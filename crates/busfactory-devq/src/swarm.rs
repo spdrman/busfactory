@@ -47,6 +47,7 @@ pub struct SwarmBackend {
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     reserve: ResourceRequest,
+    manager_takes_jobs: bool,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -195,6 +196,10 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
+pub fn not_taking_jobs(_manager_takes_jobs: bool, _is_local: bool) -> Option<String> {
+    None
+}
+
 pub fn held_back(
     guarded: ResourceRequest,
     reserve: ResourceRequest,
@@ -221,7 +226,13 @@ impl SwarmBackend {
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
             reserve: ResourceRequest::default(),
+            manager_takes_jobs: true,
         }
+    }
+
+    pub fn with_manager_takes_jobs(mut self, takes: bool) -> Self {
+        self.manager_takes_jobs = takes;
+        self
     }
 
     pub fn with_reserve(mut self, reserve: ResourceRequest) -> Self {
@@ -485,7 +496,9 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
-                let guarded = held_back(guarded, self.reserve, local_node.as_ref() == Some(&id));
+                let guard_service = guarded;
+                let is_local = local_node.as_ref() == Some(&id);
+                let guarded = held_back(guard_service, self.reserve, is_local);
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
                         .and_then(|t| u64::try_from(t).ok())
@@ -505,6 +518,7 @@ impl SwarmBackend {
                 if arch.is_none() {
                     why.push("unsupported CPU architecture".to_string());
                 }
+                why.extend(not_taking_jobs(self.manager_takes_jobs, is_local));
                 let worker = WorkerInfo {
                     hostname: description.hostname.unwrap_or_default(),
                     platform: Platform {
@@ -518,6 +532,10 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    load: None,
+                    held_back: None,
+                    guard: Some(guard_service),
+                    hosts_coordinator: is_local,
                     id,
                 };
                 Some((worker, why))

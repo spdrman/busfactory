@@ -22,6 +22,7 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
     AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
     JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
@@ -658,6 +659,8 @@ impl Coordinator {
     }
 
     /// What the backend says now, else the last list it gave, marked unhealthy.
+    pub fn report_load(&self, _node: &str, _load: NodeLoad) {}
+
     pub async fn workers(&self) -> WorkersResponse {
         let (workers, backend_error) = match self.backend.workers().await {
             Ok(workers) => {
@@ -1469,4 +1472,57 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
         format_bytes(request.resources.memory_bytes),
         request.platform.arch
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use busfactory_devq_core::clock::FakeClock;
+    use busfactory_devq_core::config::Image;
+    use busfactory_devq_core::fake::FakeBackend;
+
+    use super::*;
+
+    #[test]
+    fn reads_do_not_wait_behind_a_write_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::at(1_000_000));
+        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let mut config = DevqConfig::default();
+        config.server.state_dir = dir.path().join("state");
+        config.images.insert(
+            "rust".into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Default::default(),
+            },
+        );
+        let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+        let who = Principal {
+            name: "alice".into(),
+            operator: false,
+        };
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"],
+            "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": "k",
+        }))
+        .unwrap();
+        let job = coordinator.submit(&who, &request).unwrap().job_id;
+        let writing = lock(&coordinator.db);
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let status = coordinator.status(&who, job).is_ok();
+                let listed = coordinator.list(&who, &ListQuery::default()).is_ok();
+                sent.send((status, listed)).unwrap();
+            });
+            let answered = received.recv_timeout(Duration::from_secs(2));
+            drop(writing);
+            assert_eq!(answered.ok(), Some((true, true)));
+        });
+    }
 }

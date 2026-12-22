@@ -90,6 +90,10 @@ fn worker(
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 

@@ -14,7 +14,7 @@ use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
-use crate::worker::{Platform, WorkerInfo};
+use crate::worker::{NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -43,6 +43,16 @@ pub struct Pool {
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_memory_overcommit: f64,
+    pub manager_takes_jobs: bool,
+    pub max_cpu_pressure: u32,
+    pub max_io_pressure: u32,
+    pub max_memory_pressure: u32,
+}
+
+impl Pool {
+    pub fn holds_back(&self, _load: &NodeLoad) -> Option<String> {
+        None
+    }
 }
 
 impl Default for Pool {
@@ -53,6 +63,10 @@ impl Default for Pool {
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_memory_overcommit: 1.0,
+            manager_takes_jobs: true,
+            max_cpu_pressure: 80,
+            max_io_pressure: 30,
+            max_memory_pressure: 30,
         }
     }
 }
@@ -464,6 +478,10 @@ impl DevqConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn manager_guard_warning(&self, _nodes: &[WorkerInfo]) -> Option<String> {
+        None
     }
 
     pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {
