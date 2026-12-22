@@ -6,7 +6,7 @@ use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::AttemptId;
 
 use super::{lock, Coordinator};
-use crate::cleanup::{after_task, sweep, trim_images, Janitor};
+use crate::cleanup::{after_task, reap_stopped, sweep, trim_images, Janitor, NodeDocker};
 use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
@@ -41,17 +41,43 @@ impl Coordinator {
         let Some(janitor) = lock(&self.janitor).clone() else { return };
         let Some(hostname) = worker_id.and_then(|id| self.hostname_of(id)) else { return };
         let Some(node) = janitor.nodes.get(&hostname) else { return };
-        let done = tokio::time::timeout(NODE_CALL_TIMEOUT, after_task(node.as_ref(), service)).await;
+        self.clean_node(service, attempt, &hostname, node.as_ref()).await;
+    }
+
+    async fn clean_node(&self, service: &str, attempt: AttemptId, hostname: &str, node: &dyn NodeDocker) {
+        let done = tokio::time::timeout(NODE_CALL_TIMEOUT, after_task(node, service)).await;
+        let id = attempt.to_string();
         match done.unwrap_or_else(|_| Err("the node did not answer in time".to_owned())) {
             Ok(freed) => {
-                if let Err(e) = store::set_freed(&lock(&self.db), &attempt.to_string(), freed.bytes) {
-                    tracing::warn!(service, error = %e, "could not record the bytes freed");
+                lock(&self.uncleaned).remove(service);
+                let db = lock(&self.db);
+                let recorded = store::set_freed(&db, &id, freed.bytes).and_then(|()| store::set_leftover(&db, &id, None));
+                drop(db);
+                if let Err(e) = recorded {
+                    tracing::warn!(service, error = %e, "could not record the clean-up");
                 }
                 if freed.bytes > 0 {
                     tracing::info!(service, node = %hostname, bytes = freed.bytes, removed = ?freed.removed, "cleaned up after a task");
                 }
             }
-            Err(why) => tracing::warn!(service, node = %hostname, error = %why, "clean-up after a task did not finish"),
+            Err(why) => {
+                tracing::warn!(service, node = %hostname, error = %why, "clean-up after a task did not finish");
+                let note = format!("container of {service} still on {hostname}: {why}");
+                if let Err(e) = store::set_leftover(&lock(&self.db), &id, Some(&note)) {
+                    tracing::warn!(service, error = %e, "could not record the leftover container");
+                }
+                lock(&self.uncleaned).insert(service.to_owned(), (attempt, hostname.to_owned()));
+            }
+        }
+    }
+
+    async fn retry_unfinished_cleanups(&self, janitor: &Janitor) {
+        let pending: Vec<(String, AttemptId, String)> =
+            lock(&self.uncleaned).iter().map(|(service, (attempt, hostname))| (service.clone(), *attempt, hostname.clone())).collect();
+        for (service, attempt, hostname) in pending {
+            if let Some(node) = janitor.nodes.get(&hostname) {
+                self.clean_node(&service, attempt, &hostname, node.as_ref()).await;
+            }
         }
     }
 
@@ -72,6 +98,9 @@ impl Coordinator {
             return;
         }
         let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
+        self.retry_unfinished_cleanups(&janitor).await;
+        let mut live = lock(&self.live_services).clone();
+        live.extend(lock(&self.holding).keys().cloned());
         for (hostname, node) in &janitor.nodes {
             if trim {
                 let trimmed = tokio::time::timeout(NODE_CALL_TIMEOUT, trim_images(node.as_ref(), &janitor.policy)).await;
@@ -83,11 +112,18 @@ impl Coordinator {
                     Err(why) => tracing::warn!(node = %hostname, error = %why, "could not trim the image store"),
                 }
             }
+            let reaped = tokio::time::timeout(NODE_CALL_TIMEOUT, reap_stopped(node.as_ref(), &live)).await;
+            match reaped.unwrap_or_else(|_| Err("the node did not answer in time".to_owned())) {
+                Ok(report) if !report.removed.is_empty() || !report.failed.is_empty() => {
+                    tracing::info!(node = %hostname, freed = report.freed, removed = ?report.removed, failed = ?report.failed, "removed exited containers of finished jobs");
+                }
+                Ok(_) => {}
+                Err(why) => tracing::warn!(node = %hostname, error = %why, "could not look for exited containers of finished jobs"),
+            }
             let shortfall = self.shortfall_of(hostname);
             if shortfall == 0 {
                 continue;
             }
-            let live = lock(&self.live_services).clone();
             let swept = tokio::time::timeout(NODE_CALL_TIMEOUT, sweep(node.as_ref(), &janitor.policy, shortfall, &live)).await;
             let swept = swept.unwrap_or_else(|_| Err("the node did not answer in time".to_owned()));
             if let Ok(report) = &swept {

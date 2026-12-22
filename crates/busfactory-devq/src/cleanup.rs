@@ -126,8 +126,19 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64, live:
     }
     let doomed = removable_images(&node.images().await?, 0, policy);
     drop_images(node, &doomed, shortfall, &mut report).await;
+    drop_stopped(node, live, shortfall, &mut report).await?;
+    Ok(report)
+}
+
+pub async fn reap_stopped(node: &dyn NodeDocker, live: &HashSet<String>) -> Result<SweepReport, String> {
+    let mut report = SweepReport::default();
+    drop_stopped(node, live, u64::MAX, &mut report).await?;
+    Ok(report)
+}
+
+async fn drop_stopped(node: &dyn NodeDocker, live: &HashSet<String>, enough: u64, report: &mut SweepReport) -> Result<(), String> {
     for container in node.stopped_containers().await? {
-        if report.freed >= shortfall {
+        if report.freed >= enough {
             break;
         }
         if container.service.as_ref().is_some_and(|service| live.contains(service)) {
@@ -141,7 +152,7 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64, live:
             Err(why) => report.failed.push(format!("container {}: {why}", container.id)),
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 pub async fn after_task(node: &dyn NodeDocker, service: &str) -> Result<Freed, String> {

@@ -49,10 +49,18 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
     engines: HashMap<String, String>,
+}
+
+const STOP_GRACE: Duration = Duration::from_secs(120);
+
+struct Stopping {
+    since: tokio::time::Instant,
+    containers: Vec<(String, String)>,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -259,6 +267,7 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
@@ -340,6 +349,76 @@ impl SwarmBackend {
                     == Some(name)
         });
         Ok(tasks)
+    }
+
+    async fn running_containers(&self, tasks: &[Task]) -> Result<Vec<(String, String)>, BackendError> {
+        let hostnames: HashMap<String, String> = self
+            .docker()
+            .await?
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        Ok(tasks
+            .iter()
+            .filter(|t| {
+                !matches!(
+                    t.status.as_ref().and_then(|s| s.state),
+                    Some(
+                        models::TaskState::COMPLETE
+                            | models::TaskState::FAILED
+                            | models::TaskState::REJECTED
+                            | models::TaskState::SHUTDOWN
+                    )
+                )
+            })
+            .filter_map(|t| {
+                let container = t.status.as_ref()?.container_status.as_ref()?.container_id.clone()?;
+                let node = t.node_id.clone()?;
+                (!container.is_empty()).then(|| (hostnames.get(&node).cloned().unwrap_or(node), container))
+            })
+            .collect())
+    }
+
+    async fn engines_confirm(&self, name: &str) -> Result<(), BackendError> {
+        let Some((since, containers)) = self
+            .stopping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .map(|s| (s.since, s.containers.clone()))
+        else {
+            return Ok(());
+        };
+        let mut unconfirmed = Vec::new();
+        for (worker, container) in containers {
+            let Some(host) = self.engines.get(&worker) else {
+                if since.elapsed() < STOP_GRACE {
+                    unconfirmed.push(format!("{worker} has no address in pool.node_engines"));
+                }
+                continue;
+            };
+            let engine = Docker::connect_with_host(host)
+                .map_err(|e| failed(BackendErrorKind::Ambiguous, "connect to the node's engine", &e))?;
+            match engine.inspect_container(&container, None).await {
+                Ok(found) if found.state.as_ref().and_then(|s| s.running) == Some(true) => {
+                    unconfirmed.push(format!("{container} is still running on {worker}"));
+                }
+                Ok(_) => {}
+                Err(e) if status_code(&e) == Some(404) => {}
+                Err(e) => unconfirmed.push(format!("could not ask {worker} about {container}: {e}")),
+            }
+        }
+        if !unconfirmed.is_empty() {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                format!("{name} is removed but its stop not confirmed on the node: {}", unconfirmed.join("; ")),
+            ));
+        }
+        self.stopping.lock().unwrap_or_else(PoisonError::into_inner).remove(name);
+        Ok(())
     }
 
     async fn ready_nodes(&self) -> Result<HashSet<String>, BackendError> {
@@ -1250,6 +1329,14 @@ impl Backend for SwarmBackend {
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(name.to_string(), away);
             }
+            let containers = self.running_containers(&tasks).await?;
+            if !containers.is_empty() {
+                self.stopping
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .entry(name.to_string())
+                    .or_insert_with(|| Stopping { since: tokio::time::Instant::now(), containers });
+            }
             let deleted = self.docker().await?.delete_service(name).await;
             if let Err(e) = deleted {
                 if status_code(&e) != Some(404) {
@@ -1272,6 +1359,7 @@ impl Backend for SwarmBackend {
                 format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
+        self.engines_confirm(name).await?;
         let ready = self.ready_nodes().await?;
         {
             let mut doubtful = self.doubtful.lock().unwrap_or_else(PoisonError::into_inner);
