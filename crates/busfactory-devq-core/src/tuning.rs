@@ -43,12 +43,103 @@ pub struct Tuning {
     pub warnings: Vec<String>,
 }
 
+const MIN_GRACE_S: u64 = 300;
+const MIN_TIMEOUT_S: u64 = 60;
+const FAR_ABOVE: u64 = 10;
+
+fn nearest(sorted: &[f64], q: f64) -> f64 {
+    sorted[((q * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1]
+}
+
 pub fn spread(samples: &[f64]) -> Option<Spread> {
-    let _ = samples;
-    todo!()
+    if samples.is_empty() {
+        return None;
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    Some(Spread {
+        p50: nearest(&sorted, 0.50),
+        p95: nearest(&sorted, 0.95),
+        max: sorted[sorted.len() - 1],
+    })
+}
+
+fn p99(samples: Vec<f64>) -> Option<f64> {
+    let mut sorted = samples;
+    if sorted.is_empty() {
+        return None;
+    }
+    sorted.sort_by(f64::total_cmp);
+    Some(nearest(&sorted, 0.99))
+}
+
+fn judge_knob(knob: &str, current_s: u64, recommended_s: u64, reason: String, out: &mut Tuning) {
+    if current_s < recommended_s {
+        out.warnings.push(format!(
+            "{knob} {current_s} s is below the {recommended_s} s the data needs ({reason})"
+        ));
+    } else if current_s > recommended_s.saturating_mul(FAR_ABOVE) {
+        out.warnings.push(format!(
+            "{knob} {current_s} s is far above the {recommended_s} s the data needs ({reason})"
+        ));
+    }
+    out.recommendations.push(Recommendation {
+        knob: knob.to_string(),
+        current_s,
+        recommended_s,
+        reason,
+    });
 }
 
 pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuning {
-    let _ = (attempts, outages_s, knobs);
-    todo!()
+    let column = |f: fn(&AttemptTimes) -> Option<f64>| -> Vec<f64> {
+        attempts.iter().filter_map(f).collect()
+    };
+    let mut out = Tuning {
+        queue_wait: spread(&column(|a| Some(a.queue_wait_s))),
+        to_running: spread(&column(|a| a.to_running_s)),
+        report_latency: spread(&column(|a| a.report_latency_s)),
+        recommendations: Vec::new(),
+        warnings: Vec::new(),
+    };
+
+    let longest = outages_s.iter().copied().fold(0.0, f64::max);
+    let grace = ((longest * 1.25).ceil() as u64).max(MIN_GRACE_S);
+    judge_knob(
+        "report_grace",
+        knobs.report_grace_s,
+        grace,
+        format!("longest outage {longest:.0} s plus a quarter"),
+        &mut out,
+    );
+
+    if let Some(p) = p99(column(|a| a.to_running_s)) {
+        let start = ((p * 1.5).ceil() as u64).max(MIN_TIMEOUT_S);
+        judge_knob(
+            "start_timeout",
+            knobs.start_timeout_s,
+            start,
+            format!("p99 time to running {p:.0} s, with half as much again"),
+            &mut out,
+        );
+    }
+
+    for (profile, current) in &knobs.execution_timeouts_s {
+        let runs = p99(attempts
+            .iter()
+            .filter(|a| &a.profile == profile)
+            .filter_map(|a| a.run_s)
+            .collect());
+        if let Some(p) = runs {
+            let needed = ((p * 1.25).ceil() as u64).max(MIN_TIMEOUT_S);
+            judge_knob(
+                &format!("execution_timeout {profile}"),
+                *current,
+                needed,
+                format!("p99 run time {p:.0} s, with a quarter more"),
+                &mut out,
+            );
+        }
+    }
+    out
 }
