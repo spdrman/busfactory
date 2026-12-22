@@ -1,8 +1,5 @@
-# The reference devq worker image for Rust jobs (#416): the 1.89 toolchain, the runner at
-# /usr/local/bin/devq-runner, and a non-root user. x86_64 is the qualified platform.
-# Build from the repository root:  docker build -f docker/devq-rust/Dockerfile -t devq-rust .
-# Push it to the pool's registry and approve it by digest, never by tag. docs/devq/RUNNER.md.
 ARG BASE=rust:1.89-bookworm
+ARG TOOLCHAINS="1.89 1.99"
 
 FROM ${BASE} AS build
 WORKDIR /src
@@ -11,15 +8,18 @@ COPY crates ./crates
 RUN cargo build --release --locked -p busfactory-devq-runner
 
 FROM ${BASE}
-# `1.89` is a toolchain of its own to rustup, so a project that pins it would otherwise try to install
-# it at job time.
-RUN rustup toolchain install 1.89 --profile minimal -c clippy,rustfmt \
- && rustup component add clippy rustfmt \
+ARG TOOLCHAINS
+RUN for toolchain in ${TOOLCHAINS}; do rustup toolchain install "$toolchain" --profile minimal -c clippy,rustfmt; done \
  && groupadd --gid 10001 devq \
  && useradd --uid 10001 --gid 10001 --create-home devq \
- && install -d -o devq -g devq /home/devq/.cargo
+ && install -d -o devq -g devq /home/devq/.cargo \
+ && cp -a /usr/local/cargo/bin /home/devq/.cargo/bin \
+ && chown -R devq:devq /home/devq/.cargo
 ENV CARGO_HOME=/home/devq/.cargo
+ENV PATH=/home/devq/.cargo/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY --from=build /src/target/release/devq-runner /usr/local/bin/devq-runner
+COPY --chmod=755 docker/devq-rust/check-rustup.sh /usr/local/bin/check-rustup.sh
 USER 10001:10001
+RUN /usr/local/bin/check-rustup.sh ${TOOLCHAINS}
 WORKDIR /home/devq
 CMD ["/usr/local/bin/devq-runner"]

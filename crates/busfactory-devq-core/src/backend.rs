@@ -147,6 +147,12 @@ impl TaskState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub workers: Vec<WorkerInfo>,
+    pub services: Vec<ServiceObservation>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceObservation {
     pub name: String,
@@ -158,6 +164,20 @@ pub struct ServiceObservation {
     pub message: Option<String>,
     /// `None` when the manager cannot tell.
     pub oom_killed: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pull {
+    Pulling,
+    Pulled,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub service: String,
+    pub worker: String,
+    pub container: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +217,8 @@ pub trait Backend: Send + Sync {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError>;
 
+    async fn snapshot(&self) -> Result<Snapshot, BackendError>;
+
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
 
     /// `None` when no service of this pool has the name.
@@ -210,4 +232,23 @@ pub trait Backend: Send + Sync {
 
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
+
+    fn calls(&self) -> u64 {
+        0
+    }
+
+    async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
+        Ok(Pull::Pulled)
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_container(&self, _worker: &str, _container: &str) -> Result<(), BackendError> {
+        Err(BackendError::new(
+            BackendErrorKind::Rejected,
+            "this backend cannot reach a node's engine",
+        ))
+    }
 }
