@@ -193,6 +193,9 @@ impl JobRequest {
                 return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
             }
         }
+        if self.gpus > MAX_GPUS {
+            return invalid(format!("gpus {} is over the limit of {MAX_GPUS}", self.gpus));
+        }
         if self.requires.len() > MAX_REQUIRES {
             return invalid(format!("at most {MAX_REQUIRES} required labels"));
         }

@@ -323,27 +323,40 @@ async fn act(
                 say_json(&reply);
             } else {
                 let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
+                let carded = reply.workers.iter().any(|w| !w.gpus.is_none());
+                let mut header = String::from("RESERVED");
+                if carded {
+                    header.push_str(&format!("{:8}GPUS (reserved/total)", ""));
+                }
+                if labelled {
+                    header.push_str(&format!("{:2}LABELS", ""));
+                }
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {}",
-                    "WORKER",
-                    "STATE",
-                    "ELIGIBLE",
-                    "CAPACITY",
-                    if labelled { "RESERVED  LABELS" } else { "RESERVED" }
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {header}",
+                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
                 ));
                 for w in &reply.workers {
-                    let reserved = w.reserved.as_ref().map_or_else(|| "unknown".into(), size);
+                    let mut tail = format!(
+                        "{:<16}",
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+                    );
+                    if carded {
+                        let mut gpus = format!("{}/{}", w.gpus.reserved, w.gpus.total);
+                        if let Some(problem) = &w.gpus.problem {
+                            gpus.push_str(&format!(" ({})", plain(problem)));
+                        }
+                        tail.push_str(&format!("  {gpus}"));
+                    }
+                    if labelled {
+                        tail.push_str(&format!("  {}", plain(&w.labels.join(","))));
+                    }
                     say(&format!(
                         "{:<20}  {:<8}  {:<8}  {:<22}  {}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
-                        if labelled {
-                            format!("{reserved:<16}  {}", plain(&w.labels.join(",")))
-                        } else {
-                            reserved
-                        }
+                        tail.trim_end()
                     ));
                 }
             }

@@ -499,7 +499,7 @@ impl DevqConfig {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            gpus: spec.gpus,
+            gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
         };
         request.check()?;
         Ok(request)

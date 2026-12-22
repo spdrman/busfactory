@@ -67,10 +67,12 @@ impl WorkerInfo {
         want: &ResourceRequest,
         platform: Platform,
         requires: &[String],
+        gpus: u32,
     ) -> bool {
         self.eligible
             && self.platform == platform
             && want.fits(&self.total)
+            && self.gpus.total >= gpus
             && self.missing(requires).next().is_none()
     }
 

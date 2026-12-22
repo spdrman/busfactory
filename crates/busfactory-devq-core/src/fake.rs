@@ -13,7 +13,7 @@ use crate::backend::{
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
 use crate::resources::ResourceRequest;
-use crate::worker::{Availability, Platform, WorkerInfo};
+use crate::worker::{Availability, Gpus, Platform, WorkerInfo};
 
 pub struct FakeBackend {
     clock: Arc<FakeClock>,
@@ -51,6 +51,15 @@ impl State {
             })
     }
 
+    fn gpus_used(&self, worker: &str) -> u32 {
+        self.services
+            .values()
+            .filter(|s| s.worker.as_deref() == Some(worker))
+            .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
+            .map(|s| s.spec.gpus)
+            .sum()
+    }
+
     fn place(&mut self) {
         let pending: Vec<String> = self
             .services
@@ -59,9 +68,9 @@ impl State {
             .map(|(n, _)| n.clone())
             .collect();
         for name in pending {
-            let (want, platform) = {
+            let (want, platform, gpus) = {
                 let s = &self.services[&name].spec;
-                (s.resources, s.platform)
+                (s.resources, s.platform, s.gpus)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -72,12 +81,13 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[]))
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
                 let used = self.reserved(&w.id);
-                want.fits(&ResourceRequest {
+                gpus + self.gpus_used(&w.id) <= w.gpus.total
+                    && want.fits(&ResourceRequest {
                     nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
                     memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
                 })
@@ -249,6 +259,10 @@ impl Backend for FakeBackend {
             .iter()
             .map(|w| WorkerInfo {
                 reserved: Some(state.reserved(&w.id)),
+                gpus: Gpus {
+                    reserved: state.gpus_used(&w.id),
+                    ..w.gpus.clone()
+                },
                 observed_at_ms: now,
                 ..w.clone()
             })

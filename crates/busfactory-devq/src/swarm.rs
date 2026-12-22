@@ -24,11 +24,11 @@ use bollard::query_parameters::{
 use bollard::Docker;
 use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState, LABEL_MANAGED, LABEL_POOL,
+    TaskState, GPU_RESOURCE, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
@@ -165,7 +165,14 @@ fn observation(
         message,
         // The flag stays on the worker; the runner reads it there (#416).
         oom_killed: None,
-        gpus: Vec::new(),
+        gpus: task
+            .and_then(|t| t.assigned_generic_resources.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.named_resource_spec.as_ref())
+            .filter(|r| r.kind.as_deref() == Some(GPU_RESOURCE))
+            .filter_map(|r| r.value.clone())
+            .collect(),
     }
 }
 
@@ -459,6 +466,23 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
+                let advertised: i64 = has
+                    .generic_resources
+                    .iter()
+                    .flatten()
+                    .map(|r| {
+                        let counted = r
+                            .discrete_resource_spec
+                            .as_ref()
+                            .filter(|d| d.kind.as_deref() == Some(GPU_RESOURCE))
+                            .and_then(|d| d.value);
+                        let named = r
+                            .named_resource_spec
+                            .as_ref()
+                            .filter(|n| n.kind.as_deref() == Some(GPU_RESOURCE));
+                        counted.unwrap_or_else(|| i64::from(named.is_some()))
+                    })
+                    .sum();
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
                         .and_then(|t| u64::try_from(t).ok())
@@ -492,7 +516,10 @@ impl SwarmBackend {
                     reserved: Some(reserved),
                     observed_at_ms: now,
                     labels: Vec::new(),
-                    gpus: Default::default(),
+                    gpus: Gpus {
+                        total: u32::try_from(advertised).unwrap_or(0),
+                        ..Gpus::default()
+                    },
                     id,
                 };
                 Some((worker, why))
@@ -593,7 +620,17 @@ impl Backend for SwarmBackend {
                     reservations: Some(ResourceObject {
                         nano_cpus: Some(nano_cpus),
                         memory_bytes: Some(memory),
-                        ..Default::default()
+                        generic_resources: (spec.gpus > 0).then(|| {
+                            vec![models::GenericResourcesInner {
+                                discrete_resource_spec: Some(
+                                    models::GenericResourcesInnerDiscreteResourceSpec {
+                                        kind: Some(GPU_RESOURCE.into()),
+                                        value: Some(i64::from(spec.gpus)),
+                                    },
+                                ),
+                                named_resource_spec: None,
+                            }]
+                        }),
                     }),
                     // Without this a job gets as much swap again as its memory limit.
                     swap_bytes: Some(0),
