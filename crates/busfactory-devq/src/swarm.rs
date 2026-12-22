@@ -29,14 +29,14 @@ use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
     ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL,
 };
-
-const WORK_VOLUME_PREFIX: &str = "devq-work-";
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
 use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
 use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
+
+const WORK_VOLUME_PREFIX: &str = "devq-work-";
 
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "devq.service";
@@ -389,7 +389,6 @@ impl SwarmBackend {
         Ok(())
     }
 
-    /// Deletes the secrets made for a service of this pool.
     async fn drop_work_volume(&self, name: &str) -> Result<(), BackendError> {
         let pending = self
             .work_volumes
@@ -430,6 +429,7 @@ impl SwarmBackend {
         Ok(())
     }
 
+    /// Deletes the secrets made for a service of this pool.
     async fn drop_secrets(&self, name: &str) -> Result<(), BackendError> {
         let filters = HashMap::from([("label", vec![format!("{LABEL_SERVICE}={name}")])]);
         let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
