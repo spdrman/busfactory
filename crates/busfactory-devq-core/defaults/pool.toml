@@ -55,6 +55,11 @@ arch = "arm64"
 build_on = "arm64"
 dockerfile = "docker/devq-rust/Dockerfile"
 
+[images.gpu-amd64]
+arch = "amd64"
+build_on = "amd64"
+dockerfile = "docker/devq-gpu/Dockerfile"
+
 [images.playwright-amd64]
 arch = "amd64"
 build_on = "amd64"
