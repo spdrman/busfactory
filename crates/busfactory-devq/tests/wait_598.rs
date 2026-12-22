@@ -286,6 +286,7 @@ fn config(root: &std::path::Path) -> DevqConfig {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     config.client.workspace_roots = vec![root.to_path_buf()];

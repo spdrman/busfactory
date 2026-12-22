@@ -22,6 +22,7 @@ pub mod request;
 pub mod resources;
 pub mod snapshot;
 pub mod state;
+pub mod toolchain;
 pub mod worker;
 
 pub use error::{DevqError, ErrorCode};

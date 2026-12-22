@@ -106,6 +106,7 @@ async fn logs_results_and_artifacts_through_a_real_swarm() {
         Image {
             reference: image,
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let backend = SwarmBackend::new(
