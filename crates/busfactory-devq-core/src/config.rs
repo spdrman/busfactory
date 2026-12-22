@@ -166,6 +166,8 @@ pub struct Limits {
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
     pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -183,6 +185,8 @@ impl Default for Limits {
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
             cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -419,6 +423,7 @@ impl DevqConfig {
         }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0

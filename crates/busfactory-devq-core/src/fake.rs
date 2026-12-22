@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, ServiceObservation,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
     ServiceSpec, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
@@ -30,6 +30,9 @@ struct State {
     stuck: Vec<String>,
     removals: usize,
     stalled: bool,
+    pulls: BTreeMap<(String, String), Pull>,
+    failing_pulls: bool,
+    pull_calls: usize,
     leftovers: Vec<Leftover>,
     removed_containers: Vec<(String, String)>,
     container_removal_refused: bool,
@@ -239,6 +242,18 @@ impl FakeBackend {
         self.lock().next_create = Some(kind);
     }
 
+    pub fn fail_pulls(&self) {
+        self.lock().failing_pulls = true;
+    }
+
+    pub fn pulls(&self) -> Vec<((String, String), Pull)> {
+        self.lock().pulls.clone().into_iter().collect()
+    }
+
+    pub fn pull_calls(&self) -> usize {
+        self.lock().pull_calls
+    }
+
     /// Calls to `create` that made a service.
     pub fn creates(&self) -> usize {
         self.lock().creates
@@ -338,6 +353,20 @@ impl Backend for FakeBackend {
             Some(kind) => Err(BackendError::new(kind, "injected: the response was lost")),
             None => Ok(()),
         }
+    }
+
+    async fn prepull(&self, image: &str, worker_id: &str) -> Result<Pull, BackendError> {
+        let mut state = self.up()?;
+        state.pull_calls += 1;
+        let key = (image.to_string(), worker_id.to_string());
+        let next = match state.pulls.get(&key) {
+            None => Pull::Pulling,
+            Some(Pull::Pulling) if state.failing_pulls => Pull::Failed("pull access denied".into()),
+            Some(Pull::Pulling) => Pull::Pulled,
+            Some(done) => done.clone(),
+        };
+        state.pulls.insert(key, next.clone());
+        Ok(next)
     }
 
     async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {

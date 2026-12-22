@@ -160,6 +160,13 @@ pub struct ServiceObservation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pull {
+    Pulling,
+    Pulled,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leftover {
     pub service: String,
     pub worker: String,
@@ -216,6 +223,10 @@ pub trait Backend: Send + Sync {
 
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
+
+    async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
+        Ok(Pull::Pulled)
+    }
 
     async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
         Ok(Vec::new())

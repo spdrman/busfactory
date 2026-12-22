@@ -441,6 +441,7 @@ async fn health_needs_a_reachable_swarm_manager() {
 async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.to_path_buf();
+    config.limits.prepull_images = false;
     config.images.insert(
         "rust".into(),
         Image {

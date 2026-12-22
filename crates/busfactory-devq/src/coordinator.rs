@@ -15,7 +15,7 @@ use busfactory_devq_core::api::{
     API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
-    service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
+    service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
     ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
 };
 use busfactory_devq_core::clock::Clock;
@@ -58,6 +58,8 @@ pub struct Coordinator {
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
     warned: Mutex<HashMap<String, String>>,
+    cooling: Mutex<HashMap<String, u64>>,
+    restarting: Mutex<HashSet<AttemptId>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
@@ -66,6 +68,7 @@ pub struct Coordinator {
     worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
+    pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
@@ -248,6 +251,9 @@ impl Coordinator {
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
             warned: Mutex::default(),
+            cooling: Mutex::default(),
+            pulls: Mutex::default(),
+            restarting: Mutex::default(),
             loads: Mutex::default(),
             reader: Mutex::new(reader),
             expiring: Default::default(),
@@ -1181,6 +1187,53 @@ impl Coordinator {
                 }
             }
         }
+        let mut busy: HashSet<String> = lock(&self.pulls)
+            .iter()
+            .filter(|(_, done)| !**done)
+            .map(|((_, worker), _)| worker.clone())
+            .collect();
+        for worker in workers.iter().filter(|w| {
+            self.config.limits.prepull_images
+                && w.eligible
+                && w.availability == Availability::Ready
+        }) {
+            for image in self
+                .config
+                .images
+                .values()
+                .filter(|i| i.platform == worker.platform)
+            {
+                let key = (image.reference.clone(), worker.id.clone());
+                let known = lock(&self.pulls).get(&key).copied();
+                if known == Some(true) || (known.is_none() && busy.contains(&worker.id)) {
+                    continue;
+                }
+                match self.backend.prepull(&image.reference, &worker.id).await {
+                    Ok(Pull::Pulled) => {
+                        lock(&self.pulls).insert(key, true);
+                        busy.remove(&worker.id);
+                    }
+                    Ok(Pull::Pulling) => {
+                        lock(&self.pulls).insert(key, false);
+                        busy.insert(worker.id.clone());
+                    }
+                    Ok(Pull::Failed(why)) => {
+                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %why, "could not pull an approved image ahead; the first job there will pull it");
+                        lock(&self.pulls).insert(key, true);
+                        busy.remove(&worker.id);
+                    }
+                    Err(e)
+                        if self.news(
+                            &format!("pull {} {}", image.reference, worker.id),
+                            &e.message,
+                        ) =>
+                    {
+                        tracing::warn!(image = %image.reference, worker = %worker.hostname, error = %e, "could not pull an approved image ahead");
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
         self.sweep().await?;
         self.watch_output().await;
         self.dispatch(&workers).await
@@ -1290,6 +1343,39 @@ impl Coordinator {
             .map_err(internal)?;
         }
         tx.commit().map_err(internal)
+    }
+
+    async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
+        let attempt = job.attempt.id;
+        lock(&self.restarting).insert(attempt);
+        if let Some(worker) = &job.attempt.worker_id {
+            let until = self.clock.now_ms().saturating_add(
+                self.config.limits.start_timeout_seconds.saturating_mul(1000),
+            );
+            lock(&self.cooling).insert(worker.clone(), until);
+        }
+        let message = "did not start within its start timeout";
+        let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
+        self.stop(name, attempt, JobState::TimedOut, message, outcome)
+            .await?;
+        lock(&self.restarting).remove(&attempt);
+        let next = job.attempt.number + 1;
+        if next > 3 {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let created = self.insert_attempt(&tx, job.id, next)?;
+        tx.execute(
+            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+            [job.id.to_string(), created.to_string()],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        drop(db);
+        self.touch(job.id);
+        self.wake.notify_one();
+        Ok(())
     }
 
     fn settle_cancel(
@@ -1412,11 +1498,15 @@ impl Coordinator {
                 JobState::CancelRequested,
             )?;
             let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
-            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+            if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
             return self.settle_cancel(&lock(&self.db), job, &name);
+        }
+
+        if lock(&self.restarting).contains(&attempt) && !finished {
+            return self.restart_unstarted(job, &name).await;
         }
 
         // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
@@ -1492,6 +1582,20 @@ impl Coordinator {
             {
                 return self.give_up_starting(&name, attempt).await;
             }
+            if state == JobState::Starting
+                && report.is_none()
+                && seen.task.job_state() == JobState::Starting
+            {
+                let since = store::entered_ms(
+                    &lock(&self.db),
+                    &attempt.to_string(),
+                    JobState::Starting,
+                )?;
+                let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+                if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                    return self.restart_unstarted(job, &name).await;
+                }
+            }
             if matches!(seen.task, TaskState::Pending(_)) {
                 if let Some(message) = never_fits(workers, &job.request) {
                     let outcome = ended(
@@ -1516,7 +1620,11 @@ impl Coordinator {
                     TaskState::Pending(PendingReason::NoSuitableNode) => {
                         "no eligible node right now"
                     }
-                    TaskState::Pending(PendingReason::ImagePull) => "pulling the image",
+                    TaskState::Pending(PendingReason::ImagePull) => "preparing: pulling the image",
+                    TaskState::Pending(PendingReason::Other) => {
+                        "starting: waiting for the node to accept the task"
+                    }
+                    TaskState::Starting => "starting: the node is preparing the container",
                     TaskState::Rejected => "the node refused the task",
                     TaskState::Shutdown => "the task was shut down from outside devq",
                     TaskState::Orphaned => "the worker holding the task stopped answering",
@@ -1710,6 +1818,11 @@ impl Coordinator {
             .iter()
             .filter(|w| {
                 w.eligible && w.availability == Availability::Ready && w.held_back.is_none()
+            })
+            .filter(|w| {
+                lock(&self.cooling)
+                    .get(&w.id)
+                    .is_none_or(|until| *until <= now)
             })
             .map(|w| {
                 let here: Vec<&JobStatus> = placed
