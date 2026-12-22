@@ -169,6 +169,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
             principal: r.get(1)?,
             created_at_ms: ms(3)?,
             updated_at_ms: ms(10)?,
+            placement: None,
         },
         confirmed: r.get(14)?,
     })

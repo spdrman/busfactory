@@ -95,6 +95,7 @@ fn status() -> JobStatus {
         principal: "local".into(),
         created_at_ms: 1000,
         updated_at_ms: 3000,
+        placement: None,
     }
 }
 
@@ -140,6 +141,7 @@ fn api_bodies() {
             jobs: vec![status()],
             next_cursor: Some(job_id()),
             observed_at_ms: 4000,
+            workers: Vec::new(),
         },
     );
     golden(
