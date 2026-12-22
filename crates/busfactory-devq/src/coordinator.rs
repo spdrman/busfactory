@@ -859,12 +859,6 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
-    fn cancel_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
-        let asked = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::CancelRequested)?;
-        let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
-        Ok(asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
-    }
-
     fn settle_cancel(&self, job: &JobStatus) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let ran = job.attempt.started_at_ms.is_some();
@@ -968,13 +962,20 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
-            return match stopped {
-                Err(e) if self.cancel_overdue(attempt)? => {
-                    tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
-                    self.settle_cancel(job)
-                }
-                other => other,
+            let Err(e) = stopped else {
+                return Ok(());
             };
+            let asked = store::entered_ms(
+                &lock(&self.db),
+                &attempt.to_string(),
+                JobState::CancelRequested,
+            )?;
+            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                return Err(e);
+            }
+            tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
+            return self.settle_cancel(job);
         }
 
         // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
