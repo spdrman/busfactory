@@ -287,7 +287,13 @@ async fn a_start_timeout_requeue_is_not_an_automatic_retry() {
     pool.wait_out(601_000).await;
     pool.tick().await;
     pool.tick().await;
-    assert_eq!(pool.status(job).attempt.number, 2);
+    let status = pool.status(job);
+    assert_eq!(status.attempt.number, 2);
+    let reason = status.reason.unwrap_or_default();
+    assert!(!reason.contains("automatic retry"), "{reason}");
+    pool.lose(job).await;
+    pool.wait_out(10 * 60_000).await;
+    assert_eq!(pool.status(job).attempt.number, 3);
 }
 
 #[tokio::test]
