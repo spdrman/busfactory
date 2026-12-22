@@ -7,8 +7,8 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse,
+    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use crate::error::DevqError;
 use crate::id::JobId;
@@ -34,6 +34,15 @@ pub trait DevqClient: Send + Sync {
     /// Blocks for at most `timeout_ms` (capped at [`crate::api::MAX_WAIT_MS`]). Giving up, or
     /// dropping the future, never cancels the job.
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
+
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError>;
 
     /// Output of the latest attempt after `cursor`.
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError>;
