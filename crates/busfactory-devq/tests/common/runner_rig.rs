@@ -256,6 +256,7 @@ impl Attempt {
             oom_killed: false,
             message: None,
             collection_error: None,
+            cache: None,
         }
     }
 }

@@ -89,6 +89,7 @@ pub async fn attempt() -> Result<u8, String> {
         oom_killed: false,
         message: None,
         collection_error: None,
+        cache: None,
     };
 
     let source = dir.join("src");

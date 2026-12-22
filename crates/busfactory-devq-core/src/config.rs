@@ -155,6 +155,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub caches: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -400,6 +402,7 @@ impl DevqConfig {
                 memory: memory.into(),
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                caches: Vec::new(),
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();

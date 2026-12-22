@@ -228,6 +228,7 @@ fn runner_protocol_and_snapshot() {
             oom_killed: false,
             message: None,
             collection_error: None,
+            cache: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![
