@@ -49,6 +49,10 @@ impl Backend for Spy {
         self.inner.remove(name).await
     }
 
+    async fn snapshot(&self) -> Result<busfactory_devq_core::backend::Snapshot, BackendError> {
+        self.inner.snapshot().await
+    }
+
     async fn set_node_paused(&self, hostname: &str, paused: bool) -> Result<(), BackendError> {
         self.paused.lock().unwrap().push((hostname.to_owned(), paused));
         Ok(())
@@ -128,7 +132,7 @@ fn rig(free: u64) -> Rig {
     config.server.state_dir = dir.path().join("state");
     config.images.insert(
         "rust".into(),
-        Image { reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)), platform: Default::default() },
+        Image { reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
     );
     let coordinator = Coordinator::open(config, None, spy.clone(), clock.clone()).unwrap();
     let disk = Arc::new(Disk { free: Mutex::new(free), ..Disk::default() });

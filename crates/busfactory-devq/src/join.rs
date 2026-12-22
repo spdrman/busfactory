@@ -52,6 +52,23 @@ impl Progress<'_> {
     }
 }
 
+pub(crate) fn plain(field: &str, text: &str, extra: &str) -> Result<(), String> {
+    let fine = !text.is_empty()
+        && text.len() <= 253
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c) || extra.contains(c));
+    if fine {
+        Ok(())
+    } else {
+        let shown: String = text.chars().take(40).collect();
+        Err(format!(
+            "{field} {shown:?} is not a plain value, so it is not put into a command"
+        ))
+    }
+}
+
 struct Member {
     id: String,
     hostname: String,
@@ -80,9 +97,23 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         done: Vec::new(),
     };
     let (manager, node, name) = (&spec.manager, &spec.node, &spec.hostname);
+    for (field, value, extra) in [
+        ("hostname", name.as_str(), ""),
+        ("manager address", spec.manager_address.as_str(), ":"),
+        ("label", spec.label.as_str(), "="),
+        ("helper image", spec.helper_image.as_str(), "/:@"),
+        ("reserve memory", spec.reserve.memory.as_str(), ""),
+    ] {
+        plain(field, value, extra).map_err(|why| run.fail("input", why))?;
+    }
 
     let state = run
-        .ask("state", node, "docker info --format '{{.Swarm.LocalNodeState}}'", None)
+        .ask(
+            "state",
+            node,
+            "docker info --format '{{.Swarm.LocalNodeState}}'",
+            None,
+        )
         .await?;
     let member = match state.trim() {
         "active" => true,
@@ -103,8 +134,14 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         ));
     }
     for stale in same_name.iter().filter(|m| m.status == "Down") {
-        run.ask("stale", manager, &format!("docker node rm {}", stale.id), None)
-            .await?;
+        plain("node id", &stale.id, "").map_err(|why| run.fail("stale", why))?;
+        run.ask(
+            "stale",
+            manager,
+            &format!("docker node rm {}", stale.id),
+            None,
+        )
+        .await?;
     }
     run.passed("stale");
 
@@ -150,7 +187,10 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
         tokio::time::sleep(delay).await;
     }
     if !running {
-        return Err(run.fail("guard running", format!("{guard} is not running after {} tries", spec.wait_tries)));
+        return Err(run.fail(
+            "guard running",
+            format!("{guard} is not running after {} tries", spec.wait_tries),
+        ));
     }
     run.passed("guard running");
 
@@ -166,7 +206,9 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
             None,
         )
         .await;
-    let _ = shell.run(manager, &format!("docker service rm {proof}")).await;
+    let _ = shell
+        .run(manager, &format!("docker service rm {proof}"))
+        .await;
     proved?;
     run.passed("proof job");
 
@@ -185,6 +227,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let Some(id) = id else {
         return Err(run.fail("label", format!("{name} is not a Ready node of the swarm")));
     };
+    plain("node id", &id, "").map_err(|why| run.fail("label", why))?;
     run.ask(
         "label",
         manager,

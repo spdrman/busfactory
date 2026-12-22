@@ -65,11 +65,15 @@ fn job(
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
             freed_bytes: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
         },
         request,
         principal: "local".into(),
         created_at_ms: created,
         updated_at_ms: created,
+        hint: None,
+        placement: None,
     }
 }
 
@@ -84,10 +88,20 @@ fn worker(
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
         eligible: true,
+        ineligible_reasons: Vec::new(),
         availability,
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        host: None,
+        availability_reason: None,
+        disk: None,
+        labels: Vec::new(),
+        gpus: Default::default(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 
@@ -145,6 +159,7 @@ fn pool() -> Pool {
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
         },
         observed_at_ms: T0,
     }
@@ -190,6 +205,20 @@ fn the_screen_at_80x24_120x40_and_narrow() {
         show(&mut r, pool());
         snapshot(&r, name);
     }
+}
+
+#[test]
+fn a_host_label_and_a_pause_reason_are_on_the_worker_row() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    p.workers.workers[0].host = Some("benchhost".into());
+    p.workers.workers[0].availability_reason = Some("benchmark".into());
+    let hostname = p.workers.workers[0].hostname.clone();
+    show(&mut r, p);
+    let text = r.text();
+    assert!(text.contains("benchhost"), "{text}");
+    assert!(text.contains(&format!("[{hostname}]")), "{text}");
+    assert!(text.contains("(benchmark)"), "{text}");
 }
 
 #[test]
@@ -452,4 +481,32 @@ fn the_io_task_asks_only_while_the_screen_is_open_and_never_changes_a_job() {
         assert_eq!(client.status(id).await.unwrap().state, JobState::Queued);
         assert_eq!(fetch(&*client).await.unwrap().jobs.len(), 1);
     });
+}
+
+#[test]
+fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
+        total: res(cpu, kib),
+        ..worker(id, host, Availability::Ready, Some(reserved))
+    };
+    p.workers.workers = vec![
+        sized("w1", "mars", "8", "28504420KiB", res("4", "26GiB")),
+        sized("w2", "higara", "8", "28444264KiB", res("1", "6MiB")),
+        sized("w3", "colima", "4", "8026004KiB", res("0.5", "6144KiB")),
+    ];
+    show(&mut r, p);
+    let text = r.text();
+    assert!(!text.contains("KiB"), "KiB on screen:\n{text}");
+    assert!(!text.contains("MiB"), "MiB on screen:\n{text}");
+    assert!(!text.contains("0B"), "0B on screen:\n{text}");
+    for want in [
+        "eligible 20 cpu 62GiB on 3 of 3 workers",
+        "26GiB/27GiB",
+        "0GiB/27GiB",
+        "0GiB/8GiB",
+    ] {
+        assert!(text.contains(want), "{want:?} is not on screen:\n{text}");
+    }
 }

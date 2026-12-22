@@ -3,18 +3,21 @@
 //! Precedence: command line flags, then the file `DEVQ_CONFIG` names, then the file in the user's
 //! config directory, then the built-in defaults. A flag overrides the one value it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
-use crate::worker::{Arch, Platform};
+use crate::resources::{
+    format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
+use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -33,6 +36,20 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub coordinators: BTreeMap<String, Client>,
+        #[serde(skip)]
+    pub source: Option<PathBuf>,
+    #[serde(skip)]
+    pub chosen: Option<String>,
+    pub nodes: BTreeMap<String, Node>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub labels: Vec<String>,
+    pub disk: Option<String>,
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,8 +58,28 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub max_jobs_per_project: u32,
+    pub max_memory_overcommit: f64,
+    pub manager_takes_jobs: bool,
+    pub max_cpu_pressure: u32,
+    pub max_io_pressure: u32,
+    pub max_memory_pressure: u32,
+}
+
+impl Pool {
+    pub fn holds_back(&self, load: &NodeLoad) -> Option<String> {
+        [
+            ("io", load.io_pct, self.max_io_pressure),
+            ("cpu", load.cpu_pct, self.max_cpu_pressure),
+            ("memory", load.memory_pct, self.max_memory_pressure),
+        ]
+        .into_iter()
+        .find(|(_, now, limit)| now > limit)
+        .map(|(what, now, _)| format!("{what} pressure {now}%"))
+    }
 }
 
 impl Default for Pool {
@@ -50,8 +87,15 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            max_jobs_per_project: 500,
+            max_memory_overcommit: 1.0,
+            manager_takes_jobs: true,
+            max_cpu_pressure: 80,
+            max_io_pressure: 30,
+            max_memory_pressure: 30,
         }
     }
 }
@@ -71,8 +115,48 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub public_url: Option<String>,
+    pub backup: Option<Backup>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
+    pub reserve: Option<Reserve>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reserve {
+    pub cpu: String,
+    pub memory: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
+}
+
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -83,6 +167,12 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            public_url: None,
+            backup: None,
+            report_wait_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
+            reserve: None,
         }
     }
 }
@@ -147,11 +237,17 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
     /// How long one artifact upload from a runner may take, start to end.
     pub artifact_upload_timeout_seconds: u64,
+    pub max_disk: Option<String>,
+    pub disk_floor_percent: u8,
+    pub disk_floor_bytes: String,
 }
 
 impl Default for Limits {
@@ -163,10 +259,16 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,
+            max_disk: None,
+            disk_floor_percent: 10,
+            disk_floor_bytes: "20GiB".into(),
         }
     }
 }
@@ -177,18 +279,44 @@ pub struct Profile {
     #[serde(deserialize_with = "cpu_text")]
     pub cpu: String,
     pub memory: String,
+    #[serde(default)]
+    pub reserve_memory: Option<String>,
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub disk: Option<String>,
+    #[serde(default)]
+    pub caches: Vec<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    #[serde(default)]
+    pub gpus: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Image {
-    /// `repository@sha256:<digest>`; tags are refused.
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
+}
+
+pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> DevqError {
+    let known: Vec<&str> = approved.keys().map(String::as_str).collect();
+    DevqError::new(
+        ErrorCode::UnknownImageAlias,
+        format!(
+            "unknown image alias {alias:?}; this pool approves: {}",
+            if known.is_empty() {
+                "none (add [images.<alias>])".to_string()
+            } else {
+                known.join(", ")
+            }
+        ),
+    )
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -214,6 +342,7 @@ pub struct JobSpec {
     pub profile: Option<String>,
     pub cpu: Option<String>,
     pub memory: Option<String>,
+    pub disk: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
     pub platform: Option<Platform>,
@@ -224,9 +353,12 @@ pub struct JobSpec {
     /// A fresh one is made when absent, so only a caller that repeats a key gets deduplication.
     pub idempotency_key: Option<String>,
     pub snapshot: Option<String>,
+    pub extra_snapshots: BTreeMap<String, String>,
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
+    pub requires: Vec<String>,
+    pub gpus: u32,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -278,6 +410,33 @@ pub fn discover(flag: Option<&Path>) -> Option<PathBuf> {
     config_path(flag, var(CONFIG_ENV).as_deref(), home.as_deref())
 }
 
+const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
+    ("lint", "1", "2GiB", 10),
+    ("unit-test", "2", "4GiB", 30),
+    ("build", "4", "8GiB", 45),
+    ("integration", "4", "8GiB", 45),
+    ("e2e", "4", "8GiB", 60),
+    ("release-build", "8", "16GiB", 90),
+];
+
+fn check_reserve(memory: u64, reserve: u64, overcommit: f64) -> Result<(), DevqError> {
+    if reserve > memory {
+        return Err(DevqError::new(
+            ErrorCode::InvalidResourceRequest,
+            format!("reserve_memory {reserve} is above the memory limit {memory}"),
+        ));
+    }
+    if (reserve as f64) * overcommit < memory as f64 {
+        return Err(DevqError::new(
+            ErrorCode::InvalidResourceRequest,
+            format!(
+                "reserve_memory {reserve} against a limit of {memory} is deeper than pool.max_memory_overcommit {overcommit} allows"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
 }
@@ -290,6 +449,36 @@ impl DevqConfig {
         Ok(config)
     }
 
+    pub fn with_client_setting(text: &str, key: &str, value: &str) -> Result<String, DevqError> {
+        let field = key
+            .strip_prefix("client.")
+            .filter(|field| ["url", "token_file", "ca_file"].contains(field))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key:?} is not a setting this command writes; use client.url, client.token_file or client.ca_file"
+                ))
+            })?;
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+        if field == "url"
+            && !value.starts_with("https://")
+            && !loopback.iter().any(|l| value.starts_with(l))
+        {
+            return Err(invalid(format!(
+                "client.url {value:?} must be https, so your token is not sent in the clear"
+            )));
+        }
+        let mut table: toml::Table = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        table
+            .entry("client")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("client is not a table".into()))?
+            .insert(field.into(), toml::Value::String(value.into()));
+        let written = toml::to_string(&table).map_err(|e| invalid(e.to_string()))?;
+        Self::parse(&written)?;
+        Ok(written)
+    }
+
     /// Reads the file, or the defaults when there is none.
     pub fn load(path: Option<&Path>) -> Result<Self, DevqError> {
         let Some(path) = path else {
@@ -297,7 +486,37 @@ impl DevqConfig {
         };
         let text = std::fs::read_to_string(path)
             .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?;
-        Self::parse(&text).map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))
+        let mut config = Self::parse(&text)
+            .map_err(|e| invalid(format!("{}: {}", path.display(), e.message)))?;
+        config.source = Some(path.to_path_buf());
+        Ok(config)
+    }
+
+    pub fn select(&self, name: &str) -> Result<Self, DevqError> {
+        let chosen = self.coordinators.get(name).ok_or_else(|| {
+            let known: Vec<&str> = self.coordinators.keys().map(String::as_str).collect();
+            let known = if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            };
+            invalid(format!(
+                "no coordinator {name:?} in {}; its [coordinators.<name>] tables: {known}",
+                self.where_from()
+            ))
+        })?;
+        Ok(Self {
+            client: chosen.clone(),
+            chosen: Some(name.to_string()),
+            ..self.clone()
+        })
+    }
+
+    pub fn where_from(&self) -> String {
+        match &self.source {
+            Some(path) => path.display().to_string(),
+            None => "no devq config file (looked for $DEVQ_CONFIG, then <config home>/devq/config.toml, so the defaults apply)".to_string(),
+        }
     }
 
     pub fn validate(&self) -> Result<(), DevqError> {
@@ -318,9 +537,24 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
-        if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
+        }
+        if self.pool.max_outstanding_services == 0
+            || self.pool.max_accepted_jobs == 0
+            || self.pool.max_jobs_per_project == 0
+        {
             return Err(invalid(
-                "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
+                "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
+                    .into(),
             ));
         }
         if !(1..=90).contains(&self.cleanup.free_floor_percent) {
@@ -355,7 +589,37 @@ impl DevqConfig {
                 )));
             }
         }
+        if let Some(url) = &self.server.public_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.public_url {url:?} must be https, so a client does not move its token to a plain address"
+                )));
+            }
+        }
+        self.server_reserve()?;
+        let overcommit = self.pool.max_memory_overcommit;
+        if !overcommit.is_finite() || overcommit < 1.0 {
+            return Err(invalid(
+                "pool.max_memory_overcommit must be a number of at least 1".into(),
+            ));
+        }
         let cap = self.cap()?;
+        for (name, node) in &self.nodes {
+            if let Some(disk) = &node.disk {
+                parse_bytes(disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+            }
+        }
+        if let Some(max) = &self.limits.max_disk {
+            parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+        }
+        parse_bytes(&self.limits.disk_floor_bytes)
+            .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        if self.limits.disk_floor_percent > 100 {
+            return Err(invalid(
+                "limits.disk_floor_percent is a percentage from 0 to 100".into(),
+            ));
+        }
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
             ("max_log_per_job", &self.limits.max_log_per_job),
@@ -364,6 +628,8 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0
@@ -386,10 +652,48 @@ impl DevqConfig {
                 )));
             }
         }
+        let declared: BTreeSet<&str> = self
+            .nodes
+            .values()
+            .flat_map(|n| n.labels.iter().map(String::as_str))
+            .collect();
+        for (name, node) in &self.nodes {
+            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+        }
         for (name, profile) in &self.profiles {
+            if let Some(label) = profile
+                .requires
+                .iter()
+                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                )));
+            }
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(disk) = &profile.disk {
+                parse_bytes(disk).map_err(at)?;
+            }
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
+            if let Some(reserve) = &profile.reserve_memory {
+                let reserve = parse_bytes(reserve).map_err(at)?;
+                check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
+            }
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
                 return Err(invalid(format!(
                     "profiles.{name}: needs a lower case name and a positive timeout"
@@ -397,6 +701,17 @@ impl DevqConfig {
             }
         }
         Ok(())
+    }
+
+    pub fn server_reserve(&self) -> Result<Option<ResourceRequest>, DevqError> {
+        self.server
+            .reserve
+            .as_ref()
+            .map(|r| {
+                ResourceRequest::parse(&r.cpu, &r.memory)
+                    .map_err(|e| invalid(format!("server.reserve: {e}")))
+            })
+            .transpose()
     }
 
     /// The per-job resource ceiling.
@@ -411,15 +726,6 @@ impl DevqConfig {
 
     /// A profile of this config, else the built-in one.
     pub fn profile(&self, name: &str) -> Result<Profile, DevqError> {
-        // The starter profiles of spec section 3.1: name, CPUs, memory, minutes.
-        const STARTER_PROFILES: [(&str, &str, &str, u64); 6] = [
-            ("lint", "1", "2GiB", 10),
-            ("unit-test", "2", "4GiB", 30),
-            ("build", "4", "8GiB", 45),
-            ("integration", "4", "8GiB", 45),
-            ("e2e", "4", "16GiB", 60),
-            ("release-build", "8", "16GiB", 90),
-        ];
         if let Some(p) = self.profiles.get(name) {
             return Ok(p.clone());
         }
@@ -429,8 +735,13 @@ impl DevqConfig {
             .map(|&(_, cpu, memory, minutes)| Profile {
                 cpu: cpu.into(),
                 memory: memory.into(),
+                reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                disk: None,
+                caches: Vec::new(),
+                requires: Vec::new(),
+                gpus: 0,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -442,6 +753,66 @@ impl DevqConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn manager_guard_warning(&self, nodes: &[WorkerInfo]) -> Option<String> {
+        const PLAIN_GUARD_CPUS: u64 = NANOS_PER_CPU;
+        const PLAIN_GUARD_BYTES: u64 = 4 << 30;
+        if !self.pool.manager_takes_jobs || self.server.reserve.is_some() {
+            return None;
+        }
+        nodes
+            .iter()
+            .filter(|n| n.eligible && n.hosts_coordinator)
+            .find_map(|n| {
+                let guard = n.guard?;
+                (guard.nano_cpus <= PLAIN_GUARD_CPUS && guard.memory_bytes <= PLAIN_GUARD_BYTES)
+                    .then(|| {
+                        format!(
+                            "{} runs the coordinator and takes jobs, but its guard ({} cpu, {}) is no bigger than a plain worker's: set server.reserve, or pool.manager_takes_jobs = false",
+                            n.hostname,
+                            format_cpu(guard.nano_cpus),
+                            format_bytes(guard.memory_bytes)
+                        )
+                    })
+            })
+    }
+
+    pub fn profile_shape_warnings(&self, nodes: &[WorkerInfo]) -> Vec<String> {
+        const GIB: f64 = (1u64 << 30) as f64;
+        const SLACK: f64 = 1.5;
+        let per_cpu = |r: &ResourceRequest| {
+            r.memory_bytes as f64 / GIB / (r.nano_cpus as f64 / NANOS_PER_CPU as f64)
+        };
+        let shapes: Vec<f64> = nodes
+            .iter()
+            .filter(|n| n.eligible && n.total.nano_cpus > 0)
+            .map(|n| per_cpu(&n.total))
+            .collect();
+        if shapes.is_empty() {
+            return Vec::new();
+        }
+        let roomiest = shapes.iter().copied().fold(0.0, f64::max);
+        let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
+        names.extend(self.profiles.keys().map(String::as_str));
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let profile = self.profile(name).ok()?;
+                let mut asks = ResourceRequest::parse(&profile.cpu, &profile.memory).ok()?;
+                if let Some(reserve) = profile.reserve_memory.as_deref().and_then(|r| parse_bytes(r).ok()) {
+                    asks.memory_bytes = reserve;
+                }
+                let ratio = per_cpu(&asks);
+                (ratio > roomiest * SLACK).then(|| {
+                    format!(
+                        "profile {name:?} reserves {ratio:.1} GiB per CPU and no eligible node offers more than {roomiest:.1} GiB per CPU, so its CPUs will sit idle"
+                    )
+                })
+            })
+            .collect()
     }
 
     /// What a client sends: the profile with the flags laid over it, then checked.
@@ -463,6 +834,11 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let disk_bytes = spec
+            .disk
+            .or_else(|| profile.as_ref().and_then(|p| p.disk.clone()))
+            .map(|d| parse_bytes(&d))
+            .transpose()?;
         let image = spec
             .image
             .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
@@ -489,10 +865,25 @@ impl DevqConfig {
                 .idempotency_key
                 .unwrap_or_else(|| JobId::new().to_string()),
             snapshot: spec.snapshot,
+            extra_snapshots: spec.extra_snapshots,
             profile: spec.profile,
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            disk_bytes,
+            requires: spec
+                .requires
+                .into_iter()
+                .chain(profile.iter().flat_map(|p| p.requires.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
+            reserve_memory_bytes: profile
+                .as_ref()
+                .and_then(|p| p.reserve_memory.as_deref())
+                .map(parse_bytes)
+                .transpose()?,
         };
         request.check()?;
         Ok(request)
@@ -534,21 +925,10 @@ impl DevqConfig {
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
-        let image = self.images.get(&request.image).ok_or_else(|| {
-            let known: Vec<&str> = self.images.keys().map(String::as_str).collect();
-            DevqError::new(
-                ErrorCode::UnknownImageAlias,
-                format!(
-                    "unknown image alias {:?}; this pool approves: {}",
-                    request.image,
-                    if known.is_empty() {
-                        "none (add [images.<alias>])".to_string()
-                    } else {
-                        known.join(", ")
-                    }
-                ),
-            )
-        })?;
+        let image = self
+            .images
+            .get(&request.image)
+            .ok_or_else(|| unknown_image_alias(&request.image, &self.images))?;
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
@@ -563,6 +943,26 @@ impl DevqConfig {
             ));
         }
         request.resources.check_cap(&self.cap()?)?;
+        if let (Some(disk), Some(max)) = (request.disk_bytes, &self.limits.max_disk) {
+            let max = parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+            if disk > max {
+                return Err(DevqError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "disk {} is over this pool's limit of {}",
+                        format_bytes(disk),
+                        format_bytes(max)
+                    ),
+                ));
+            }
+        }
+        if let Some(reserve) = request.reserve_memory_bytes {
+            check_reserve(
+                request.resources.memory_bytes,
+                reserve,
+                self.pool.max_memory_overcommit,
+            )?;
+        }
         if request.execution_timeout_seconds > self.limits.max_execution_timeout_seconds {
             return Err(DevqError::new(
                 ErrorCode::ResourceCapExceeded,

@@ -106,7 +106,8 @@ impl Coordinator {
             .prepare(
                 "SELECT s.digest FROM snapshots s WHERE s.created_ms < ?1 AND NOT EXISTS (
                      SELECT 1 FROM jobs j JOIN attempts a ON a.id = j.attempt_id
-                     WHERE json_extract(j.request, '$.snapshot') = s.digest
+                     WHERE (json_extract(j.request, '$.snapshot') = s.digest
+                            OR s.digest IN (SELECT value FROM json_each(j.request, '$.extra_snapshots')))
                        AND (a.finished_ms IS NULL OR a.finished_ms >= ?1))",
             )
             .map_err(internal)?;

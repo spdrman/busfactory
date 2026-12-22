@@ -69,13 +69,26 @@ const MIGRATIONS: &[&str] = &["
 ", "
     ALTER TABLE attempts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
 ", "
+    CREATE TABLE nodes (
+        id TEXT PRIMARY KEY,
+        hostname TEXT NOT NULL,
+        arch TEXT NOT NULL,
+        first_seen_ms INTEGER NOT NULL,
+        last_seen_ms INTEGER NOT NULL,
+        last_state TEXT NOT NULL,
+        eligible INTEGER NOT NULL,
+        nano_cpus INTEGER NOT NULL,
+        memory_bytes INTEGER NOT NULL,
+        gone INTEGER NOT NULL DEFAULT 0
+    );
+", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
 const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
-    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.freed_bytes
+    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes
     FROM jobs j JOIN attempts a ON a.id = j.attempt_id";
 
 /// A job and whether the backend has been seen to hold its current attempt.
@@ -86,6 +99,17 @@ pub struct Record {
 
 pub fn internal(e: impl std::fmt::Display) -> DevqError {
     DevqError::new(ErrorCode::Internal, format!("journal: {e}"))
+}
+
+pub fn open_reader(path: &Path) -> Result<Connection, DevqError> {
+    let db = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(internal)?;
+    db.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(internal)?;
+    Ok(db)
 }
 
 pub fn open(path: &Path, pool: &str) -> Result<Connection, DevqError> {
@@ -152,6 +176,9 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
         .map(|o| serde_json::from_str(&o))
         .transpose()
         .map_err(bad)?;
+    let report: Option<FinalReport> = r
+        .get::<_, Option<String>>(15)?
+        .and_then(|text| serde_json::from_str(&text).ok());
     Ok(Record {
         job: JobStatus {
             id: r.get::<_, String>(0)?.parse().map_err(bad)?,
@@ -166,12 +193,16 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 started_at_ms: maybe_ms(11)?,
                 finished_at_ms: maybe_ms(12)?,
                 outcome,
-                freed_bytes: r.get::<_, Option<i64>>(15)?.map(|b| u64::try_from(b).unwrap_or(0)),
+                peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
+                cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
+                freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
             },
             request,
             principal: r.get(1)?,
             created_at_ms: ms(3)?,
             updated_at_ms: ms(10)?,
+            hint: None,
+            placement: None,
         },
         confirmed: r.get(14)?,
     })
@@ -302,6 +333,16 @@ pub fn logs(
     Ok((page, last_log(db, attempt)?, truncated))
 }
 
+pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Option<u64>, DevqError> {
+    db.query_row(
+        "SELECT MAX(at_ms) FROM events WHERE attempt_id = ?1 AND state = ?2",
+        params![attempt, state.as_str()],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .map(|v| v.map(|v| u64::try_from(v).unwrap_or(0)))
+    .map_err(internal)
+}
+
 /// The number of the last chunk kept for an attempt; 0 when there is none.
 pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
     db.query_row(
@@ -344,6 +385,47 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
     .map_err(internal)?
     .map(|text| serde_json::from_str(&text).map_err(internal))
     .transpose()
+}
+
+pub fn recent_peaks(
+    db: &Connection,
+    principal: &str,
+    like: &JobRequest,
+    limit: usize,
+) -> Result<Vec<u64>, DevqError> {
+    let words = |r: &JobRequest| r.argv.iter().take(2).cloned().collect::<Vec<_>>();
+    let mut statement = db
+        .prepare(
+            "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+             WHERE j.principal = ?1 AND a.report IS NOT NULL
+             ORDER BY a.finished_ms DESC, a.id DESC LIMIT 400",
+        )
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([principal], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(internal)?;
+    let mut peaks = Vec::new();
+    for row in rows {
+        let (request, report) = row.map_err(internal)?;
+        let (Ok(request), Ok(report)) = (
+            serde_json::from_str::<JobRequest>(&request),
+            serde_json::from_str::<FinalReport>(&report),
+        ) else {
+            continue;
+        };
+        let same = request.profile == like.profile
+            && request.image == like.image
+            && words(&request) == words(like);
+        if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
+            peaks.push(peak);
+            if peaks.len() == limit {
+                break;
+            }
+        }
+    }
+    Ok(peaks)
 }
 
 pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, DevqError> {
