@@ -14,6 +14,7 @@ pub mod fake;
 pub mod fake_client;
 pub mod id;
 pub mod job;
+pub mod tuning;
 pub mod outcome;
 pub mod report;
 pub mod request;
