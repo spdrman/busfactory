@@ -220,7 +220,7 @@ async fn j588_extra_workspace_that_is_not_name_equals_directory_stops_before_any
         format!("APP_DIR={}", dir.path().join("missing").display()),
         format!("APP_DIR={}", dir.path().join("..").display()),
     ] {
-        let (code, _, jobs) = submit(dir.path(), &[bad.clone()]).await;
+        let (code, _, jobs) = submit(dir.path(), std::slice::from_ref(&bad)).await;
         assert_ne!(code, 0, "{bad}");
         assert!(jobs.is_empty(), "{bad}");
     }
