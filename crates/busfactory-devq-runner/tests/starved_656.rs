@@ -4,7 +4,7 @@ mod stub;
 
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use busfactory_devq_core::report::{
     FinalReport, RunnerManifest, Termination, ATTEMPT_ENV, URL_ENV,
@@ -100,11 +100,15 @@ fn run(job: &Job) -> (i32, FinalReport, f64) {
     (out.status.code().unwrap(), reports[0].clone(), took)
 }
 
-const STALLS: &str = "echo 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0' > \"$PRESSURE\"; echo 'full avg10=0.00 avg60=0.00 avg300=0.00 total=5000000' >> \"$PRESSURE\"; printf 'workingset_refault_file 524288\n' > \"$STAT\"; sleep 60";
+fn stalling(step: u64, rounds: u64) -> String {
+    format!(
+        "printf 'workingset_refault_file 524288\\n' > \"$STAT\"; i=0; while [ $i -lt {rounds} ]; do i=$((i+1)); printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=%s\\n' $((i*{step})) > \"$PRESSURE.tmp\"; mv \"$PRESSURE.tmp\" \"$PRESSURE\"; sleep 0.1; done"
+    )
+}
 
 #[test]
 fn a_command_stalled_past_the_limit_is_stopped_as_memory_starved() {
-    let job = job(STALLS, Some(1));
+    let job = job(&stalling(200_000, 600), Some(1));
     let (code, report, took) = run(&job);
     assert_eq!(report.termination, Termination::MemoryStarved, "{report:?}");
     assert_eq!(code, 137);
@@ -114,7 +118,7 @@ fn a_command_stalled_past_the_limit_is_stopped_as_memory_starved() {
 
 #[test]
 fn a_memory_starved_report_reads_as_a_suspected_out_of_memory_failure() {
-    let job = job(STALLS, Some(1));
+    let job = job(&stalling(200_000, 600), Some(1));
     let (_, report, _) = run(&job);
     let outcome = report.outcome();
     assert_eq!(outcome.outcome, OutcomeKind::CommandFailed);
@@ -124,7 +128,7 @@ fn a_memory_starved_report_reads_as_a_suspected_out_of_memory_failure() {
 
 #[test]
 fn the_report_carries_the_stall_and_the_bytes_read_back() {
-    let job = job(STALLS, Some(1));
+    let job = job(&stalling(200_000, 600), Some(1));
     let (_, report, _) = run(&job);
     assert!(report.memory_stall_percent.unwrap() > 0, "{report:?}");
     assert_eq!(report.refault_bytes, Some(524_288 * 4096));
@@ -132,7 +136,7 @@ fn the_report_carries_the_stall_and_the_bytes_read_back() {
 
 #[test]
 fn the_warning_line_reaches_the_job_log_once_the_stall_is_high() {
-    let job = job(STALLS, Some(1));
+    let job = job(&stalling(200_000, 600), Some(1));
     run(&job);
     let output = job.stub.attempts.lock().unwrap()[&job.id].output();
     assert!(output.contains("devq: memory-starved:"), "{output}");
@@ -141,7 +145,7 @@ fn the_warning_line_reaches_the_job_log_once_the_stall_is_high() {
 
 #[test]
 fn without_a_limit_the_command_runs_on_and_is_only_measured() {
-    let job = job(&STALLS.replace("sleep 60", "sleep 2"), None);
+    let job = job(&stalling(200_000, 20), None);
     let (code, report, _) = run(&job);
     assert_eq!((code, report.termination), (0, Termination::Exited));
     assert!(report.memory_stall_percent.is_some());
@@ -155,5 +159,22 @@ fn a_command_that_does_not_stall_is_left_alone() {
     assert_eq!((code, report.termination), (0, Termination::Exited));
     assert_eq!(report.memory_stall_percent, Some(0));
     assert_eq!(report.refault_bytes, Some(0));
-    let _ = Duration::from_secs(0);
+}
+
+#[test]
+fn a_long_job_with_a_moderate_stall_is_not_stopped() {
+    let job = job(&stalling(30_000, 45), Some(1));
+    let (code, report, _) = run(&job);
+    assert_eq!((code, report.termination), (0, Termination::Exited), "{report:?}");
+    assert!(report.memory_stall_percent.unwrap() < 50, "{report:?}");
+}
+
+#[test]
+fn a_stall_that_comes_in_short_bursts_is_not_stopped() {
+    let job = job(
+        "i=0; while [ $i -lt 40 ]; do i=$((i+1)); n=$((i/4*4*200000)); printf 'full avg10=0.00 avg60=0.00 avg300=0.00 total=%s\\n' $n > \"$PRESSURE.tmp\"; mv \"$PRESSURE.tmp\" \"$PRESSURE\"; sleep 0.1; done",
+        Some(1),
+    );
+    let (code, report, _) = run(&job);
+    assert_eq!((code, report.termination), (0, Termination::Exited), "{report:?}");
 }
