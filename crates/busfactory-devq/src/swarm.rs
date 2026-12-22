@@ -573,6 +573,7 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    labels: Vec::new(),
                     load: None,
                     held_back: None,
                     guard: Some(guard_service),
@@ -601,7 +602,7 @@ impl SwarmBackend {
                 let name = spec.name?;
                 let labels = spec.labels.unwrap_or_default();
                 let guard = labels.get("devq.guard").is_some_and(|v| v == "true");
-                if !guard && !(name.starts_with("devq-") && !self.ours(Some(&labels))) {
+                if !guard && (!name.starts_with("devq-") || self.ours(Some(&labels))) {
                     return None;
                 }
                 let own: Vec<&Task> = tasks
