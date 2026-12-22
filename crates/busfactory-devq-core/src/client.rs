@@ -7,8 +7,8 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use crate::error::DevqError;
 use crate::id::JobId;
@@ -35,6 +35,15 @@ pub trait DevqClient: Send + Sync {
     /// dropping the future, never cancels the job.
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
 
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError>;
+
     /// Output of the latest attempt after `cursor`.
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError>;
 
@@ -49,6 +58,8 @@ pub trait DevqClient: Send + Sync {
     async fn workers(&self) -> Result<WorkersResponse, DevqError>;
 
     async fn images(&self) -> Result<ImagesResponse, DevqError>;
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError>;
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError>;
 

@@ -11,8 +11,8 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
-    DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+    PoolStatus, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -184,6 +184,8 @@ impl FakeClient {
             started_at_ms: None,
             finished_at_ms: None,
             outcome: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
         }
     }
 }
@@ -228,6 +230,7 @@ impl DevqClient for FakeClient {
                 state: s.state,
                 snapshot: request.snapshot.clone(),
                 deduplicated: true,
+                hint: None,
             });
         }
         if request
@@ -262,6 +265,8 @@ impl DevqClient for FakeClient {
                     principal: "local".into(),
                     created_at_ms: now,
                     updated_at_ms: now,
+                    hint: None,
+                    placement: None,
                 },
                 logs: Vec::new(),
                 artifacts: Vec::new(),
@@ -273,6 +278,7 @@ impl DevqClient for FakeClient {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
+            hint: None,
         })
     }
 
@@ -305,6 +311,7 @@ impl DevqClient for FakeClient {
             jobs,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
+            workers: Vec::new(),
         })
     }
 
@@ -314,6 +321,38 @@ impl DevqClient for FakeClient {
             terminal: job.state.is_settled(),
             job,
         })
+    }
+
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        self.wait(job, timeout_ms).await
+    }
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        _timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+            ));
+        }
+        let mut waits = Vec::new();
+        for job in jobs {
+            let job = self.status(*job).await?;
+            waits.push(WaitResponse {
+                terminal: job.state.is_settled(),
+                job,
+            });
+        }
+        let done = if all {
+            waits.iter().all(|w| w.terminal)
+        } else {
+            waits.iter().any(|w| w.terminal)
+        };
+        Ok(WaitManyResponse { jobs: waits, done })
     }
 
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
@@ -397,6 +436,14 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
+        })
+    }
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        Ok(PoolStatus {
+            observed_at_ms: self.clock.now_ms(),
+            ..PoolStatus::default()
         })
     }
 

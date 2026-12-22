@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{JobId, JobState, Priority};
+use busfactory_devq_core::{Arch, JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -56,11 +56,23 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    /// One job
-    Status { job: JobId },
+    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
-        job: JobId,
+        #[arg(required = true, value_name = "JOB")]
+        jobs: Vec<JobId>,
+        #[arg(
+            long,
+            conflicts_with = "all",
+            help = "Return when the first of the jobs settles"
+        )]
+        any: bool,
+        #[arg(
+            long,
+            help = "Return when every job has settled (the default with several jobs)"
+        )]
+        all: bool,
         /// e.g. 45s, 30m, 2h
         #[arg(long, value_name = "DURATION")]
         timeout: Option<String>,
@@ -89,6 +101,15 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
+    Probe {
+        #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
+        node: String,
+        #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
+        interval: u64,
+        #[arg(long, help = "Report once and exit")]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -121,9 +142,21 @@ pub struct JobArgs {
     /// An approved image alias
     #[arg(long, value_name = "ALIAS")]
     pub image: Option<String>,
+    #[arg(
+        long,
+        value_name = "ARCH",
+        help = "amd64 or arm64 (default: what the image alias is built for)"
+    )]
+    pub platform: Option<Arch>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
+    #[arg(
+        long = "extra-workspace",
+        value_name = "NAME=DIR",
+        help = "Another worktree to send; the variable NAME holds the path the job sees it at (repeatable)"
+    )]
+    pub extra_workspaces: Vec<String>,
     /// Working directory, relative to the workspace
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<String>,
@@ -140,6 +173,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// A label the worker must carry (repeatable)
+    #[arg(long = "require", value_name = "LABEL")]
+    pub requires: Vec<String>,
     /// Save files matching this glob (repeatable)
     #[arg(long = "artifact", value_name = "GLOB")]
     pub artifacts: Vec<String>,
