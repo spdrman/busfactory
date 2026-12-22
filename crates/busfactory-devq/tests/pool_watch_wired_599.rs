@@ -127,6 +127,15 @@ async fn with_restore_on_a_lost_label_is_put_back_and_only_for_that_node() {
 }
 
 #[tokio::test]
+async fn the_label_is_never_put_back_on_the_coordinators_node_664() {
+    let mut coordinator_node = worker("HIGARA", Availability::Ready, &[NO_LABEL]);
+    coordinator_node.hosts_coordinator = true;
+    let rig = rig(&["HIGARA", "MARS"], true, vec![coordinator_node, worker("MARS", Availability::Ready, &[NO_LABEL])]);
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.scripted.restored.lock().unwrap(), ["MARS"]);
+}
+
+#[tokio::test]
 async fn with_restore_off_the_label_is_never_touched() {
     let rig = rig(&["HIGARA"], false, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL])]);
     rig.coordinator.reconcile().await.unwrap();

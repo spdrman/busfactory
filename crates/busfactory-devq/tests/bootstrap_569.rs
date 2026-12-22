@@ -192,6 +192,8 @@ fn the_coordinator_gets_the_socket_the_scratch_directory_and_the_same_certificat
         "worker_url = \"https://higara:8787\"",
         "worker_ca = \"/devq/tls/ca.crt\"",
         "name = \"home\"",
+        "[nodes.higara]",
+        "role = \"control\"",
     ] {
         assert!(config.contains(line), "{line}\n{config}");
     }
