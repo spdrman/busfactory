@@ -111,17 +111,13 @@ fn worker(host: &str, reasons: &[&str]) -> WorkerInfo {
 }
 
 struct Rig {
-    dir: tempfile::TempDir,
+    _dir: tempfile::TempDir,
     clock: Arc<FakeClock>,
     backend: Arc<Scripted>,
     coordinator: Arc<Coordinator>,
 }
 
 impl Rig {
-    fn state(&self) -> std::path::PathBuf {
-        self.dir.path().join("state")
-    }
-
     fn set_workers(&self, workers: Vec<WorkerInfo>) {
         *self.backend.workers.lock().unwrap() = workers;
     }
@@ -146,7 +142,7 @@ fn rig(expected: &[&str], grace_s: u64, workers: Vec<WorkerInfo>) -> Rig {
     config.pool.restore_label = true;
     config.pool.label_drift_grace_seconds = grace_s;
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
-    Rig { dir, clock, backend, coordinator }
+    Rig { _dir: dir, clock, backend, coordinator }
 }
 
 fn standing_of(rig: &Rig, host: &str) -> Standing {

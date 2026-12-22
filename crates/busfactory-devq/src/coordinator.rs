@@ -362,12 +362,23 @@ impl Coordinator {
     }
 
     pub fn roster(&self) -> Result<Vec<roster::Member>, DevqError> {
-        unimplemented!()
+        roster::all(&lock(&self.reader))
     }
 
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
-        let _ = (who, name, change);
-        unimplemented!()
+        if !who.operator {
+            return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token changes a node"));
+        }
+        let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !plain {
+            return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
+        }
+        roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+        let applied = match change.standing {
+            roster::Standing::In => self.backend.restore_node_label(name).await,
+            roster::Standing::Out | roster::Standing::Maintenance => self.backend.drop_node_label(name).await,
+        };
+        applied.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
