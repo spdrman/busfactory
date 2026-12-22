@@ -53,6 +53,8 @@ pub struct Coordinator {
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
     warned: Mutex<HashMap<String, String>>,
+    cooling: Mutex<HashMap<String, u64>>,
+    restarting: Mutex<HashSet<AttemptId>>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
@@ -196,6 +198,8 @@ impl Coordinator {
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
             warned: Mutex::default(),
+            cooling: Mutex::default(),
+            restarting: Mutex::default(),
             expiring: Default::default(),
             _locks: locks,
         }))
@@ -894,6 +898,45 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
+    fn start_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
+        let since = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::Starting)?;
+        let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+        Ok(since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
+    }
+
+    async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
+        let attempt = job.attempt.id;
+        lock(&self.restarting).insert(attempt);
+        if let Some(worker) = &job.attempt.worker_id {
+            let until = self.clock.now_ms().saturating_add(
+                self.config.limits.start_timeout_seconds.saturating_mul(1000),
+            );
+            lock(&self.cooling).insert(worker.clone(), until);
+        }
+        let message = "did not start within its start timeout";
+        let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
+        self.stop(name, attempt, JobState::TimedOut, message, outcome)
+            .await?;
+        lock(&self.restarting).remove(&attempt);
+        let next = job.attempt.number + 1;
+        if next > 3 {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let created = self.insert_attempt(&tx, job.id, next)?;
+        tx.execute(
+            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+            [job.id.to_string(), created.to_string()],
+        )
+        .map_err(internal)?;
+        tx.commit().map_err(internal)?;
+        drop(db);
+        self.touched();
+        self.wake.notify_one();
+        Ok(())
+    }
+
     fn cancel_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
         let asked = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::CancelRequested)?;
         let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
@@ -1020,6 +1063,10 @@ impl Coordinator {
             };
         }
 
+        if lock(&self.restarting).contains(&attempt) && !finished {
+            return self.restart_unstarted(job, &name).await;
+        }
+
         // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
         if lock(&self.expiring).contains(&attempt) && !finished {
             return self.give_up_starting(&name, attempt).await;
@@ -1093,6 +1140,13 @@ impl Coordinator {
             {
                 return self.give_up_starting(&name, attempt).await;
             }
+            if state == JobState::Starting
+                && report.is_none()
+                && seen.task.job_state() == JobState::Starting
+                && self.start_overdue(attempt)?
+            {
+                return self.restart_unstarted(job, &name).await;
+            }
             if matches!(seen.task, TaskState::Pending(_)) {
                 if let Some(message) = never_fits(workers, &job.request) {
                     let outcome = ended(
@@ -1117,7 +1171,11 @@ impl Coordinator {
                     TaskState::Pending(PendingReason::NoSuitableNode) => {
                         "no eligible node right now"
                     }
-                    TaskState::Pending(PendingReason::ImagePull) => "pulling the image",
+                    TaskState::Pending(PendingReason::ImagePull) => "preparing: pulling the image",
+                    TaskState::Pending(PendingReason::Other) => {
+                        "starting: waiting for the node to accept the task"
+                    }
+                    TaskState::Starting => "starting: the node is preparing the container",
                     TaskState::Rejected => "the node refused the task",
                     TaskState::Shutdown => "the task was shut down from outside devq",
                     TaskState::Orphaned => "the worker holding the task stopped answering",
@@ -1297,6 +1355,11 @@ impl Coordinator {
         let mut nodes: Vec<Node> = workers
             .iter()
             .filter(|w| w.eligible && w.availability == Availability::Ready)
+            .filter(|w| {
+                lock(&self.cooling)
+                    .get(&w.id)
+                    .is_none_or(|until| *until <= now)
+            })
             .map(|w| {
                 let here: Vec<&JobStatus> = placed
                     .iter()
