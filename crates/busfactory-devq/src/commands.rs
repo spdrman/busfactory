@@ -446,7 +446,9 @@ async fn act(
                 ));
             }
         }
-        Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Serve | Action::DiskProbe { .. } => {
+            return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
+        }
         Action::Probe { .. } => {
             return Err(DevqError::new(
                 ErrorCode::Internal,

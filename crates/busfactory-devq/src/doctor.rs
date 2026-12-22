@@ -11,6 +11,7 @@ use busfactory_devq_core::api::ListQuery;
 use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::journal_disk;
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::{
     Availability, DevqError, ErrorCode, JobState, JobStatus, Platform, WorkerInfo,
@@ -340,6 +341,32 @@ async fn examine(config: &DevqConfig) -> Report {
                 name,
                 Verdict::Ok,
                 format!("{} is in its registry", image.reference),
+            ),
+        });
+    }
+
+    let state_dir = &config.server.state_dir;
+    if state_dir.is_dir() {
+        let samples = journal_disk::measure_fsync(state_dir, 200);
+        checks.push(match samples.map(|s| journal_disk::fsync_stats(&s)) {
+            Ok(Some(stats)) => {
+                let pressure = std::fs::read_to_string("/proc/pressure/io")
+                    .ok()
+                    .and_then(|text| journal_disk::parse_io_pressure(&text));
+                match journal_disk::judge(stats, pressure) {
+                    journal_disk::DiskVerdict::Ok(detail) => {
+                        check("journal disk", Verdict::Ok, detail)
+                    }
+                    journal_disk::DiskVerdict::Warn(detail) => {
+                        check("journal disk", Verdict::Warn, detail)
+                    }
+                }
+            }
+            Ok(None) => check("journal disk", Verdict::Warn, "no fsync samples taken"),
+            Err(e) => check(
+                "journal disk",
+                Verdict::Warn,
+                format!("cannot measure {}: {e}", state_dir.display()),
             ),
         });
     }

@@ -33,6 +33,7 @@ use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
 use crate::auth::Principal;
+use crate::journal_health;
 use crate::store::{self, int, internal, Record};
 
 mod gc;
@@ -294,6 +295,7 @@ impl Coordinator {
             if let Err(e) = self.reconcile().await {
                 tracing::error!(error = %e, "reconciliation failed");
             }
+            self.heartbeat();
             let now = tokio::time::Instant::now();
             if self.activity.load(Ordering::Relaxed) != seen {
                 seen = self.activity.load(Ordering::Relaxed);
@@ -310,6 +312,20 @@ impl Coordinator {
                 () = self.wake.notified() => {}
                 () = tokio::time::sleep(pause) => {}
             }
+        }
+    }
+
+    fn heartbeat(&self) {
+        let written = journal_health::record_heartbeat(&lock(&self.db), self.clock.now_ms());
+        match written {
+            Ok(ms) if ms > journal_health::SLOW_WRITE_MS => {
+                tracing::warn!(
+                    write_ms = ms,
+                    "journal writes are slow: run busfactory doctor --devq"
+                )
+            }
+            Ok(ms) => tracing::debug!(write_ms = ms, "journal write"),
+            Err(e) => tracing::warn!(error = %e, "journal heartbeat failed"),
         }
     }
 
