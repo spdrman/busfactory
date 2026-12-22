@@ -853,10 +853,11 @@ impl Coordinator {
             .filter(|(_, done)| !**done)
             .map(|((_, worker), _)| worker.clone())
             .collect();
-        for worker in workers
-            .iter()
-            .filter(|w| w.eligible && w.availability == Availability::Ready)
-        {
+        for worker in workers.iter().filter(|w| {
+            self.config.limits.prepull_images
+                && w.eligible
+                && w.availability == Availability::Ready
+        }) {
             for image in self
                 .config
                 .images

@@ -603,7 +603,7 @@ impl Backend for SwarmBackend {
 
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
         let docker = self.docker().await?;
-        self.calls.fetch_add(2, Ordering::Relaxed);
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let nodes = docker
             .list_nodes(None)
             .await
