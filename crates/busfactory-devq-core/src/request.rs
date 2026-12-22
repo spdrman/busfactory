@@ -15,6 +15,7 @@ pub const MAX_ARTIFACT_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
 pub const MAX_EXTRA_SNAPSHOTS: usize = 8;
 pub const MAX_REQUIRES: usize = 16;
+pub const MAX_GPUS: u32 = 8;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
 
@@ -117,6 +118,12 @@ pub struct JobRequest {
     pub disk_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gpus: u32,
+}
+
+pub fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn dot() -> String {
@@ -205,6 +212,9 @@ impl JobRequest {
             if !is_env_name(k) || v.contains('\0') {
                 return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
             }
+        }
+        if self.gpus > MAX_GPUS {
+            return invalid(format!("gpus {} is over the limit of {MAX_GPUS}", self.gpus));
         }
         if self.requires.len() > MAX_REQUIRES {
             return invalid(format!("at most {MAX_REQUIRES} required labels"));

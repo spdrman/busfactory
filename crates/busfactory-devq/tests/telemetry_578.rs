@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use busfactory_devq::auth::Tokens;
-use busfactory_devq::client::HttpClient;
+use busfactory_devq::client::{coordinator_url, HttpClient};
 use busfactory_devq::commands::worker_lines;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::reload::ReloadingClient;
@@ -38,6 +38,7 @@ async fn pool(dir: &Path, worker: &str) -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
@@ -200,6 +201,7 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         hosts_coordinator: false,
         load: None,
         labels: Vec::new(),
+        gpus: Default::default(),
         host: None,
         availability_reason: None,
         disk: None,
@@ -269,4 +271,20 @@ fn the_reason_comes_from_the_label_or_from_the_engines_setting() {
     );
     assert_eq!(availability_reason(Some("active"), &labelled), None);
     assert_eq!(availability_reason(None, &none), None);
+}
+
+#[test]
+fn a_named_coordinator_beats_the_environment_and_the_environment_beats_the_client_table() {
+    let mut config = DevqConfig::default();
+    config.client.url = "https://from-client:8787".into();
+    config.coordinators.insert("lab".into(), {
+        let mut lab = config.client.clone();
+        lab.url = "https://from-lab:8787".into();
+        lab
+    });
+    let env = Some("https://from-env:8787");
+    assert_eq!(coordinator_url(&config, env).0, "https://from-env:8787");
+    assert_eq!(coordinator_url(&config, None).0, "https://from-client:8787");
+    let named = config.select("lab").unwrap();
+    assert_eq!(coordinator_url(&named, env).0, "https://from-lab:8787");
 }

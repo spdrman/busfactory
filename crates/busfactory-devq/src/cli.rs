@@ -7,8 +7,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{Arch, JobId, JobState, Priority};
+use busfactory_devq_core::{DevqError, ErrorCode};
+use busfactory_devq_core::{JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -63,7 +65,9 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    #[command(
+        about = "One job, or with no job id the pool: queue, waits, workers and what binds first"
+    )]
     Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
@@ -98,7 +102,11 @@ pub enum Action {
     #[command(subcommand)]
     Artifacts(ArtifactsAction),
     /// Ask for a job to stop
-    Cancel { job: JobId },
+    Cancel {
+        job: JobId,
+        #[arg(long)]
+        force: bool,
+    },
     /// A new attempt of a finished job
     Retry {
         job: JobId,
@@ -110,6 +118,77 @@ pub enum Action {
     Workers,
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
+    /// Change the config file
+    #[command(subcommand)]
+    Config(ConfigAction),
+    /// Pick the host that takes the lab from the host inventory and what is free on each
+    LabHost {
+        /// The host inventory (TOML)
+        #[arg(long, value_name = "PATH")]
+        inventory: PathBuf,
+        /// Allow privileged containers on a host whose inventory entry does not agree to it
+        #[arg(long)]
+        privileged_ok: bool,
+        /// Print shell assignments for tools/devq-lab/up.sh
+        #[arg(long)]
+        env: bool,
+    },
+    /// Check that a backup restores: open a copy of it in a scratch directory and count the jobs
+    BackupDrill {
+        backup: PathBuf,
+        /// Where to open the copy (default: a temporary directory)
+        #[arg(long, value_name = "DIR")]
+        scratch: Option<PathBuf>,
+    },
+    /// Put a backup into a state directory; the files already there are kept as .superseded
+    BackupRestore { backup: PathBuf, state_dir: PathBuf },
+    /// When the last backup and the last passing drill were, and what is overdue
+    BackupStatus,
+    /// Move the coordinator to another host from the newest backup
+    Failover {
+        #[arg(long, value_name = "HOST")]
+        target_host: String,
+        /// The host to stop the coordinator on first
+        #[arg(long, value_name = "HOST")]
+        old_host: Option<String>,
+        #[arg(long, value_name = "UNIT", default_value = "devq-coordinator")]
+        unit: String,
+        /// The target's state directory
+        #[arg(long, value_name = "DIR")]
+        state_dir: String,
+        /// Where the backup is copied to on the target
+        #[arg(long, value_name = "DIR")]
+        restore_dir: String,
+        /// The address clients and workers use from now on
+        #[arg(long, value_name = "URL")]
+        new_url: String,
+        /// A file to write the new address to
+        #[arg(long, value_name = "FILE")]
+        pointer_file: Option<String>,
+        /// Print the steps without running them
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// What the recorded durations say about the timeouts and the report wait
+    Tune,
+    /// Time each candidate volume for the coordinator's journal and say which one to use
+    DiskProbe {
+        /// A volume to time (repeatable; default the disks mounted here)
+        #[arg(long = "volume", value_name = "PATH")]
+        volumes: Vec<PathBuf>,
+        /// Image with python3 for the throw-away probe container
+        #[arg(long, value_name = "IMAGE")]
+        image: Option<String>,
+        /// Write and fsync rounds per volume
+        #[arg(long, value_name = "N", default_value_t = 300)]
+        rounds: usize,
+        /// The docker command to use, e.g. "ssh nas docker"
+        #[arg(long, value_name = "COMMAND")]
+        docker: Option<String>,
+        /// The iSCSI target config (JSON) whose backing files count as users of a volume
+        #[arg(long, value_name = "PATH")]
+        iscsi_config: Option<PathBuf>,
+    },
     #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
     Probe {
         #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
@@ -118,7 +197,17 @@ pub enum Action {
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
+        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees")]
+        gpu_image: Option<String>,
+        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
+        gpu_expect: u32,
     },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// Write one client setting: client.url, client.token_file or client.ca_file
+    Set { key: String, value: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -160,9 +249,9 @@ pub struct JobArgs {
     #[arg(
         long,
         value_name = "ARCH",
-        help = "amd64 or arm64 (default: what the image alias is built for)"
+        help = "amd64, arm64 or any (default: what the image alias is built for)"
     )]
-    pub platform: Option<Arch>,
+    pub platform: Option<PlatformChoice>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
@@ -188,6 +277,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// GPUs to reserve, e.g. 1
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub gpus: u32,
     /// A label the worker must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,
@@ -229,6 +321,13 @@ pub struct JobArgs {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PlatformChoice {
+    Amd64,
+    Arm64,
+    Any,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum RegisterMode {
     Required,
     Optional,
@@ -238,6 +337,13 @@ pub enum RegisterMode {
 /// for the rest of the command.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> DevqCli {
     DevqCli::parse_from(std::iter::once(OsString::from("busfactory --devq")).chain(args))
+}
+
+fn invalid_write(path: &Path, e: std::io::Error) -> DevqError {
+    DevqError::new(
+        ErrorCode::InvalidConfig,
+        format!("cannot write {}: {e}", path.display()),
+    )
 }
 
 /// Says that `what` has no body in this build.
@@ -257,6 +363,60 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(Action::Config(ConfigAction::Set { key, value })) => {
+            let path = busfactory_devq_core::config::discover(cli.config.as_deref())
+                .or_else(|| {
+                    let home = std::env::var_os("XDG_CONFIG_HOME")
+                        .map(PathBuf::from)
+                        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+                    Some(home.join("devq").join("config.toml"))
+                })
+                .unwrap_or_else(|| PathBuf::from("config.toml"));
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let written = DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
+                }
+                std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
+            });
+            match written {
+                Ok(()) => {
+                    println!("{key} is set in {}", path.display());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("devq: {}", e.message);
+                    exit::VALIDATION
+                }
+            }
+        }
+        Some(
+            action @ (Action::BackupDrill { .. }
+            | Action::BackupRestore { .. }
+            | Action::BackupStatus
+            | Action::Failover { .. }),
+        ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::LabHost {
+            inventory,
+            privileged_ok,
+            env,
+        }) => crate::lab_hosts::run(&inventory, privileged_ok, env, cli.json),
+        Some(Action::DiskProbe {
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        }) => crate::disk_probe::run(
+            cli.config.as_deref(),
+            cli.json,
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        ),
         Some(action) => crate::commands::run(
             action,
             cli.config.as_deref(),

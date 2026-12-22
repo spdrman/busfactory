@@ -7,7 +7,8 @@ use std::path::Path;
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, QueueResponse,
+    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    QueueResponse,
     RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use crate::error::DevqError;
@@ -49,6 +50,8 @@ pub trait DevqClient: Send + Sync {
 
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError>;
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError>;
+
     async fn retry(
         &self,
         job: JobId,
@@ -58,6 +61,7 @@ pub trait DevqClient: Send + Sync {
     async fn workers(&self) -> Result<WorkersResponse, DevqError>;
 
     async fn queue(&self) -> Result<QueueResponse, DevqError>;
+    async fn images(&self) -> Result<ImagesResponse, DevqError>;
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError>;
 

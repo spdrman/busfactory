@@ -42,6 +42,7 @@ fn pool_with(change: impl FnOnce(&mut DevqConfig)) -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     config.nodes.insert(
@@ -85,8 +86,9 @@ impl Pool {
     }
 
     async fn tick(&self) {
-        self.coordinator.reconcile().await.unwrap();
-        self.coordinator.reconcile().await.unwrap();
+        for _ in 0..3 {
+            self.coordinator.reconcile().await.unwrap();
+        }
     }
 }
 
@@ -240,6 +242,8 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
             image: None,
             disk: Some("10GiB".into()),
             requires: Vec::new(),
+            caches: Vec::new(),
+            gpus: 0,
         },
     );
     config.images.insert(
@@ -247,6 +251,7 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let spec = |disk: Option<&str>| JobSpec {

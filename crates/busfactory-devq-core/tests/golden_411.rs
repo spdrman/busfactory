@@ -70,6 +70,7 @@ fn request() -> JobRequest {
         priority: Priority::Normal,
         disk_bytes: None,
         requires: Vec::new(),
+        gpus: 0,
         reserve_memory_bytes: None,
     }
 }
@@ -174,6 +175,7 @@ fn api_bodies() {
             job_id: job_id(),
             attempt_id: attempt_id(),
             attempt_number: 2,
+            previous_attempt_id: attempt_id(),
             previous_outcome_unknown: true,
         },
     );
@@ -197,6 +199,7 @@ fn api_bodies() {
                 availability_reason: None,
                 disk: None,
                 labels: Vec::new(),
+                gpus: Default::default(),
                 guard: None,
                 held_back: None,
                 hosts_coordinator: false,
@@ -251,6 +254,7 @@ fn runner_protocol_and_snapshot() {
             cpu_usec: None,
             message: None,
             collection_error: None,
+            cache: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![

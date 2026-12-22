@@ -12,6 +12,15 @@ pub enum Arch {
     Arm64,
 }
 
+impl Arch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Arch::Amd64 => "amd64",
+            Arch::Arm64 => "arm64",
+        }
+    }
+}
+
 impl std::str::FromStr for Arch {
     type Err = String;
 
@@ -45,6 +54,14 @@ pub struct NodeLoad {
     pub io_pct: u32,
     pub memory_pct: u32,
     pub load1_x100: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadReport {
+    #[serde(flatten)]
+    pub load: NodeLoad,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuProbe>,
 }
 
 impl NodeLoad {
@@ -85,6 +102,8 @@ pub struct WorkerInfo {
     pub observed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Gpus::is_none")]
+    pub gpus: Gpus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,6 +170,57 @@ pub fn availability_reason(
     )
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Gpus {
+    pub total: u32,
+    pub reserved: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unhealthy: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GpuProbe {
+    pub cards: Vec<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+pub fn parse_cards(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.starts_with("GPU "))
+        .filter_map(|line| {
+            let rest = &line[line.find("(UUID: ")? + "(UUID: ".len()..];
+            Some(rest[..rest.find(')')?].to_string())
+        })
+        .collect()
+}
+
+impl GpuProbe {
+    pub fn from_query(output: Result<String, String>, expected: u32) -> Self {
+        match output {
+            Err(error) => Self {
+                cards: Vec::new(),
+                error: Some(error),
+            },
+            Ok(text) => {
+                let cards = parse_cards(&text);
+                let error = (cards.len() < expected as usize).then(|| {
+                    format!("the card query listed {} of {expected} cards", cards.len())
+                });
+                Self { cards, error }
+            }
+        }
+    }
+}
+
+impl Gpus {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl WorkerInfo {
     pub fn display_name(&self) -> &str {
         self.host.as_deref().unwrap_or(&self.hostname)
@@ -179,10 +249,12 @@ impl WorkerInfo {
         want: &ResourceRequest,
         platform: Platform,
         requires: &[String],
+        gpus: u32,
     ) -> bool {
         self.eligible
             && self.platform == platform
             && want.fits(&self.total)
+            && self.gpus.total >= gpus
             && self.missing(requires).next().is_none()
     }
 

@@ -163,6 +163,27 @@ async fn a_forged_or_borrowed_runner_credential_stores_nothing() {
 }
 
 #[tokio::test]
+async fn only_an_operator_may_report_a_gpu_probe_with_the_load() {
+    let pool = pool_with(&[("a", size(2, 8))], |_| {});
+    let address = pool.serve().await;
+    let body = br#"{"cpu_pct":1,"io_pct":1,"memory_pct":1,"load1_x100":10,"gpu":{"cards":[],"error":"driver gone"}}"#;
+    let unhealthy = || async {
+        pool.coordinator.reconcile().await.unwrap();
+        pool.coordinator.workers().await.workers[0].gpus.unhealthy.clone()
+    };
+    for who in ["alice", "bob"] {
+        let (status, _) = raw(address, "POST", "/v1/workers/a/load", Some(&token(who)), body).await;
+        assert_eq!(status, 403, "{who}");
+    }
+    let (status, _) = raw(address, "POST", "/v1/workers/a/load", None, body).await;
+    assert_eq!(status, 401);
+    assert_eq!(unhealthy().await, None);
+    let (status, _) = raw(address, "POST", "/v1/workers/a/load", Some(&token("op")), body).await;
+    assert_eq!(status, 200);
+    assert_eq!(unhealthy().await.as_deref(), Some("driver gone"));
+}
+
+#[tokio::test]
 async fn paths_that_climb_get_nothing_and_leave_nothing() {
     let pool = pool();
     let address = pool.serve().await;

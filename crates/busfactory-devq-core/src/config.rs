@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
@@ -16,7 +17,7 @@ use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PID
 use crate::resources::{
     format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
-use crate::worker::{NodeLoad, Platform, WorkerInfo};
+use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -37,6 +38,8 @@ pub struct DevqConfig {
     pub coordinators: BTreeMap<String, Client>,
         #[serde(skip)]
     pub source: Option<PathBuf>,
+    #[serde(skip)]
+    pub chosen: Option<String>,
     pub nodes: BTreeMap<String, Node>,
 }
 
@@ -45,6 +48,7 @@ pub struct DevqConfig {
 pub struct Node {
     pub labels: Vec<String>,
     pub disk: Option<String>,
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +57,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_jobs_per_project: u32,
@@ -81,6 +86,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_jobs_per_project: 500,
@@ -108,6 +114,11 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub public_url: Option<String>,
+    pub backup: Option<Backup>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -118,6 +129,33 @@ pub struct Reserve {
     pub memory: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
+}
+
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -128,6 +166,11 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            public_url: None,
+            backup: None,
+            report_wait_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
             reserve: None,
         }
     }
@@ -169,6 +212,9 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -188,6 +234,9 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -213,16 +262,36 @@ pub struct Profile {
     #[serde(default)]
     pub disk: Option<String>,
     #[serde(default)]
+    pub caches: Vec<String>,
+    #[serde(default)]
     pub requires: Vec<String>,
+    #[serde(default)]
+    pub gpus: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Image {
-    /// `repository@sha256:<digest>`; tags are refused.
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
+}
+
+pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> DevqError {
+    let known: Vec<&str> = approved.keys().map(String::as_str).collect();
+    DevqError::new(
+        ErrorCode::UnknownImageAlias,
+        format!(
+            "unknown image alias {alias:?}; this pool approves: {}",
+            if known.is_empty() {
+                "none (add [images.<alias>])".to_string()
+            } else {
+                known.join(", ")
+            }
+        ),
+    )
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -264,6 +333,7 @@ pub struct JobSpec {
     pub agent: Option<String>,
     pub priority: Priority,
     pub requires: Vec<String>,
+    pub gpus: u32,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -354,6 +424,36 @@ impl DevqConfig {
         Ok(config)
     }
 
+    pub fn with_client_setting(text: &str, key: &str, value: &str) -> Result<String, DevqError> {
+        let field = key
+            .strip_prefix("client.")
+            .filter(|field| ["url", "token_file", "ca_file"].contains(field))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key:?} is not a setting this command writes; use client.url, client.token_file or client.ca_file"
+                ))
+            })?;
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+        if field == "url"
+            && !value.starts_with("https://")
+            && !loopback.iter().any(|l| value.starts_with(l))
+        {
+            return Err(invalid(format!(
+                "client.url {value:?} must be https, so your token is not sent in the clear"
+            )));
+        }
+        let mut table: toml::Table = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        table
+            .entry("client")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("client is not a table".into()))?
+            .insert(field.into(), toml::Value::String(value.into()));
+        let written = toml::to_string(&table).map_err(|e| invalid(e.to_string()))?;
+        Self::parse(&written)?;
+        Ok(written)
+    }
+
     /// Reads the file, or the defaults when there is none.
     pub fn load(path: Option<&Path>) -> Result<Self, DevqError> {
         let Some(path) = path else {
@@ -382,6 +482,7 @@ impl DevqConfig {
         })?;
         Ok(Self {
             client: chosen.clone(),
+            chosen: Some(name.to_string()),
             ..self.clone()
         })
     }
@@ -410,6 +511,17 @@ impl DevqConfig {
                 "pool.node_label {:?} must be `key=value`",
                 self.pool.node_label
             )));
+        }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
         }
         if self.pool.max_outstanding_services == 0
             || self.pool.max_accepted_jobs == 0
@@ -444,6 +556,14 @@ impl DevqConfig {
                 )));
             }
         }
+        if let Some(url) = &self.server.public_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.public_url {url:?} must be https, so a client does not move its token to a plain address"
+                )));
+            }
+        }
         self.server_reserve()?;
         let overcommit = self.pool.max_memory_overcommit;
         if !overcommit.is_finite() || overcommit < 1.0 {
@@ -475,6 +595,8 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0
@@ -525,6 +647,16 @@ impl DevqConfig {
             if let Some(disk) = &profile.disk {
                 parse_bytes(disk).map_err(at)?;
             }
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
             if let Some(reserve) = &profile.reserve_memory {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
@@ -574,7 +706,9 @@ impl DevqConfig {
                 execution_timeout_seconds: minutes * 60,
                 image: None,
                 disk: None,
+                caches: Vec::new(),
                 requires: Vec::new(),
+                gpus: 0,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -711,6 +845,7 @@ impl DevqConfig {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -721,30 +856,56 @@ impl DevqConfig {
         Ok(request)
     }
 
+    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        let key = spec.idempotency_key.clone();
+        let first = self.request(spec)?;
+        let family = first.image.clone();
+        let mut found: Vec<(String, Platform)> = Vec::new();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            let suffixed = format!("{family}-{}", arch.as_str());
+            let alias = [suffixed, family.clone()]
+                .into_iter()
+                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
+            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
+                found.push((alias, Platform { arch }));
+            }
+        }
+        if found.len() < 2 {
+            return Ok(vec![first]);
+        }
+        found
+            .into_iter()
+            .map(|(image, platform)| {
+                let mut request = first.clone();
+                request.image = image;
+                request.platform = platform;
+                request.idempotency_key = match &key {
+                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
+                    None => JobId::new().to_string(),
+                };
+                request.check()?;
+                Ok(request)
+            })
+            .collect()
+    }
+
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
-        let image = self.images.get(&request.image).ok_or_else(|| {
-            let known: Vec<&str> = self.images.keys().map(String::as_str).collect();
-            DevqError::new(
-                ErrorCode::UnknownImageAlias,
-                format!(
-                    "unknown image alias {:?}; this pool approves: {}",
-                    request.image,
-                    if known.is_empty() {
-                        "none (add [images.<alias>])".to_string()
-                    } else {
-                        known.join(", ")
-                    }
-                ),
-            )
-        })?;
+        let image = self
+            .images
+            .get(&request.image)
+            .ok_or_else(|| unknown_image_alias(&request.image, &self.images))?;
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {:?}, the job asks for {:?}",
-                    request.image, image.platform.arch, request.platform.arch
+                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    request.image,
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str(),
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str()
                 ),
             ));
         }

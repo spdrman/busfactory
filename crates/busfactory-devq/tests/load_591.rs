@@ -78,7 +78,8 @@ async fn a_reading_that_has_gone_stale_is_ignored() {
 async fn a_probe_reports_its_nodes_load_over_http() {
     let rig = rig().await;
     rig.tick().await;
-    rig.client().report_load("w1", &BUSY).await.unwrap();
+    rig.client().report_load("w1", &BUSY, None).await.unwrap();
+    rig.tick().await;
     let workers = rig.coordinator.workers().await.workers;
     assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
 }
@@ -123,9 +124,10 @@ async fn a_probe_reads_proc_and_reports_once() {
     std::fs::write(proc.path().join("pressure/cpu"), calm).unwrap();
     std::fs::write(proc.path().join("pressure/memory"), calm).unwrap();
     std::fs::write(proc.path().join("loadavg"), "49.00 40.00 30.00 5/400 99\n").unwrap();
-    let code = probe(&rig.client(), "w1", proc.path(), 10, true)
+    let code = probe(&rig.client(), "w1", proc.path(), 10, true, None)
         .await
         .unwrap();
+    rig.tick().await;
     assert_eq!(code, 0);
     let workers = rig.coordinator.workers().await.workers;
     assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
@@ -136,7 +138,7 @@ async fn a_probe_reads_proc_and_reports_once() {
 async fn a_probe_without_proc_says_so() {
     let rig = rig().await;
     let nothing = tempfile::tempdir().unwrap();
-    let error = probe(&rig.client(), "w1", nothing.path(), 10, true)
+    let error = probe(&rig.client(), "w1", nothing.path(), 10, true, None)
         .await
         .unwrap_err();
     assert!(error.message.contains("pressure"), "{}", error.message);
