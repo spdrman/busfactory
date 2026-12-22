@@ -254,6 +254,9 @@ impl DevqClient for Counting {
         self.logs.fetch_add(1, Ordering::SeqCst);
         self.inner.logs(job, cursor, max_bytes).await
     }
+    async fn pool_status(&self) -> Result<busfactory_devq_core::api::PoolStatus, DevqError> {
+        self.inner.pool_status().await
+    }
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         self.inner.cancel(job).await
     }
