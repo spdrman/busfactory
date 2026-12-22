@@ -64,11 +64,15 @@ fn job(
             started_at_ms: worker.map(|_| created + 5_000),
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
         },
         request,
         principal: "local".into(),
         created_at_ms: created,
         updated_at_ms: created,
+        hint: None,
+        placement: None,
     }
 }
 
@@ -88,6 +92,11 @@ fn worker(
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        labels: Vec::new(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 
@@ -475,4 +484,29 @@ fn a_pool_with_nothing_degraded_has_no_banner_599() {
     let mut r = open((120, 40), Theme::recording());
     show(&mut r, pool());
     assert!(!r.text().contains("POOL DEGRADED"));
+fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
+        total: res(cpu, kib),
+        ..worker(id, host, Availability::Ready, Some(reserved))
+    };
+    p.workers.workers = vec![
+        sized("w1", "mars", "8", "28504420KiB", res("4", "26GiB")),
+        sized("w2", "higara", "8", "28444264KiB", res("1", "6MiB")),
+        sized("w3", "colima", "4", "8026004KiB", res("0.5", "6144KiB")),
+    ];
+    show(&mut r, p);
+    let text = r.text();
+    assert!(!text.contains("KiB"), "KiB on screen:\n{text}");
+    assert!(!text.contains("MiB"), "MiB on screen:\n{text}");
+    assert!(!text.contains("0B"), "0B on screen:\n{text}");
+    for want in [
+        "eligible 20 cpu 62GiB on 3 of 3 workers",
+        "26GiB/27GiB",
+        "0GiB/27GiB",
+        "0GiB/8GiB",
+    ] {
+        assert!(text.contains(want), "{want:?} is not on screen:\n{text}");
+    }
 }

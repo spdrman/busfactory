@@ -58,6 +58,11 @@ fn worker(id: &str, total: ResourceRequest) -> WorkerInfo {
         total,
         reserved: None,
         observed_at_ms: 0,
+        labels: Vec::new(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 
@@ -87,6 +92,7 @@ fn service() -> ServiceSpec {
         platform: Platform::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
@@ -133,6 +139,7 @@ fn pool_with(workers: &[(&str, ResourceRequest)], change: impl FnOnce(&mut DevqC
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     change(&mut config);

@@ -45,6 +45,7 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
         platform: Platform::default(),
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
@@ -251,6 +252,7 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
             Image {
                 reference: image(),
                 platform: Platform::default(),
+                toolchains: Vec::new(),
             },
         );
         Coordinator::open(

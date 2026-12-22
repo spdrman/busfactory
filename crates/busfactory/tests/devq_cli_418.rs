@@ -73,6 +73,7 @@ fn pool() -> Pool {
         Image {
             reference: image.clone(),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
@@ -259,6 +260,7 @@ impl Pool {
                     missing_artifacts: Vec::new(),
                     oom_killed: false,
                     peak_memory_bytes: None,
+                    cpu_usec: None,
                     message: None,
                     collection_error: None,
                 },

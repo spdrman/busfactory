@@ -7,6 +7,40 @@ use crate::id::{AttemptId, JobId};
 use crate::outcome::JobOutcome;
 use crate::request::JobRequest;
 use crate::state::JobState;
+use crate::worker::{Availability, Platform};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Blocker {
+    Cpu {
+        wanted_nano_cpus: u64,
+        free_nano_cpus: u64,
+    },
+    Memory {
+        wanted_bytes: u64,
+        free_bytes: u64,
+    },
+    Platform {
+        wanted: Platform,
+        node: Platform,
+    },
+    NotEligible,
+    NotReady {
+        availability: Availability,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NodeFit {
+    pub worker: String,
+    pub blockers: Vec<Blocker>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Placement {
+    pub queue_position: Option<u32>,
+    pub nodes: Vec<NodeFit>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AttemptStatus {
@@ -19,6 +53,10 @@ pub struct AttemptStatus {
     pub started_at_ms: Option<u64>,
     pub finished_at_ms: Option<u64>,
     pub outcome: Option<JobOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_usec: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -33,4 +71,8 @@ pub struct JobStatus {
     pub principal: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
 }

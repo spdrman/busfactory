@@ -76,6 +76,7 @@ impl Lab {
                     cwd: ".".into(),
                     env: BTreeMap::new(),
                     snapshot: snapshot.map(|(m, _)| m.digest()),
+                    extra_snapshots: BTreeMap::new(),
                     execution_timeout_seconds: timeout,
                     artifacts: Vec::new(),
                     max_log_bytes: 1 << 20,

@@ -46,6 +46,8 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    reserve: ResourceRequest,
+    manager_takes_jobs: bool,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -194,6 +196,25 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
+pub fn not_taking_jobs(manager_takes_jobs: bool, is_local: bool) -> Option<String> {
+    (!manager_takes_jobs && is_local)
+        .then(|| "pool.manager_takes_jobs is false and the coordinator runs here".to_string())
+}
+
+pub fn held_back(
+    guarded: ResourceRequest,
+    reserve: ResourceRequest,
+    is_local: bool,
+) -> ResourceRequest {
+    if !is_local {
+        return guarded;
+    }
+    ResourceRequest {
+        nano_cpus: guarded.nano_cpus.saturating_add(reserve.nano_cpus),
+        memory_bytes: guarded.memory_bytes.saturating_add(reserve.memory_bytes),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoolService {
     pub name: String,
@@ -212,7 +233,19 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            reserve: ResourceRequest::default(),
+            manager_takes_jobs: true,
         }
+    }
+
+    pub fn with_manager_takes_jobs(mut self, takes: bool) -> Self {
+        self.manager_takes_jobs = takes;
+        self
+    }
+
+    pub fn with_reserve(mut self, reserve: ResourceRequest) -> Self {
+        self.reserve = reserve;
+        self
     }
 
     async fn docker(&self) -> Result<&Docker, BackendError> {
@@ -413,6 +446,12 @@ impl SwarmBackend {
             .into_iter()
             .filter_map(|s| s.id)
             .collect();
+        let local_node = docker
+            .info()
+            .await
+            .map_err(unavailable("docker info"))?
+            .swarm
+            .and_then(|s| s.node_id);
         let tasks = self.tasks(None).await?;
         let now = SystemClock.now_ms();
         let (key, value) = &self.node_label;
@@ -465,6 +504,9 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
+                let guard_service = guarded;
+                let is_local = local_node.as_ref() == Some(&id);
+                let guarded = held_back(guard_service, self.reserve, is_local);
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
                         .and_then(|t| u64::try_from(t).ok())
@@ -484,6 +526,7 @@ impl SwarmBackend {
                 if arch.is_none() {
                     why.push("unsupported CPU architecture".to_string());
                 }
+                why.extend(not_taking_jobs(self.manager_takes_jobs, is_local));
                 let worker = WorkerInfo {
                     hostname: description.hostname.unwrap_or_default(),
                     platform: Platform {
@@ -498,6 +541,11 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    labels: Vec::new(),
+                    load: None,
+                    held_back: None,
+                    guard: Some(guard_service),
+                    hosts_coordinator: is_local,
                     id,
                 };
                 Some((worker, why))
@@ -642,6 +690,9 @@ impl Backend for SwarmBackend {
         ) else {
             return Err(rejected("the resource request is out of range"));
         };
+        let Ok(reserved_memory) = i64::try_from(spec.reservation().memory_bytes) else {
+            return Err(rejected("the resource request is out of range"));
+        };
         let labels: HashMap<String, String> = spec.labels().into_iter().collect();
         let mut container_labels = labels.clone();
         container_labels.insert(LABEL_SERVICE.into(), name.clone());
@@ -681,7 +732,7 @@ impl Backend for SwarmBackend {
                     }),
                     reservations: Some(ResourceObject {
                         nano_cpus: Some(nano_cpus),
-                        memory_bytes: Some(memory),
+                        memory_bytes: Some(reserved_memory),
                         ..Default::default()
                     }),
                     // Without this a job gets as much swap again as its memory limit.

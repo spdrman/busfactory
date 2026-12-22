@@ -46,8 +46,8 @@ impl State {
             .filter(|s| s.worker.as_deref() == Some(worker))
             .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
-                nano_cpus: sum.nano_cpus + s.spec.resources.nano_cpus,
-                memory_bytes: sum.memory_bytes + s.spec.resources.memory_bytes,
+                nano_cpus: sum.nano_cpus + s.spec.reservation().nano_cpus,
+                memory_bytes: sum.memory_bytes + s.spec.reservation().memory_bytes,
             })
     }
 
@@ -61,7 +61,7 @@ impl State {
         for name in pending {
             let (want, platform) = {
                 let s = &self.services[&name].spec;
-                (s.resources, s.platform)
+                (s.reservation(), s.platform)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -72,7 +72,7 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform))
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[]))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
@@ -158,6 +158,11 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            labels: Vec::new(),
+            guard: None,
+            held_back: None,
+            hosts_coordinator: false,
+            load: None,
         });
         state.place();
     }
@@ -168,6 +173,12 @@ impl FakeBackend {
 
     pub fn set_removals_fail(&self, fail: bool) {
         self.lock().removals_fail = fail;
+    }
+
+    pub fn add_worker_info(&self, worker: WorkerInfo) {
+        let mut state = self.lock();
+        state.workers.push(worker);
+        state.place();
     }
 
     pub fn set_unavailable(&self, unavailable: bool) {

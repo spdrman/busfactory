@@ -14,6 +14,7 @@ use busfactory_devq_core::report::{
     artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
     MAX_ARTIFACT_FILES, URL_ENV,
 };
+use busfactory_devq_core::request::is_env_name;
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
 use sha2::{Digest, Sha256};
@@ -88,6 +89,7 @@ pub async fn attempt() -> Result<u8, String> {
             .collect(),
         oom_killed: false,
         peak_memory_bytes: None,
+        cpu_usec: None,
         message: None,
         collection_error: None,
     };
@@ -107,6 +109,7 @@ pub async fn attempt() -> Result<u8, String> {
         }
         Some(Ok(())) => {
             let oom_before = oom_kills();
+            let cpu_before = cpu_usec();
             match spawn(&manifest, &dir, &source) {
                 Err(message) => {
                     report.termination = Termination::SpawnFailed;
@@ -164,6 +167,9 @@ pub async fn attempt() -> Result<u8, String> {
             }
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
+            report.cpu_usec = cpu_usec()
+                .zip(cpu_before)
+                .map(|(after, before)| after.saturating_sub(before));
             // Not after a stop from outside: there is no time left to send anything.
             if matches!(
                 report.termination,
@@ -212,23 +218,52 @@ async fn fetch_source(
     dir: &Path,
     source: &Path,
 ) -> Result<(), Unready> {
-    let Some(digest) = manifest.snapshot.clone() else {
-        return std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()));
-    };
+    match manifest.snapshot.clone() {
+        Some(digest) => fetch_tree(coordinator, "snapshot", digest, dir, source).await?,
+        None => std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?,
+    }
+    for (name, digest) in &manifest.extra_snapshots {
+        if !is_env_name(name) {
+            return Err(Unready::Invalid(format!("{name:?} cannot name a tree")));
+        }
+        let target = extra_tree(dir, name);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
+        }
+        let path = format!("snapshot/extra/{name}");
+        fetch_tree(coordinator, &path, digest.clone(), dir, &target).await?;
+    }
+    Ok(())
+}
+
+fn extra_tree(dir: &Path, name: &str) -> PathBuf {
+    dir.join("extra").join(name)
+}
+
+async fn fetch_tree(
+    coordinator: &Coordinator,
+    path: &str,
+    digest: String,
+    dir: &Path,
+    target: &Path,
+) -> Result<(), Unready> {
     let limits = SnapshotLimits::default();
     let files: SnapshotManifest = coordinator
-        .get("snapshot/manifest")
+        .get(&format!("{path}/manifest"))
         .await
         .map_err(Unready::Unavailable)?;
     let archive = dir.join("snapshot.tar.zst");
-    // Room for tar headers and for content that does not compress.
     coordinator
-        .download("snapshot/archive", &archive, limits.max_bytes + (256 << 20))
+        .download(
+            &format!("{path}/archive"),
+            &archive,
+            limits.max_bytes + (256 << 20),
+        )
         .await
         .map_err(Unready::Unavailable)?;
-    let source = source.to_path_buf();
+    let target = target.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let result = unpack(&archive, &files, &digest, Some(&source), &limits);
+        let result = unpack(&archive, &files, &digest, Some(&target), &limits);
         let _ = std::fs::remove_file(&archive);
         result
     })
@@ -259,6 +294,12 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
         .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
+        .envs(
+            manifest
+                .extra_snapshots
+                .keys()
+                .map(|name| (name, extra_tree(dir, name))),
+        )
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -524,6 +565,18 @@ fn peak_memory() -> Option<u64> {
     let path = std::env::var_os("DEVQ_MEMORY_PEAK")
         .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn cpu_usec() -> Option<u64> {
+    let path =
+        std::env::var_os("DEVQ_CPU_STAT").unwrap_or_else(|| "/sys/fs/cgroup/cpu.stat".into());
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("usage_usec "))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn now_ms() -> u64 {

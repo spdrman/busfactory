@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use busfactory_devq_core::api::{
-    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
@@ -21,11 +21,13 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{LogChunk, Termination};
-use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
+use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
-    JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
+    AttemptId, Availability, Blocker, DevqError, ErrorCode, JobId, JobOutcome, JobRequest,
+    JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
+    WorkerInfo,
 };
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
@@ -47,8 +49,8 @@ pub struct Coordinator {
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
-    /// Bumped on every journalled change, for waiters.
-    changed: watch::Sender<u64>,
+    changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
+    live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
     /// One reconciliation at a time.
@@ -56,6 +58,8 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
@@ -70,6 +74,29 @@ pub struct Coordinator {
     last_restore_ms: Mutex<HashMap<String, u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
+}
+
+const LOAD_TTL_MS: u64 = 60_000;
+const SAMPLE_WINDOW: usize = 20;
+const HINT_AFTER: usize = 3;
+const DERIVE_AFTER: usize = 10;
+const RESERVE_MARGIN: f64 = 1.25;
+
+fn p95(peaks: &[u64]) -> u64 {
+    let mut sorted = peaks.to_vec();
+    sorted.sort_unstable();
+    sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
+}
+
+fn hint_from(peaks: &[u64], request: &JobRequest) -> Option<String> {
+    (peaks.len() >= HINT_AFTER).then(|| {
+        format!(
+            "jobs like this peaked at {} over the last {} runs, the request reserves {}",
+            format_bytes(p95(peaks)),
+            peaks.len(),
+            format_bytes(request.reservation().memory_bytes)
+        )
+    })
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,6 +138,23 @@ fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DevqErr
         ));
     }
     Ok(record)
+}
+
+#[derive(Clone)]
+pub struct Told {
+    pub state: Option<(JobState, u32)>,
+    pub cursor: u64,
+    pub ended: bool,
+}
+
+fn check_job_count(jobs: &[JobId]) -> Result<(), DevqError> {
+    if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+        ));
+    }
+    Ok(())
 }
 
 fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DevqError> {
@@ -170,6 +214,7 @@ impl Coordinator {
             )?);
         }
         let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        let reader = store::open_reader(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
         for left in std::fs::read_dir(dir.join("staging"))
             .into_iter()
@@ -199,11 +244,14 @@ impl Coordinator {
             backend,
             clock,
             db: Mutex::new(db),
-            changed: watch::Sender::new(0),
+            changed: Mutex::default(),
+            live: Mutex::default(),
             wake: Notify::new(),
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            loads: Mutex::default(),
+            reader: Mutex::new(reader),
             expiring: Default::default(),
             removal_failures: AtomicU64::new(0),
             last_pass_ms: Mutex::new(None),
@@ -232,8 +280,25 @@ impl Coordinator {
         }
     }
 
-    fn touched(&self) {
-        self.changed.send_modify(|n| *n += 1);
+    fn watch(&self, job: JobId) -> watch::Receiver<u64> {
+        let mut channels = lock(&self.changed);
+        channels.retain(|_, channel| channel.receiver_count() > 0);
+        channels
+            .entry(job)
+            .or_insert_with(|| watch::Sender::new(0))
+            .subscribe()
+    }
+
+    fn touch(&self, job: JobId) {
+        if let Some(channel) = lock(&self.changed).get(&job) {
+            channel.send_modify(|n| *n += 1);
+        }
+    }
+
+    fn touch_all(&self) {
+        for channel in lock(&self.changed).values() {
+            channel.send_modify(|n| *n += 1);
+        }
     }
 
     /// Journals a move of an attempt if the transition table allows it from where it is now, which
@@ -293,7 +358,12 @@ impl Coordinator {
             )
             .map_err(internal)?;
         }
-        self.touched();
+        let job: String = db
+            .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .map_err(internal)?;
+        self.touch(job.parse::<JobId>()?);
         Ok(moves)
     }
 
@@ -330,7 +400,11 @@ impl Coordinator {
         if let Some(Record { job, .. }) =
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
-            if job.request != *request {
+            let mut stored = job.request.clone();
+            if request.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = None;
+            }
+            if stored != *request {
                 return Err(DevqError::new(
                     ErrorCode::IdempotencyConflict,
                     format!(
@@ -345,11 +419,16 @@ impl Coordinator {
                 state: job.state,
                 snapshot: job.request.snapshot,
                 deduplicated: true,
+                hint: None,
             });
         }
+        let peaks = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
+        let derived = self.derived_reserve(request, &peaks);
+        let request = derived.as_ref().unwrap_or(request);
         self.config.admit(request)?;
+        let hint = hint_from(&peaks, request);
         let tx = db.transaction().map_err(internal)?;
-        if let Some(digest) = &request.snapshot {
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
             if !snapshot_known(&tx, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotInvalid,
@@ -393,7 +472,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(SubmitResponse {
             job_id: job,
@@ -401,11 +480,61 @@ impl Coordinator {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
+            hint,
         })
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        Ok(owned(&lock(&self.db), who, job)?.job)
+        let db = lock(&self.reader);
+        let mut status = owned(&db, who, job)?.job;
+        if !status.state.is_terminal() {
+            let peaks =
+                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.hint = hint_from(&peaks, &status.request);
+        }
+        if matches!(
+            status.state,
+            JobState::Queued | JobState::Submitted | JobState::PendingCapacity
+        ) {
+            let queue_position = if status.state == JobState::Queued {
+                let mut queued = store::in_states(&db, &[JobState::Queued])?;
+                queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+                queued
+                    .iter()
+                    .position(|r| r.job.id == status.id)
+                    .and_then(|i| u32::try_from(i + 1).ok())
+            } else {
+                None
+            };
+            let nodes = lock(&self.seen_workers)
+                .iter()
+                .map(|w| node_fit(w, &status.request))
+                .collect();
+            status.placement = Some(Placement {
+                queue_position,
+                nodes,
+            });
+        }
+        Ok(status)
+    }
+
+    fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
+        let overcommit = self.config.pool.max_memory_overcommit;
+        if request.reserve_memory_bytes.is_some()
+            || request.profile.is_none()
+            || overcommit <= 1.0
+            || peaks.len() < DERIVE_AFTER
+        {
+            return None;
+        }
+        let limit = request.resources.memory_bytes;
+        let wanted = (p95(peaks) as f64 * RESERVE_MARGIN).ceil() as u64;
+        let floor = (limit as f64 / overcommit).ceil() as u64;
+        let reserve = wanted.max(floor);
+        (reserve < limit).then(|| JobRequest {
+            reserve_memory_bytes: Some(reserve),
+            ..request.clone()
+        })
     }
 
     pub fn list(&self, who: &Principal, query: &ListQuery) -> Result<ListPage, DevqError> {
@@ -414,13 +543,14 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&lock(&self.db), owner, query, limit + 1)?;
+        let mut jobs = store::list(&lock(&self.reader), owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
         Ok(ListPage {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
             observed_at_ms: self.clock.now_ms(),
+            workers: lock(&self.seen_workers).clone(),
         })
     }
 
@@ -431,7 +561,7 @@ impl Coordinator {
         job: JobId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DevqError> {
-        let mut changed = self.changed.subscribe();
+        let mut changed = self.watch(job);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
@@ -451,6 +581,173 @@ impl Coordinator {
         }
     }
 
+    pub async fn wait_change(
+        &self,
+        who: &Principal,
+        job: JobId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DevqError> {
+        let mut changed = self.watch(job);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        let (mut current, mut log) = self.pulse(who, job)?;
+        let seen = (current.state, current.attempt.id, log);
+        loop {
+            let terminal = current.state.is_settled();
+            let moved = (current.state, current.attempt.id, log) != seen;
+            if terminal || moved || tokio::time::Instant::now() >= deadline {
+                return Ok(WaitResponse {
+                    job: current,
+                    terminal,
+                });
+            }
+            let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
+            (current, log) = self.pulse(who, job)?;
+        }
+    }
+
+    fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DevqError> {
+        let db = lock(&self.db);
+        let record = owned(&db, who, job)?;
+        let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
+        let live = lock(&self.live).get(&job).copied().unwrap_or(0);
+        Ok((record.job, last.max(live)))
+    }
+
+    pub async fn wait_many(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        check_job_count(jobs)?;
+        let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            changed.iter_mut().for_each(watch::Receiver::mark_unchanged);
+            let waits = jobs
+                .iter()
+                .map(|&job| {
+                    let status = self.status(who, job)?;
+                    Ok(WaitResponse {
+                        terminal: status.state.is_settled(),
+                        job: status,
+                    })
+                })
+                .collect::<Result<Vec<_>, DevqError>>()?;
+            let done = if all {
+                waits.iter().all(|w| w.terminal)
+            } else {
+                waits.iter().any(|w| w.terminal)
+            };
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if done || tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok(WaitManyResponse { jobs: waits, done });
+            }
+        }
+    }
+
+    pub async fn events(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        seen: &mut [Told],
+        timeout_ms: u64,
+    ) -> Result<(Vec<JobEvent>, bool), DevqError> {
+        check_job_count(jobs)?;
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+            let mut events = Vec::new();
+            let mut again = false;
+            for (&job, seen) in jobs.iter().zip(seen.iter_mut()) {
+                if seen.ended {
+                    continue;
+                }
+                let status = self.status(who, job)?;
+                let now = (status.state, status.attempt.number);
+                if seen.state != Some(now) {
+                    if seen.state.is_some_and(|(_, number)| number != now.1) {
+                        seen.cursor = 0;
+                    }
+                    seen.state = Some(now);
+                    events.push(JobEvent::State {
+                        job: Box::new(status.clone()),
+                    });
+                }
+                loop {
+                    let page = self.logs(who, job, seen.cursor, MAX_LOG_PAGE_BYTES).await?;
+                    seen.cursor = page.next_cursor;
+                    let more = !page.chunks.is_empty();
+                    events.extend(
+                        page.chunks
+                            .into_iter()
+                            .map(|chunk| JobEvent::Log { job, chunk }),
+                    );
+                    if page.eof {
+                        if status.state.is_settled() {
+                            seen.ended = true;
+                            events.push(JobEvent::End { job });
+                        } else {
+                            again = true;
+                        }
+                        break;
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+            }
+            let finished = seen.iter().all(|s| s.ended);
+            if !events.is_empty() || finished {
+                return Ok((events, finished));
+            }
+            if again {
+                continue;
+            }
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok((events, false));
+            }
+        }
+    }
+
+    async fn watch_output(&self) {
+        if self.config.server.worker_url.is_some() {
+            return;
+        }
+        let watched: Vec<JobId> = lock(&self.changed)
+            .iter()
+            .filter(|(_, channel)| channel.receiver_count() > 0)
+            .map(|(&job, _)| job)
+            .collect();
+        lock(&self.live).retain(|job, _| watched.contains(job));
+        for job in watched {
+            let record = {
+                let db = lock(&self.db);
+                store::job(&db, job)
+            };
+            let Ok(Some(record)) = record else { continue };
+            if !record.confirmed || record.job.state.is_settled() {
+                continue;
+            }
+            let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
+            let Ok((chunks, _)) = self.output(&name).await else {
+                continue;
+            };
+            let end = chunks.last().map_or(0, |c| c.seq);
+            let before = lock(&self.live).insert(job, end).unwrap_or(0);
+            if end > before {
+                self.touch(job);
+            }
+        }
+    }
+
     /// Output of the latest attempt after `cursor`, from the journal. A pool without runners has
     /// nothing there before collection, so until then the engine's own copy is read.
     pub async fn logs(
@@ -462,7 +759,7 @@ impl Coordinator {
     ) -> Result<LogPage, DevqError> {
         let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
         let (record, (mut page, mut end, mut truncated)) = {
-            let db = lock(&self.db);
+            let db = lock(&self.reader);
             let record = owned(&db, who, job)?;
             let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
             (record, kept)
@@ -571,7 +868,12 @@ impl Coordinator {
                 format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
-        if let Some(digest) = &status.request.snapshot {
+        let digests = status
+            .request
+            .snapshot
+            .iter()
+            .chain(status.request.extra_snapshots.values());
+        for digest in digests {
             if !snapshot_known(&db, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotExpired,
@@ -595,7 +897,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(RetryResponse {
             job_id: job,
@@ -615,6 +917,19 @@ impl Coordinator {
         }
     }
 
+    async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        let mut workers = self.with_loads(self.backend.workers().await?);
+        for w in &mut workers {
+            let declared = self
+                .config
+                .nodes
+                .get(&w.hostname)
+                .or_else(|| self.config.nodes.get(&w.id));
+            w.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+        }
+        Ok(workers)
+    }
+
     pub async fn pool_status(&self) -> PoolStatus {
         let reply = self.workers().await;
         let now = self.clock.now_ms();
@@ -630,8 +945,28 @@ impl Coordinator {
     }
 
     /// What the backend says now, else the last list it gave, marked unhealthy.
+    pub fn report_load(&self, node: &str, load: NodeLoad) {
+        lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
+    }
+
+    fn with_loads(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
+        let now = self.clock.now_ms();
+        let loads = lock(&self.loads);
+        for worker in &mut workers {
+            let fresh = loads
+                .get(&worker.id)
+                .filter(|(_, at)| now.saturating_sub(*at) <= LOAD_TTL_MS);
+            worker.load = fresh.map(|(load, _)| *load);
+            worker.held_back = worker
+                .load
+                .as_ref()
+                .and_then(|load| self.config.pool.holds_back(load));
+        }
+        workers
+    }
+
     pub async fn workers(&self) -> WorkersResponse {
-        let (workers, backend_error) = match self.backend.workers().await {
+        let (workers, backend_error) = match self.pool_workers().await {
             Ok(workers) => {
                 *lock(&self.seen_workers) = workers.clone();
                 if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
@@ -703,7 +1038,7 @@ impl Coordinator {
     }
 
     pub fn has_snapshot(&self, digest: &str) -> Result<bool, DevqError> {
-        snapshot_known(&lock(&self.db), digest)
+        snapshot_known(&lock(&self.reader), digest)
     }
 
     /// Where uploads are written before [`Self::stage`] takes them.
@@ -730,7 +1065,6 @@ impl Coordinator {
         self.workers().await;
     }
 
-    /// One pass: expire, follow what was submitted, tidy up, then submit more.
     async fn pass(&self) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
         let health = self.backend.health().await;
@@ -739,7 +1073,7 @@ impl Coordinator {
             let now = health.as_ref().err().map(|e| e.message.clone());
             if *error != now {
                 *error = now;
-                self.touched();
+                self.touch_all();
             }
         }
         self.expire_queued()?;
@@ -751,6 +1085,9 @@ impl Coordinator {
         if health.is_err() {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
+        }
+        if let Ok(workers) = self.backend.workers().await {
+            *lock(&self.seen_workers) = workers;
         }
         self.watch_membership().await;
         let outstanding: Vec<JobState> = JobState::ALL
@@ -778,6 +1115,7 @@ impl Coordinator {
         }
         self.sweep().await?;
         self.watch_pool_pass().await;
+        self.watch_output().await;
         self.dispatch().await
     }
 
@@ -1030,7 +1368,7 @@ impl Coordinator {
                 return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                let workers = self.backend.workers().await.map_err(backend_error)?;
+                let workers = self.pool_workers().await.map_err(backend_error)?;
                 if let Some(message) = never_fits(&workers, &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
@@ -1143,7 +1481,7 @@ impl Coordinator {
             tx.commit().map_err(internal)?;
         }
         self.drop_unlisted_blobs(&id)?;
-        self.touched();
+        self.touch(job.id);
         self.backend.remove(name).await.map_err(backend_error)
     }
 
@@ -1190,6 +1528,8 @@ impl Coordinator {
     async fn dispatch(&self) -> Result<(), DevqError> {
         struct Node {
             id: String,
+            name: String,
+            labels: Vec<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -1218,7 +1558,7 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let workers = self.backend.workers().await.map_err(backend_error)?;
+        let workers = self.pool_workers().await.map_err(backend_error)?;
         *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
@@ -1230,9 +1570,20 @@ impl Coordinator {
                 .unwrap_or(now)
                 .saturating_add(limit.saturating_mul(1000))
         };
+        let held_back: Vec<String> = workers
+            .iter()
+            .filter(|w| w.eligible)
+            .filter_map(|w| {
+                w.held_back
+                    .as_ref()
+                    .map(|why| format!("{} {why}", w.hostname))
+            })
+            .collect();
         let mut nodes: Vec<Node> = workers
             .iter()
-            .filter(|w| w.eligible && w.availability == Availability::Ready)
+            .filter(|w| {
+                w.eligible && w.availability == Availability::Ready && w.held_back.is_none()
+            })
             .map(|w| {
                 let here: Vec<&JobStatus> = placed
                     .iter()
@@ -1241,7 +1592,7 @@ impl Coordinator {
                     .collect();
                 let held: Vec<(ResourceRequest, u64)> = here
                     .iter()
-                    .map(|job| (job.request.resources, ends(job)))
+                    .map(|job| (job.request.reservation(), ends(job)))
                     .collect();
                 let journalled = held
                     .iter()
@@ -1250,11 +1601,13 @@ impl Coordinator {
                     .iter()
                     .filter(|job| matches!(job.state, JobState::Starting | JobState::Running))
                     .fold(ResourceRequest::default(), |sum, job| {
-                        plus(sum, job.request.resources)
+                        plus(sum, job.request.reservation())
                     });
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
                     id: w.id.clone(),
+                    name: w.hostname.clone(),
+                    labels: w.labels.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -1276,13 +1629,16 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
-            let want = job.request.resources;
+            let want = job.request.reservation();
             let platform = job.request.platform;
+            let requires = &job.request.requires;
+            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| carries(n))
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| {
                     n.barrier
@@ -1298,7 +1654,7 @@ impl Coordinator {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform || !want.fits(&n.total) {
+                            if n.platform != platform || !carries(n) || !want.fits(&n.total) {
                                 return None;
                             }
                             let mut held = n.held.clone();
@@ -1320,7 +1676,21 @@ impl Coordinator {
                     }
                 }
                 waiting += 1;
-                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
+                let mut reason =
+                    format!("number {waiting} in the queue, waiting for room on a worker");
+                for n in nodes.iter().filter(|n| n.platform == platform) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                }
+                if !held_back.is_empty() {
+                    reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
+                }
                 let change = Change {
                     reason: Some(&reason),
                     ..Change::default()
@@ -1385,6 +1755,7 @@ impl Coordinator {
             command: request.argv.clone(),
             env: request.env.clone(),
             resources: request.resources,
+            reserve_memory_bytes: request.reserve_memory_bytes,
             pids_limit: request.pids_limit,
             platform: request.platform,
             constraints,
@@ -1460,18 +1831,122 @@ fn backend_error(e: BackendError) -> DevqError {
     DevqError::new(ErrorCode::BackendError, e.message)
 }
 
+fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
+    let mut blockers = Vec::new();
+    if !worker.eligible {
+        blockers.push(Blocker::NotEligible);
+    }
+    if worker.availability != Availability::Ready {
+        blockers.push(Blocker::NotReady {
+            availability: worker.availability,
+        });
+    }
+    if worker.platform != request.platform {
+        blockers.push(Blocker::Platform {
+            wanted: request.platform,
+            node: worker.platform,
+        });
+    }
+    let reserved = worker.reserved.unwrap_or_default();
+    let free_cpus = worker.total.nano_cpus.saturating_sub(reserved.nano_cpus);
+    let free_bytes = worker.total.memory_bytes.saturating_sub(reserved.memory_bytes);
+    if request.resources.nano_cpus > free_cpus {
+        blockers.push(Blocker::Cpu {
+            wanted_nano_cpus: request.resources.nano_cpus,
+            free_nano_cpus: free_cpus,
+        });
+    }
+    if request.resources.memory_bytes > free_bytes {
+        blockers.push(Blocker::Memory {
+            wanted_bytes: request.resources.memory_bytes,
+            free_bytes,
+        });
+    }
+    NodeFit {
+        worker: worker.id.clone(),
+        blockers,
+    }
+}
+
 /// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
 /// all the answer is "wait": nodes come and go.
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
-    if eligible.any(|w| w.could_fit(&request.resources, request.platform)) {
+    let eligible: Vec<&WorkerInfo> = eligible.collect();
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires))
+    {
         return None;
+    }
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.reservation(), request.platform, &[]))
+    {
+        return Some(format!(
+            "no eligible worker carries every label the job requires: {}",
+            request.requires.join(", ")
+        ));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",
         format_cpu(request.resources.nano_cpus),
-        format_bytes(request.resources.memory_bytes),
+        format_memory(request.resources.memory_bytes),
         request.platform.arch
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use busfactory_devq_core::clock::FakeClock;
+    use busfactory_devq_core::config::Image;
+    use busfactory_devq_core::fake::FakeBackend;
+
+    use super::*;
+
+    #[test]
+    fn reads_do_not_wait_behind_a_write_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::at(1_000_000));
+        let backend = Arc::new(FakeBackend::new(clock.clone()));
+        let mut config = DevqConfig::default();
+        config.server.state_dir = dir.path().join("state");
+        config.images.insert(
+            "rust".into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Default::default(),
+                toolchains: Vec::new(),
+            },
+        );
+        let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+        let who = Principal {
+            name: "alice".into(),
+            operator: false,
+        };
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"],
+            "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+            "execution_timeout_seconds": 600,
+            "idempotency_key": "k",
+        }))
+        .unwrap();
+        let job = coordinator.submit(&who, &request).unwrap().job_id;
+        let writing = lock(&coordinator.db);
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let status = coordinator.status(&who, job).is_ok();
+                let listed = coordinator.list(&who, &ListQuery::default()).is_ok();
+                sent.send((status, listed)).unwrap();
+            });
+            let answered = received.recv_timeout(Duration::from_secs(2));
+            drop(writing);
+            assert_eq!(answered.ok(), Some((true, true)));
+        });
+    }
 }
