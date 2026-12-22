@@ -562,6 +562,10 @@ impl Coordinator {
         Ok(CancelResponse { job_id: job, state })
     }
 
+    pub async fn release_cancel(&self, _who: &Principal, _job: JobId) -> Result<(), DevqError> {
+        Ok(())
+    }
+
     pub fn retry(
         &self,
         who: &Principal,
