@@ -38,9 +38,7 @@ mod runner;
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
 
-const IDLE_TICK: Duration = Duration::from_secs(10);
 
-const BUSY_FOR: Duration = Duration::from_secs(10);
 
 pub struct Coordinator {
     config: DevqConfig,
@@ -223,6 +221,12 @@ impl Coordinator {
 
     /// Reconciles until the future is dropped.
     pub async fn run(&self) {
+        const IDLE_TICK: Duration = Duration::from_secs(10);
+        const BUSY_FOR: Duration = Duration::from_secs(10);
+        let working: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .collect();
         let mut seen = *self.changed.borrow();
         let mut busy_until = tokio::time::Instant::now();
         loop {
@@ -234,7 +238,9 @@ impl Coordinator {
                 seen = *self.changed.borrow();
                 busy_until = now + BUSY_FOR;
             }
-            let pause = if now < busy_until || self.has_work() {
+            let working_now = store::in_states(&lock(&self.db), &working)
+                .map_or(true, |found| !found.is_empty());
+            let pause = if now < busy_until || working_now {
                 TICK
             } else {
                 IDLE_TICK
@@ -244,14 +250,6 @@ impl Coordinator {
                 () = tokio::time::sleep(pause) => {}
             }
         }
-    }
-
-    fn has_work(&self) -> bool {
-        let states: Vec<JobState> = JobState::ALL
-            .into_iter()
-            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
-            .collect();
-        store::in_states(&lock(&self.db), &states).map_or(true, |found| !found.is_empty())
     }
 
     fn touched(&self) {
@@ -991,12 +989,6 @@ impl Coordinator {
         }
     }
 
-    fn start_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
-        let since = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::Starting)?;
-        let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
-        Ok(since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
-    }
-
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         lock(&self.restarting).insert(attempt);
@@ -1028,12 +1020,6 @@ impl Coordinator {
         self.touched();
         self.wake.notify_one();
         Ok(())
-    }
-
-    fn cancel_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
-        let asked = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::CancelRequested)?;
-        let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
-        Ok(asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
     }
 
     fn settle_cancel(
@@ -1151,13 +1137,20 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
-            return match stopped {
-                Err(e) if self.cancel_overdue(attempt)? => {
-                    tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
-                    self.settle_cancel(&lock(&self.db), job, &name)
-                }
-                other => other,
+            let Err(e) = stopped else {
+                return Ok(());
             };
+            let asked = store::entered_ms(
+                &lock(&self.db),
+                &attempt.to_string(),
+                JobState::CancelRequested,
+            )?;
+            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                return Err(e);
+            }
+            tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
+            return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
         if lock(&self.restarting).contains(&attempt) && !finished {
@@ -1240,9 +1233,16 @@ impl Coordinator {
             if state == JobState::Starting
                 && report.is_none()
                 && seen.task.job_state() == JobState::Starting
-                && self.start_overdue(attempt)?
             {
-                return self.restart_unstarted(job, &name).await;
+                let since = store::entered_ms(
+                    &lock(&self.db),
+                    &attempt.to_string(),
+                    JobState::Starting,
+                )?;
+                let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+                if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                    return self.restart_unstarted(job, &name).await;
+                }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
                 if let Some(message) = never_fits(workers, &job.request) {
