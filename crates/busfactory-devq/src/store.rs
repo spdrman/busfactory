@@ -106,6 +106,9 @@ const MIGRATIONS: &[&str] = &["
 ", "
     ALTER TABLE attempts ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
 ", "
+    ALTER TABLE attempts ADD COLUMN intent TEXT;
+    CREATE TABLE cooling (worker TEXT PRIMARY KEY, until_ms INTEGER NOT NULL);
+", "
     ALTER TABLE attempts ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
     ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
@@ -516,6 +519,51 @@ pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqE
     )
     .map(drop)
     .map_err(internal)
+}
+
+pub fn intent(db: &Connection, attempt: &str) -> Result<Option<String>, DevqError> {
+    db.query_row("SELECT intent FROM attempts WHERE id = ?1", [attempt], |r| r.get(0))
+        .map_err(internal)
+}
+
+pub fn keep_intent(db: &Connection, attempt: &str, intent: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET intent = COALESCE(intent, ?2) WHERE id = ?1",
+        params![attempt, intent],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn note_doubtful(db: &Connection, attempt: &str, node: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET intent = intent || '|doubtful:' || ?2
+         WHERE id = ?1 AND intent IS NOT NULL AND instr(intent, '|') = 0",
+        params![attempt, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn set_cooling(db: &Connection, worker: &str, until_ms: u64) -> Result<(), DevqError> {
+    db.execute(
+        "INSERT INTO cooling (worker, until_ms) VALUES (?1, ?2)
+         ON CONFLICT (worker) DO UPDATE SET until_ms = excluded.until_ms",
+        params![worker, int(until_ms)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn cooling(db: &Connection, now_ms: u64) -> Result<std::collections::HashMap<String, u64>, DevqError> {
+    let mut statement = db
+        .prepare("SELECT worker, until_ms FROM cooling WHERE until_ms > ?1")
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([int(now_ms)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .map_err(internal)?;
+    rows.map(|row| row.map(|(worker, until)| (worker, until.max(0) as u64)).map_err(internal))
+        .collect()
 }
 
 pub fn set_leftover(db: &Connection, attempt: &str, note: Option<&str>) -> Result<(), DevqError> {
