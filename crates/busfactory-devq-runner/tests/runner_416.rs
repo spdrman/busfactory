@@ -364,7 +364,11 @@ fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
 #[test]
 fn the_peak_memory_and_cpu_time_of_the_job_are_reported() {
     let job = Job::new(
-        &["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\"; echo 734003200 > \"$PEAK\""],
+        &[
+            "sh",
+            "-c",
+            "echo 'usage_usec 1500100' > \"$CPU\"; echo 734003200 > \"$PEAK\"",
+        ],
         false,
     );
     let cpu = job.dir.path().join("cpu.stat");
