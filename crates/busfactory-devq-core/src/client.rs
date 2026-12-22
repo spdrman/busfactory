@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse,
+    SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use crate::error::DevqError;
 use crate::id::JobId;
@@ -34,6 +34,19 @@ pub trait DevqClient: Send + Sync {
     /// Blocks for at most `timeout_ms` (capped at [`crate::api::MAX_WAIT_MS`]). Giving up, or
     /// dropping the future, never cancels the job.
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
+
+    /// Like [`DevqClient::wait`], and it also returns, unsettled, when the job's state or output
+    /// changes, so a follower holds one request instead of asking again every half second.
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError>;
+
+    /// One request for several jobs: `all` waits until every job has settled, otherwise until one has.
+    /// At most [`crate::api::MAX_WAIT_JOBS`] jobs.
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError>;
 
     /// Output of the latest attempt after `cursor`.
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError>;

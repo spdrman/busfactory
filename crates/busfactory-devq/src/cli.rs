@@ -60,7 +60,14 @@ pub enum Action {
     Status { job: JobId },
     /// Wait until a job settles; giving up never cancels it
     Wait {
-        job: JobId,
+        #[arg(required = true, value_name = "JOB")]
+        jobs: Vec<JobId>,
+        /// Return when the first of the jobs settles
+        #[arg(long, conflicts_with = "all")]
+        any: bool,
+        /// Return when every job has settled (the default with several jobs)
+        #[arg(long)]
+        all: bool,
         /// e.g. 45s, 30m, 2h
         #[arg(long, value_name = "DURATION")]
         timeout: Option<String>,

@@ -28,6 +28,7 @@ use crate::worker::WorkerInfo;
 pub const API_VERSION: &str = "v1";
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
+pub const MAX_WAIT_JOBS: usize = 64;
 pub const DEFAULT_LIST_LIMIT: u32 = 50;
 pub const MAX_LIST_LIMIT: u32 = 500;
 pub const MAX_LOG_PAGE_BYTES: u32 = 256 * 1024;
@@ -85,6 +86,14 @@ pub struct WaitResponse {
     pub job: JobStatus,
     /// [`JobState::is_settled`]. `false` means the wait expired; the job goes on.
     pub terminal: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitManyResponse {
+    /// Every job asked about, in the order asked, as they stood when the wait ended.
+    pub jobs: Vec<WaitResponse>,
+    /// The condition held: one job settled for `any`, every job for `all`. `false` means the wait expired.
+    pub done: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

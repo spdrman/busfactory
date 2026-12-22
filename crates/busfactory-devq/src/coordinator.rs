@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use busfactory_devq_core::api::{
     CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
+    SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
     MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
@@ -433,6 +433,25 @@ impl Coordinator {
                 });
             }
         }
+    }
+
+    pub async fn wait_change(
+        &self,
+        who: &Principal,
+        job: JobId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DevqError> {
+        self.wait(who, job, timeout_ms).await
+    }
+
+    pub async fn wait_many(
+        &self,
+        _who: &Principal,
+        _jobs: &[JobId],
+        _all: bool,
+        _timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
     }
 
     /// Output of the latest attempt after `cursor`, from the journal. A pool without runners has

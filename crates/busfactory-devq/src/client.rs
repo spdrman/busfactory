@@ -7,7 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
@@ -264,6 +265,19 @@ impl DevqClient for HttpClient {
             .query(&[("timeout_ms", timeout_ms)])
             .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
         Self::json(request).await
+    }
+
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        self.wait(job, timeout_ms).await
+    }
+
+    async fn wait_many(
+        &self,
+        _jobs: &[JobId],
+        _all: bool,
+        _timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
     }
 
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {

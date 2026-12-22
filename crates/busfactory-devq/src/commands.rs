@@ -274,7 +274,21 @@ async fn act(
                 describe(&status);
             }
         }
-        Action::Wait { job, timeout } => {
+        Action::Wait {
+            jobs,
+            any,
+            all,
+            timeout,
+        } if jobs.len() > 1 || any || all => {
+            let _ = (jobs, any, all, timeout);
+            return Ok(exit::NOT_BUILT);
+        }
+        Action::Wait {
+            jobs,
+            timeout,
+            ..
+        } => {
+            let job = jobs[0];
             // Prints what the wait saw and picks the exit status.
             let waited_out = |waited: WaitResponse| {
                 if json {

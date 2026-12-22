@@ -11,7 +11,7 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
@@ -314,6 +314,19 @@ impl DevqClient for FakeClient {
             terminal: job.state.is_settled(),
             job,
         })
+    }
+
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        self.wait(job, timeout_ms).await
+    }
+
+    async fn wait_many(
+        &self,
+        _jobs: &[JobId],
+        _all: bool,
+        _timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
     }
 
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
