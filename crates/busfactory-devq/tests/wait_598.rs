@@ -257,6 +257,9 @@ impl DevqClient for Counting {
     async fn pool_status(&self) -> Result<busfactory_devq_core::api::PoolStatus, DevqError> {
         self.inner.pool_status().await
     }
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.inner.force_cancel(job).await
+    }
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         self.inner.cancel(job).await
     }
