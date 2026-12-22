@@ -104,6 +104,7 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub backup: Option<Backup>,
     pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
     pub journal_volume: Option<PathBuf>,
@@ -115,6 +116,25 @@ pub struct Server {
 pub struct Reserve {
     pub cpu: String,
     pub memory: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
 }
 
 impl Server {
@@ -135,6 +155,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            backup: None,
             report_wait_seconds: None,
             spool_dir: None,
             journal_volume: None,
@@ -390,6 +411,17 @@ impl DevqConfig {
                 "pool.node_label {:?} must be `key=value`",
                 self.pool.node_label
             )));
+        }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
         }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
             return Err(invalid(

@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod backup;
 pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod coordinator;
+mod backup_cli;
 mod disk_probe;
 mod doctor;
 mod journal_health;

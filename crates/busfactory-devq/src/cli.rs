@@ -56,7 +56,9 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    #[command(
+        about = "One job, or with no job id the pool: queue, waits, workers and what binds first"
+    )]
     Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
@@ -116,6 +118,42 @@ pub enum Action {
         /// Print shell assignments for tools/devq-lab/up.sh
         #[arg(long)]
         env: bool,
+    },
+    /// Check that a backup restores: open a copy of it in a scratch directory and count the jobs
+    BackupDrill {
+        backup: PathBuf,
+        /// Where to open the copy (default: a temporary directory)
+        #[arg(long, value_name = "DIR")]
+        scratch: Option<PathBuf>,
+    },
+    /// Put a backup into a state directory; the files already there are kept as .superseded
+    BackupRestore { backup: PathBuf, state_dir: PathBuf },
+    /// When the last backup and the last passing drill were, and what is overdue
+    BackupStatus,
+    /// Move the coordinator to another host from the newest backup
+    Failover {
+        #[arg(long, value_name = "HOST")]
+        target_host: String,
+        /// The host to stop the coordinator on first
+        #[arg(long, value_name = "HOST")]
+        old_host: Option<String>,
+        #[arg(long, value_name = "UNIT", default_value = "devq-coordinator")]
+        unit: String,
+        /// The target's state directory
+        #[arg(long, value_name = "DIR")]
+        state_dir: String,
+        /// Where the backup is copied to on the target
+        #[arg(long, value_name = "DIR")]
+        restore_dir: String,
+        /// The address clients and workers use from now on
+        #[arg(long, value_name = "URL")]
+        new_url: String,
+        /// A file to write the new address to
+        #[arg(long, value_name = "FILE")]
+        pointer_file: Option<String>,
+        /// Print the steps without running them
+        #[arg(long)]
+        dry_run: bool,
     },
     /// What the recorded durations say about the timeouts and the report wait
     Tune,
@@ -278,6 +316,12 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(
+            action @ (Action::BackupDrill { .. }
+            | Action::BackupRestore { .. }
+            | Action::BackupStatus
+            | Action::Failover { .. }),
+        ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
