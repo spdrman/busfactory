@@ -108,6 +108,19 @@ pub fn guard_without_label(workers: &[WorkerInfo], guard_services: &[String]) ->
         .collect()
 }
 
+pub fn silent_nodes(workers: &[WorkerInfo]) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|w| w.eligible && w.availability == Availability::Ready && w.load.is_none())
+        .map(|w| {
+            format!(
+                "{} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it: run busfactory --devq join for it again with guard_image set",
+                w.hostname
+            )
+        })
+        .collect()
+}
+
 pub fn without_expected(config: &str, name: &str) -> Result<String, DevqError> {
     let mut doc: toml_edit::DocumentMut = config
         .parse()

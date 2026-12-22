@@ -615,7 +615,16 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             }
             gpus
         };
-        let why = format!("{reason}{note}{gpus}{tags}");
+        let measured = w.load.map_or_else(String::new, |l| {
+            format!(
+                "  measured cpu {}% io {}% mem {}% load {:.2}",
+                l.cpu_pct,
+                l.io_pct,
+                l.memory_pct,
+                f64::from(l.load1_x100) / 100.0
+            )
+        });
+        let why = format!("{reason}{note}{measured}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
