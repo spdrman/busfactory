@@ -634,7 +634,7 @@ mod tests {
         mars.gpus.total = 1;
         mars.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
         let found = gpu_checks(&[worker(true, &[]), mars]);
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), 1);
         assert!(found[0].verdict == Verdict::Warn);
         assert_eq!(found[0].check, "gpu MARS");
         assert!(found[0].detail.contains("Driver/library version mismatch"), "{}", found[0].detail);
@@ -646,7 +646,7 @@ mod tests {
         mars.hostname = "MARS".into();
         mars.gpus.problem = Some("declared 1, Swarm advertises 0".into());
         let found = gpu_checks(&[mars]);
-        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found.len(), 1);
         assert!(found[0].detail.contains("Swarm advertises 0"), "{}", found[0].detail);
     }
 
