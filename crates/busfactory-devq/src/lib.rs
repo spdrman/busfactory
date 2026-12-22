@@ -8,6 +8,7 @@ pub mod bootstrap;
 pub mod cli;
 pub mod client;
 pub mod commands;
+pub mod executor;
 pub mod connect;
 pub mod coordinator;
 pub mod images;

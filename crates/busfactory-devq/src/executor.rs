@@ -1,0 +1,282 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::defaults::PoolDefaults;
+use busfactory_devq_core::probe::{HostReport, HostShell, HostSpec};
+use busfactory_devq_core::request::JobRequest;
+use busfactory_devq_core::resources::ResourceRequest;
+use busfactory_devq_core::worker::{Arch, Availability, Platform};
+
+use crate::bench::hook_script;
+use crate::bootstrap::{self, Bootstrap, Material, StepFailure};
+use crate::connect::{self, Check, ClientSetup, Files};
+use crate::images::{build_and_push, with_images, BuildRequest, BuildTarget, Built};
+use crate::join::{join, JoinSpec};
+use crate::setup::{Executor, PlannedStep};
+use crate::trust::{self, Node, Trust};
+
+pub struct PoolExecutor {
+    pub shell: Arc<dyn HostShell>,
+    pub hosts: Vec<(HostSpec, HostReport)>,
+    pub defaults: PoolDefaults,
+    pub pool: String,
+    pub address: String,
+    pub material_dir: PathBuf,
+    pub scratch: String,
+    pub coordinator_image: String,
+    pub registry_image: String,
+    pub registry: String,
+    pub verify_ref: Option<String>,
+    pub build_root: String,
+    pub queue: Option<String>,
+    pub node_label: String,
+    pub helper_image: String,
+    pub coordinator_config: PathBuf,
+    pub hook_path: String,
+    pub files: Files,
+    pub client: ClientSetup,
+    pub check: Arc<dyn Check>,
+    pub built: Mutex<Vec<Built>>,
+    pub secrets: Mutex<Vec<String>>,
+}
+
+fn said(failure: StepFailure) -> String {
+    format!("{} failed after {}: {}", failure.step, failure.done.join(", "), failure.why)
+}
+
+impl PoolExecutor {
+    fn host(&self, name: &str) -> Result<&(HostSpec, HostReport), String> {
+        self.hosts
+            .iter()
+            .find(|(spec, _)| spec.name == name)
+            .ok_or_else(|| format!("{name} is not one of the hosts"))
+    }
+
+    fn remember(&self, secrets: impl IntoIterator<Item = String>) {
+        self.secrets.lock().unwrap_or_else(|e| e.into_inner()).extend(secrets);
+    }
+
+    fn material(&self, manager: &str) -> Result<Material, String> {
+        Material::ensure(&self.material_dir, manager, &self.address).map_err(|e| e.message)
+    }
+
+    async fn bootstrap(&self, manager: &HostSpec) -> Result<(), String> {
+        let material = self.material(&manager.name)?;
+        self.remember([material.server_key.0.clone(), material.token.0.clone()]);
+        let plan = bootstrap::plan(
+            &Bootstrap {
+                manager: manager.clone(),
+                name: manager.name.clone(),
+                address: self.address.clone(),
+                scratch: self.scratch.clone(),
+                pool: self.pool.clone(),
+                coordinator_image: self.coordinator_image.clone(),
+                registry_image: self.registry_image.clone(),
+            },
+            &material,
+        );
+        bootstrap::apply(self.shell.as_ref(), manager, &plan).await.map(drop).map_err(said)
+    }
+
+    async fn trust(&self, spec: &HostSpec, report: &HostReport) -> Result<(), String> {
+        let material = self.material(&spec.name)?;
+        let (Some(daemon), Some(runtime)) = (report.daemon, report.runtime) else {
+            return Err(format!("{} did not say which daemon and runtime it runs", spec.name));
+        };
+        let mut steps = trust::plan(
+            &Trust {
+                registry: self.registry.clone(),
+                ca_pem: material.ca_cert,
+                verify_ref: self.verify_ref.clone().unwrap_or_else(|| format!("{}/none@sha256:{}", self.registry, "0".repeat(64))),
+            },
+            &Node { host: spec.clone(), daemon, runtime },
+        )
+        .map_err(|e| e.message)?;
+        if self.verify_ref.is_none() {
+            steps.retain(|s| s.name != "pull");
+        }
+        bootstrap::apply(self.shell.as_ref(), spec, &steps).await.map(drop).map_err(said)
+    }
+
+    async fn join(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
+        join(
+            self.shell.as_ref(),
+            &JoinSpec {
+                manager: manager.clone(),
+                manager_address: self.address.clone(),
+                node: node.clone(),
+                hostname: node.name.clone(),
+                reserve: self.defaults.reserve_for(&node.name).clone(),
+                label: self.node_label.clone(),
+                helper_image: self.helper_image.clone(),
+                wait_tries: 30,
+                wait_delay_ms: 2000,
+            },
+        )
+        .await
+        .map(drop)
+        .map_err(said)
+    }
+
+    async fn image(&self, alias: &str, builder: &HostSpec) -> Result<(), String> {
+        let image = self.defaults.images.get(alias).ok_or_else(|| format!("no image alias {alias}"))?;
+        let built = build_and_push(
+            self.shell.as_ref(),
+            &BuildRequest { root: self.build_root.clone(), registry: self.registry.clone(), queue: self.queue.clone() },
+            &BuildTarget {
+                alias: alias.to_owned(),
+                arch: image.arch,
+                dockerfile: image.dockerfile.clone(),
+                repository: format!("devq/{alias}"),
+                tag: "setup".into(),
+                base: None,
+                builder: builder.clone(),
+                benchmark_host: self.defaults.benchmark_hosts.contains(&builder.name),
+            },
+        )
+        .await
+        .map_err(said)?;
+        let all = {
+            let mut list = self.built.lock().unwrap_or_else(|e| e.into_inner());
+            list.retain(|b| b.alias != built.alias);
+            list.push(built);
+            list.clone()
+        };
+        let text = std::fs::read_to_string(&self.coordinator_config).unwrap_or_default();
+        let next = with_images(&text, &all).map_err(|e| e.message)?;
+        std::fs::write(&self.coordinator_config, next).map_err(|e| format!("{}: {e}", self.coordinator_config.display()))
+    }
+
+    async fn hook(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
+        let script = hook_script(manager.ssh.as_deref().unwrap_or("localhost"), &node.name);
+        let path = &self.hook_path;
+        if !path.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) || path.is_empty() {
+            return Err(format!("hook path {path:.60} may only hold letters, digits and _ . / -"));
+        }
+        let command = format!("sh -c 'umask 077; mkdir -p \"$(dirname {path})\" && cat > {path} && chmod 700 {path}'");
+        self.shell.run_with_input(node, &command, &script).await.map(drop)
+    }
+}
+
+#[async_trait]
+impl Executor for PoolExecutor {
+    async fn execute(&self, step: &PlannedStep) -> Result<(), String> {
+        let (kind, name) = step.id.split_once(':').ok_or_else(|| format!("step {} has no kind", step.id))?;
+        let manager = &self.host(&step.host)?.0;
+        match kind {
+            "bootstrap" => self.bootstrap(manager).await,
+            "trust" => {
+                let (spec, report) = self.host(name)?;
+                self.trust(spec, report).await
+            }
+            "join" => {
+                let (spec, _) = self.host(name)?;
+                let (manager, _) = self.host(&self.manager_name()?)?;
+                self.join(manager, spec).await
+            }
+            "image" => self.image(name, manager).await,
+            "hook" => {
+                let (manager, _) = self.host(&self.manager_name()?)?;
+                self.hook(manager, &self.host(name)?.0.clone()).await
+            }
+            "connect" => connect::apply(&self.files, &self.defaults, &self.client, self.check.as_ref())
+                .await
+                .map(drop)
+                .map_err(|f| f.why),
+            other => Err(format!("do not know how to run a {other} step")),
+        }
+    }
+
+    fn secrets(&self) -> Vec<String> {
+        self.secrets.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl PoolExecutor {
+    fn manager_name(&self) -> Result<String, String> {
+        self.hosts
+            .iter()
+            .find(|(_, r)| r.swarm == Some(busfactory_devq_core::probe::SwarmRole::Manager))
+            .or_else(|| self.hosts.first())
+            .map(|(s, _)| s.name.clone())
+            .ok_or_else(|| "no hosts".to_owned())
+    }
+}
+
+pub struct ClientCheck {
+    pub config: PathBuf,
+}
+
+impl ClientCheck {
+    fn load(&self) -> Result<DevqConfig, String> {
+        DevqConfig::load(Some(&self.config)).map_err(|e| e.message)
+    }
+
+    fn client(&self) -> Result<(DevqConfig, crate::client::HttpClient), String> {
+        let config = self.load()?;
+        let client = crate::client::HttpClient::connect(&config).map_err(|e| e.message)?;
+        Ok((config, client))
+    }
+}
+
+#[async_trait]
+impl Check for ClientCheck {
+    async fn doctor(&self) -> Result<(), String> {
+        crate::doctor::passes(&self.load()?).await
+    }
+
+    async fn workers(&self) -> Result<Vec<(String, Arch)>, String> {
+        let (_, client) = self.client()?;
+        let answer = client.workers().await.map_err(|e| e.message)?;
+        Ok(answer
+            .workers
+            .into_iter()
+            .filter(|w| w.eligible && w.availability == Availability::Ready)
+            .map(|w| (w.hostname, w.platform.arch))
+            .collect())
+    }
+
+    async fn probe(&self, arch: Arch, key: &str) -> Result<String, String> {
+        let (config, client) = self.client()?;
+        let (alias, _) = config
+            .images
+            .iter()
+            .find(|(_, image)| image.platform.arch == arch)
+            .ok_or_else(|| format!("no approved image for {}", arch.as_str()))?;
+        let request = JobRequest {
+            argv: vec!["sh".into(), "-c".into(), "uname -m".into()],
+            cwd: ".".into(),
+            image: alias.clone(),
+            resources: ResourceRequest { nano_cpus: 500_000_000, memory_bytes: 256 << 20 },
+            platform: Platform { arch },
+            queue_timeout_seconds: Some(300),
+            execution_timeout_seconds: 60,
+            pids_limit: 256,
+            env: Default::default(),
+            artifacts: Vec::new(),
+            idempotency_key: key.to_owned(),
+            snapshot: None,
+            profile: None,
+            project: Some("setup".into()),
+            agent: None,
+            priority: Default::default(),
+        };
+        let sent = client.submit(&request).await.map_err(|e| e.message)?;
+        let waited = client.wait(sent.job_id, 360_000).await.map_err(|e| e.message)?;
+        if waited.job.state == busfactory_devq_core::state::JobState::Succeeded {
+            let worker = waited.job.attempt.worker_id.clone().unwrap_or_default();
+            let known = client.workers().await.map_err(|e| e.message)?;
+            known
+                .workers
+                .into_iter()
+                .find(|w| w.id == worker)
+                .map(|w| w.hostname)
+                .ok_or_else(|| format!("job {} ran on a worker the pool no longer lists", sent.job_id))
+        } else {
+            Err(format!("job {} ended {}", sent.job_id, waited.job.state.as_str()))
+        }
+    }
+}
