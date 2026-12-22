@@ -24,7 +24,13 @@ struct Rig {
 fn rig() -> Rig {
     let mut config = DevqConfig::default();
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
-        config.images.insert(alias.into(), Image { reference: format!("registry.local/devq-rust@sha256:{DIGEST}"), platform: Platform { arch } });
+        config.images.insert(
+            alias.into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{DIGEST}"),
+                platform: Platform { arch },
+            },
+        );
     }
     let (server, home) = common::server(common::caps(), Redactor::new());
     let project = home.path().join("proj").canonicalize().unwrap();
@@ -36,26 +42,44 @@ fn rig() -> Rig {
         config,
         stage: Box::new(move |_root| {
             let pool = staging.clone();
-            Box::pin(async move { pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused")).await.map(|s| s.digest) })
+            Box::pin(async move {
+                pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused"))
+                    .await
+                    .map(|s| s.digest)
+            })
         }),
     });
-    Rig { server, project, _home: home }
+    Rig {
+        server,
+        project,
+        _home: home,
+    }
 }
 
 impl Rig {
-    fn call(&self, name: &str, args: Value) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(self.server.call_async(
-            None,
-            None,
-            name,
-            args.as_object().cloned(),
-            Instant::now(),
-        ))
+    fn call(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(self.server.call_async(
+                None,
+                None,
+                name,
+                args.as_object().cloned(),
+                Instant::now(),
+            ))
     }
 
     fn submit(&self, extra: Value) -> Result<Value, rmcp::ErrorData> {
         let mut args = json!({"workspace": self.project.to_str().unwrap(), "argv": ["cargo", "test"], "cpu": "1", "memory": "1GiB"});
-        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         let made = self.call("devq_submit", args)?;
         assert_ne!(made.is_error, Some(true), "{made:?}");
         let id = made.structured_content.unwrap()["job_id"].clone();
@@ -69,7 +93,9 @@ fn an_arm64_alias_is_submitted_for_arm64_and_the_platform_argument_can_say_it_to
     let r = rig();
     let by_alias = r.submit(json!({"image": "rust-arm64"})).unwrap();
     assert_eq!(by_alias["request"]["platform"]["arch"], "arm64");
-    let by_argument = r.submit(json!({"image": "rust-arm64", "platform": "arm64", "idempotency_key": "p2"})).unwrap();
+    let by_argument = r
+        .submit(json!({"image": "rust-arm64", "platform": "arm64", "idempotency_key": "p2"}))
+        .unwrap();
     assert_eq!(by_argument["request"]["platform"]["arch"], "arm64");
 }
 

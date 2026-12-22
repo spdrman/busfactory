@@ -14,7 +14,7 @@ use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
-use crate::worker::Platform;
+use crate::worker::{Arch, Platform};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -430,15 +430,20 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let image = spec
+            .image
+            .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
+            .unwrap_or_else(|| DEFAULT_IMAGE.into());
+        let platform = spec
+            .platform
+            .or_else(|| self.images.get(&image).map(|i| i.platform))
+            .unwrap_or_default();
         let request = JobRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
-            image: spec
-                .image
-                .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
-                .unwrap_or_else(|| DEFAULT_IMAGE.into()),
+            image,
             resources: ResourceRequest::parse(&cpu, &memory)?,
-            platform: spec.platform.unwrap_or_default(),
+            platform,
             queue_timeout_seconds: spec.queue_timeout_seconds,
             execution_timeout_seconds: spec
                 .execution_timeout_seconds
@@ -460,8 +465,37 @@ impl DevqConfig {
         Ok(request)
     }
 
-    pub fn fan_out(&self, _spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
-        unimplemented!()
+    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        let key = spec.idempotency_key.clone();
+        let first = self.request(spec)?;
+        let family = first.image.clone();
+        let mut found: Vec<(String, Platform)> = Vec::new();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            let suffixed = format!("{family}-{}", arch.as_str());
+            let alias = [suffixed, family.clone()]
+                .into_iter()
+                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
+            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
+                found.push((alias, Platform { arch }));
+            }
+        }
+        if found.len() < 2 {
+            return Ok(vec![first]);
+        }
+        found
+            .into_iter()
+            .map(|(image, platform)| {
+                let mut request = first.clone();
+                request.image = image;
+                request.platform = platform;
+                request.idempotency_key = match &key {
+                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
+                    None => JobId::new().to_string(),
+                };
+                request.check()?;
+                Ok(request)
+            })
+            .collect()
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.
@@ -486,8 +520,12 @@ impl DevqConfig {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {:?}, the job asks for {:?}",
-                    request.image, image.platform.arch, request.platform.arch
+                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    request.image,
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str(),
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str()
                 ),
             ));
         }

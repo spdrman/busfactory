@@ -712,6 +712,15 @@ impl Config {
                     "a profile name is letters, digits, `.`, `_` and `-`".into(),
                 );
             }
+            if r.platform
+                .as_deref()
+                .is_some_and(|p| !["amd64", "arm64", "any"].contains(&p))
+            {
+                bad(
+                    &format!("tools.devq_route.{i}.platform"),
+                    "expected amd64, arm64 or any".into(),
+                );
+            }
         }
         if let Some(why) = self.tools.devq_local.iter().find_map(|p| glob(p).err()) {
             bad("tools.devq_local", why);
