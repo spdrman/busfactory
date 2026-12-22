@@ -2,6 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, Pool, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -31,7 +32,7 @@ use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
 use busfactory_devq_core::{
     AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
-    JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
+    JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
     WorkerInfo,
 };
 use rusqlite::{params, Connection};
@@ -752,7 +753,7 @@ impl Coordinator {
     fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
         let nodes = lock(&self.seen_workers)
             .iter()
-            .map(|w| node_fit(w, request))
+            .map(|w| node_fit(&self.config.pool, w, request))
             .collect();
         Placement {
             queue_position,
@@ -2117,7 +2118,7 @@ impl Coordinator {
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                if let Some(message) = never_fits(workers, &job.request) {
+                if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
                         Some(ErrorCode::Unschedulable),
@@ -2316,6 +2317,7 @@ impl Coordinator {
             free: ResourceRequest,
             held: Vec<(ResourceRequest, u64)>,
             disk_free: Option<u64>,
+            load: Option<NodeLoad>,
             barrier: Option<(u64, ResourceRequest)>,
         }
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
@@ -2409,6 +2411,7 @@ impl Coordinator {
                     disk_free: w
                         .disk
                         .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
+                    load: w.load,
                     barrier: None,
                 }
             })
@@ -2427,7 +2430,7 @@ impl Coordinator {
             if not_before.is_some_and(|until| until > int(now)) {
                 continue;
             }
-            if let Some(message) = never_fits(workers, &job.request) {
+            if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),
@@ -2456,11 +2459,12 @@ impl Coordinator {
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
                 })
                 .min_by_key(|(_, n)| {
-                    let left = minus(n.free, want);
                     (
                         avoid.as_deref() == Some(n.id.as_str()),
-                        left.nano_cpus,
-                        left.memory_bytes,
+                        Reverse(
+                        placement_score(&self.config.pool, n.total, minus(n.free, want), n.load)
+                            .total_permille,
+                        ),
                     )
                 })
                 .map(|(i, _)| i);
@@ -2517,6 +2521,13 @@ impl Coordinator {
                 }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
+                }
+                for (name, why) in out_nodes_holding(
+                    workers,
+                    &self.expected(),
+                    &job.request,
+                ) {
+                    reason.push_str(&format!("; waits for {name} (out: {why})"));
                 }
                 let change = Change {
                     reason: Some(&reason),
@@ -2678,7 +2689,28 @@ fn backend_error(e: BackendError) -> DevqError {
     DevqError::new(ErrorCode::BackendError, e.message)
 }
 
-fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
+fn placement_score(
+    pool: &Pool,
+    total: ResourceRequest,
+    free_after: ResourceRequest,
+    load: Option<NodeLoad>,
+) -> NodeScore {
+    let share = |free: u64, of: u64| if of == 0 { 0.0 } else { free as f64 / of as f64 };
+    let room = share(free_after.nano_cpus, total.nano_cpus)
+        .min(share(free_after.memory_bytes, total.memory_bytes));
+    let io_pct = load.map(|l| l.io_pct);
+    let cpu_pct = load.map(|l| l.cpu_pct);
+    let pressure = pool.placement_io_weight * f64::from(io_pct.unwrap_or(0)) / 100.0
+        + pool.placement_cpu_weight * f64::from(cpu_pct.unwrap_or(0)) / 100.0;
+    NodeScore {
+        room_permille: (room * 1000.0).round() as i32,
+        io_pct,
+        cpu_pct,
+        total_permille: ((room - pressure) * 1000.0).round() as i32,
+    }
+}
+
+fn node_fit(pool: &Pool, worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
     let mut blockers = Vec::new();
     if !worker.eligible {
         blockers.push(Blocker::NotEligible);
@@ -2720,20 +2752,55 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
             });
         }
     }
+    let score = blockers.is_empty().then(|| {
+        let left = ResourceRequest {
+            nano_cpus: free_cpus.saturating_sub(request.resources.nano_cpus),
+            memory_bytes: free_bytes.saturating_sub(request.resources.memory_bytes),
+        };
+        placement_score(pool, worker.total, left, worker.load)
+    });
     NodeFit {
         worker: worker.id.clone(),
         blockers,
+        score,
     }
 }
 
-/// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
-/// all the answer is "wait": nodes come and go.
-fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
-    let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
+fn on_roster<'a>(
+    workers: &'a [WorkerInfo],
+    expected: &'a [String],
+) -> impl Iterator<Item = &'a WorkerInfo> {
+    workers
+        .iter()
+        .filter(move |w| w.eligible || expected.iter().any(|n| n.eq_ignore_ascii_case(&w.hostname)))
+}
+
+fn out_nodes_holding(
+    workers: &[WorkerInfo],
+    expected: &[String],
+    request: &JobRequest,
+) -> Vec<(String, String)> {
+    if workers
+        .iter()
+        .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires, request.gpus))
+    {
+        return Vec::new();
+    }
+    on_roster(workers, expected)
+        .filter(|w| !w.eligible)
+        .filter(|w| {
+            w.could_hold(&request.reservation(), request.platform, &request.requires, request.gpus)
+        })
+        .map(|w| (w.hostname.clone(), w.ineligible_reasons.join(", ")))
+        .collect()
+}
+
+fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest) -> Option<String> {
+    let mut eligible = on_roster(workers, expected).peekable();
     eligible.peek()?;
     let eligible: Vec<&WorkerInfo> = eligible.collect();
     let holds = |w: &&WorkerInfo, requires: &[String], gpus: u32| {
-        w.could_fit(&request.reservation(), request.platform, requires, gpus)
+        w.could_hold(&request.reservation(), request.platform, requires, gpus)
     };
     let holds_disk = |w: &WorkerInfo| {
         request

@@ -38,6 +38,18 @@ pub enum Blocker {
 pub struct NodeFit {
     pub worker: String,
     pub blockers: Vec<Blocker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<NodeScore>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NodeScore {
+    pub room_permille: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io_pct: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_pct: Option<u32>,
+    pub total_permille: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
