@@ -72,7 +72,8 @@ impl Pool {
         self.coordinator.reconcile().await.unwrap();
         self.coordinator.reconcile().await.unwrap();
         self.backend.stick_removal(&service_name("local", job, 1));
-        self.backend.set_task(&service_name("local", job, 1), TaskState::Running, None);
+        self.backend
+            .set_task(&service_name("local", job, 1), TaskState::Running, None);
         job
     }
 }
@@ -81,18 +82,24 @@ impl Pool {
 async fn a_forced_cancel_has_the_leftover_container_removed_on_its_node() {
     let pool = pool();
     let job = pool.running_job_with_a_stuck_stop().await;
-    pool.backend.set_leftover(&service_name("local", job, 1), "w1", "c0ffee");
-    pool.backend.set_leftover("devq-local-someone-else-a1", "w1", "other");
+    pool.backend
+        .set_leftover(&service_name("local", job, 1), "w1", "c0ffee");
+    pool.backend
+        .set_leftover("devq-local-someone-else-a1", "w1", "other");
     let reply = pool.coordinator.cancel_force(&alice(), job).await.unwrap();
     assert_eq!(reply.state, JobState::OutcomeUnknown);
-    assert_eq!(pool.backend.containers_removed(), [("w1".to_string(), "c0ffee".to_string())]);
+    assert_eq!(
+        pool.backend.containers_removed(),
+        [("w1".to_string(), "c0ffee".to_string())]
+    );
 }
 
 #[tokio::test]
 async fn a_node_that_refuses_does_not_stop_the_forced_cancel_from_settling() {
     let pool = pool();
     let job = pool.running_job_with_a_stuck_stop().await;
-    pool.backend.set_leftover(&service_name("local", job, 1), "w1", "c0ffee");
+    pool.backend
+        .set_leftover(&service_name("local", job, 1), "w1", "c0ffee");
     pool.backend.refuse_container_removal();
     let reply = pool.coordinator.cancel_force(&alice(), job).await.unwrap();
     assert_eq!(reply.state, JobState::OutcomeUnknown);
@@ -130,7 +137,10 @@ async fn a_container_of_this_pool_is_removed_through_its_nodes_engine_with_force
     backend.remove_container("n1", "abc").await.unwrap();
     let removed = engine.lock().unwrap().removed_containers.clone();
     assert_eq!(removed.len(), 1, "{removed:?}");
-    assert!(removed[0].starts_with("abc?") && removed[0].contains("force=true"), "{removed:?}");
+    assert!(
+        removed[0].starts_with("abc?") && removed[0].contains("force=true"),
+        "{removed:?}"
+    );
 }
 
 #[tokio::test]

@@ -69,7 +69,10 @@ fn request(key: &str) -> JobRequest {
 
 impl Pool {
     fn submit(&self, key: &str) -> JobId {
-        self.coordinator.submit(&alice(), &request(key)).unwrap().job_id
+        self.coordinator
+            .submit(&alice(), &request(key))
+            .unwrap()
+            .job_id
     }
 
     fn state(&self, job: JobId) -> JobState {

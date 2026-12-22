@@ -30,9 +30,9 @@ use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, p
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
 use busfactory_devq_core::{
-    AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
-    JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
-    WorkerInfo,
+    AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome,
+    JobRequest, JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform,
+    ResourceRequest, WorkerInfo,
 };
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
@@ -53,8 +53,6 @@ mod runner;
 const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
-
-
 
 pub struct Coordinator {
     config: DevqConfig,
@@ -233,9 +231,12 @@ impl Coordinator {
                 )
             })
         };
-        make(&dir.join("snapshots"))?;
-        make(&dir.join("staging"))?;
-        make(&dir.join("artifacts"))?;
+        make(dir)?;
+        let blobs = config.server.blob_dir();
+        make(&blobs.join("snapshots"))?;
+        make(&blobs.join("staging"))?;
+        make(&blobs.join("artifacts"))?;
+        make(&blobs.join("logs"))?;
         let mut locks = vec![exclusive(&dir.join("coordinator.lock"))?];
         if let Some(pool_locks) = pool_locks {
             make(pool_locks)?;
@@ -340,8 +341,8 @@ impl Coordinator {
                 seen = self.activity.load(Ordering::Relaxed);
                 busy_until = now + BUSY_FOR;
             }
-            let working_now = store::in_states(&lock(&self.db), &working)
-                .map_or(true, |found| !found.is_empty());
+            let working_now =
+                store::in_states(&lock(&self.db), &working).map_or(true, |found| !found.is_empty());
             let pause = if now < busy_until || working_now {
                 TICK
             } else {
@@ -368,6 +369,7 @@ impl Coordinator {
             return;
         }
         let state_dir = self.config.server.state_dir.clone();
+        let blob_dir = self.config.server.blob_dir().to_path_buf();
         let pool = self.config.pool.name.clone();
         let running = self.backing_up.clone();
         tokio::task::spawn_blocking(move || {
@@ -377,7 +379,7 @@ impl Coordinator {
                     .collect();
                 backup::command(&argv)
             };
-            match backup::cycle(&state_dir, &settings, &pool, now, &docker) {
+            match backup::cycle(&state_dir, &blob_dir, &settings, &pool, now, &docker) {
                 Ok(done) => {
                     tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
                 }
@@ -551,7 +553,11 @@ impl Coordinator {
         self.config.admit(request)?;
         let hint = hint_from(&peaks, request);
         let tx = db.transaction().map_err(internal)?;
-        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
+        for digest in request
+            .snapshot
+            .iter()
+            .chain(request.extra_snapshots.values())
+        {
             if !snapshot_known(&tx, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotInvalid,
@@ -937,7 +943,13 @@ impl Coordinator {
         let (record, (mut page, mut end, mut truncated)) = {
             let db = lock(&self.reader);
             let record = owned(&db, who, job)?;
-            let kept = store::logs(&db, &record.job.attempt.id.to_string(), cursor, max)?;
+            let kept = store::logs(
+                &db,
+                self.config.server.blob_dir(),
+                &record.job.attempt.id.to_string(),
+                cursor,
+                max,
+            )?;
             (record, kept)
         };
         let settled = record.job.state.is_settled();
@@ -1039,7 +1051,13 @@ impl Coordinator {
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
-            .stop(&name, attempt, JobState::Cancelled, "cancelled on request", outcome)
+            .stop(
+                &name,
+                attempt,
+                JobState::Cancelled,
+                "cancelled on request",
+                outcome,
+            )
             .await;
         if let Err(e) = stopped {
             tracing::warn!(job = %job, error = %e, "settling a forced cancel the backend could not confirm");
@@ -1047,9 +1065,17 @@ impl Coordinator {
                 if left.service != name {
                     continue;
                 }
-                match self.backend.remove_container(&left.worker, &left.container).await {
-                    Ok(()) => tracing::info!(job = %job, worker = %left.worker, "removed the leftover container"),
-                    Err(e) => tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container"),
+                match self
+                    .backend
+                    .remove_container(&left.worker, &left.container)
+                    .await
+                {
+                    Ok(()) => {
+                        tracing::info!(job = %job, worker = %left.worker, "removed the leftover container")
+                    }
+                    Err(e) => {
+                        tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container")
+                    }
                 }
             }
             self.settle_cancel(&lock(&self.db), &status, &name)?;
@@ -1069,7 +1095,13 @@ impl Coordinator {
         lock(&self.holding).remove(&name);
         let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
         let stopped = self
-            .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
+            .stop(
+                &name,
+                status.attempt.id,
+                JobState::Cancelled,
+                "cancelled on request",
+                outcome,
+            )
             .await;
         if stopped.is_err() {
             self.settle_cancel(&lock(&self.db), &status, &name)?;
@@ -1322,7 +1354,10 @@ impl Coordinator {
     }
 
     fn news(&self, key: &str, text: &str) -> bool {
-        lock(&self.warned).insert(key.to_string(), text.to_string()).as_deref() != Some(text)
+        lock(&self.warned)
+            .insert(key.to_string(), text.to_string())
+            .as_deref()
+            != Some(text)
     }
 
     fn settled(&self, key: &str) {
@@ -1345,7 +1380,7 @@ impl Coordinator {
             ..SnapshotLimits::default()
         };
         unpack(archive, manifest, digest, None, &limits)?;
-        let dir = self.config.server.state_dir.join("snapshots");
+        let dir = self.config.server.blob_dir().join("snapshots");
         let io = |e: std::io::Error| {
             DevqError::new(ErrorCode::Internal, format!("storing the snapshot: {e}"))
         };
@@ -1380,7 +1415,7 @@ impl Coordinator {
 
     /// Where uploads are written before [`Self::stage`] takes them.
     pub fn staging_dir(&self) -> PathBuf {
-        self.config.server.state_dir.join("staging")
+        self.config.server.blob_dir().join("staging")
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
@@ -1490,9 +1525,7 @@ impl Coordinator {
             .map(|((_, worker), _)| worker.clone())
             .collect();
         for worker in workers.iter().filter(|w| {
-            self.config.limits.prepull_images
-                && w.eligible
-                && w.availability == Availability::Ready
+            self.config.limits.prepull_images && w.eligible && w.availability == Availability::Ready
         }) {
             for image in self
                 .config
@@ -1674,7 +1707,7 @@ impl Coordinator {
             let stored = if seen_last == 0 {
                 Vec::new()
             } else {
-                store::logs(&db, &id, 0, usize::MAX)?.0
+                store::logs(&db, self.config.server.blob_dir(), &id, 0, usize::MAX)?.0
             };
             (seen_last, stored)
         };
@@ -1684,7 +1717,7 @@ impl Coordinator {
         let last = store::last_log(&tx, &id)?;
         if last == 0 {
             for chunk in &chunks {
-                store::add_log(&tx, &id, chunk)?;
+                store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
             }
             let settled = store::report(&tx, &id)?.map(|report| {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
@@ -1713,7 +1746,7 @@ impl Coordinator {
                         data: line.to_string(),
                         at_ms: self.clock.now_ms(),
                     };
-                    store::add_log(&tx, &id, &chunk)?;
+                    store::add_log(&tx, self.config.server.blob_dir(), &id, &chunk)?;
                 }
                 let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(
@@ -1764,12 +1797,19 @@ impl Coordinator {
         lock(&self.restarting).insert(attempt);
         if let Some(worker) = &job.attempt.worker_id {
             let until = self.clock.now_ms().saturating_add(
-                self.config.limits.start_timeout_seconds.saturating_mul(1000),
+                self.config
+                    .limits
+                    .start_timeout_seconds
+                    .saturating_mul(1000),
             );
             lock(&self.cooling).insert(worker.clone(), until);
         }
         let message = "did not start within its start timeout";
-        let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
+        let outcome = ended(
+            OutcomeKind::TimedOut,
+            Some(ErrorCode::QueueTimeout),
+            message,
+        );
         self.stop(name, attempt, JobState::TimedOut, message, outcome)
             .await?;
         lock(&self.restarting).remove(&attempt);
@@ -1792,12 +1832,7 @@ impl Coordinator {
         Ok(())
     }
 
-    fn settle_cancel(
-        &self,
-        db: &Connection,
-        job: &JobStatus,
-        name: &str,
-    ) -> Result<(), DevqError> {
+    fn settle_cancel(&self, db: &Connection, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let ran = job.attempt.started_at_ms.is_some();
         let check = job
@@ -1810,12 +1845,17 @@ impl Coordinator {
             let message = format!("the stop was not confirmed and the command had started{check}");
             (
                 JobState::OutcomeUnknown,
-                ended(OutcomeKind::Unknown, Some(ErrorCode::OutcomeUnknown), &message),
+                ended(
+                    OutcomeKind::Unknown,
+                    Some(ErrorCode::OutcomeUnknown),
+                    &message,
+                ),
                 message,
             )
         } else {
-            let message =
-                format!("cancelled; the stop was not confirmed and the command never started{check}");
+            let message = format!(
+                "cancelled; the stop was not confirmed and the command never started{check}"
+            );
             (
                 JobState::Cancelled,
                 ended(OutcomeKind::Cancelled, None, &message),
@@ -1915,7 +1955,11 @@ impl Coordinator {
                 &attempt.to_string(),
                 JobState::CancelRequested,
             )?;
-            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            let limit = self
+                .config
+                .limits
+                .cancel_confirm_seconds
+                .saturating_mul(1000);
             if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
                 return Err(e);
             }
@@ -2013,12 +2057,13 @@ impl Coordinator {
                 && report.is_none()
                 && seen.task.job_state() == JobState::Starting
             {
-                let since = store::entered_ms(
-                    &lock(&self.db),
-                    &attempt.to_string(),
-                    JobState::Starting,
-                )?;
-                let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+                let since =
+                    store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::Starting)?;
+                let limit = self
+                    .config
+                    .limits
+                    .start_timeout_seconds
+                    .saturating_mul(1000);
                 if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
                     return self.restart_unstarted(job, &name).await;
                 }
@@ -2160,7 +2205,9 @@ impl Coordinator {
         }
         self.touch(job.id);
         self.remove(name).await.map_err(backend_error)?;
-        let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
+        let worker = seen
+            .and_then(|s| s.worker_id.clone())
+            .or_else(|| job.attempt.worker_id.clone());
         self.clean_after(name, attempt, worker.as_deref()).await;
         Ok(())
     }
@@ -2304,9 +2351,9 @@ impl Coordinator {
                     gpus_free: if w.gpus.unhealthy.is_some() {
                         0
                     } else {
-                        w.gpus.total.saturating_sub(
-                            here.iter().map(|job| job.request.gpus).sum::<u32>(),
-                        )
+                        w.gpus
+                            .total
+                            .saturating_sub(here.iter().map(|job| job.request.gpus).sum::<u32>())
                     },
                     gpu_fault: w.gpus.unhealthy.clone(),
                     platform: w.platform,
@@ -2589,7 +2636,10 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
     }
     let reserved = worker.reserved.unwrap_or_default();
     let free_cpus = worker.total.nano_cpus.saturating_sub(reserved.nano_cpus);
-    let free_bytes = worker.total.memory_bytes.saturating_sub(reserved.memory_bytes);
+    let free_bytes = worker
+        .total
+        .memory_bytes
+        .saturating_sub(reserved.memory_bytes);
     if request.resources.nano_cpus > free_cpus {
         blockers.push(Blocker::Cpu {
             wanted_nano_cpus: request.resources.nano_cpus,
@@ -2604,7 +2654,9 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
     }
     if let (Some(wanted_bytes), Some(budget)) = (
         request.disk_bytes,
-        worker.disk.and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
+        worker
+            .disk
+            .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
     ) {
         if wanted_bytes > budget {
             blockers.push(Blocker::Disk {

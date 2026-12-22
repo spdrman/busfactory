@@ -105,7 +105,16 @@ impl RunWorkflow {
             let tx = me.orch.sender();
             let mut ended = None;
             let result = me
-                .start(None, run, &tx, &cancel, name.clone(), input, &mut ended, own)
+                .start(
+                    None,
+                    run,
+                    &tx,
+                    &cancel,
+                    name.clone(),
+                    input,
+                    &mut ended,
+                    own,
+                )
                 .await;
             let (state, said) = match result {
                 Ok(out) => (
@@ -428,7 +437,10 @@ impl StepHost for Host<'_> {
                         .any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued)
                 })
             };
-            let end = match self.ask(Some(session.clone()), agent, key, prompt.clone()).await {
+            let end = match self
+                .ask(Some(session.clone()), agent, key, prompt.clone())
+                .await
+            {
                 Ok(end) => end,
                 Err(e) => {
                     // The session went away between being picked and getting the step: the registry
@@ -512,8 +524,17 @@ impl Tool for RunWorkflow {
 
     async fn call(&self, cx: &ToolCx, v: Value) -> Result<ToolOutput, ToolError> {
         let i: WorkflowInput = input(v)?;
-        self.start(Some(cx.run), cx.run, &cx.tx, &cx.cancel, i.name, i.input, &mut None, None)
-            .await
+        self.start(
+            Some(cx.run),
+            cx.run,
+            &cx.tx,
+            &cx.cancel,
+            i.name,
+            i.input,
+            &mut None,
+            None,
+        )
+        .await
     }
 }
 

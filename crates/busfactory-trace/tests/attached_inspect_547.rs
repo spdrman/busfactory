@@ -19,9 +19,14 @@ fn inspect_lists_each_attached_step_with_its_telemetry_line() {
     let rec = Recorded::load(&dir).unwrap();
     let text = view::graph(&rec, "run-01A") + &view::timeline(&rec, &Filter::default());
     assert!(text.contains("attached steps"), "{text}");
-    assert!(text.contains("look (explore) done: tool calls 2, tokens 7 in, 3 out, cost not reported"), "{text}");
     assert!(
-        text.contains("write (plan) done: tool calls not reported, tokens not reported, cost not reported"),
+        text.contains("look (explore) done: tool calls 2, tokens 7 in, 3 out, cost not reported"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "write (plan) done: tool calls not reported, tokens not reported, cost not reported"
+        ),
         "{text}"
     );
 }

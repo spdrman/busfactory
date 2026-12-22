@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use busfactory_devq_core::defaults::PoolDefaults;
 use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::defaults::PoolDefaults;
 use busfactory_devq_core::error::{DevqError, ErrorCode};
 use busfactory_devq_core::worker::Arch;
 
@@ -78,16 +78,25 @@ pub fn client_config(devq_config: &str, setup: &ClientSetup) -> Result<String, D
     let mut doc = parse(devq_config, "devq config")?;
     let client = section(doc.as_table_mut(), "client");
     client.insert("url", toml_edit::value(setup.url.clone()));
-    client.insert("token_file", toml_edit::value(setup.token_file.to_string_lossy().into_owned()));
+    client.insert(
+        "token_file",
+        toml_edit::value(setup.token_file.to_string_lossy().into_owned()),
+    );
     if let Some(ca) = &setup.ca_file {
-        client.insert("ca_file", toml_edit::value(ca.to_string_lossy().into_owned()));
+        client.insert(
+            "ca_file",
+            toml_edit::value(ca.to_string_lossy().into_owned()),
+        );
     }
     let out = doc.to_string();
     DevqConfig::parse(&out)?;
     Ok(out)
 }
 
-pub fn routes_config(busfactory_config: &str, defaults: &PoolDefaults) -> Result<String, DevqError> {
+pub fn routes_config(
+    busfactory_config: &str,
+    defaults: &PoolDefaults,
+) -> Result<String, DevqError> {
     let mut doc = parse(busfactory_config, "busfactory config")?;
     let tools = section(doc.as_table_mut(), "tools");
 
@@ -106,7 +115,10 @@ pub fn routes_config(busfactory_config: &str, defaults: &PoolDefaults) -> Result
     };
     let ours = |route: &toml_edit::Table| {
         let pattern = route.get("match").and_then(toml_edit::Item::as_str);
-        defaults.routes.iter().any(|d| Some(d.pattern.as_str()) == pattern)
+        defaults
+            .routes
+            .iter()
+            .any(|d| Some(d.pattern.as_str()) == pattern)
     };
     let mut at = 0;
     while at < routes.len() {
@@ -153,31 +165,52 @@ pub async fn apply(
 ) -> Result<Vec<Row>, Failure> {
     let original_devq = std::fs::read_to_string(&files.devq).ok();
     let original_busfactory = std::fs::read_to_string(&files.busfactory).ok();
-    let refuse = |why: String, rows: Vec<Row>| Failure { why, rows, rolled_back: false };
+    let refuse = |why: String, rows: Vec<Row>| Failure {
+        why,
+        rows,
+        rolled_back: false,
+    };
 
-    let devq_text = client_config(original_devq.as_deref().unwrap_or_default(), setup).map_err(|e| refuse(e.message, Vec::new()))?;
+    let devq_text = client_config(original_devq.as_deref().unwrap_or_default(), setup)
+        .map_err(|e| refuse(e.message, Vec::new()))?;
     let busfactory_text =
-        routes_config(original_busfactory.as_deref().unwrap_or_default(), defaults).map_err(|e| refuse(e.message, Vec::new()))?;
-    for (path, text) in [(&files.devq, &devq_text), (&files.busfactory, &busfactory_text)] {
+        routes_config(original_busfactory.as_deref().unwrap_or_default(), defaults)
+            .map_err(|e| refuse(e.message, Vec::new()))?;
+    for (path, text) in [
+        (&files.devq, &devq_text),
+        (&files.busfactory, &busfactory_text),
+    ] {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        std::fs::write(path, text).map_err(|e| refuse(format!("{}: {e}", path.display()), Vec::new()))?;
+        std::fs::write(path, text)
+            .map_err(|e| refuse(format!("{}: {e}", path.display()), Vec::new()))?;
     }
 
     let fail = |why: String, rows: Vec<Row>| {
         let devq_back = restore(&files.devq, &original_devq);
         let busfactory_back = restore(&files.busfactory, &original_busfactory);
-        Failure { why, rows, rolled_back: devq_back && busfactory_back }
+        Failure {
+            why,
+            rows,
+            rolled_back: devq_back && busfactory_back,
+        }
     };
 
     if let Err(why) = check.doctor().await {
         return Err(fail(format!("doctor --devq failed: {why}"), Vec::new()));
     }
     let workers = match check.workers().await {
-        Ok(workers) if workers.is_empty() => return Err(fail("the pool has no workers".into(), Vec::new())),
+        Ok(workers) if workers.is_empty() => {
+            return Err(fail("the pool has no workers".into(), Vec::new()))
+        }
         Ok(workers) => workers,
-        Err(why) => return Err(fail(format!("the workers could not be listed: {why}"), Vec::new())),
+        Err(why) => {
+            return Err(fail(
+                format!("the workers could not be listed: {why}"),
+                Vec::new(),
+            ))
+        }
     };
 
     let stamp = std::time::SystemTime::now()
@@ -186,28 +219,49 @@ pub async fn apply(
         .unwrap_or_default();
     let mut rows = Vec::new();
     for arch in [Arch::Amd64, Arch::Arm64] {
-        let nodes: Vec<&String> = workers.iter().filter(|(_, a)| *a == arch).map(|(n, _)| n).collect();
+        let nodes: Vec<&String> = workers
+            .iter()
+            .filter(|(_, a)| *a == arch)
+            .map(|(n, _)| n)
+            .collect();
         if nodes.is_empty() {
             continue;
         }
         let names: Vec<String> = nodes.iter().map(|n| (*n).clone()).collect();
-        let (seen, detail) = check.spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str())).await;
+        let (seen, detail) = check
+            .spread(arch, &names, &format!("connect-{}-{stamp}", arch.as_str()))
+            .await;
         for node in nodes {
             let ran = seen.contains(node);
             rows.push(Row {
                 node: node.clone(),
                 arch,
                 ran,
-                detail: if ran { "ran a throw-away job".into() } else { detail.clone() },
+                detail: if ran {
+                    "ran a throw-away job".into()
+                } else {
+                    detail.clone()
+                },
             });
         }
     }
 
-    let missing: Vec<&str> = rows.iter().filter(|r| !r.ran).map(|r| r.node.as_str()).collect();
+    let missing: Vec<&str> = rows
+        .iter()
+        .filter(|r| !r.ran)
+        .map(|r| r.node.as_str())
+        .collect();
     if missing.is_empty() {
         Ok(rows)
     } else {
-        let reason = rows.iter().find(|r| !r.ran && !r.detail.is_empty()).map(|r| format!(": {}", r.detail)).unwrap_or_default();
-        Err(fail(format!("no throw-away job ran on {}{reason}", missing.join(", ")), rows))
+        let reason = rows
+            .iter()
+            .find(|r| !r.ran && !r.detail.is_empty())
+            .map(|r| format!(": {}", r.detail))
+            .unwrap_or_default();
+        Err(fail(
+            format!("no throw-away job ran on {}{reason}", missing.join(", ")),
+            rows,
+        ))
     }
 }

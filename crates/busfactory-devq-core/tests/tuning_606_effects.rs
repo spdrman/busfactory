@@ -54,5 +54,8 @@ fn a_grace_change_says_how_many_outages_outlasted_it() {
 #[test]
 fn no_data_means_no_effect_lines_for_it() {
     let t = tune(&[], &[], &knobs(600, 1800));
-    assert!(t.effects.iter().all(|e| !e.starts_with("execution_timeout")));
+    assert!(t
+        .effects
+        .iter()
+        .all(|e| !e.starts_with("execution_timeout")));
 }

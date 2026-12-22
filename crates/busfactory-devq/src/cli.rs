@@ -191,24 +191,42 @@ pub enum Action {
         #[arg(long, value_name = "PATH")]
         iscsi_config: Option<PathBuf>,
     },
-    #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
+    #[command(
+        about = "Report this node's pressure and load to the coordinator, for the guard service to run"
+    )]
     Probe {
         #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
         node: String,
-        #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = 10,
+            help = "Seconds between reports"
+        )]
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
-        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees")]
+        #[arg(
+            long,
+            value_name = "IMAGE",
+            help = "An image on this node with nvidia-smi: also ask it which cards the node still sees"
+        )]
         gpu_image: Option<String>,
-        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
+        #[arg(
+            long,
+            value_name = "N",
+            default_value_t = 1,
+            help = "How many cards the node should list"
+        )]
         gpu_expect: u32,
     },
 }
 
 #[derive(Subcommand, Debug)]
 pub enum NodeAction {
-    #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
+    #[command(
+        about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers"
+    )]
     Remove { name: String },
 }
 
@@ -376,17 +394,20 @@ pub fn run(cli: DevqCli) -> u8 {
                 .or_else(|| {
                     let home = std::env::var_os("XDG_CONFIG_HOME")
                         .map(PathBuf::from)
-                        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+                        .or_else(|| {
+                            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config"))
+                        })?;
                     Some(home.join("devq").join("config.toml"))
                 })
                 .unwrap_or_else(|| PathBuf::from("config.toml"));
             let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let written = DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
-                }
-                std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
-            });
+            let written =
+                DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
+                    }
+                    std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
+                });
             match written {
                 Ok(()) => {
                     println!("{key} is set in {}", path.display());

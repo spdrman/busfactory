@@ -2,10 +2,8 @@ use busfactory_devq_core::config::DevqConfig;
 
 #[test]
 fn the_backup_section_reads_with_the_issue_defaults() {
-    let config: DevqConfig = toml::from_str(
-        "[server.backup]\nto = \"/mnt/mars/devq-backups\"\n",
-    )
-    .unwrap();
+    let config: DevqConfig =
+        toml::from_str("[server.backup]\nto = \"/mnt/mars/devq-backups\"\n").unwrap();
     let backup = config.server.backup.unwrap();
     assert_eq!(backup.to.to_str(), Some("/mnt/mars/devq-backups"));
     assert_eq!(backup.every, "15m");

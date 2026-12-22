@@ -215,7 +215,11 @@ async fn status_says_which_gpu_the_job_got() {
     pool.backend
         .assign_gpus(&service_name("local", job, 1), &["GPU-4f2a"]);
     pool.tick().await;
-    assert!(pool.reason(job).contains("GPU-4f2a"), "{}", pool.reason(job));
+    assert!(
+        pool.reason(job).contains("GPU-4f2a"),
+        "{}",
+        pool.reason(job)
+    );
 }
 
 fn failing(why: &str) -> GpuProbe {
@@ -243,9 +247,15 @@ async fn a_failed_probe_stops_gpu_jobs_going_to_the_node_and_says_why() {
     assert_eq!(pool.state(gpu_job), JobState::Queued);
     assert!(pool.handed_over(gpu_job).is_none());
     let reason = pool.reason(gpu_job);
-    assert!(reason.contains(&format!("mars gpu probe failed: {why}")), "{reason}");
+    assert!(
+        reason.contains(&format!("mars gpu probe failed: {why}")),
+        "{reason}"
+    );
     assert_eq!(pool.state(cpu_job), JobState::Running);
-    assert_eq!(pool.worker("mars").await.gpus.unhealthy.as_deref(), Some(why));
+    assert_eq!(
+        pool.worker("mars").await.gpus.unhealthy.as_deref(),
+        Some(why)
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::pool_watch::{
-    degraded, guard_without_label, labels_to_restore, without_expected, NodeEvent, NodeWatch, REPEAT_WARN_MS,
+    degraded, guard_without_label, labels_to_restore, without_expected, NodeEvent, NodeWatch,
+    REPEAT_WARN_MS,
 };
 use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
 
@@ -35,7 +36,10 @@ const NO_LABEL: &str = "no node label devq.enabled=true";
 
 #[test]
 fn a_node_that_lost_its_label_is_degraded_with_the_rule_it_fails() {
-    let workers = [worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])];
+    let workers = [
+        worker("HIGARA", Availability::Ready, &[NO_LABEL]),
+        worker("MARS", Availability::Ready, &[]),
+    ];
     let out = degraded(&names(&["HIGARA", "MARS"]), &workers);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].hostname, "HIGARA");
@@ -44,9 +48,19 @@ fn a_node_that_lost_its_label_is_degraded_with_the_rule_it_fails() {
 
 #[test]
 fn a_node_that_is_missing_down_or_drained_is_degraded_in_words() {
-    let workers = [worker("a", Availability::Down, &[]), worker("b", Availability::Draining, &[]), worker("c", Availability::Unknown, &[])];
+    let workers = [
+        worker("a", Availability::Down, &[]),
+        worker("b", Availability::Draining, &[]),
+        worker("c", Availability::Unknown, &[]),
+    ];
     let out = degraded(&names(&["a", "b", "c", "gone"]), &workers);
-    let why = |host: &str| out.iter().find(|d| d.hostname == host).unwrap().why.join("; ");
+    let why = |host: &str| {
+        out.iter()
+            .find(|d| d.hostname == host)
+            .unwrap()
+            .why
+            .join("; ")
+    };
     assert!(why("a").contains("down"));
     assert!(why("b").contains("drained or paused"));
     assert!(why("c").contains("unknown"));
@@ -64,7 +78,9 @@ fn nothing_is_degraded_when_nothing_is_expected_or_everything_is_there() {
 #[test]
 fn a_node_that_is_not_expected_is_never_degraded_however_it_looks() {
     let workers = [worker("x", Availability::Down, &[NO_LABEL])];
-    assert!(degraded(&names(&["a"]), &workers).iter().all(|d| d.hostname == "a"));
+    assert!(degraded(&names(&["a"]), &workers)
+        .iter()
+        .all(|d| d.hostname == "a"));
 }
 
 #[test]
@@ -80,11 +96,26 @@ fn the_drop_is_said_once_with_its_reasons_and_the_return_once() {
     let mut watch = NodeWatch::default();
     watch.observe(0, &[worker("a", Availability::Ready, &[])]);
     let out = watch.observe(10_000, &[worker("a", Availability::Ready, &[NO_LABEL])]);
-    assert_eq!(out, [NodeEvent::Out { hostname: "a".into(), reasons: vec![NO_LABEL.into()] }]);
-    assert!(watch.observe(20_000, &[worker("a", Availability::Ready, &[NO_LABEL])]).is_empty());
+    assert_eq!(
+        out,
+        [NodeEvent::Out {
+            hostname: "a".into(),
+            reasons: vec![NO_LABEL.into()]
+        }]
+    );
+    assert!(watch
+        .observe(20_000, &[worker("a", Availability::Ready, &[NO_LABEL])])
+        .is_empty());
     let back = watch.observe(30_000, &[worker("a", Availability::Ready, &[])]);
-    assert_eq!(back, [NodeEvent::Back { hostname: "a".into() }]);
-    assert!(watch.observe(40_000, &[worker("a", Availability::Ready, &[])]).is_empty());
+    assert_eq!(
+        back,
+        [NodeEvent::Back {
+            hostname: "a".into()
+        }]
+    );
+    assert!(watch
+        .observe(40_000, &[worker("a", Availability::Ready, &[])])
+        .is_empty());
 }
 
 #[test]
@@ -95,7 +126,13 @@ fn a_node_that_stays_out_is_repeated_slowly() {
     watch.observe(1_000, &bad);
     assert!(watch.observe(1_000 + REPEAT_WARN_MS - 1, &bad).is_empty());
     let again = watch.observe(1_000 + REPEAT_WARN_MS, &bad);
-    assert_eq!(again, [NodeEvent::StillOut { hostname: "a".into(), reasons: vec![NO_LABEL.into()] }]);
+    assert_eq!(
+        again,
+        [NodeEvent::StillOut {
+            hostname: "a".into(),
+            reasons: vec![NO_LABEL.into()]
+        }]
+    );
     assert!(watch.observe(1_000 + REPEAT_WARN_MS + 1, &bad).is_empty());
 }
 
@@ -110,8 +147,20 @@ fn a_node_first_seen_ineligible_is_said_at_once() {
 #[test]
 fn each_node_is_tracked_on_its_own() {
     let mut watch = NodeWatch::default();
-    watch.observe(0, &[worker("a", Availability::Ready, &[]), worker("b", Availability::Ready, &[])]);
-    let out = watch.observe(1, &[worker("a", Availability::Ready, &[NO_LABEL]), worker("b", Availability::Ready, &[])]);
+    watch.observe(
+        0,
+        &[
+            worker("a", Availability::Ready, &[]),
+            worker("b", Availability::Ready, &[]),
+        ],
+    );
+    let out = watch.observe(
+        1,
+        &[
+            worker("a", Availability::Ready, &[NO_LABEL]),
+            worker("b", Availability::Ready, &[]),
+        ],
+    );
     assert_eq!(out.len(), 1);
 }
 
@@ -122,7 +171,11 @@ fn only_an_expected_ready_node_that_lost_just_its_label_is_restored() {
         worker("drained", Availability::Draining, &[NO_LABEL]),
         worker("down", Availability::Down, &[NO_LABEL]),
         worker("old", Availability::Ready, &["Docker Engine older than 29"]),
-        worker("both", Availability::Ready, &[NO_LABEL, "Docker Engine older than 29"]),
+        worker(
+            "both",
+            Availability::Ready,
+            &[NO_LABEL, "Docker Engine older than 29"],
+        ),
         worker("stranger", Availability::Ready, &[NO_LABEL]),
         worker("fine", Availability::Ready, &[]),
     ];
@@ -132,7 +185,11 @@ fn only_an_expected_ready_node_that_lost_just_its_label_is_restored() {
 
 #[test]
 fn a_guard_with_no_label_is_called_out_as_the_signature_of_a_lost_label() {
-    let workers = [worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[]), worker("NAS", Availability::Ready, &[NO_LABEL])];
+    let workers = [
+        worker("HIGARA", Availability::Ready, &[NO_LABEL]),
+        worker("MARS", Availability::Ready, &[]),
+        worker("NAS", Availability::Ready, &[NO_LABEL]),
+    ];
     let guards = names(&["devq-guard-HIGARA", "devq-guard-MARS"]);
     let found = guard_without_label(&workers, &guards);
     assert_eq!(found.len(), 1);
@@ -154,7 +211,9 @@ fn node_remove_drops_the_name_from_the_config_and_keeps_the_rest() {
 
 #[test]
 fn the_pool_section_takes_the_expected_list_and_restore_is_off_by_default() {
-    let c = DevqConfig::parse("[pool]\nexpected_workers = [\"HIGARA\", \"MARS\"]\n").unwrap().pool;
+    let c = DevqConfig::parse("[pool]\nexpected_workers = [\"HIGARA\", \"MARS\"]\n")
+        .unwrap()
+        .pool;
     assert_eq!(c.expected_workers, ["HIGARA", "MARS"]);
     assert!(!c.restore_label);
     assert!(DevqConfig::default().pool.expected_workers.is_empty());
@@ -164,6 +223,10 @@ fn the_pool_section_takes_the_expected_list_and_restore_is_off_by_default() {
 fn a_name_listed_twice_or_empty_is_refused() {
     for bad in ["[\"a\", \"a\"]", "[\"\"]", "[\"a b\"]"] {
         let e = DevqConfig::parse(&format!("[pool]\nexpected_workers = {bad}\n")).unwrap_err();
-        assert!(e.message.contains("expected_workers"), "{bad}: {}", e.message);
+        assert!(
+            e.message.contains("expected_workers"),
+            "{bad}: {}",
+            e.message
+        );
     }
 }

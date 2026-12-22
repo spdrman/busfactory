@@ -136,7 +136,15 @@ fn accepted() -> Attachments {
     let now = Instant::now();
     let mut a = Attachments::new(true, false);
     let out = a
-        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
+        .request_attach(
+            "claude-code",
+            None,
+            &[],
+            (None, None, None, None),
+            &[],
+            None,
+            now,
+        )
         .unwrap();
     a.accept(out["code"].as_str().unwrap(), now).unwrap();
     a
@@ -207,7 +215,9 @@ async fn the_step_carries_the_workflow_step_id_to_the_attachment() {
     let (tx, rx) = mpsc::channel(8);
     let loop_ = session(accepted(), rx, Some(("done", "ok")));
     let (tool, cx, _dir) = call(ATTACHED, Some(tx));
-    tool.call(&cx, json!({"name": "att", "input": "x"})).await.unwrap();
+    tool.call(&cx, json!({"name": "att", "input": "x"}))
+        .await
+        .unwrap();
     drop(tool);
     let (att, _) = loop_.await.unwrap();
     let about = att.steps()[0].about.as_ref().unwrap();

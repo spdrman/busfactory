@@ -486,7 +486,10 @@ fn routing_matrix(
 ) {
     let lines = matrix.render(view.expanded);
     let fit = usize::from(area.height.saturating_sub(1)).max(1);
-    let first = view.scroll.unwrap_or(0).min(lines.len().saturating_sub(fit));
+    let first = view
+        .scroll
+        .unwrap_or(0)
+        .min(lines.len().saturating_sub(fit));
     view.drawn.set((first, lines.len(), fit));
     let head = Rect { height: 1, ..area };
     let about = format!(
@@ -495,7 +498,14 @@ fn routing_matrix(
         th.g("·"),
         th.g("·")
     );
-    widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+    widgets::put(
+        buf,
+        head,
+        1,
+        0,
+        &about,
+        Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+    );
     for (y, line) in lines.iter().skip(first).take(fit).enumerate() {
         let cleaned = busfactory_core::attach::clean(line, 400, false);
         let style = if line.starts_with(' ') || line.starts_with("pool:") {
@@ -536,7 +546,11 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
                 (Some(session), _) => format!("{s} on {session}"),
                 (None, _) => s.to_owned(),
             };
-            if let Some(ago) = step.since_ms.filter(|_| !foot.is_empty()).and_then(time_in_state) {
+            if let Some(ago) = step
+                .since_ms
+                .filter(|_| !foot.is_empty())
+                .and_then(time_in_state)
+            {
                 foot = format!("{foot} · {ago}");
             }
             if step.attempts > 1 && !foot.is_empty() {
@@ -598,7 +612,14 @@ pub(crate) fn workflow(buf: &mut Buffer, area: Rect, view: &FlowView, th: &Theme
             th.g("·"),
             th.g("·")
         );
-        widgets::put(buf, head, 1, 0, &about, Style::new().fg(th.fg).add_modifier(Modifier::BOLD));
+        widgets::put(
+            buf,
+            head,
+            1,
+            0,
+            &about,
+            Style::new().fg(th.fg).add_modifier(Modifier::BOLD),
+        );
         let body = Rect {
             x: area.x + 1,
             y: area.y + 1,

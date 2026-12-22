@@ -291,10 +291,25 @@ fn a_host_spec_is_checked_before_anything_is_run() {
 }
 
 #[tokio::test]
-async fn the_data_root_of_the_daemon_that_answered_is_reported_so_two_daemons_on_one_host_are_told_apart() {
-    let mut rootless = info("x86_64", "29.0.0", "inactive", false, &["name=rootless"], "Ubuntu", "mars");
-    rootless = rootless.replace("\"Name\"", "\"DockerRootDir\":\"/home/rom/.local/share/docker\",\"Name\"");
+async fn the_data_root_of_the_daemon_that_answered_is_reported_so_two_daemons_on_one_host_are_told_apart(
+) {
+    let mut rootless = info(
+        "x86_64",
+        "29.0.0",
+        "inactive",
+        false,
+        &["name=rootless"],
+        "Ubuntu",
+        "mars",
+    );
+    rootless = rootless.replace(
+        "\"Name\"",
+        "\"DockerRootDir\":\"/home/rom/.local/share/docker\",\"Name\"",
+    );
     let shell = fake("mars", Ok(rootless));
     let r = probe_host(&shell, &spec("mars")).await;
-    assert_eq!(r.docker_root_dir.as_deref(), Some("/home/rom/.local/share/docker"));
+    assert_eq!(
+        r.docker_root_dir.as_deref(),
+        Some("/home/rom/.local/share/docker")
+    );
 }

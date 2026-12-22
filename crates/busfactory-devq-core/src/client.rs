@@ -8,8 +8,8 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    QueueResponse,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse,
 };
 use crate::error::DevqError;
 use crate::id::JobId;

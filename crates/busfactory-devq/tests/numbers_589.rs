@@ -57,12 +57,10 @@ async fn a_new_job_is_told_how_far_under_its_reservation_jobs_like_it_stayed() {
     let mut wanted = request("6", &[]);
     wanted.profile = Some("p".into());
     let submitted = rig.coordinator.submit(&operator(), &wanted).unwrap();
-    let expected = "jobs like this peaked at 600MiB over the last 5 runs, the request reserves 1GiB";
+    let expected =
+        "jobs like this peaked at 600MiB over the last 5 runs, the request reserves 1GiB";
     assert_eq!(submitted.hint.as_deref(), Some(expected));
-    assert_eq!(
-        rig.status(submitted.job_id).hint.as_deref(),
-        Some(expected)
-    );
+    assert_eq!(rig.status(submitted.job_id).hint.as_deref(), Some(expected));
 }
 
 #[tokio::test]
@@ -175,5 +173,8 @@ async fn a_pool_that_does_not_overcommit_keeps_reserving_the_whole_limit() {
     let mut wanted = request("next", &[]);
     wanted.profile = Some("p".into());
     let submitted = rig.coordinator.submit(&operator(), &wanted).unwrap();
-    assert_eq!(rig.status(submitted.job_id).request.reserve_memory_bytes, None);
+    assert_eq!(
+        rig.status(submitted.job_id).request.reserve_memory_bytes,
+        None
+    );
 }

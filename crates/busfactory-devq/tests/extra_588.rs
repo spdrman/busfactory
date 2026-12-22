@@ -1,4 +1,3 @@
-
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -176,11 +175,7 @@ async fn submit(
         dir,
     )
     .await;
-    let jobs = fake
-        .list(&Default::default())
-        .await
-        .unwrap()
-        .jobs;
+    let jobs = fake.list(&Default::default()).await.unwrap().jobs;
     (code, fake, jobs)
 }
 

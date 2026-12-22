@@ -57,7 +57,10 @@ fn pressure_and_load_are_read_from_proc() {
 
 #[test]
 fn text_that_is_not_pressure_reads_as_nothing() {
-    assert_eq!(NodeLoad::from_proc("", PSI, CALM, "1.0 1.0 1.0 1/2 3"), None);
+    assert_eq!(
+        NodeLoad::from_proc("", PSI, CALM, "1.0 1.0 1.0 1/2 3"),
+        None
+    );
     assert_eq!(NodeLoad::from_proc(CALM, PSI, CALM, "busy"), None);
 }
 
@@ -83,7 +86,10 @@ fn cpu_and_memory_pressure_hold_a_node_back_too() {
         ..NodeLoad::default()
     };
     assert_eq!(pool.holds_back(&cpu).as_deref(), Some("cpu pressure 91%"));
-    assert_eq!(pool.holds_back(&memory).as_deref(), Some("memory pressure 45%"));
+    assert_eq!(
+        pool.holds_back(&memory).as_deref(),
+        Some("memory pressure 45%")
+    );
 }
 
 #[test]
@@ -106,7 +112,10 @@ fn the_limits_come_from_the_pool_table() {
         io_pct: 11,
         ..NodeLoad::default()
     };
-    assert_eq!(config.pool.holds_back(&load).as_deref(), Some("io pressure 11%"));
+    assert_eq!(
+        config.pool.holds_back(&load).as_deref(),
+        Some("io pressure 11%")
+    );
 }
 
 #[test]
@@ -122,10 +131,23 @@ fn a_manager_guard_no_bigger_than_a_workers_is_warned_about() {
 #[test]
 fn a_bigger_guard_or_a_reserve_or_no_jobs_for_the_manager_is_fine() {
     let config = DevqConfig::default();
-    assert_eq!(config.manager_guard_warning(&[node(Some(size(2, 8)), true)]), None);
-    assert_eq!(config.manager_guard_warning(&[node(Some(size(1, 4)), false)]), None);
-    let reserved = DevqConfig::parse("[server]\nreserve = { cpu = \"2\", memory = \"8GiB\" }").unwrap();
-    assert_eq!(reserved.manager_guard_warning(&[node(Some(size(1, 4)), true)]), None);
+    assert_eq!(
+        config.manager_guard_warning(&[node(Some(size(2, 8)), true)]),
+        None
+    );
+    assert_eq!(
+        config.manager_guard_warning(&[node(Some(size(1, 4)), false)]),
+        None
+    );
+    let reserved =
+        DevqConfig::parse("[server]\nreserve = { cpu = \"2\", memory = \"8GiB\" }").unwrap();
+    assert_eq!(
+        reserved.manager_guard_warning(&[node(Some(size(1, 4)), true)]),
+        None
+    );
     let drained = pool("manager_takes_jobs = false\n");
-    assert_eq!(drained.manager_guard_warning(&[node(Some(size(1, 4)), true)]), None);
+    assert_eq!(
+        drained.manager_guard_warning(&[node(Some(size(1, 4)), true)]),
+        None
+    );
 }

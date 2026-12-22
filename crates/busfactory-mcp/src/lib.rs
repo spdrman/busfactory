@@ -11,13 +11,13 @@ mod cmd;
 mod confirm;
 mod devq;
 mod hosts;
-mod setup;
 mod limits;
 pub mod prompts;
 mod read;
 pub mod resources;
 mod run;
 mod session;
+mod setup;
 mod tools_cap;
 mod write;
 
@@ -44,13 +44,13 @@ use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
 pub use hosts::SshShell;
-pub use setup::Setup;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
 };
 pub use run::RunConfig;
 pub use session::SessionLink;
+pub use setup::Setup;
 
 /// Tools per `tools/list` page.
 const PAGE: usize = 50;
@@ -214,7 +214,10 @@ impl Caps {
 
     /// Some live-session tool is on, so the server needs a way into a session.
     pub fn session(&self) -> bool {
-        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag)) || self.attach || self.present || self.attach_run
+        session::TOOLS.iter().any(|(_, flag, ..)| self.on(flag))
+            || self.attach
+            || self.present
+            || self.attach_run
     }
 }
 

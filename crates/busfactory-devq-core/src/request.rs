@@ -214,7 +214,10 @@ impl JobRequest {
             }
         }
         if self.gpus > MAX_GPUS {
-            return invalid(format!("gpus {} is over the limit of {MAX_GPUS}", self.gpus));
+            return invalid(format!(
+                "gpus {} is over the limit of {MAX_GPUS}",
+                self.gpus
+            ));
         }
         if self.requires.len() > MAX_REQUIRES {
             return invalid(format!("at most {MAX_REQUIRES} required labels"));

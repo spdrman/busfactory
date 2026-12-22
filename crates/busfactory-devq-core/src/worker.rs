@@ -215,9 +215,8 @@ impl GpuProbe {
             },
             Ok(text) => {
                 let cards = parse_cards(&text);
-                let error = (cards.len() < expected as usize).then(|| {
-                    format!("the card query listed {} of {expected} cards", cards.len())
-                });
+                let error = (cards.len() < expected as usize)
+                    .then(|| format!("the card query listed {} of {expected} cards", cards.len()));
                 Self { cards, error }
             }
         }

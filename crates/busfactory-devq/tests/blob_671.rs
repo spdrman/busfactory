@@ -50,16 +50,26 @@ async fn job_output_goes_to_a_file_under_blob_dir_and_not_into_the_journal() {
 async fn the_journal_keeps_the_acknowledged_sequence_and_readers_resume_from_the_file() {
     let rig = rig_on_blobs().await;
     let a = rig.start(request("a", &[])).await;
-    rig.logs(&a, &[chunk(1, "one\n"), chunk(2, "two\n"), chunk(4, "four\n")])
-        .await;
+    rig.logs(
+        &a,
+        &[chunk(1, "one\n"), chunk(2, "two\n"), chunk(4, "four\n")],
+    )
+    .await;
     assert_eq!(
         journal_rows(&rig, "SELECT MAX(log_seq) FROM attempts"),
         2,
         "chunk 4 left a gap, so only 2 is acknowledged"
     );
-    rig.logs(&a, &[chunk(2, "two\n"), chunk(3, "three\n"), chunk(4, "four\n")])
-        .await;
-    let page = rig.coordinator.logs(&operator(), a.job, 1, 1024).await.unwrap();
+    rig.logs(
+        &a,
+        &[chunk(2, "two\n"), chunk(3, "three\n"), chunk(4, "four\n")],
+    )
+    .await;
+    let page = rig
+        .coordinator
+        .logs(&operator(), a.job, 1, 1024)
+        .await
+        .unwrap();
     let text: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
     assert_eq!(text, "two\nthree\nfour\n");
     assert_eq!(page.next_cursor, 4);
@@ -71,11 +81,20 @@ async fn a_torn_last_line_after_a_crash_is_ignored_and_the_runner_can_resend_it(
     let a = rig.start(request("a", &[])).await;
     rig.logs(&a, &[chunk(1, "one\n"), chunk(2, "two\n")]).await;
     let dir = with_blobs(&rig).join("logs");
-    let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     let mut bytes = std::fs::read(&file).unwrap();
     bytes.truncate(bytes.len() - 5);
     std::fs::write(&file, bytes).unwrap();
-    let page = rig.coordinator.logs(&operator(), a.job, 0, 1024).await.unwrap();
+    let page = rig
+        .coordinator
+        .logs(&operator(), a.job, 0, 1024)
+        .await
+        .unwrap();
     let text: String = page.chunks.iter().map(|c| c.data.as_str()).collect();
     assert_eq!(text, "one\n");
 }
@@ -95,7 +114,10 @@ async fn without_blob_dir_everything_stays_under_state_dir() {
 async fn staging_and_artifacts_follow_blob_dir() {
     let rig = rig_on_blobs().await;
     let state = rig.coordinator.config().server.state_dir.clone();
-    assert_eq!(rig.coordinator.staging_dir(), with_blobs(&rig).join("staging"));
+    assert_eq!(
+        rig.coordinator.staging_dir(),
+        with_blobs(&rig).join("staging")
+    );
     let a = rig.start(request("a", &[("out", true)])).await;
     let bytes = b"result";
     assert_eq!(rig.upload(&a, &digest(bytes), bytes).await, StatusCode::OK);

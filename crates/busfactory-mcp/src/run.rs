@@ -1345,9 +1345,10 @@ impl Server {
                 .and_then(|all| all.iter().find(|p| p["key"] == row["step"]))
                 .is_some_and(|p| p["runtime"] == "attached")
         };
-        if !scheduler["steps"].as_array().is_some_and(|rows| {
-            rows.iter().any(|r| r["status"] == "running" && attached(r))
-        }) {
+        if !scheduler["steps"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|r| r["status"] == "running" && attached(r)))
+        {
             return;
         }
         let queue = self

@@ -11,8 +11,12 @@ pub fn remove_from_config(config: &Path, name: &str) -> Result<bool, DevqError> 
     if after == before {
         return Ok(false);
     }
-    std::fs::write(config, after)
-        .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot write {}: {e}", config.display())))?;
+    std::fs::write(config, after).map_err(|e| {
+        DevqError::new(
+            ErrorCode::Internal,
+            format!("cannot write {}: {e}", config.display()),
+        )
+    })?;
     Ok(true)
 }
 
@@ -22,7 +26,12 @@ fn removed_file(state_dir: &Path) -> PathBuf {
 
 pub fn removed(state_dir: &Path) -> Vec<String> {
     std::fs::read_to_string(removed_file(state_dir))
-        .map(|text| text.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect())
+        .map(|text| {
+            text.lines()
+                .map(str::to_owned)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -32,7 +41,12 @@ pub fn set_removed(state_dir: &Path, name: &str, gone: bool) -> Result<(), DevqE
     if gone {
         names.push(name.to_owned());
     }
-    let io = |e: std::io::Error| DevqError::new(ErrorCode::Internal, format!("cannot write {}: {e}", state_dir.display()));
+    let io = |e: std::io::Error| {
+        DevqError::new(
+            ErrorCode::Internal,
+            format!("cannot write {}: {e}", state_dir.display()),
+        )
+    };
     std::fs::create_dir_all(state_dir).map_err(io)?;
     std::fs::write(removed_file(state_dir), names.join("\n")).map_err(io)
 }

@@ -44,9 +44,7 @@ impl Coordinator {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let known: HashMap<String, bool> = {
-            let mut statement = tx
-                .prepare("SELECT id, gone FROM nodes")
-                .map_err(internal)?;
+            let mut statement = tx.prepare("SELECT id, gone FROM nodes").map_err(internal)?;
             let rows = statement
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
                 .map_err(internal)?;
@@ -54,7 +52,9 @@ impl Coordinator {
         };
         for w in workers {
             match known.get(&w.id) {
-                None => tracing::warn!(node = %w.id, hostname = %w.hostname, "node joined the pool"),
+                None => {
+                    tracing::warn!(node = %w.id, hostname = %w.hostname, "node joined the pool")
+                }
                 Some(true) => {
                     tracing::warn!(node = %w.id, hostname = %w.hostname, "node returned to the swarm");
                 }
@@ -84,7 +84,9 @@ impl Coordinator {
         for (id, gone) in &known {
             if !gone && !workers.iter().any(|w| &w.id == id) {
                 let hostname: String = tx
-                    .query_row("SELECT hostname FROM nodes WHERE id = ?1", [id], |r| r.get(0))
+                    .query_row("SELECT hostname FROM nodes WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })
                     .map_err(internal)?;
                 tracing::warn!(node = %id, hostname = %hostname, "node left the swarm");
                 tx.execute("UPDATE nodes SET gone = 1 WHERE id = ?1", [id])
@@ -212,7 +214,12 @@ impl Coordinator {
              WHERE a.started_ms IS NOT NULL AND a.finished_ms IS NOT NULL AND a.finished_ms >= ?1",
         )?;
         let within = |all: &[(u64, u64)], from: u64| {
-            spread(all.iter().filter(|(_, at)| *at >= from).map(|(v, _)| *v).collect())
+            spread(
+                all.iter()
+                    .filter(|(_, at)| *at >= from)
+                    .map(|(v, _)| *v)
+                    .collect(),
+            )
         };
         let cancelled: u32 = db
             .query_row(

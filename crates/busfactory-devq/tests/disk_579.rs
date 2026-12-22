@@ -7,7 +7,9 @@ use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, JobSpec, Node, Profile};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::worker::{disk_from_labels, DiskInfo};
-use busfactory_devq_core::{Availability, Blocker, ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_devq_core::{
+    Availability, Blocker, ErrorCode, JobId, JobRequest, JobState, ResourceRequest,
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -110,8 +112,10 @@ async fn a_nodes_disk_budget_is_reserved_by_each_job_and_never_oversold() {
         .unwrap()
         .placement
         .unwrap();
-    assert!(placement.nodes.iter().any(|n| n.worker == "w1"
-        && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
+    assert!(placement
+        .nodes
+        .iter()
+        .any(|n| n.worker == "w1" && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
 
     let name = busfactory_devq_core::backend::service_name("local", jobs[0], 1);
     pool.backend.finish(&name, 0);

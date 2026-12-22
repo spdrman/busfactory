@@ -140,7 +140,10 @@ pub async fn build_and_push(
                 return Err(failure(
                     name,
                     &done,
-                    format!("{reference:.80} is not pinned by digest in {}", request.registry),
+                    format!(
+                        "{reference:.80} is not pinned by digest in {}",
+                        request.registry
+                    ),
                 ));
             }
         }
@@ -164,10 +167,16 @@ pub fn with_images(config: &str, built: &[Built]) -> Result<String, DevqError> {
     let starter = DevqConfig::default();
     for image in built {
         let Some((_, digest)) = image.reference.split_once("@sha256:") else {
-            return Err(invalid(format!("{:.80} is not pinned by digest", image.reference)));
+            return Err(invalid(format!(
+                "{:.80} is not pinned by digest",
+                image.reference
+            )));
         };
         if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(invalid(format!("{:.80} is not pinned by digest", image.reference)));
+            return Err(invalid(format!(
+                "{:.80} is not pinned by digest",
+                image.reference
+            )));
         }
         let arch = arch_name(image.arch);
         let mut platform = toml::Table::new();

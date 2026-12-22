@@ -8,7 +8,7 @@ use busfactory_devq_core::{DevqError, ErrorCode, JobId};
 use rusqlite::params;
 
 use super::{lock, Coordinator};
-use crate::store::{int, internal};
+use crate::store::{self, int, internal};
 
 fn dir_bytes(dir: &std::path::Path) -> u64 {
     std::fs::read_dir(dir)
@@ -25,32 +25,51 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
 
 impl Coordinator {
     fn retention_days_within_ceiling(&self) -> Result<u32, DevqError> {
-        let ceiling = busfactory_devq_core::resources::parse_bytes(&self.config.cleanup.state_dir_ceiling)?;
+        let ceiling =
+            busfactory_devq_core::resources::parse_bytes(&self.config.cleanup.state_dir_ceiling)?;
         let now = self.clock.now_ms();
         let db = lock(&self.db);
         let mut statement = db
             .prepare("SELECT id, finished_ms, log_bytes FROM attempts WHERE purged = 0 AND finished_ms IS NOT NULL")
             .map_err(internal)?;
         let rows = statement
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let attempts: Vec<(u64, u64)> = rows
             .into_iter()
             .map(|(attempt, finished, logs)| {
-                (u64::try_from(finished).unwrap_or(0), u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt)))
+                (
+                    u64::try_from(finished).unwrap_or(0),
+                    u64::try_from(logs).unwrap_or(0) + dir_bytes(&self.artifact_dir(&attempt)),
+                )
             })
             .collect();
         let snapshots: Vec<(u64, u64)> = db
             .prepare("SELECT created_ms, bytes FROM snapshots")
             .map_err(internal)?
-            .query_map([], |r| Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0))))
+            .query_map([], |r| {
+                Ok((
+                    u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0),
+                    u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                ))
+            })
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
         let entries = crate::cleanup::ceiling_entries(&attempts, &snapshots, now);
-        Ok(crate::cleanup::retention_for_ceiling(&entries, ceiling, self.config.limits.retention_days))
+        Ok(crate::cleanup::retention_for_ceiling(
+            &entries,
+            ceiling,
+            self.config.limits.retention_days,
+        ))
     }
 
     /// Deletes what has expired and returns the service names of the attempts that were purged.
@@ -90,6 +109,8 @@ impl Coordinator {
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(io)?;
             }
+            let file_dropped =
+                store::remove_log_file(self.config.server.blob_dir(), &attempt).map_err(io)?;
             let dropped = db
                 .execute("DELETE FROM logs WHERE attempt_id = ?1", [&attempt])
                 .map_err(internal)?;
@@ -99,7 +120,7 @@ impl Coordinator {
             db.execute(
                 "UPDATE attempts SET purged = 1, report = NULL, log_bytes = 0,
                      logs_truncated = logs_truncated OR ?2 WHERE id = ?1",
-                params![attempt, dropped > 0],
+                params![attempt, file_dropped || dropped > 0],
             )
             .map_err(internal)?;
             names.push(service_name(
@@ -122,7 +143,7 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let snapshots = self.config.server.state_dir.join("snapshots");
+        let snapshots = self.config.server.blob_dir().join("snapshots");
         for digest in unused {
             db.execute("DELETE FROM snapshots WHERE digest = ?1", [&digest])
                 .map_err(internal)?;

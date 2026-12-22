@@ -201,7 +201,10 @@ async fn a_job_stuck_in_cancel_requested_can_be_retried() {
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::RetryNeedsAcknowledge);
     let reply = pool.coordinator.retry(&alice(), started, true).unwrap();
-    assert_eq!((reply.attempt_number, reply.previous_outcome_unknown), (2, true));
+    assert_eq!(
+        (reply.attempt_number, reply.previous_outcome_unknown),
+        (2, true)
+    );
 }
 
 #[tokio::test]

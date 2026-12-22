@@ -37,7 +37,7 @@ pub struct DevqConfig {
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
     pub coordinators: BTreeMap<String, Client>,
-        #[serde(skip)]
+    #[serde(skip)]
     pub source: Option<PathBuf>,
     #[serde(skip)]
     pub chosen: Option<String>,
@@ -236,7 +236,10 @@ fn loopback_or_socket(url: &str) -> bool {
     if url.starts_with("unix://") {
         return true;
     }
-    let Some(rest) = url.strip_prefix("tcp://").or_else(|| url.strip_prefix("http://")) else {
+    let Some(rest) = url
+        .strip_prefix("tcp://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
         return false;
     };
     let authority = rest.split('/').next().unwrap_or_default();
@@ -244,7 +247,10 @@ fn loopback_or_socket(url: &str) -> bool {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
         None => authority.split(':').next().unwrap_or_default(),
     };
-    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -594,7 +600,9 @@ impl DevqConfig {
         let mut listed = std::collections::BTreeSet::new();
         for name in &self.pool.expected_workers {
             let plain = !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
             if !plain || !listed.insert(name.to_ascii_lowercase()) {
                 return Err(invalid(format!(
                     "pool.expected_workers entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"

@@ -3,10 +3,10 @@ mod docker_api;
 
 use std::sync::{Arc, Mutex};
 
-use busfactory_devq::swarm::SwarmBackend;
-use busfactory_devq_core::backend::Backend;
 use busfactory_devq::cli::DevqCli;
+use busfactory_devq::swarm::SwarmBackend;
 use busfactory_devq_core::api::{GoneNode, PoolStatus, Spread, WorkerUse};
+use busfactory_devq_core::backend::Backend;
 use busfactory_devq_core::{
     Availability, ErrorCode, JobOutcome, OomEvidence, OutcomeKind, Platform, ResourceRequest,
 };
@@ -102,19 +102,45 @@ fn busy_pool() -> PoolStatus {
         observed_at_ms: 1,
         queue: [("queued".to_string(), 2), ("running".to_string(), 3)].into(),
         oldest_pending_age_ms: Some(125_000),
-        queue_wait_ms_hour: Spread { count: 3, p50: 60_000, p95: 600_000 },
-        queue_wait_ms_day: Spread { count: 9, p50: 30_000, p95: 900_000 },
-        run_time_ms_hour: Spread { count: 2, p50: 45_000, p95: 3_900_000 },
-        run_time_ms_day: Spread { count: 9, p50: 45_000, p95: 3_900_000 },
+        queue_wait_ms_hour: Spread {
+            count: 3,
+            p50: 60_000,
+            p95: 600_000,
+        },
+        queue_wait_ms_day: Spread {
+            count: 9,
+            p50: 30_000,
+            p95: 900_000,
+        },
+        run_time_ms_hour: Spread {
+            count: 2,
+            p50: 45_000,
+            p95: 3_900_000,
+        },
+        run_time_ms_day: Spread {
+            count: 9,
+            p50: 45_000,
+            p95: 3_900_000,
+        },
         cancelled_before_start_day: 1,
         stuck_removals: 4,
         pass_duration_ms: Some(850),
-        memory_peak_percent_of_reserved_day: Spread { count: 5, p50: 50, p95: 80 },
+        memory_peak_percent_of_reserved_day: Spread {
+            count: 5,
+            p50: 50,
+            p95: 80,
+        },
         workers: vec![WorkerUse {
             id: "n1".into(),
             hostname: "mars".into(),
-            capacity: ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 << 30 },
-            reserved: Some(ResourceRequest { nano_cpus: 2_000_000_000, memory_bytes: 1 << 30 }),
+            capacity: ResourceRequest {
+                nano_cpus: 4_000_000_000,
+                memory_bytes: 8 << 30,
+            },
+            reserved: Some(ResourceRequest {
+                nano_cpus: 2_000_000_000,
+                memory_bytes: 1 << 30,
+            }),
             binds_first: Some("cpu".into()),
         }],
     }
@@ -128,7 +154,10 @@ fn a_node_that_left_is_described_with_when_it_was_last_seen_597() {
         platform: Platform::default(),
         last_seen_ms: 4_320_000,
         last_state: Availability::Ready,
-        total: ResourceRequest { nano_cpus: 1, memory_bytes: 1 },
+        total: ResourceRequest {
+            nano_cpus: 1,
+            memory_bytes: 1,
+        },
     };
     assert_eq!(
         gone.describe(),
@@ -182,7 +211,9 @@ fn the_metrics_text_has_one_line_per_number_596() {
 #[test]
 fn status_without_a_job_asks_for_the_pool_596() {
     assert!(DevqCli::try_parse_from(["devq", "status"]).is_ok());
-    assert!(DevqCli::try_parse_from(["devq", "status", "019a0000000070008000000000000001"]).is_ok());
+    assert!(
+        DevqCli::try_parse_from(["devq", "status", "019a0000000070008000000000000001"]).is_ok()
+    );
 }
 
 #[tokio::test]

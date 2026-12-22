@@ -5,7 +5,11 @@ use busfactory_devq_core::probe::{HostShell, HostSpec};
 use crate::bootstrap::StepFailure;
 
 pub fn plain_host(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 253 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    !name.is_empty()
+        && name.len() <= 253
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 const OWNER_LABEL: &str = "devq.paused_by";
@@ -25,22 +29,41 @@ struct Seen {
 }
 
 fn failure(step: &str, done: &[String], why: String) -> StepFailure {
-    StepFailure { step: step.to_owned(), done: done.to_vec(), why }
+    StepFailure {
+        step: step.to_owned(),
+        done: done.to_vec(),
+        why,
+    }
 }
 
 fn job_is_label_safe(job: &str) -> bool {
-    !job.is_empty() && job.len() <= 63 && job.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    !job.is_empty()
+        && job.len() <= 63
+        && job
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-async fn inspect(shell: &dyn HostShell, spec: &BenchSpec, done: &[String]) -> Result<Seen, StepFailure> {
+async fn inspect(
+    shell: &dyn HostShell,
+    spec: &BenchSpec,
+    done: &[String],
+) -> Result<Seen, StepFailure> {
     if !plain_host(&spec.hostname) {
-        return Err(failure("hostname", done, "a node name is letters, digits, dot, dash and underscore".into()));
+        return Err(failure(
+            "hostname",
+            done,
+            "a node name is letters, digits, dot, dash and underscore".into(),
+        ));
     }
     let command = format!(
         "docker node inspect {} --format '{{{{.ID}}}} {{{{.Spec.Availability}}}} {{{{index .Spec.Labels \"{OWNER_LABEL}\"}}}}'",
         spec.hostname
     );
-    let answer = shell.run(&spec.manager, &command).await.map_err(|why| failure("inspect", done, why))?;
+    let answer = shell
+        .run(&spec.manager, &command)
+        .await
+        .map_err(|why| failure("inspect", done, why))?;
     let mut words = answer.split_whitespace();
     match (words.next(), words.next()) {
         (Some(id), Some(availability)) => Ok(Seen {
@@ -48,7 +71,11 @@ async fn inspect(shell: &dyn HostShell, spec: &BenchSpec, done: &[String]) -> Re
             availability: availability.to_owned(),
             owner: words.next().unwrap_or_default().to_owned(),
         }),
-        _ => Err(failure("inspect", done, format!("no node named {} answered", spec.hostname))),
+        _ => Err(failure(
+            "inspect",
+            done,
+            format!("no node named {} answered", spec.hostname),
+        )),
     }
 }
 
@@ -77,7 +104,11 @@ async fn release(shell: &dyn HostShell, spec: &BenchSpec, id: &str) -> Result<St
 pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String>, StepFailure> {
     let mut done = Vec::new();
     if !job_is_label_safe(&spec.job) {
-        return Err(failure("job", &done, "a job name is letters, digits, dot, dash and underscore".into()));
+        return Err(failure(
+            "job",
+            &done,
+            "a job name is letters, digits, dot, dash and underscore".into(),
+        ));
     }
     let seen = inspect(shell, spec, &done).await?;
     if !seen.owner.is_empty() && seen.owner != spec.job {
@@ -91,7 +122,10 @@ pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String
         return Err(failure(
             "inspect",
             &done,
-            format!("{} is {} and was not paused by a benchmark, so it is left alone", spec.hostname, seen.availability),
+            format!(
+                "{} is {} and was not paused by a benchmark, so it is left alone",
+                spec.hostname, seen.availability
+            ),
         ));
     }
     done.push("inspect".into());
@@ -125,7 +159,10 @@ pub async fn pause(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<String
     Err(failure(
         "drained",
         &done,
-        format!("pool containers were still running on {} after {} tries", spec.hostname, spec.wait_tries),
+        format!(
+            "pool containers were still running on {} after {} tries",
+            spec.hostname, spec.wait_tries
+        ),
     ))
 }
 
@@ -137,7 +174,9 @@ pub async fn resume(shell: &dyn HostShell, spec: &BenchSpec) -> Result<Vec<Strin
         done.push("not ours".into());
         return Ok(done);
     }
-    release(shell, spec, &seen.id).await.map_err(|why| failure("resume", &done, why))?;
+    release(shell, spec, &seen.id)
+        .await
+        .map_err(|why| failure("resume", &done, why))?;
     done.push("resume".into());
     Ok(done)
 }

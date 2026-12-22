@@ -171,18 +171,16 @@ impl Coordinator {
         name: &str,
         suffix: &str,
     ) -> Result<PathBuf, DevqError> {
-        let digest = job
-            .request
-            .extra_snapshots
-            .get(name)
-            .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot"))?;
+        let digest = job.request.extra_snapshots.get(name).ok_or_else(|| {
+            DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot")
+        })?;
         Ok(self.snapshot_file(digest, suffix))
     }
 
     fn snapshot_file(&self, digest: &str, suffix: &str) -> PathBuf {
         self.config
             .server
-            .state_dir
+            .blob_dir()
             .join("snapshots")
             .join(format!("{digest}.{suffix}"))
     }
@@ -213,7 +211,7 @@ impl Coordinator {
             if chunk.seq != last + 1 {
                 break;
             }
-            store::add_log(&tx, &id, chunk)?;
+            store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
             (last, used) = (chunk.seq, bytes);
         }
         tx.execute(
@@ -231,7 +229,11 @@ impl Coordinator {
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {
-        self.config.server.state_dir.join("artifacts").join(attempt)
+        self.config
+            .server
+            .blob_dir()
+            .join("artifacts")
+            .join(attempt)
     }
 
     /// How many bytes an attempt may still upload.

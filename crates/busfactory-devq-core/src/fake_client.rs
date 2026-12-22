@@ -12,8 +12,7 @@ use async_trait::async_trait;
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
     PoolStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
-    WaitResponse,
-    WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
+    WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};

@@ -119,8 +119,14 @@ fn ctrl_r_swaps_the_diagram_for_the_routing_matrix_and_back() {
         text.contains("l1 to l3: 3 steps (3 rows, Ctrl+O opens)"),
         "{text}"
     );
-    assert!(text.contains("tokens not reported, cost not reported"), "{text}");
-    assert!(text.contains("1 rerun") && text.contains("~ routed"), "{text}");
+    assert!(
+        text.contains("tokens not reported, cost not reported"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 rerun") && text.contains("~ routed"),
+        "{text}"
+    );
     assert_frame!(r.frame(), "routing_matrix_545_collapsed");
 
     press(&mut r, K::Char('o'), M::CONTROL);

@@ -73,7 +73,13 @@ fn recorded() -> (Value, Vec<Record>) {
                 reason: "timeout".into(),
             }
         };
-        drive(run, Input::Report { step: k.into(), outcome })
+        drive(
+            run,
+            Input::Report {
+                step: k.into(),
+                outcome,
+            },
+        )
     };
     drive(&mut run, Input::Advance);
     approve(&mut run, "a");
@@ -93,8 +99,8 @@ fn recorded() -> (Value, Vec<Record>) {
     report(&mut run, "b", true);
     let mut records = trace(root.path(), run.run_id(), run.attempt_id()).unwrap();
     let at = [
-        0, 0, 0, 0, 2000, 2000, 5000, 5000, 6000, 6500, 9000, 9000, 9500, 9500, 12000, 12000, 12500,
-        12500, 15000,
+        0, 0, 0, 0, 2000, 2000, 5000, 5000, 6000, 6500, 9000, 9000, 9500, 9500, 12000, 12000,
+        12500, 12500, 15000,
     ];
     assert_eq!(records.len(), at.len());
     for (r, ms) in records.iter_mut().zip(at) {
@@ -102,7 +108,6 @@ fn recorded() -> (Value, Vec<Record>) {
     }
     (plan, records)
 }
-
 
 fn seg(kind: Kind, attempt: u32, start_ms: u64, end_ms: u64, open: bool, failed: bool) -> Segment {
     Segment {
@@ -174,10 +179,7 @@ fn a_running_run_ends_its_open_segment_at_now() {
 fn a_step_held_for_a_person_is_an_open_gate_segment() {
     let (plan, records) = recorded();
     let t = build(&plan, &records[..4], Some(1_000_000 + 3000)).unwrap();
-    assert_eq!(
-        row(&t, "a"),
-        [seg(Kind::Gate, 1, 0, 3000, true, false)]
-    );
+    assert_eq!(row(&t, "a"), [seg(Kind::Gate, 1, 0, 3000, true, false)]);
     assert!(row(&t, "b").is_empty());
 }
 

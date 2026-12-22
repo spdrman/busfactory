@@ -557,7 +557,10 @@ impl Server {
         self
     }
 
-    pub fn with_host_shell(mut self, shell: Arc<dyn busfactory_devq_core::probe::HostShell>) -> Self {
+    pub fn with_host_shell(
+        mut self,
+        shell: Arc<dyn busfactory_devq_core::probe::HostShell>,
+    ) -> Self {
         self.host_shell = Some(shell);
         self.shared
             .hosts
@@ -613,7 +616,10 @@ impl Server {
                     }
                 }
             };
-            return Ok(self.data_result("what the setup flow did on the hosts, in part written by the hosts themselves", answered));
+            return Ok(self.data_result(
+                "what the setup flow did on the hosts, in part written by the hosts themselves",
+                answered,
+            ));
         }
         match answer(devq, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(

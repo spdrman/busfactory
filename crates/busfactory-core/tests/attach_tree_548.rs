@@ -7,10 +7,21 @@ const WITHIN: Duration = Duration::from_secs(60);
 fn attached(capacity: Option<usize>, now: Instant) -> Attachments {
     let mut a = Attachments::new(true, false);
     let r = a
-        .request_attach("claude-code", None, &[], (Some(4242), Some("/work"), Some("opus-test"), capacity), &[], None, now)
+        .request_attach(
+            "claude-code",
+            None,
+            &[],
+            (Some(4242), Some("/work"), Some("opus-test"), capacity),
+            &[],
+            None,
+            now,
+        )
         .unwrap();
     let code = r["code"].as_str().unwrap().to_owned();
-    assert!(matches!(a.accept(&code, now).unwrap(), Accepted::Attached { .. }));
+    assert!(matches!(
+        a.accept(&code, now).unwrap(),
+        Accepted::Attached { .. }
+    ));
     a
 }
 
@@ -23,7 +34,11 @@ fn queue(a: &mut Attachments, run: &str, name: &str, now: Instant) {
             prompt: format!("do {name}"),
             within: WITHIN,
             session: None,
-            about: Some(About { run: run.into(), workflow: "review".into(), step: name.into() }),
+            about: Some(About {
+                run: run.into(),
+                workflow: "review".into(),
+                step: name.into(),
+            }),
             reply,
         },
         now,
@@ -68,7 +83,9 @@ fn j548_next_step_carries_the_tree_with_the_step_it_hands_out() {
     assert_eq!(out["step"]["lane"], 0);
     assert_eq!(out["step"]["agent"], "scan");
     assert_eq!(out["step"]["model"], "opus-test");
-    let subs = out["status"][0]["lanes"][0]["sub_agents"].as_array().unwrap();
+    let subs = out["status"][0]["lanes"][0]["sub_agents"]
+        .as_array()
+        .unwrap();
     let states: Vec<_> = subs.iter().map(|s| s["state"].as_str().unwrap()).collect();
     assert_eq!(states, ["delivered", "queued", "queued"]);
 }
@@ -83,10 +100,28 @@ fn j548_the_status_answer_and_the_lines_are_the_same_tree() {
     assert_eq!(a.status()["tree"], a.tree(None));
     let lines = a.tree_lines();
     assert_eq!(lines.len(), 5, "{lines:?}");
-    assert!(lines[0].contains("run-01A") && lines[0].contains("review"), "{lines:?}");
+    assert!(
+        lines[0].contains("run-01A") && lines[0].contains("review"),
+        "{lines:?}"
+    );
     assert!(lines.iter().all(|l| l.contains("claude-code")), "{lines:?}");
-    assert!(lines.iter().filter(|l| l.contains("agent scan") || l.contains("agent lint") || l.contains("agent types")).count() == 3, "{lines:?}");
-    assert!(lines.iter().filter(|l| l.contains("scan") || l.contains("lint") || l.contains("types")).count() == 3);
+    assert!(
+        lines
+            .iter()
+            .filter(|l| l.contains("agent scan")
+                || l.contains("agent lint")
+                || l.contains("agent types"))
+            .count()
+            == 3,
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .filter(|l| l.contains("scan") || l.contains("lint") || l.contains("types"))
+            .count()
+            == 3
+    );
 }
 
 #[test]
@@ -107,7 +142,15 @@ fn j548_a_second_session_is_told_the_lane_the_busfactory_side_shows_for_it() {
     a.set_pool(pool);
     for c in ["a", "b"] {
         let asked = a
-            .request_attach(c, None, &[], (None, Some("/w"), Some("opus-test"), None), &[], None, now)
+            .request_attach(
+                c,
+                None,
+                &[],
+                (None, Some("/w"), Some("opus-test"), None),
+                &[],
+                None,
+                now,
+            )
             .unwrap();
         a.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }
@@ -120,7 +163,11 @@ fn j548_a_second_session_is_told_the_lane_the_busfactory_side_shows_for_it() {
                 prompt: format!("do {name}"),
                 within: WITHIN,
                 session: Some(session.into()),
-                about: Some(About { run: "run-01A".into(), workflow: "review".into(), step: "s".into() }),
+                about: Some(About {
+                    run: "run-01A".into(),
+                    workflow: "review".into(),
+                    step: "s".into(),
+                }),
                 reply,
             },
             now,

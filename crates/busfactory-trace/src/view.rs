@@ -1071,7 +1071,14 @@ pub fn graph(rec: &Recorded, name: &str) -> String {
         s.push_str("attached steps (counts reported by the attached session)\n");
         for row in &rec.attached {
             let text = |k: &str| clean(row[k].as_str().unwrap_or("?"), 160);
-            let _ = writeln!(s, "  {} ({}) {}: {}", text("step"), text("agent"), text("state"), text("telemetry"));
+            let _ = writeln!(
+                s,
+                "  {} ({}) {}: {}",
+                text("step"),
+                text("agent"),
+                text("state"),
+                text("telemetry")
+            );
         }
     }
     gaps_section(&mut s, &x.p);

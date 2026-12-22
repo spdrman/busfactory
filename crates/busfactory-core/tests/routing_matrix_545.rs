@@ -98,7 +98,10 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let m = routing(&plan, &seen, &BTreeMap::new(), &[], &[], &[]);
     let text = m.render(false).join("\n");
-    assert!(text.starts_with("routing matrix: fan (completed)"), "{text}");
+    assert!(
+        text.starts_with("routing matrix: fan (completed)"),
+        "{text}"
+    );
     assert!(
         text.contains("l1 to l3: 3 steps (3 rows, Ctrl+O opens)"),
         "{text}"
@@ -111,8 +114,14 @@ fn a_fan_out_run_with_a_retry_and_a_routed_step_collapses_to_one_row_and_marks_b
         text.contains("explore · inherit · cli.claude: 1x, under 1s, ~ routed"),
         "{text}"
     );
-    assert!(text.contains("    tokens not reported, cost not reported"), "{text}");
-    assert!(!text.contains("tokens 0") && !text.contains("cost 0"), "{text}");
+    assert!(
+        text.contains("    tokens not reported, cost not reported"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("tokens 0") && !text.contains("cost 0"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -135,9 +144,15 @@ fn attached_steps_name_their_session_and_the_pool_strip_shows_what_is_in_use() {
     let (id, plan) = finished_run(root.path());
     let seen = on_one_clock(peek(root.path(), id).unwrap());
     let sessions = BTreeMap::from([("join".to_owned(), "claude-a".to_owned())]);
-    let pool = [json!({"name": "claude-a", "capacity": 4}), json!({"name": "claude-b", "capacity": 2})];
+    let pool = [
+        json!({"name": "claude-a", "capacity": 4}),
+        json!({"name": "claude-b", "capacity": 2}),
+    ];
     let queue = [json!({"step": "plan", "state": "running", "session": "claude-a"})];
     let m = routing(&plan, &seen, &sessions, &pool, &queue, &[]);
     let text = m.render(true).join("\n");
-    assert!(text.contains("pool: claude-a 1/4 in use, claude-b 0/2 in use"), "{text}");
+    assert!(
+        text.contains("pool: claude-a 1/4 in use, claude-b 0/2 in use"),
+        "{text}"
+    );
 }

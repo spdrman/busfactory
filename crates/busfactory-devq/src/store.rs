@@ -1,7 +1,7 @@
 //! The coordinator's journal: jobs, attempts, events, retained output and staged snapshots, in one
 //! SQLite file (WAL, full sync, so an id that was returned survives a kill).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::api::ArtifactInfo;
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream};
@@ -83,6 +83,8 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
+", "
+    ALTER TABLE attempts ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -195,7 +197,9 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 outcome,
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
-                freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
+                freed_bytes: r
+                    .get::<_, Option<i64>>(16)?
+                    .map(|b| u64::try_from(b).unwrap_or(0)),
             },
             request,
             principal: r.get(1)?,
@@ -286,10 +290,9 @@ pub fn in_states(db: &Connection, states: &[JobState]) -> Result<Vec<Record>, De
     rows.collect::<Result<_, _>>().map_err(internal)
 }
 
-/// The output kept after `cursor`, at most `max_bytes` of it (one chunk always goes out, so a small
-/// page cannot stall a reader), the number of the last chunk there is, and whether any was dropped.
 pub fn logs(
     db: &Connection,
+    dir: &Path,
     attempt: &str,
     cursor: u64,
     max_bytes: usize,
@@ -313,10 +316,17 @@ pub fn logs(
             })
         })
         .map_err(internal)?;
+    let mut all = rows.collect::<Result<Vec<_>, _>>().map_err(internal)?;
+    let from = all.last().map_or(cursor, |c| c.seq);
+    let acknowledged = acknowledged_log(db, attempt)?;
+    all.extend(
+        read_log_file(dir, attempt)
+            .into_iter()
+            .filter(|c| c.seq > from && c.seq <= acknowledged),
+    );
     let mut page: Vec<LogChunk> = Vec::new();
     let mut left = max_bytes;
-    for chunk in rows {
-        let chunk = chunk.map_err(internal)?;
+    for chunk in all {
         if chunk.data.len() > left && !page.is_empty() {
             break;
         }
@@ -333,7 +343,54 @@ pub fn logs(
     Ok((page, last_log(db, attempt)?, truncated))
 }
 
-pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Option<u64>, DevqError> {
+fn log_file(dir: &Path, attempt: &str) -> PathBuf {
+    dir.join("logs").join(format!("{attempt}.jsonl"))
+}
+
+fn read_log_file(dir: &Path, attempt: &str) -> Vec<LogChunk> {
+    let Ok(text) = std::fs::read_to_string(log_file(dir, attempt)) else {
+        return Vec::new();
+    };
+    let mut last = 0;
+    let mut kept = Vec::new();
+    for chunk in text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<LogChunk>(l).ok())
+    {
+        if chunk.seq > last {
+            last = chunk.seq;
+            kept.push(chunk);
+        }
+    }
+    kept
+}
+
+pub fn remove_log_file(dir: &Path, attempt: &str) -> std::io::Result<bool> {
+    match std::fs::remove_file(log_file(dir, attempt)) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn acknowledged_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
+    db.query_row(
+        "SELECT log_seq FROM attempts WHERE id = ?1",
+        [attempt],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|v| u64::try_from(v).unwrap_or(0))
+    .or_else(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => Ok(0),
+        e => Err(internal(e)),
+    })
+}
+
+pub fn entered_ms(
+    db: &Connection,
+    attempt: &str,
+    state: JobState,
+) -> Result<Option<u64>, DevqError> {
     db.query_row(
         "SELECT MAX(at_ms) FROM events WHERE attempt_id = ?1 AND state = ?2",
         params![attempt, state.as_str()],
@@ -343,25 +400,41 @@ pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Opt
     .map_err(internal)
 }
 
-/// The number of the last chunk kept for an attempt; 0 when there is none.
 pub fn last_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
-    db.query_row(
-        "SELECT COALESCE(MAX(seq), 0) FROM logs WHERE attempt_id = ?1",
-        [attempt],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|v| u64::try_from(v).unwrap_or(0))
-    .map_err(internal)
+    let kept = acknowledged_log(db, attempt)?;
+    let legacy = db
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM logs WHERE attempt_id = ?1",
+            [attempt],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|v| u64::try_from(v).unwrap_or(0))
+        .map_err(internal)?;
+    Ok(kept.max(legacy))
 }
 
-pub fn add_log(db: &Connection, attempt: &str, chunk: &LogChunk) -> Result<(), DevqError> {
-    let stream = match chunk.stream {
-        LogStream::Stdout => "stdout",
-        LogStream::Stderr => "stderr",
-    };
+pub fn add_log(
+    db: &Connection,
+    dir: &Path,
+    attempt: &str,
+    chunk: &LogChunk,
+) -> Result<(), DevqError> {
+    let file = log_file(dir, attempt);
+    let io = |e: std::io::Error| DevqError::new(ErrorCode::Internal, format!("job output: {e}"));
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    let mut line = serde_json::to_string(chunk).map_err(internal)?;
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()))
+        .map_err(io)?;
     db.execute(
-        "INSERT OR IGNORE INTO logs (attempt_id, seq, stream, data, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![attempt, int(chunk.seq), stream, chunk.data, int(chunk.at_ms)],
+        "UPDATE attempts SET log_seq = MAX(log_seq, ?2) WHERE id = ?1",
+        params![attempt, int(chunk.seq)],
     )
     .map_err(internal)?;
     Ok(())

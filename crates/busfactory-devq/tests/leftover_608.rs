@@ -15,7 +15,10 @@ async fn rig() -> (SwarmBackend, Shared) {
         ..Api::default()
     }));
     let address = docker_api::serve(api.clone()).await;
-    (SwarmBackend::new(Some(address), "local", "devq.enabled=true"), api)
+    (
+        SwarmBackend::new(Some(address), "local", "devq.enabled=true"),
+        api,
+    )
 }
 
 fn with_container(mut task: serde_json::Value, id: &str) -> serde_json::Value {
@@ -26,8 +29,15 @@ fn with_container(mut task: serde_json::Value, id: &str) -> serde_json::Value {
 #[tokio::test]
 async fn a_running_container_of_a_removed_service_is_a_leftover_with_its_worker_and_id() {
     let (backend, api) = rig().await;
-    let gone = service("devq-local-gone-a1", json!({"devq.managed": "true", "devq.pool": "local"}));
-    lock_tasks(&api, vec![with_container(task(&gone, "running", "n2", ""), "c0ffee")], vec![]);
+    let gone = service(
+        "devq-local-gone-a1",
+        json!({"devq.managed": "true", "devq.pool": "local"}),
+    );
+    lock_tasks(
+        &api,
+        vec![with_container(task(&gone, "running", "n2", ""), "c0ffee")],
+        vec![],
+    );
     let left = backend.leftovers().await.unwrap();
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0].service, "devq-local-gone-a1");

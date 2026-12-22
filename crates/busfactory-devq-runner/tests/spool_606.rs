@@ -72,18 +72,34 @@ fn a_report_that_cannot_be_delivered_is_spooled_and_the_runner_exits_with_the_co
     let job = job();
     let spool = job.dir.path().join("spool");
     let out = runner(&job, Some(&spool)).output().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let files: Vec<_> = std::fs::read_dir(&spool).unwrap().flatten().collect();
     assert_eq!(files.len(), 1);
-    assert_eq!(files[0].file_name().to_str().unwrap(), format!("{}.json", job.id));
-    assert_eq!(files[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    assert!(job.stub.attempts.lock().unwrap()[&job.id].reports.is_empty());
+    assert_eq!(
+        files[0].file_name().to_str().unwrap(),
+        format!("{}.json", job.id)
+    );
+    assert_eq!(
+        files[0].metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(job.stub.attempts.lock().unwrap()[&job.id]
+        .reports
+        .is_empty());
 }
 
 #[test]
 fn without_a_spool_directory_an_undeliverable_report_is_still_an_infrastructure_failure() {
     let job = job();
-    assert_eq!(runner(&job, None).output().unwrap().status.code(), Some(205));
+    assert_eq!(
+        runner(&job, None).output().unwrap().status.code(),
+        Some(205)
+    );
 }
 
 #[test]
@@ -102,7 +118,12 @@ fn hand_in_delivers_what_was_spooled_and_clears_it() {
         .args(["hand-in", spool.to_str().unwrap(), "--once"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let reports = job.stub.attempts.lock().unwrap()[&job.id].reports.clone();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].command_exit_code, Some(0));
