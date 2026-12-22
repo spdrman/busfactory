@@ -225,6 +225,28 @@ fn guard_update(node: &str, flag: Option<&str>, config_path: Option<&Path>, coor
     }
 }
 
+fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+    let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+        let change = crate::roster::RoleChange { role, why: why.to_owned() };
+        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_role(name, &change).await })
+    });
+    match done {
+        Ok(()) => {
+            if json {
+                say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
+            } else {
+                say(&format!("{name} is now a {} node in the roster", serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
+}
+
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
     if let Action::Guard(crate::cli::GuardAction::Update { node, image }) = &action {
         return guard_update(node, image.as_deref(), config, coordinator, json);
@@ -232,10 +254,14 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Node(node) = &action {
         use crate::cli::NodeAction;
         use crate::roster::Standing;
+        if let NodeAction::Role { name, role, why } = node {
+            return change_role(name, *role, why, config, json);
+        }
         let (name, standing, why) = match node {
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),
+            NodeAction::Role { .. } => return 2,
         };
         return change_node(name, standing, why, config, json);
     }

@@ -293,6 +293,7 @@ impl Coordinator {
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
             tracing::warn!(error = %e, "could not seed the node roster");
         }
+        let roster_roles: Vec<_> = roster::roles(&roster::all(&db).unwrap_or_default()).collect();
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -321,7 +322,10 @@ impl Coordinator {
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
-            config: RwLock::new(Arc::new(config)),
+            config: RwLock::new(Arc::new(roster_roles.into_iter().fold(config, |mut c, (name, role)| {
+                c.set_node_role(&name, role);
+                c
+            }))),
             backend,
             clock,
             db: Mutex::new(db),
@@ -397,7 +401,7 @@ impl Coordinator {
         roster::all(&lock(&self.reader))
     }
 
-    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+    fn operator_naming_a_host(who: &Principal, name: &str) -> Result<(), DevqError> {
         if !who.operator {
             return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token changes a node"));
         }
@@ -405,6 +409,43 @@ impl Coordinator {
         if !plain {
             return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
         }
+        Ok(())
+    }
+
+    pub async fn set_role(&self, who: &Principal, name: &str, change: &roster::RoleChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
+        use busfactory_devq_core::config::Role;
+        let config = self.config();
+        if change.role == Role::Worker && config.server.reserve.is_none() {
+            let runs_coordinator = self
+                .backend
+                .workers()
+                .await
+                .is_ok_and(|workers| workers.iter().any(|w| w.hosts_coordinator && w.hostname.eq_ignore_ascii_case(name)));
+            if runs_coordinator {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{name} runs the coordinator, so it can only be a worker together with server.reserve: set server.reserve first"),
+                ));
+            }
+        }
+        roster::set_role(&lock(&self.db), self.clock.now_ms(), name, change, &who.name)?;
+        let mut next = (*config).clone();
+        next.set_node_role(name, change.role);
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
+        if change.role == Role::Control && self.roster()?.iter().any(|m| m.hostname.eq_ignore_ascii_case(name) && m.standing == roster::Standing::In) {
+            let out = roster::NodeChange { standing: roster::Standing::Out, why: format!("became a control node: {}", change.why) };
+            roster::set(&lock(&self.db), self.clock.now_ms(), name, out.standing, &out.why, &who.name)?;
+        }
+        if change.role == Role::Control {
+            self.backend.drop_node_label(name).await.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
         if change.standing == roster::Standing::In {
             let config = self.config();
             let by_role = config
