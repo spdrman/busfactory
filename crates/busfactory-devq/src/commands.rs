@@ -78,6 +78,58 @@ pub async fn run_with(
         .unwrap_or_else(|e| failed(&e, json))
 }
 
+pub fn audit_floor_ms(since: &str, now_ms: u64) -> Result<u64, DevqError> {
+    let seconds = busfactory_devq_core::config::parse_duration_seconds(since)?;
+    Ok(now_ms.saturating_sub(seconds.saturating_mul(1000)))
+}
+
+pub fn audit_line(entry: &crate::audit::Entry) -> String {
+    format!(
+        "{}  {}  {}  {}  {}",
+        crate::audit::utc(entry.at_ms),
+        plain(&entry.actor),
+        plain(&entry.kind),
+        plain(&entry.subject),
+        plain(&entry.detail.to_string())
+    )
+}
+
+fn show_audit(since: &str, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let done = DevqConfig::load(discover(config_path).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
+        })
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            runtime.block_on(async {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                HttpClient::connect_following(&config)
+                    .await?
+                    .audit(audit_floor_ms(since, now)?)
+                    .await
+            })
+        });
+    match done {
+        Ok(entries) => {
+            if json {
+                say_json(&entries);
+            } else {
+                for entry in &entries {
+                    say(&audit_line(entry));
+                }
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
+}
+
 fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
     let path = discover(config_path);
     let done = DevqConfig::load(path.as_deref()).and_then(|config| {
@@ -90,10 +142,20 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
             .block_on(swarm.drop_label(name))
             .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
         crate::nodes::set_removed(&config.server.state_dir, name, true)?;
-        match &path {
-            Some(file) => crate::nodes::remove_from_config(file, name),
-            None => Ok(false),
+        let listed = match &path {
+            Some(file) => crate::nodes::remove_from_config(file, name)?,
+            None => false,
+        };
+        let posted = crate::audit::Posted {
+            kind: "node_remove".into(),
+            subject: name.to_owned(),
+            detail: serde_json::json!({ "label_removed": true, "dropped_from_expected": listed }),
+        };
+        let recorded = runtime.block_on(async { HttpClient::connect_following(&config).await?.post_audit(&posted).await });
+        if let Err(e) = recorded {
+            eprintln!("devq: the removal could not be recorded in the audit: {}", plain(&e.message));
         }
+        Ok(listed)
     });
     match done {
         Ok(listed) => {
@@ -116,6 +178,9 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
     if let Action::Node(crate::cli::NodeAction::Remove { name }) = &action {
         return remove_node(name, config, json);
+    }
+    if let Action::Audit { since } = &action {
+        return show_audit(since, config, coordinator, json);
     }
     let outcome = DevqConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {
@@ -440,6 +505,9 @@ async fn act(
             } else {
                 say(&format!("{}  {}", reply.job_id, reply.state.as_str()));
             }
+        }
+        Action::Audit { .. } => {
+            return Err(DevqError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
         }
         Action::Node(_) => {
             return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))

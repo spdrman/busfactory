@@ -504,6 +504,11 @@ pub async fn examine(config: &DevqConfig) -> Report {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
+        match crate::audit::last_start_warning(&db) {
+            Ok(Some(warning)) => checks.push(check("last start", Verdict::Warn, warning)),
+            Ok(None) => {}
+            Err(e) => checks.push(check("last start", Verdict::Warn, e.message)),
+        }
         match crate::tuning::warnings(&db, config, now) {
             Ok(found) if found.is_empty() => checks.push(check(
                 "timeouts",

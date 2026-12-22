@@ -37,6 +37,8 @@ use busfactory_devq_core::{
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
+use sha2::Digest;
+use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
@@ -96,6 +98,7 @@ pub struct Coordinator {
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
+    host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -253,6 +256,13 @@ impl Coordinator {
         {
             let _ = std::fs::remove_file(left.path());
         }
+        let config_hash = sha2::Sha256::digest(serde_json::to_string(&config).unwrap_or_default())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name) {
+            tracing::warn!(error = %e, "could not record the start in the audit");
+        }
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -311,8 +321,44 @@ impl Coordinator {
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
+            host_named: std::sync::atomic::AtomicBool::new(false),
             _locks: locks,
         }))
+    }
+
+    pub fn record_stop(&self, signal: &str) {
+        if let Err(e) = audit::record_stop(&lock(&self.db), self.clock.now_ms(), signal) {
+            tracing::warn!(error = %e, "could not record the stop in the audit");
+        }
+    }
+
+    pub fn audit_since(&self, from_ms: u64) -> Result<Vec<audit::Entry>, DevqError> {
+        audit::since(&lock(&self.reader), from_ms)
+    }
+
+    pub fn post_audit(&self, who: &Principal, posted: &audit::Posted) -> Result<(), DevqError> {
+        if !who.operator {
+            return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token writes to the audit"));
+        }
+        let db = lock(&self.db);
+        let now = self.clock.now_ms();
+        if posted.kind == "restart_intent" {
+            let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
+            return audit::record_intent(&db, now, &who.name, reason);
+        }
+        if !posted.kind.starts_with("node_") {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+            ));
+        }
+        audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
+    }
+
+    pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
+        if let Err(e) = audit::record(&lock(&self.db), self.clock.now_ms(), actor, kind, subject, detail) {
+            tracing::warn!(error = %e, kind, "could not record in the audit");
+        }
     }
 
     pub fn config(&self) -> &DevqConfig {
@@ -1031,6 +1077,7 @@ impl Coordinator {
             return self.cancel(who, job);
         }
         let attempt = status.attempt.id;
+        self.audit(&who.name, "cancel_force", &job.to_string(), serde_json::json!({ "state": status.state.as_str() }));
         {
             let db = lock(&self.db);
             self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
@@ -1129,6 +1176,16 @@ impl Coordinator {
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
+        if let Err(e) = audit::record(
+            &db,
+            self.clock.now_ms(),
+            &who.name,
+            "retry",
+            &job.to_string(),
+            serde_json::json!({ "attempt": number, "acknowledged_unknown": unknown }),
+        ) {
+            tracing::warn!(error = %e, "could not record the retry in the audit");
+        }
         drop(db);
         self.touch(job);
         self.wake.notify_one();

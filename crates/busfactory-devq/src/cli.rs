@@ -118,6 +118,11 @@ pub enum Action {
     Workers,
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
+    Audit {
+        #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
+        since: String,
+    },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
     /// Change the config file
