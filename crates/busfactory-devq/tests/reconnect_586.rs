@@ -44,6 +44,7 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
         client.set_state(job, state, None).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
+    let config = DevqConfig::default();
     let away = async {
         tokio::time::sleep(Duration::from_secs(2)).await;
         client.set_unavailable(true);
@@ -54,7 +55,7 @@ async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
     let (code, ()) = tokio::join!(
         run_with(
             Action::Wait { job, timeout: None },
-            &DevqConfig::default(),
+            &config,
             &client,
             false,
             dir.path()
@@ -72,6 +73,7 @@ async fn a_follow_survives_a_coordinator_that_is_away_for_five_minutes() {
         client.set_state(job, state, None).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
+    let config = DevqConfig::default();
     let away = async {
         tokio::time::sleep(Duration::from_secs(2)).await;
         client.set_unavailable(true);
@@ -87,7 +89,7 @@ async fn a_follow_survives_a_coordinator_that_is_away_for_five_minutes() {
                 follow: true,
                 cursor: 0,
             },
-            &DevqConfig::default(),
+            &config,
             &client,
             false,
             dir.path()

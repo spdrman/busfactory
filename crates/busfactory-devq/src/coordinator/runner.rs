@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use busfactory_devq_core::api::{ArtifactInfo, ArtifactList};
 use busfactory_devq_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
 use busfactory_devq_core::report::{
-    artifact_matcher, verify_report_line, FinalReport, LogAck, LogChunk, RunnerManifest,
-    ATTEMPT_ENV, MAX_ARTIFACT_FILES, RUNNER_PATH, URL_ENV,
+    artifact_matcher, FinalReport, LogAck, LogChunk, RunnerManifest, ATTEMPT_ENV,
+    MAX_ARTIFACT_FILES, RUNNER_PATH, URL_ENV,
 };
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::resources::parse_bytes;
@@ -22,7 +22,7 @@ use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use super::{backend_error, ended, lock, owned, Coordinator};
+use super::{ended, lock, owned, Coordinator};
 use crate::auth::Principal;
 use crate::store::{self, int, internal};
 
@@ -53,7 +53,7 @@ pub(super) fn key(state_dir: &Path) -> Result<Vec<u8>, DevqError> {
 impl Coordinator {
     /// Derived rather than stored, so a create that is repeated after a crash hands out the same
     /// token as the first one did.
-    fn job_token(&self, attempt: AttemptId) -> String {
+    pub(super) fn job_token(&self, attempt: AttemptId) -> String {
         let mut hash = Sha256::new();
         hash.update(&self.runner_key);
         hash.update(attempt.to_string());
@@ -199,32 +199,6 @@ impl Coordinator {
         Ok(LogAck {
             stored_seq: if truncated { last.max(dropped) } else { last },
         })
-    }
-
-    pub(super) async fn recover_report(
-        &self,
-        job: &JobStatus,
-        name: &str,
-        engine_sees_it: bool,
-    ) -> Result<(), DevqError> {
-        if store::report(&lock(&self.db), &job.attempt.id.to_string())?.is_some() {
-            return Ok(());
-        }
-        let lines = match self.backend.last_lines(name, 64).await {
-            Ok(lines) => lines,
-            Err(e) if engine_sees_it => return Err(backend_error(e)),
-            Err(_) => return Ok(()),
-        };
-        let token = self.job_token(job.attempt.id);
-        let signed = lines
-            .iter()
-            .rev()
-            .flat_map(|c| c.data.lines().rev())
-            .find_map(|line| verify_report_line(&token, line));
-        match signed {
-            Some(report) => self.runner_report(job, &report),
-            None => Ok(()),
-        }
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {

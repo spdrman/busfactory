@@ -12,7 +12,6 @@ use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-const BACKOFF_CAP: Duration = Duration::from_secs(30);
 
 pub enum Failure {
     Retry(String),
@@ -20,7 +19,7 @@ pub enum Failure {
 }
 
 pub fn backoff(failures: u32) -> Duration {
-    Duration::from_millis(200u64 << failures.min(10)).min(BACKOFF_CAP)
+    Duration::from_millis(200u64 << failures.min(10)).min(Duration::from_secs(30))
 }
 
 async fn persist<T, Fut: Future<Output = Result<T, Failure>>>(

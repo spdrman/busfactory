@@ -19,7 +19,9 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::report::{LogChunk, LogStream, Termination, REPORT_LINE_PREFIX};
+use busfactory_devq_core::report::{
+    verify_report_line, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
+};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
@@ -815,7 +817,8 @@ impl Coordinator {
         if last > 0 && last >= wanted {
             return Ok(());
         }
-        let (chunks, truncated) = self.output(name).await.map_err(backend_error)?;
+        let (mut chunks, truncated) = self.output(name).await.map_err(backend_error)?;
+        chunks.retain(|c| !c.data.starts_with(REPORT_LINE_PREFIX));
         let limit = parse_bytes(&self.config.limits.max_log_per_job).unwrap_or(0);
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
@@ -824,9 +827,12 @@ impl Coordinator {
             for chunk in &chunks {
                 store::add_log(&tx, &id, chunk)?;
             }
+            let settled = store::report(&tx, &id)?.map(|report| {
+                report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
+            });
             tx.execute(
-                "UPDATE attempts SET logs_truncated = logs_truncated OR ?2 WHERE id = ?1",
-                params![id, truncated],
+                "UPDATE attempts SET logs_truncated = CASE WHEN ?3 THEN ?2 ELSE logs_truncated OR ?2 END WHERE id = ?1",
+                params![id, settled.unwrap_or(truncated), settled.is_some()],
             )
             .map_err(internal)?;
         } else {
@@ -838,9 +844,7 @@ impl Coordinator {
             let engine: String = chunks
                 .iter()
                 .map(|c| c.data.as_str())
-                .filter(|data| {
-                    !data.starts_with(REPORT_LINE_PREFIX) && !data.starts_with("devq-runner:")
-                })
+                .filter(|data| !data.starts_with("devq-runner:"))
                 .collect();
             if let Some(rest) = engine
                 .strip_prefix(stored.as_str())
@@ -1101,15 +1105,30 @@ impl Coordinator {
             self.advance(&db, attempt, JobState::Collecting, change)?;
             asked
         };
-        if self.config.server.worker_url.is_some() {
-            self.recover_report(job, name, seen.is_some()).await?;
+        if self.config.server.worker_url.is_some() && store::report(&lock(&self.db), &id)?.is_none()
+        {
+            match self.backend.last_lines(name, 64).await {
+                Ok(lines) => {
+                    let token = self.job_token(attempt);
+                    let signed = lines
+                        .iter()
+                        .rev()
+                        .flat_map(|c| c.data.lines().rev())
+                        .find_map(|line| verify_report_line(&token, line));
+                    if let Some(report) = signed {
+                        self.runner_report(job, &report)?;
+                    }
+                }
+                Err(e) if seen.is_some() => return Err(backend_error(e)),
+                Err(_) => {}
+            }
         }
         let kept = self.keep_output(attempt, name).await;
         // With the engine's view gone there may be nothing left to ask for output.
         if seen.is_some() {
             kept?;
         }
-        let mut unknown = false;
+        let unknown;
         {
             let mut db = lock(&self.db);
             let tx = db.transaction().map_err(internal)?;

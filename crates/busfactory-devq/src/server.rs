@@ -47,8 +47,6 @@ const MAX_CONNECTIONS: usize = 256;
 const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
 /// A peer that sends nothing for this long is dropped.
 const IDLE: Duration = Duration::from_secs(60);
-const DRAIN: Duration = Duration::from_secs(5);
-const RETRY_AFTER_SECONDS: &str = "5";
 
 struct Api {
     coordinator: Arc<Coordinator>,
@@ -101,6 +99,7 @@ pub async fn serve(
         uploading: Mutex::default(),
         stopping: AtomicBool::new(false),
     });
+    const DRAIN: Duration = Duration::from_secs(5);
     let mut drain_ends = None;
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks = tokio::task::JoinSet::new();
@@ -293,10 +292,9 @@ impl Api {
                 error.correlation_id = Some(correlation);
                 let mut reply = json(status_of(error.code), &error);
                 if reply.status() == StatusCode::SERVICE_UNAVAILABLE {
-                    reply.headers_mut().insert(
-                        header::RETRY_AFTER,
-                        header::HeaderValue::from_static(RETRY_AFTER_SECONDS),
-                    );
+                    reply
+                        .headers_mut()
+                        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
                 }
                 reply
             }
