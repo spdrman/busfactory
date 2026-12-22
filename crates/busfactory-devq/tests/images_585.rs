@@ -37,6 +37,7 @@ fn profile_using(alias: &str) -> Profile {
         caches: Vec::new(),
         disk: None,
         gpus: 0,
+        retries: 0,
     }
 }
 
