@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::api::ArtifactInfo;
-use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream};
+use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_devq_core::{
     AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
 };
@@ -84,6 +84,23 @@ const MIGRATIONS: &[&str] = &["
 ", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
 ", "
+    CREATE TABLE audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at_ms INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        detail TEXT NOT NULL
+    );
+    CREATE INDEX audit_at ON audit (at_ms);
+", "
+    CREATE TABLE roster (
+        hostname TEXT PRIMARY KEY COLLATE NOCASE,
+        standing TEXT NOT NULL,
+        why TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        at_ms INTEGER NOT NULL
+    );", "
     ALTER TABLE attempts ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
 "];
 
@@ -116,6 +133,8 @@ pub fn open_reader(path: &Path) -> Result<Connection, DevqError> {
 
 pub fn open(path: &Path, pool: &str) -> Result<Connection, DevqError> {
     let mut db = Connection::open(path).map_err(internal)?;
+    db.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(internal)?;
     db.pragma_update(None, "journal_mode", "WAL")
         .map_err(internal)?;
     db.pragma_update(None, "synchronous", "FULL")
@@ -395,11 +414,11 @@ fn repair_log_file(dir: &Path, attempt: &str) -> u64 {
             .strip_suffix(b"\n")
             .and_then(|l| serde_json::from_slice::<LogChunk>(l).ok());
         match chunk {
-            Some(c) if c.seq > last => {
-                last = c.seq;
+            Some(c) => {
+                last = last.max(c.seq);
                 end += line.len();
             }
-            _ => break,
+            None => break,
         }
     }
     if end < bytes.len() {
@@ -502,12 +521,14 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
     .transpose()
 }
 
+const STARVED_PERCENT: u32 = 50;
+
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
     like: &JobRequest,
     limit: usize,
-) -> Result<Vec<u64>, DevqError> {
+) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
     let words = |r: &JobRequest| r.argv.iter().take(2).cloned().collect::<Vec<_>>();
     let mut statement = db
         .prepare(
@@ -521,7 +542,7 @@ pub fn recent_peaks(
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(internal)?;
-    let mut peaks = Vec::new();
+    let (mut peaks, mut starved) = (Vec::new(), Vec::new());
     for row in rows {
         let (request, report) = row.map_err(internal)?;
         let (Ok(request), Ok(report)) = (
@@ -533,14 +554,19 @@ pub fn recent_peaks(
         let same = request.profile == like.profile
             && request.image == like.image
             && words(&request) == words(like);
-        if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
+        let stalled = report.memory_stall_percent.unwrap_or(0);
+        let was_starved =
+            report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
+        if same && was_starved {
+            starved.push(stalled);
+        } else if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
             peaks.push(peak);
-            if peaks.len() == limit {
-                break;
-            }
+        }
+        if peaks.len() + starved.len() == limit {
+            break;
         }
     }
-    Ok(peaks)
+    Ok((peaks, starved))
 }
 
 pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, DevqError> {
@@ -607,5 +633,38 @@ mod tests {
         let text = std::fs::read_to_string(&torn).unwrap();
         assert!(text.ends_with('\n'));
         assert_eq!(text.lines().count(), 2);
+    }
+
+    #[test]
+    fn a_duplicate_line_from_a_crash_between_append_and_commit_is_skipped_not_cut_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE attempts (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO attempts (id, log_seq) VALUES ('a', 3);",
+        )
+        .unwrap();
+        let line = |seq: u64| {
+            let chunk = LogChunk {
+                seq,
+                stream: LogStream::Stdout,
+                data: format!("line {seq}\n"),
+                at_ms: 0,
+            };
+            format!("{}\n", serde_json::to_string(&chunk).unwrap())
+        };
+        let text: String = [1, 2, 2, 3].into_iter().map(line).collect();
+        std::fs::create_dir_all(dir.path().join("logs")).unwrap();
+        let file = dir.path().join("logs").join("a.jsonl");
+        std::fs::write(&file, &text).unwrap();
+
+        clamp_logs(&db, dir.path()).unwrap();
+
+        let stored: i64 = db
+            .query_row("SELECT log_seq FROM attempts WHERE id = 'a'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, 3);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(read_log_file(dir.path(), "a").len(), 3);
     }
 }

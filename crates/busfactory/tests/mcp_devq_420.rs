@@ -212,6 +212,8 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
                 oom_killed: false,
                 peak_memory_bytes: None,
                 cpu_usec: None,
+                memory_stall_percent: None,
+                refault_bytes: None,
                 message: None,
                 collection_error: None,
                 cache: None,

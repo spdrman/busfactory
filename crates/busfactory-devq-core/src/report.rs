@@ -62,6 +62,8 @@ pub struct RunnerManifest {
     pub max_artifact_bytes: u64,
     #[serde(default = "default_report_retry_seconds")]
     pub report_retry_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_memory_stall_seconds: Option<u64>,
 }
 
 fn default_report_retry_seconds() -> u64 {
@@ -132,6 +134,7 @@ pub enum Termination {
     Exited,
     Signalled,
     TimedOut,
+    MemoryStarved,
     Cancelled,
     SnapshotInvalid,
     SpawnFailed,
@@ -161,6 +164,10 @@ pub struct FinalReport {
     pub peak_memory_bytes: Option<u64>,
     #[serde(default)]
     pub cpu_usec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_stall_percent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refault_bytes: Option<u64>,
     /// Why the command did not run to its end, in the runner's words.
     #[serde(default)]
     pub message: Option<String>,
@@ -211,6 +218,7 @@ impl FinalReport {
             ),
             Termination::SpawnFailed => (OutcomeKind::CommandFailed, Some(ErrorCode::InvalidArgv)),
             Termination::TimedOut => (OutcomeKind::TimedOut, Some(ErrorCode::ExecutionTimeout)),
+            Termination::MemoryStarved => (OutcomeKind::CommandFailed, Some(ErrorCode::OutOfMemory)),
             Termination::Cancelled => (OutcomeKind::Cancelled, None),
             Termination::SnapshotInvalid => (
                 OutcomeKind::InfrastructureFailed,
@@ -228,6 +236,8 @@ impl FinalReport {
                 .or_else(|| self.signal.map(|s| format!("ended by signal {s}"))),
             oom: if self.oom_killed {
                 OomEvidence::Proven
+            } else if self.termination == Termination::MemoryStarved {
+                OomEvidence::Suspected
             } else {
                 OomEvidence::None
             },
