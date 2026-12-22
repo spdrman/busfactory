@@ -11,7 +11,7 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, MAX_WAIT_JOBS, DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
@@ -322,11 +322,30 @@ impl DevqClient for FakeClient {
 
     async fn wait_many(
         &self,
-        _jobs: &[JobId],
-        _all: bool,
+        jobs: &[JobId],
+        all: bool,
         _timeout_ms: u64,
     ) -> Result<WaitManyResponse, DevqError> {
-        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
+        if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+            ));
+        }
+        let mut waits = Vec::new();
+        for job in jobs {
+            let job = self.status(*job).await?;
+            waits.push(WaitResponse {
+                terminal: job.state.is_settled(),
+                job,
+            });
+        }
+        let done = if all {
+            waits.iter().all(|w| w.terminal)
+        } else {
+            waits.iter().any(|w| w.terminal)
+        };
+        Ok(WaitManyResponse { jobs: waits, done })
     }
 
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {

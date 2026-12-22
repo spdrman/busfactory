@@ -309,10 +309,28 @@ impl Api {
                 };
                 ok(&c.list(&who, &list)?)
             }
+            (&Method::GET, ["v1", "jobs", "wait"]) => {
+                let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
+                let jobs = query("jobs")
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|id| job(id))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let all = match query("mode").as_deref() {
+                    Some("all") => true,
+                    Some("any") | None => false,
+                    Some(_) => return Err(bad("mode is any or all")),
+                };
+                ok(&c.wait_many(&who, &jobs, all, timeout).await?)
+            }
             (&Method::GET, ["v1", "jobs", id]) => ok(&c.status(&who, job(id)?)?),
             (&Method::GET, ["v1", "jobs", id, "wait"]) => {
                 let timeout = number("timeout_ms")?.unwrap_or(MAX_WAIT_MS);
-                ok(&c.wait(&who, job(id)?, timeout).await?)
+                match query("until").as_deref() {
+                    Some("change") => ok(&c.wait_change(&who, job(id)?, timeout).await?),
+                    None | Some("settled") => ok(&c.wait(&who, job(id)?, timeout).await?),
+                    Some(_) => Err(bad("until is settled or change")),
+                }
             }
             (&Method::GET, ["v1", "jobs", id, "logs"]) => {
                 let cursor = number("cursor")?.unwrap_or(0);

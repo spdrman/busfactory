@@ -11,7 +11,7 @@ use std::time::Duration;
 use busfactory_devq_core::api::{
     CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
     SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
@@ -37,6 +37,7 @@ mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+const LIVE_OUTPUT_POLL: Duration = Duration::from_millis(500);
 
 pub struct Coordinator {
     config: DevqConfig,
@@ -441,17 +442,79 @@ impl Coordinator {
         job: JobId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DevqError> {
-        self.wait(who, job, timeout_ms).await
+        let mut changed = self.changed.subscribe();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        let (mut current, mut log) = self.pulse(who, job)?;
+        let seen = (current.state, current.attempt.id, log);
+        loop {
+            let terminal = current.state.is_settled();
+            let live_output =
+                self.config.server.worker_url.is_none() && current.state != JobState::Queued;
+            let until = if live_output {
+                deadline.min(tokio::time::Instant::now() + LIVE_OUTPUT_POLL)
+            } else {
+                deadline
+            };
+            let moved = (current.state, current.attempt.id, log) != seen;
+            if terminal || moved || tokio::time::Instant::now() >= until {
+                return Ok(WaitResponse {
+                    job: current,
+                    terminal,
+                });
+            }
+            let _ = tokio::time::timeout_at(until, changed.changed()).await;
+            (current, log) = self.pulse(who, job)?;
+        }
+    }
+
+    fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DevqError> {
+        let db = lock(&self.db);
+        let record = owned(&db, who, job)?;
+        let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
+        Ok((record.job, last))
     }
 
     pub async fn wait_many(
         &self,
-        _who: &Principal,
-        _jobs: &[JobId],
-        _all: bool,
-        _timeout_ms: u64,
+        who: &Principal,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
     ) -> Result<WaitManyResponse, DevqError> {
-        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
+        if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+            ));
+        }
+        let mut changed = self.changed.subscribe();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            let waits = jobs
+                .iter()
+                .map(|&job| {
+                    let status = self.status(who, job)?;
+                    Ok(WaitResponse {
+                        terminal: status.state.is_settled(),
+                        job: status,
+                    })
+                })
+                .collect::<Result<Vec<_>, DevqError>>()?;
+            let done = if all {
+                waits.iter().all(|w| w.terminal)
+            } else {
+                waits.iter().any(|w| w.terminal)
+            };
+            if done
+                || tokio::time::timeout_at(deadline, changed.changed())
+                    .await
+                    .is_err()
+            {
+                return Ok(WaitManyResponse { jobs: waits, done });
+            }
+        }
     }
 
     /// Output of the latest attempt after `cursor`, from the journal. A pool without runners has

@@ -268,16 +268,31 @@ impl DevqClient for HttpClient {
     }
 
     async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
-        self.wait(job, timeout_ms).await
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let request = self
+            .call(Method::GET, &["jobs", &job.to_string(), "wait"])
+            .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
     }
 
     async fn wait_many(
         &self,
-        _jobs: &[JobId],
-        _all: bool,
-        _timeout_ms: u64,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
     ) -> Result<WaitManyResponse, DevqError> {
-        Err(DevqError::new(ErrorCode::NotImplemented, "wait_many"))
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let ids: Vec<String> = jobs.iter().map(JobId::to_string).collect();
+        let request = self
+            .call(Method::GET, &["jobs", "wait"])
+            .query(&[
+                ("jobs", ids.join(",")),
+                ("mode", if all { "all" } else { "any" }.to_string()),
+                ("timeout_ms", timeout_ms.to_string()),
+            ])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
     }
 
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
