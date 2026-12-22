@@ -56,8 +56,8 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    /// One job
-    Status { job: JobId },
+    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
         job: JobId,
@@ -93,6 +93,15 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    #[command(about = "Report this node's pressure and load to the coordinator, for the guard service to run")]
+    Probe {
+        #[arg(long, value_name = "ID", help = "The Swarm node id this runs on")]
+        node: String,
+        #[arg(long, value_name = "SECONDS", default_value_t = 10, help = "Seconds between reports")]
+        interval: u64,
+        #[arg(long, help = "Report once and exit")]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

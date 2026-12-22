@@ -12,6 +12,7 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -188,6 +189,14 @@ fn ok(body: &impl Serialize) -> Result<Reply, DevqError> {
     Ok(json(StatusCode::OK, body))
 }
 
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DevqError> + Send + 'static,
+) -> Result<T, DevqError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| DevqError::new(ErrorCode::Internal, format!("journal task: {e}")))?
+}
+
 fn status_of(code: ErrorCode) -> StatusCode {
     use ErrorCode as E;
     match code {
@@ -236,7 +245,8 @@ impl Api {
             Ok(reply) => reply,
             Err(mut error) => {
                 let correlation = AttemptId::new().to_string();
-                tracing::info!(%method, %path, code = %error.code.as_str(), %correlation, "request refused");
+                let reason = error.message.replace(['\n', '\r'], " ");
+                tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 json(status_of(error.code), &error)
             }
@@ -282,6 +292,30 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::POST, ["v1", "workers", node, "load"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(
+                        ErrorCode::PermissionDenied,
+                        "only an operator token reports a node's load",
+                    ));
+                }
+                let load: NodeLoad = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.report_load(node, load);
+                Ok(bytes(Bytes::new()))
+            }
+            (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
+                ErrorCode::PermissionDenied,
+                "the pool status and metrics are for operators",
+            )),
+            (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
+            (&Method::GET, ["metrics"]) => {
+                let mut reply = bytes(c.pool_status().await.prometheus());
+                reply.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    header::HeaderValue::from_static("text/plain; version=0.0.4"),
+                );
+                Ok(reply)
+            }
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;
                 let mut reply = bytes(Bytes::new());
@@ -297,7 +331,8 @@ impl Api {
             }
             (&Method::POST, ["v1", "jobs"]) => {
                 let body: JobRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                ok(&c.submit(&who, &body)?)
+                let coordinator = c.clone();
+                ok(&blocking(move || coordinator.submit(&who, &body)).await?)
             }
             (&Method::GET, ["v1", "jobs"]) => {
                 let list = ListQuery {
@@ -321,18 +356,22 @@ impl Api {
                 ok(&c.logs(&who, job(id)?, cursor, max).await?)
             }
             (&Method::POST, ["v1", "jobs", id, "cancel"]) => {
-                let id = job(id)?;
+                let (coordinator, id) = (c.clone(), job(id)?);
                 if query("force").as_deref() == Some("true") {
                     ok(&c.cancel_force(&who, id).await?)
                 } else {
-                    ok(&c.cancel(&who, id)?)
+                    ok(&blocking(move || coordinator.cancel(&who, id)).await?)
                 }
             }
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.release_cancel(&who, id).await?;
-                ok(&c.retry(&who, id, body.acknowledge_unknown)?)
+                let coordinator = c.clone();
+                ok(
+                    &blocking(move || coordinator.retry(&who, id, body.acknowledge_unknown))
+                        .await?,
+                )
             }
             (&Method::GET, ["v1", "jobs", id, "artifacts"]) => ok(&c.artifacts(&who, job(id)?)?),
             (&Method::GET, ["v1", "jobs", id, "artifacts", artifact]) => {
@@ -371,13 +410,15 @@ impl Api {
             (&Method::POST, ["logs"]) => {
                 let chunks: Vec<LogChunk> =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
-                c.runner_logs(&job, &chunks)?;
+                let coordinator = c.clone();
+                blocking(move || coordinator.runner_logs(&job, &chunks)).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::POST, ["report"]) => {
                 let report: FinalReport =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
-                c.runner_report(&job, &report)?;
+                let coordinator = c.clone();
+                blocking(move || coordinator.runner_report(&job, &report)).await?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::PUT, ["artifacts", digest]) => {
