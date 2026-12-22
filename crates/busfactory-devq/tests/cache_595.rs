@@ -174,6 +174,7 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
             memory_bytes: GIB,
         },
         reserve_memory_bytes: None,
+        binds: Vec::new(),
         pids_limit: 64,
         platform: Default::default(),
         constraints: Vec::new(),
