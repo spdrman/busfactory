@@ -62,6 +62,28 @@ pub struct Coordinator {
     _locks: Vec<File>,
 }
 
+const SAMPLE_WINDOW: usize = 20;
+const HINT_AFTER: usize = 3;
+const DERIVE_AFTER: usize = 10;
+const RESERVE_MARGIN: f64 = 1.25;
+
+fn p95(peaks: &[u64]) -> u64 {
+    let mut sorted = peaks.to_vec();
+    sorted.sort_unstable();
+    sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
+}
+
+fn hint_from(peaks: &[u64], request: &JobRequest) -> Option<String> {
+    (peaks.len() >= HINT_AFTER).then(|| {
+        format!(
+            "jobs like this peaked at {} over the last {} runs, the request reserves {}",
+            format_bytes(p95(peaks)),
+            peaks.len(),
+            format_bytes(request.reservation().memory_bytes)
+        )
+    })
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -314,7 +336,11 @@ impl Coordinator {
         if let Some(Record { job, .. }) =
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
-            if job.request != *request {
+            let mut stored = job.request.clone();
+            if request.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = None;
+            }
+            if stored != *request {
                 return Err(DevqError::new(
                     ErrorCode::IdempotencyConflict,
                     format!(
@@ -332,7 +358,11 @@ impl Coordinator {
                 hint: None,
             });
         }
+        let peaks = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
+        let derived = self.derived_reserve(request, &peaks);
+        let request = derived.as_ref().unwrap_or(request);
         self.config.admit(request)?;
+        let hint = hint_from(&peaks, request);
         let tx = db.transaction().map_err(internal)?;
         if let Some(digest) = &request.snapshot {
             if !snapshot_known(&tx, digest)? {
@@ -386,12 +416,38 @@ impl Coordinator {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
-            hint: None,
+            hint,
         })
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        Ok(owned(&lock(&self.db), who, job)?.job)
+        let db = lock(&self.db);
+        let mut status = owned(&db, who, job)?.job;
+        if !status.state.is_terminal() {
+            let peaks =
+                store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
+            status.hint = hint_from(&peaks, &status.request);
+        }
+        Ok(status)
+    }
+
+    fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
+        let overcommit = self.config.pool.max_memory_overcommit;
+        if request.reserve_memory_bytes.is_some()
+            || request.profile.is_none()
+            || overcommit <= 1.0
+            || peaks.len() < DERIVE_AFTER
+        {
+            return None;
+        }
+        let limit = request.resources.memory_bytes;
+        let wanted = (p95(peaks) as f64 * RESERVE_MARGIN).ceil() as u64;
+        let floor = (limit as f64 / overcommit).ceil() as u64;
+        let reserve = wanted.max(floor);
+        (reserve < limit).then(|| JobRequest {
+            reserve_memory_bytes: Some(reserve),
+            ..request.clone()
+        })
     }
 
     pub fn list(&self, who: &Principal, query: &ListQuery) -> Result<ListPage, DevqError> {
@@ -1179,7 +1235,7 @@ impl Coordinator {
                     .collect();
                 let held: Vec<(ResourceRequest, u64)> = here
                     .iter()
-                    .map(|job| (job.request.resources, ends(job)))
+                    .map(|job| (job.request.reservation(), ends(job)))
                     .collect();
                 let journalled = held
                     .iter()
@@ -1188,7 +1244,7 @@ impl Coordinator {
                     .iter()
                     .filter(|job| matches!(job.state, JobState::Starting | JobState::Running))
                     .fold(ResourceRequest::default(), |sum, job| {
-                        plus(sum, job.request.resources)
+                        plus(sum, job.request.reservation())
                     });
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
@@ -1214,7 +1270,7 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
-            let want = job.request.resources;
+            let want = job.request.reservation();
             let platform = job.request.platform;
             let ends_at = ends(&job);
             let chosen = nodes
@@ -1404,7 +1460,7 @@ fn backend_error(e: BackendError) -> DevqError {
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
-    if eligible.any(|w| w.could_fit(&request.resources, request.platform)) {
+    if eligible.any(|w| w.could_fit(&request.reservation(), request.platform)) {
         return None;
     }
     Some(format!(

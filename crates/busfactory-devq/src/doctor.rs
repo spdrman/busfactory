@@ -138,10 +138,12 @@ async fn examine(config: &DevqConfig) -> Report {
         Err(_) => None,
     };
     let mut takers = Vec::new();
+    let mut seen_workers = Vec::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
             for (worker, why) in found {
                 let platform = worker.platform;
+                seen_workers.push(worker.clone());
                 let n = node(worker, why);
                 if n.not_taking_jobs.is_empty() {
                     takers.push(platform);
@@ -152,6 +154,7 @@ async fn examine(config: &DevqConfig) -> Report {
         (_, Some(reply)) => {
             for worker in reply.workers {
                 let (eligible, platform) = (worker.eligible, worker.platform);
+                seen_workers.push(worker.clone());
                 let why = if eligible {
                     Vec::new()
                 } else {
@@ -178,6 +181,11 @@ async fn examine(config: &DevqConfig) -> Report {
             verdict,
             format!("{} of {} take jobs", takers.len(), nodes.len()),
         ));
+    }
+
+    let shape = config.profile_shape_warnings(&seen_workers);
+    if !shape.is_empty() {
+        checks.push(check("profiles", Verdict::Warn, shape.join("; ")));
     }
 
     // The registry is asked through the local manager, which is what pulls the image.

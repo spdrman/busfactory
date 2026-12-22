@@ -137,7 +137,12 @@ pub fn is_name(s: &str) -> bool {
 
 impl JobRequest {
     pub fn reservation(&self) -> ResourceRequest {
-        self.resources
+        ResourceRequest {
+            nano_cpus: self.resources.nano_cpus,
+            memory_bytes: self
+                .reserve_memory_bytes
+                .unwrap_or(self.resources.memory_bytes),
+        }
     }
 
     pub fn check(&self) -> Result<(), DevqError> {

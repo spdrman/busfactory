@@ -44,7 +44,20 @@ pub struct WorkerInfo {
 
 impl WorkerInfo {
     pub fn bound(&self) -> Option<String> {
-        None
+        let held = self.reserved?;
+        let percent = |held: u64, total: u64| {
+            (total > 0).then(|| (held as f64 * 100.0 / total as f64).round() as u64)
+        };
+        let cpu = percent(held.nano_cpus, self.total.nano_cpus)?;
+        let mem = percent(held.memory_bytes, self.total.memory_bytes)?;
+        let (tight, tight_pct, slack_name, slack_pct) = if mem >= cpu {
+            ("memory", mem, "cpu", cpu)
+        } else {
+            ("cpu", cpu, "mem", mem)
+        };
+        let tight_name = if tight == "memory" { "mem" } else { "cpu" };
+        (tight_pct >= 80 && tight_pct - slack_pct >= 30)
+            .then(|| format!("{tight}-bound: {tight_pct}% {tight_name}, {slack_pct}% {slack_name}"))
     }
 
     /// Could this worker hold the job if it were otherwise empty?

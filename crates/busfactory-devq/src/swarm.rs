@@ -550,6 +550,9 @@ impl Backend for SwarmBackend {
         ) else {
             return Err(rejected("the resource request is out of range"));
         };
+        let Ok(reserved_memory) = i64::try_from(spec.reservation().memory_bytes) else {
+            return Err(rejected("the resource request is out of range"));
+        };
         let labels: HashMap<String, String> = spec.labels().into_iter().collect();
         let mut container_labels = labels.clone();
         container_labels.insert(LABEL_SERVICE.into(), name.clone());
@@ -589,7 +592,7 @@ impl Backend for SwarmBackend {
                     }),
                     reservations: Some(ResourceObject {
                         nano_cpus: Some(nano_cpus),
-                        memory_bytes: Some(memory),
+                        memory_bytes: Some(reserved_memory),
                         ..Default::default()
                     }),
                     // Without this a job gets as much swap again as its memory limit.
