@@ -20,7 +20,7 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{
-    verify_report_line, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
+    verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
@@ -802,9 +802,26 @@ impl Coordinator {
         self.finish(attempt, state, reason, outcome)
     }
 
-    /// Copies the engine's output into the journal when the runner sent none. When the runner
-    /// sent some and its report counts more than arrived, the engine's text after what is stored
-    /// fills the gap, but only if it starts with exactly what is stored.
+    async fn signed_report(
+        &self,
+        name: &str,
+        attempt: AttemptId,
+    ) -> Result<Option<FinalReport>, BackendError> {
+        let token = self.job_token(attempt);
+        let stdout: String = self
+            .backend
+            .last_lines(name, 64)
+            .await?
+            .iter()
+            .filter(|c| c.stream == LogStream::Stdout)
+            .map(|c| c.data.as_str())
+            .collect();
+        Ok(stdout
+            .lines()
+            .rev()
+            .find_map(|line| verify_report_line(&token, line)))
+    }
+
     async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
         let id = attempt.to_string();
         let (last, wanted) = {
@@ -818,8 +835,29 @@ impl Coordinator {
             return Ok(());
         }
         let (mut chunks, truncated) = self.output(name).await.map_err(backend_error)?;
-        chunks.retain(|c| !c.data.starts_with(REPORT_LINE_PREFIX));
+        chunks.retain(|c| {
+            let signed = c.data.strip_prefix(REPORT_LINE_PREFIX).map(str::as_bytes);
+            !signed.is_some_and(|b| {
+                b.len() > 64 && b[..64].iter().all(u8::is_ascii_hexdigit) && b[64] == b' '
+            })
+        });
         let limit = parse_bytes(&self.config.limits.max_log_per_job).unwrap_or(0);
+        let engine: String = chunks
+            .iter()
+            .map(|c| c.data.as_str())
+            .filter(|data| !data.starts_with("devq-runner:"))
+            .collect();
+        let (seen_last, stored_chunks) = {
+            let db = lock(&self.db);
+            let seen_last = store::last_log(&db, &id)?;
+            let stored = if seen_last == 0 {
+                Vec::new()
+            } else {
+                store::logs(&db, &id, 0, usize::MAX)?.0
+            };
+            (seen_last, stored)
+        };
+        let stored: String = stored_chunks.iter().map(|c| c.data.as_str()).collect();
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
         let last = store::last_log(&tx, &id)?;
@@ -835,17 +873,7 @@ impl Coordinator {
                 params![id, settled.unwrap_or(truncated), settled.is_some()],
             )
             .map_err(internal)?;
-        } else {
-            let stored: String = store::logs(&tx, &id, 0, usize::MAX)?
-                .0
-                .iter()
-                .map(|c| c.data.as_str())
-                .collect();
-            let engine: String = chunks
-                .iter()
-                .map(|c| c.data.as_str())
-                .filter(|data| !data.starts_with("devq-runner:"))
-                .collect();
+        } else if last == seen_last {
             if let Some(rest) = engine
                 .strip_prefix(stored.as_str())
                 .filter(|r| !r.is_empty())
@@ -1003,6 +1031,15 @@ impl Coordinator {
                         .saturating_mul(1000)
             });
             if ran_out {
+                let reported = store::report(&lock(&self.db), &attempt.to_string())?.is_some();
+                let line = if reported || self.config.server.worker_url.is_none() {
+                    None
+                } else {
+                    self.signed_report(&name, attempt).await.ok().flatten()
+                };
+                if reported || line.is_some_and(|r| self.runner_report(job, &r).is_ok()) {
+                    return self.collect(job, &name, Some(&seen)).await;
+                }
                 let message = "ran longer than its execution timeout";
                 let outcome = ended(
                     OutcomeKind::TimedOut,
@@ -1107,24 +1144,18 @@ impl Coordinator {
         };
         if self.config.server.worker_url.is_some() && store::report(&lock(&self.db), &id)?.is_none()
         {
-            match self.backend.last_lines(name, 64).await {
-                Ok(lines) => {
-                    let token = self.job_token(attempt);
-                    let signed = lines
-                        .iter()
-                        .rev()
-                        .flat_map(|c| c.data.lines().rev())
-                        .find_map(|line| verify_report_line(&token, line));
-                    if let Some(report) = signed {
-                        self.runner_report(job, &report)?;
+            match self.signed_report(name, attempt).await {
+                Ok(Some(report)) => {
+                    if let Err(e) = self.runner_report(job, &report) {
+                        tracing::warn!(service = %name, error = %e, "ignoring a report line the journal refused");
                     }
                 }
+                Ok(None) => {}
                 Err(e) if seen.is_some() => return Err(backend_error(e)),
                 Err(_) => {}
             }
         }
         let kept = self.keep_output(attempt, name).await;
-        // With the engine's view gone there may be nothing left to ask for output.
         if seen.is_some() {
             kept?;
         }

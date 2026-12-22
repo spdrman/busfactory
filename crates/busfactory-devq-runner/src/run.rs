@@ -44,7 +44,8 @@ pub async fn attempt() -> Result<u8, String> {
     let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
     let id = var(ATTEMPT_ENV)?;
     let coordinator = Coordinator::connect(&var(URL_ENV)?, &id)?;
-    let startup = Instant::now() + Duration::from_secs(DEFAULT_REPORT_RETRY_SECONDS);
+    let begun = Instant::now();
+    let startup = begun + Duration::from_secs(DEFAULT_REPORT_RETRY_SECONDS);
     let manifest: RunnerManifest = coordinator.get("manifest", startup).await?;
     if manifest.attempt_id.to_string() != id {
         return Err("the manifest is for another attempt".into());
@@ -88,6 +89,8 @@ pub async fn attempt() -> Result<u8, String> {
 
     let retry = Duration::from_secs(manifest.report_retry_seconds);
     let mut ended_at: Option<Instant> = None;
+    let mut mid_line = false;
+    let mut stopping = false;
     let source = dir.join("src");
     let prepared = tokio::select! {
         prepared = fetch_source(&coordinator, &manifest, &dir, &source, startup) => Some(prepared),
@@ -157,13 +160,27 @@ pub async fn attempt() -> Result<u8, String> {
                             report.logs_truncated = true;
                         }
                     }
-                    let (last, truncated) = logs.await.map_err(|e| format!("log task: {e}"))?;
+                    let (last, truncated, open) =
+                        logs.await.map_err(|e| format!("log task: {e}"))?;
+                    mid_line = open;
                     report.last_log_seq = last;
                     report.logs_truncated |= truncated;
-                    let until = Instant::now() + retry;
+                    let coordinator_stops =
+                        begun + Duration::from_secs(manifest.execution_timeout_seconds) + retry;
+                    let now = Instant::now();
+                    let until = (now + retry)
+                        .min(coordinator_stops.checked_sub(GRACE).unwrap_or(begun))
+                        .max(now);
                     ended_at = Some(until);
                     let _ = finished.send(Some(until));
-                    let _ = shipping.await;
+                    tokio::select! {
+                        _ = shipping => {}
+                        _ = term.recv() => stopping = true,
+                        _ = int.recv() => stopping = true,
+                    }
+                    if stopping {
+                        ended_at = Some(Instant::now());
+                    }
                 }
             }
             report.oom_killed = oom_kills() > oom_before;
@@ -171,6 +188,7 @@ pub async fn attempt() -> Result<u8, String> {
                 report.termination,
                 Termination::Exited | Termination::Signalled | Termination::TimedOut
             ) && !manifest.artifacts.is_empty()
+                && !stopping
             {
                 let until = ended_at.unwrap_or_else(|| Instant::now() + retry);
                 tokio::select! {
@@ -184,7 +202,11 @@ pub async fn attempt() -> Result<u8, String> {
     }
     report.finished_at_ms = now_ms();
     let delivered = coordinator
-        .report(&report, ended_at.unwrap_or_else(|| Instant::now() + retry))
+        .report(
+            &report,
+            ended_at.unwrap_or_else(|| Instant::now() + retry),
+            mid_line,
+        )
         .await;
     let _ = std::fs::remove_dir_all(&dir);
     delivered?;
@@ -507,8 +529,8 @@ async fn forward(
     limit: u64,
     spool: Arc<Mutex<Spool>>,
     news: Arc<Notify>,
-) -> (u64, bool) {
-    let (mut used, mut truncated, mut spooling) = (0u64, false, true);
+) -> (u64, bool, bool) {
+    let (mut used, mut truncated, mut spooling, mut mid_line) = (0u64, false, true, false);
     let mut stdout = tokio::io::stdout();
     let mut stderr = tokio::io::stderr();
     while let Some(first) = from.recv().await {
@@ -528,6 +550,9 @@ async fn forward(
                 used += data.len() as u64;
             }
             if !data.is_empty() {
+                if matches!(stream, LogStream::Stdout) {
+                    mid_line = !data.ends_with('\n');
+                }
                 let out: &mut (dyn tokio::io::AsyncWrite + Unpin + Send) = match stream {
                     LogStream::Stdout => &mut stdout,
                     LogStream::Stderr => &mut stderr,
@@ -555,7 +580,7 @@ async fn forward(
         news.notify_one();
     }
     let last = locked(&spool).last();
-    (last, truncated)
+    (last, truncated, mid_line)
 }
 
 async fn ship(
@@ -588,6 +613,9 @@ async fn ship(
                 if stored > acked {
                     (acked, failures) = (stored, 0);
                     continue;
+                }
+                if reply.is_some() {
+                    acked = stored;
                 }
             }
             Err(Failure::Fatal(message)) => {

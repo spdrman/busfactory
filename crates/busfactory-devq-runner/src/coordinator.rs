@@ -218,10 +218,22 @@ impl Coordinator {
             .map(|ack| ack.stored_seq))
     }
 
-    pub async fn report(&self, report: &FinalReport, until: Instant) -> Result<(), String> {
+    pub async fn report(
+        &self,
+        report: &FinalReport,
+        until: Instant,
+        mid_line: bool,
+    ) -> Result<(), String> {
         let mut stdout = tokio::io::stdout();
         let _ = stdout
-            .write_all(format!("{}\n", report_line(&self.token, report)).as_bytes())
+            .write_all(
+                format!(
+                    "{}{}\n",
+                    if mid_line { "\n" } else { "" },
+                    report_line(&self.token, report)
+                )
+                .as_bytes(),
+            )
             .await;
         let _ = stdout.flush().await;
         let body = serde_json::to_vec(report).map_err(|e| format!("report: {e}"))?;

@@ -159,7 +159,6 @@ impl Coordinator {
 
     pub fn runner_logs(&self, job: &JobStatus, chunks: &[LogChunk]) -> Result<LogAck, DevqError> {
         let limit = parse_bytes(&self.config.limits.max_log_per_job)?;
-        // Chunks have a cost of their own, so a flood of tiny ones is bounded as well.
         let most = (limit / 64).max(1024);
         let id = job.attempt.id.to_string();
         let mut db = lock(&self.db);
@@ -305,7 +304,6 @@ impl Coordinator {
             )
             .map_err(internal)?;
         }
-        // Output the runner numbered and we never got is a gap a reader must hear about.
         let missed = store::last_log(&tx, &id)? < report.last_log_seq;
         tx.execute(
             "UPDATE attempts SET report = ?2, logs_truncated = logs_truncated OR ?3, gone = 0 WHERE id = ?1",
@@ -349,8 +347,6 @@ impl Coordinator {
             }
             return Ok((JobState::OutcomeUnknown, outcome));
         };
-        // The runner's word on what is missing is not enough: a required pattern also has to match
-        // something that arrived.
         let arrived = store::artifacts(db, &id)?;
         for pattern in job.request.artifacts.iter().filter(|a| a.required) {
             let matches = artifact_matcher(&pattern.glob)?;
@@ -366,7 +362,13 @@ impl Coordinator {
             outcome.oom = OomEvidence::Suspected;
         }
         if outcome.outcome == OutcomeKind::Succeeded
-            && seen.is_some_and(|s| s.task == TaskState::Failed)
+            && seen.is_some_and(|s| {
+                s.task == TaskState::Failed
+                    && s.exit_code
+                        != Some(i32::from(
+                            busfactory_devq_core::outcome::exit::INFRASTRUCTURE,
+                        ))
+            })
         {
             outcome.outcome = OutcomeKind::InfrastructureFailed;
             outcome.error_code = Some(ErrorCode::BackendError);

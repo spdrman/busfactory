@@ -24,11 +24,8 @@ pub struct Attempt {
     pub busy_uploads: u32,
     /// Digests of the artifact uploads that were taken.
     pub uploaded: Vec<String>,
-    /// Answer everything with a 503, as a coordinator that is stopping.
     pub down: bool,
-    /// Answer log batches like a coordinator that reports the highest contiguous seq it stored.
     pub ack: bool,
-    /// With `ack`: answer this many log batches without storing them.
     pub forget_posts: u32,
 }
 
