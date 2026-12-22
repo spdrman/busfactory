@@ -43,6 +43,10 @@ pub struct WorkerInfo {
 }
 
 impl WorkerInfo {
+    pub fn bound(&self) -> Option<String> {
+        None
+    }
+
     /// Could this worker hold the job if it were otherwise empty?
     pub fn could_fit(&self, want: &ResourceRequest, platform: Platform) -> bool {
         self.eligible && self.platform == platform && want.fits(&self.total)

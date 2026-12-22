@@ -14,7 +14,7 @@ use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
-use crate::worker::Platform;
+use crate::worker::{Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -42,6 +42,7 @@ pub struct Pool {
     pub node_label: String,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub max_memory_overcommit: f64,
 }
 
 impl Default for Pool {
@@ -51,6 +52,7 @@ impl Default for Pool {
             node_label: "devq.enabled=true".into(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            max_memory_overcommit: 1.0,
         }
     }
 }
@@ -152,6 +154,8 @@ pub struct Profile {
     #[serde(deserialize_with = "cpu_text")]
     pub cpu: String,
     pub memory: String,
+    #[serde(default)]
+    pub reserve_memory: Option<String>,
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
@@ -396,6 +400,7 @@ impl DevqConfig {
             .map(|&(_, cpu, memory, minutes)| Profile {
                 cpu: cpu.into(),
                 memory: memory.into(),
+                reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
             })
@@ -409,6 +414,10 @@ impl DevqConfig {
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
             })
+    }
+
+    pub fn profile_shape_warnings(&self, _nodes: &[WorkerInfo]) -> Vec<String> {
+        Vec::new()
     }
 
     /// What a client sends: the profile with the flags laid over it, then checked.
@@ -455,6 +464,7 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            reserve_memory_bytes: None,
         };
         request.check()?;
         Ok(request)

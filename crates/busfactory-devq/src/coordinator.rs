@@ -329,6 +329,7 @@ impl Coordinator {
                 state: job.state,
                 snapshot: job.request.snapshot,
                 deduplicated: true,
+                hint: None,
             });
         }
         self.config.admit(request)?;
@@ -385,6 +386,7 @@ impl Coordinator {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
+            hint: None,
         })
     }
 
@@ -1321,6 +1323,7 @@ impl Coordinator {
             command: request.argv.clone(),
             env: request.env.clone(),
             resources: request.resources,
+            reserve_memory_bytes: request.reserve_memory_bytes,
             pids_limit: request.pids_limit,
             platform: request.platform,
             constraints,
