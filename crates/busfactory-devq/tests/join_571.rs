@@ -57,6 +57,7 @@ fn spec() -> JoinSpec {
         reserve: Reserve { cpus: 1, memory: "4GiB".into() },
         label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
+        guard_image: None,
         wait_tries: 3,
         wait_delay_ms: 0,
     }
@@ -220,6 +221,29 @@ async fn the_guard_reserves_what_the_defaults_say_for_the_class_of_the_host() {
     assert!(guard.contains("--constraint node.hostname==mars"));
     assert!(guard.contains("--label devq.guard=true"));
     assert!(guard.contains("alpine:3.20 sleep infinity"));
+}
+
+#[tokio::test]
+async fn a_guard_image_makes_the_guard_run_the_probe_for_its_own_node_667() {
+    let mut s = spec();
+    s.guard_image = Some("registry:5000/devq-guard@sha256:abc".into());
+    let shell = world(World::default());
+    join(&shell, &s).await.unwrap();
+    let guard = shell.commands().into_iter().find(|c| c.contains("service create") && c.contains("devq-guard-mars")).unwrap();
+    assert!(guard.contains("--env NODE_ID={{.Node.ID}}"), "{guard}");
+    assert!(guard.contains("registry:5000/devq-guard@sha256:abc sh -c 'busfactory --devq probe --node \"$NODE_ID\"'"), "{guard}");
+    assert!(!guard.contains("sleep infinity"), "{guard}");
+    let update = shell.commands().into_iter().find(|c| c.contains("service update") && c.contains("devq-guard-mars")).unwrap();
+    assert!(update.contains("--image registry:5000/devq-guard@sha256:abc"), "{update}");
+}
+
+#[tokio::test]
+async fn a_guard_image_with_shell_characters_is_refused_before_anything_runs_667() {
+    let mut s = spec();
+    s.guard_image = Some("img; touch /tmp/pwned".into());
+    let shell = world(World::default());
+    assert!(join(&shell, &s).await.is_err());
+    assert!(shell.log().iter().all(|(_, c, _)| !c.contains("pwned")));
 }
 
 const HOSTILE: [&str; 7] = ["mars; touch /tmp/pwned", "mars$(id)", "mars`id`", "-mars", "mars x", "mars'", ""];
