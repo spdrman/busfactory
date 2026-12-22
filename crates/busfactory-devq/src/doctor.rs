@@ -100,7 +100,11 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         format!("answers at {}", config.client.url),
                     ));
                     seen = Some(reply);
-                    pool_images = timed(client.images()).await.ok().map(|r| r.images);
+                    pool_images = tokio::time::timeout(PROBE, client.images())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .map(|r| r.images);
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(

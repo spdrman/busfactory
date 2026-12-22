@@ -401,7 +401,7 @@ impl DevqClient for FakeClient {
     }
 
     async fn images(&self) -> Result<ImagesResponse, DevqError> {
-        self.up()?;
+        let _ = self.up()?;
         Ok(ImagesResponse {
             images: self.config.images.clone(),
         })
