@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
 fn lab_vars(env: &[(&str, &str)], print: &str) -> String {
@@ -38,4 +39,34 @@ fn the_architecture_is_the_platform_without_the_os() {
 fn the_image_for_another_platform_has_its_own_tag() {
     let got = lab_vars(&[("DEVQ_LAB_ID", "t1")], "image_alias docker:29.10.1-dind linux/amd64");
     assert_eq!(got, "bf-lab-t1/docker:amd64");
+}
+
+#[test]
+fn pulling_another_architecture_gives_the_hosts_own_image_its_tag_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("calls");
+    let docker = dir.path().join("docker");
+    std::fs::write(
+        &docker,
+        format!(
+            "#!/bin/sh\necho \"$@\" >>{log}\ncase \"$*\" in\n\"image inspect --format {{{{.Architecture}}}} img\") echo arm64;;\n\"image inspect --format {{{{.Id}}}} img\") echo sha256:original;;\n\"image inspect img\") ;;\n\"image inspect \"*) exit 1;;\nesac\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/devq-lab/lib.sh");
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(format!(". {lib}; local_image img linux/amd64"))
+        .env("DEVQ_LAB_DOCKER", &docker)
+        .env("DEVQ_LAB_ID", "t2")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let pulled = calls.lines().position(|l| l.starts_with("pull ")).expect("no pull");
+    let restored = calls.lines().position(|l| l == "tag sha256:original img").expect("the original was not tagged back");
+    assert!(restored > pulled, "{calls}");
+    let _ = std::fs::remove_file("/tmp/bf-lab-t2.pulled");
 }
