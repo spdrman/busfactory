@@ -47,7 +47,7 @@ arch_of() { printf '%s\n' "${1#*/}"; }
 image_alias() { printf 'bf-lab-%s/%s:%s\n' "$LAB_ID" "$(printf '%s' "${1%%:*}" | tr / -)" "$(arch_of "$2")"; }
 
 local_image() {
-  local alias had=0
+  local alias original=""
   alias=$(image_alias "$1" "$2")
   if dk image inspect "$alias" >/dev/null 2>&1; then
     printf '%s\n' "$alias"
@@ -59,10 +59,10 @@ local_image() {
     printf '%s\n' "$alias"
     return 0
   fi
-  dk image inspect "$1" >/dev/null 2>&1 && had=1
+  original=$(dk image inspect --format '{{.Id}}' "$1" 2>/dev/null || true)
   dk pull -q --platform "$2" "$1" >/dev/null || return 1
   dk tag "$1" "$alias"
   echo "$alias" >>"$PULLED"
-  [ "$had" = 1 ] || echo "$1" >>"$PULLED"
+  if [ -n "$original" ]; then dk tag "$original" "$1"; else echo "$1" >>"$PULLED"; fi
   printf '%s\n' "$alias"
 }

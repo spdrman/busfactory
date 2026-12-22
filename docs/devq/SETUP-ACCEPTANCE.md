@@ -8,6 +8,8 @@ This is the record for the guided setup flow of EPIC K: host list in, working po
 
 ## The mixed-architecture run
 
+No real amd64 machine was used. The amd64 node is a container running under the Mac's emulation, and the amd64 image it built came from a Dockerfile with only `COPY`, `USER` and `WORKDIR`, because a `RUN` step cannot start there. So this shows the flow choosing, building, approving and running per architecture, not that an amd64 build with `RUN` steps works on real hardware.
+
 The same flow ran with one node per architecture: `DEVQ_LAB_PLATFORM_A=linux/arm64 DEVQ_LAB_PLATFORM_B=linux/amd64 tools/devq-lab/setup-577.sh`. The manager is an arm64 node, the second node is an amd64 `docker:29.10.1-dind` running under the Mac's emulation. `build-577-inside.sh` cross-builds the amd64 `devq-runner` (`x86_64-unknown-linux-gnu`), the lab test defines an image alias per architecture (`lab-arm64`, `lab-amd64`, each built natively on the node of that architecture, from `Dockerfile.arm64` and `Dockerfile.amd64` made from `setup-577.Dockerfile`), and the transcript is [data/577-setup-arm64-amd64-20261222T173421Z.log](data/577-setup-arm64-amd64-20261222T173421Z.log).
 
 * the probe reports `Arm64` for the manager and `Amd64` for the other node, and the test asserts it
@@ -20,7 +22,7 @@ What the emulation changed in the lab, none of it in the product:
 
 * OpenSSH's seccomp sandbox cannot start under the emulation (`prctl(PR_SET_SECCOMP): Invalid argument`), so the lab nodes now run dropbear instead of `sshd`
 * containers started by a nested `docker build` `RUN` step fail there (`rosetta error: failed to open elf at /var/run/docker/oci-hook.sock`), so the lab image has no `RUN` step: it is `COPY`, `USER` and `WORKDIR` only. Swarm services and the proof jobs do run on the amd64 node
-* `lib.sh` gained a platform per node (`DEVQ_LAB_PLATFORM_A` and `_B`, both defaulting to `DEVQ_LAB_PLATFORM`) and `local_image`, which gives each architecture its own tag for the images the lab needs, so two architectures never replace each other's tag. `down.sh --images` removes what was pulled
+* `lib.sh` gained a platform per node (`DEVQ_LAB_PLATFORM_A` and `_B`, both defaulting to `DEVQ_LAB_PLATFORM`) and `local_image`, which gives each architecture its own tag for the images the lab needs. When a pull for the other architecture would move a tag the host already had, `local_image` tags the host's own image back right after the pull, so `down.sh --images` only removes what the lab pulled itself
 
 What the run showed on real Docker 29.10.1:
 
