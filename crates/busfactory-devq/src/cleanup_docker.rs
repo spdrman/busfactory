@@ -33,6 +33,10 @@ fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{what}: {e}")
 }
 
+fn is_gone(e: &bollard::errors::Error) -> bool {
+    matches!(e, bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+}
+
 pub fn is_pool_service(pool: &str, service: Option<&str>) -> bool {
     service.is_some_and(|s| s.starts_with(&format!("devq-{pool}-")))
 }
@@ -118,19 +122,19 @@ impl NodeDocker for DockerNode {
             .find(|c| c.id.as_deref() == Some(id))
             .and_then(|c| c.size_rw)
             .map_or(0, |s| u64::try_from(s).unwrap_or(0));
-        self.docker
-            .remove_container(id, Some(RemoveContainerOptionsBuilder::new().v(true).force(false).build()))
-            .await
-            .map_err(text("remove container"))?;
-        Ok(size)
+        match self.docker.remove_container(id, Some(RemoveContainerOptionsBuilder::new().v(true).force(false).build())).await {
+            Ok(()) => Ok(size),
+            Err(e) if is_gone(&e) => Ok(0),
+            Err(e) => Err(format!("remove container: {e}")),
+        }
     }
 
     async fn remove_volume(&self, id: &str) -> Result<u64, String> {
-        self.docker
-            .remove_volume(id, Some(RemoveVolumeOptionsBuilder::new().force(false).build()))
-            .await
-            .map_err(text("remove volume"))?;
-        Ok(0)
+        match self.docker.remove_volume(id, Some(RemoveVolumeOptionsBuilder::new().force(false).build())).await {
+            Ok(()) => Ok(0),
+            Err(e) if is_gone(&e) => Ok(0),
+            Err(e) => Err(format!("remove volume: {e}")),
+        }
     }
 
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
