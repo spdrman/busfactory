@@ -276,6 +276,31 @@ fn a_job_made_by_another_client_is_the_same_job_here() {
 }
 
 #[test]
+fn submit_takes_a_platform() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["uname", "-m"], "profile": "unit-test", "image": "rust", "idempotency_key": "amd", "platform": "amd64"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["platform"]["arch"], "amd64");
+    assert_eq!(
+        r.code(
+            "devq_submit",
+            json!({"workspace": ".", "argv": ["uname", "-m"], "profile": "unit-test", "image": "rust", "idempotency_key": "arm", "platform": "arm64"})
+        ),
+        "invalid_argument"
+    );
+    assert_eq!(
+        r.code(
+            "devq_submit",
+            json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "idempotency_key": "bad", "platform": "riscv"})
+        ),
+        "invalid_argument"
+    );
+}
+
+#[test]
 fn repeating_a_submission_returns_the_same_job() {
     let r = rig();
     let first = r.submit("same");
