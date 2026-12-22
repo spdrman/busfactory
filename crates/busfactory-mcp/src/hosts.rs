@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use busfactory_devq_core::probe::{probe_host, HostShell, HostSpec, MAX_HOSTS};
+use busfactory_devq_core::probe::{probe_host, HostReport, HostShell, HostSpec, MAX_HOSTS};
 use rmcp::model::{Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
@@ -180,22 +180,30 @@ pub(crate) async fn probe_hosts(
     shell: &Arc<dyn HostShell>,
     args: &Value,
 ) -> Result<Value, ErrorData> {
-    let map = arguments(PROBE_TOOL, args, &["hosts"], &[])?;
+    Ok(json!({ "hosts": probe_reports(shell, args, PROBE_TOOL).await? }))
+}
+
+pub(crate) async fn probe_reports(
+    shell: &Arc<dyn HostShell>,
+    args: &Value,
+    tool: &str,
+) -> Result<Vec<HostReport>, ErrorData> {
+    let map = arguments(tool, args, &["hosts"], &[])?;
     let hosts: Vec<HostSpec> = serde_json::from_value(map["hosts"].clone())
-        .map_err(|e| ErrorData::invalid_params(format!("{PROBE_TOOL}: hosts: {e}"), None))?;
+        .map_err(|e| ErrorData::invalid_params(format!("{tool}: hosts: {e}"), None))?;
     if hosts.is_empty() || hosts.len() > MAX_HOSTS {
         return Err(ErrorData::invalid_params(
-            format!("{PROBE_TOOL}: hosts takes 1 to {MAX_HOSTS} entries"),
+            format!("{tool}: hosts takes 1 to {MAX_HOSTS} entries"),
             None,
         ));
     }
     let mut seen = BTreeSet::new();
     for host in &hosts {
         host.validate()
-            .map_err(|e| ErrorData::invalid_params(format!("{PROBE_TOOL}: {e}"), None))?;
+            .map_err(|e| ErrorData::invalid_params(format!("{tool}: {e}"), None))?;
         if !seen.insert(host.name.as_str()) {
             return Err(ErrorData::invalid_params(
-                format!("{PROBE_TOOL}: host {} is listed twice", host.name),
+                format!("{tool}: host {} is listed twice", host.name),
                 None,
             ));
         }
@@ -211,8 +219,8 @@ pub(crate) async fn probe_hosts(
     for probe in probes {
         let report = probe
             .await
-            .map_err(|e| ErrorData::internal_error(format!("{PROBE_TOOL}: {e}"), None))?;
+            .map_err(|e| ErrorData::internal_error(format!("{tool}: {e}"), None))?;
         reports.push(report);
     }
-    Ok(json!({ "hosts": reports }))
+    Ok(reports)
 }

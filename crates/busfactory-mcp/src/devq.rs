@@ -581,6 +581,26 @@ impl Server {
             let probed = crate::hosts::probe_hosts(shell, args).await?;
             return Ok(self.data_result("what the probed hosts answered about themselves", probed));
         }
+        if crate::setup::is_ours(name) {
+            let (Some(shell), Some(setup)) = (&self.host_shell, &self.setup) else {
+                return Err(bad(format!("unknown tool {name}")));
+            };
+            let answered = match name {
+                crate::setup::VERIFY => {
+                    arguments(name, args, &[], &[])?;
+                    setup.verify().await
+                }
+                _ => {
+                    let reports = crate::hosts::probe_reports(shell, args, name).await?;
+                    if name == crate::setup::PLAN {
+                        setup.plan(&reports)
+                    } else {
+                        setup.apply(&reports).await
+                    }
+                }
+            };
+            return Ok(self.data_result("what the setup flow did on the hosts, in part written by the hosts themselves", answered));
+        }
         match answer(devq, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(
                 "what the devq pool answered about jobs, written in part by the jobs themselves",
