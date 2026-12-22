@@ -175,7 +175,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
             data: Some("tok".into()),
         }],
         binds: Vec::new(),
-        };
+    };
     let others = [
         json!({"ID": "f1", "Spec": {"Name": "theirs", "Labels": {
             "devq.managed": "true", "devq.pool": "somebody-else", "devq.service": spec.name()}}}),

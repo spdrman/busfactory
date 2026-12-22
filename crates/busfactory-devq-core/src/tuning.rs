@@ -75,7 +75,14 @@ fn p99(samples: Vec<f64>) -> Option<f64> {
     Some(nearest(&sorted, 0.99))
 }
 
-fn judge_knob(knob: &str, current_s: u64, recommended_s: u64, reason: String, out: &mut Tuning) {
+fn judge_knob(
+    knob: &str,
+    current_s: u64,
+    recommended_s: u64,
+    reason: String,
+    evidence: (&[f64], &str),
+    out: &mut Tuning,
+) {
     if current_s < recommended_s {
         out.warnings.push(format!(
             "{knob} {current_s} s is below the {recommended_s} s the data needs ({reason})"
@@ -83,6 +90,16 @@ fn judge_knob(knob: &str, current_s: u64, recommended_s: u64, reason: String, ou
     } else if current_s > recommended_s.saturating_mul(FAR_ABOVE) {
         out.warnings.push(format!(
             "{knob} {current_s} s is far above the {recommended_s} s the data needs ({reason})"
+        ));
+    }
+    let (samples, noun) = evidence;
+    if !samples.is_empty() {
+        let past = |limit: u64| samples.iter().filter(|s| **s > limit as f64).count();
+        out.effects.push(format!(
+            "{knob}: {} of {} {noun} lasted past the current {current_s} s, {} past the recommended {recommended_s} s",
+            past(current_s),
+            samples.len(),
+            past(recommended_s)
         ));
     }
     out.recommendations.push(Recommendation {
@@ -114,33 +131,37 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
         knobs.report_grace_s,
         grace,
         format!("longest outage {longest:.0} s plus a quarter"),
+        (outages_s, "outages"),
         &mut out,
     );
 
-    if let Some(p) = p99(column(|a| a.to_running_s)) {
+    let to_running = column(|a| a.to_running_s);
+    if let Some(p) = p99(to_running.clone()) {
         let start = ((p * 1.5).ceil() as u64).max(MIN_TIMEOUT_S);
         judge_knob(
             "start_timeout",
             knobs.start_timeout_s,
             start,
             format!("p99 time to running {p:.0} s, with half as much again"),
+            (&to_running, "attempts"),
             &mut out,
         );
     }
 
     for (profile, current) in &knobs.execution_timeouts_s {
-        let runs = p99(attempts
+        let runs: Vec<f64> = attempts
             .iter()
             .filter(|a| &a.profile == profile)
             .filter_map(|a| a.run_s)
-            .collect());
-        if let Some(p) = runs {
+            .collect();
+        if let Some(p) = p99(runs.clone()) {
             let needed = ((p * 1.25).ceil() as u64).max(MIN_TIMEOUT_S);
             judge_knob(
                 &format!("execution_timeout {profile}"),
                 *current,
                 needed,
                 format!("p99 run time {p:.0} s, with a quarter more"),
+                (&runs, "attempts"),
                 &mut out,
             );
         }

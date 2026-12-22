@@ -72,14 +72,17 @@ pub struct Server {
     pub worker_ca: Option<PathBuf>,
     pub report_grace_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
 }
 
 impl Server {
     pub fn report_grace(&self) -> u64 {
-        todo!()
+        match self.worker_url {
+            Some(_) => self.report_grace_seconds.unwrap_or(600),
+            None => 0,
+        }
     }
 }
-
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -92,6 +95,7 @@ impl Default for Server {
             worker_ca: None,
             report_grace_seconds: None,
             spool_dir: None,
+            journal_volume: None,
         }
     }
 }

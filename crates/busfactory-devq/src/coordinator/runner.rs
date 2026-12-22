@@ -74,6 +74,11 @@ impl Coordinator {
             target: "devq-token".into(),
             data: Some(self.job_token(attempt)),
         }];
+        if let Some(dir) = &self.config.server.spool_dir {
+            spec.binds
+                .push((dir.display().to_string(), "/spool".into()));
+            spec.env.insert("DEVQ_SPOOL_DIR".into(), "/spool".into());
+        }
         if let Some(ca) = &self.worker_ca {
             spec.secrets.push(SecretMount {
                 secret: format!("devq-ca-{attempt}"),

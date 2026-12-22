@@ -1,3 +1,5 @@
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -13,23 +15,54 @@ pub struct Spooled {
 }
 
 pub fn write(dir: &Path, spooled: &Spooled) -> std::io::Result<PathBuf> {
-    let _ = (dir, spooled);
-    todo!()
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let name = format!("{}.json", spooled.report.attempt_id);
+    let temporary = dir.join(format!("{name}.tmp"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    file.write_all(&serde_json::to_vec(spooled).map_err(std::io::Error::other)?)?;
+    file.sync_all()?;
+    let path = dir.join(name);
+    std::fs::rename(&temporary, &path)?;
+    Ok(path)
 }
 
 pub fn pending(dir: &Path) -> Vec<PathBuf> {
-    let _ = dir;
-    todo!()
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    found.sort();
+    found
 }
 
 pub fn read(path: &Path) -> Result<Spooled, String> {
-    let _ = path;
-    todo!()
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn expire(dir: &Path, now: SystemTime, keep: Duration) -> Vec<PathBuf> {
-    let _ = (dir, now, keep);
-    todo!()
+    let mut removed = Vec::new();
+    for path in pending(dir) {
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok());
+        if age.is_some_and(|age| age > keep) && std::fs::remove_file(&path).is_ok() {
+            removed.push(path);
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -69,9 +102,18 @@ mod tests {
         let spool = dir.path().join("spool");
         let s = spooled();
         let path = write(&spool, &s).unwrap();
-        assert_eq!(path.file_name().unwrap().to_str().unwrap(), format!("{}.json", s.report.attempt_id));
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::metadata(&spool).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            path.file_name().unwrap().to_str().unwrap(),
+            format!("{}.json", s.report.attempt_id)
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&spool).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         assert_eq!(read(&path).unwrap(), s);
         assert_eq!(pending(&spool), [path]);
     }
@@ -95,7 +137,10 @@ mod tests {
         assert!(expire(dir.path(), soon, Duration::from_secs(3600)).is_empty());
         assert!(path.exists());
         let later = SystemTime::now() + Duration::from_secs(7200);
-        assert_eq!(expire(dir.path(), later, Duration::from_secs(3600)), [path.clone()]);
+        assert_eq!(
+            expire(dir.path(), later, Duration::from_secs(3600)),
+            std::slice::from_ref(&path)
+        );
         assert!(!path.exists());
     }
 }

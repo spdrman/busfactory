@@ -30,7 +30,9 @@ use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
 use crate::auth::Principal;
+use crate::journal_health;
 use crate::store::{self, int, internal, Record};
+use crate::tuning;
 
 mod gc;
 mod runner;
@@ -168,6 +170,16 @@ impl Coordinator {
         {
             let _ = std::fs::remove_file(left.path());
         }
+        match tuning::record_outage_on_start(&db, clock.now_ms()) {
+            Ok(Some(seconds)) => {
+                tracing::warn!(
+                    seconds,
+                    "the coordinator was down: the gap is recorded for tune"
+                )
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "could not record the last outage"),
+        }
         let runner_key = runner::key(dir)?;
         let worker_ca = config
             .server
@@ -209,10 +221,25 @@ impl Coordinator {
             if let Err(e) = self.reconcile().await {
                 tracing::error!(error = %e, "reconciliation failed");
             }
+            self.heartbeat();
             tokio::select! {
                 () = self.wake.notified() => {}
                 () = tokio::time::sleep(TICK) => {}
             }
+        }
+    }
+
+    fn heartbeat(&self) {
+        let written = journal_health::record_heartbeat(&lock(&self.db), self.clock.now_ms());
+        match written {
+            Ok(ms) if ms > journal_health::SLOW_WRITE_MS => {
+                tracing::warn!(
+                    write_ms = ms,
+                    "journal writes are slow: run busfactory doctor --devq"
+                )
+            }
+            Ok(ms) => tracing::debug!(write_ms = ms, "journal write"),
+            Err(e) => tracing::warn!(error = %e, "journal heartbeat failed"),
         }
     }
 
