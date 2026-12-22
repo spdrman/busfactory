@@ -231,10 +231,20 @@ async fn a_guard_image_makes_the_guard_run_the_probe_for_its_own_node_667() {
     join(&shell, &s).await.unwrap();
     let guard = shell.commands().into_iter().find(|c| c.contains("service create") && c.contains("devq-guard-mars")).unwrap();
     assert!(guard.contains("--env NODE_ID={{.Node.ID}}"), "{guard}");
+    assert!(guard.contains("--env DEVQ_CONFIG=/etc/devq/config.toml"), "{guard}");
+    assert!(guard.contains("--config source=devq-guard-config,target=/etc/devq/config.toml"), "{guard}");
+    assert!(guard.contains("--config source=devq-ca,target=/etc/devq/ca.pem"), "{guard}");
+    assert!(guard.contains("--secret source=devq-guard-token,target=devq-guard-token"), "{guard}");
     assert!(guard.contains("registry:5000/devq-guard@sha256:abc sh -c 'busfactory --devq probe --node \"$NODE_ID\"'"), "{guard}");
     assert!(!guard.contains("sleep infinity"), "{guard}");
-    let update = shell.commands().into_iter().find(|c| c.contains("service update") && c.contains("devq-guard-mars")).unwrap();
+    let update = shell.commands().into_iter().find(|c| c.contains("service update") && c.contains("--image")).unwrap();
     assert!(update.contains("--image registry:5000/devq-guard@sha256:abc"), "{update}");
+    assert!(update.contains("--args"), "{update}");
+    assert!(update.contains("busfactory --devq probe --node"), "{update}");
+    assert!(update.contains("--env-add NODE_ID={{.Node.ID}}"), "{update}");
+    assert!(update.contains("--env-add DEVQ_CONFIG=/etc/devq/config.toml"), "{update}");
+    assert!(update.contains("--secret-add source=devq-guard-token,target=devq-guard-token"), "{update}");
+    assert!(update.contains("--config-add source=devq-guard-config,target=/etc/devq/config.toml"), "{update}");
 }
 
 #[tokio::test]

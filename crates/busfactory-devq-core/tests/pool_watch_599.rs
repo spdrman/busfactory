@@ -1,6 +1,6 @@
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::pool_watch::{
-    degraded, guard_without_label, silent_nodes, labels_to_restore, without_expected, NodeEvent, NodeWatch, REPEAT_WARN_MS,
+    degraded, guard_without_label, labels_to_restore, silent_nodes, without_expected, NodeEvent, NodeWatch, REPEAT_WARN_MS,
 };
 use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
 
