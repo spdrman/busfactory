@@ -75,7 +75,7 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform))
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[]))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
@@ -161,6 +161,7 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            labels: Vec::new(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,
