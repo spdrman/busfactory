@@ -54,6 +54,7 @@ pub struct Pool {
     pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
     pub manager_takes_jobs: bool,
     pub max_cpu_pressure: u32,
@@ -82,6 +83,7 @@ impl Default for Pool {
             node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
             manager_takes_jobs: true,
             max_cpu_pressure: 80,
@@ -476,9 +478,13 @@ impl DevqConfig {
                 return Err(invalid("server.backup.keep must be at least 1".into()));
             }
         }
-        if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
+        if self.pool.max_outstanding_services == 0
+            || self.pool.max_accepted_jobs == 0
+            || self.pool.max_jobs_per_project == 0
+        {
             return Err(invalid(
-                "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
+                "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
+                    .into(),
             ));
         }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {

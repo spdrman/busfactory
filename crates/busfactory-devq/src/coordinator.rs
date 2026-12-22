@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use busfactory_devq_core::api::{
     CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
-    API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
@@ -21,6 +22,7 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig};
+use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
@@ -550,7 +552,28 @@ impl Coordinator {
         if open >= self.config.pool.max_accepted_jobs {
             return Err(DevqError::new(
                 ErrorCode::QuotaExceeded,
-                format!("the pool already holds {open} unfinished jobs, its limit"),
+                format!(
+                    "the pool already holds {open} unfinished jobs, its limit (pool.max_accepted_jobs); retry in about {RETRY_AFTER_SECONDS}s"
+                ),
+            ));
+        }
+        let project = request.project.as_deref().unwrap_or("");
+        let held: u32 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+                 WHERE a.finished_ms IS NULL AND a.gone = 0 AND j.principal = ?1
+                   AND COALESCE(json_extract(j.request, '$.project'), '') = ?2",
+                [who.name.as_str(), project],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if held >= self.config.pool.max_jobs_per_project {
+            return Err(DevqError::new(
+                ErrorCode::QuotaExceeded,
+                format!(
+                    "{} already holds {held} unfinished jobs in project {project:?}, its share of the pool (pool.max_jobs_per_project); retry in about {RETRY_AFTER_SECONDS}s",
+                    who.name
+                ),
             ));
         }
         let job = JobId::new();
@@ -587,6 +610,45 @@ impl Coordinator {
         })
     }
 
+    pub async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        let workers = self.workers().await.workers;
+        let (queued, outstanding) = {
+            let db = lock(&self.db);
+            let outstanding: Vec<JobState> = JobState::ALL
+                .into_iter()
+                .filter(|s| s.is_outstanding())
+                .collect();
+            (
+                store::in_states(&db, &[JobState::Queued])?,
+                store::in_states(&db, &outstanding)?.len(),
+            )
+        };
+        let mut queued: Vec<JobStatus> = queued.into_iter().map(|r| r.job).collect();
+        queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
+        let head = queued
+            .first()
+            .map(|j| self.placement_of(&j.request, Some(1)));
+        Ok(QueueResponse::build(
+            &self.config,
+            &workers,
+            &queued,
+            head,
+            outstanding,
+            self.clock.now_ms(),
+        ))
+    }
+
+    fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
+        let nodes = lock(&self.seen_workers)
+            .iter()
+            .map(|w| node_fit(w, request))
+            .collect();
+        Placement {
+            queue_position,
+            nodes,
+        }
+    }
+
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
         let db = lock(&self.reader);
         let mut status = owned(&db, who, job)?.job;
@@ -609,14 +671,7 @@ impl Coordinator {
             } else {
                 None
             };
-            let nodes = lock(&self.seen_workers)
-                .iter()
-                .map(|w| node_fit(w, &status.request))
-                .collect();
-            status.placement = Some(Placement {
-                queue_position,
-                nodes,
-            });
+            status.placement = Some(self.placement_of(&status.request, queue_position));
         }
         Ok(status)
     }
@@ -1044,7 +1099,7 @@ impl Coordinator {
         let number = status.attempt.number + 1;
         if number > MAX_ATTEMPTS {
             return Err(DevqError::new(
-                ErrorCode::QuotaExceeded,
+                ErrorCode::InvalidState,
                 format!("job {job} is out of attempts"),
             ));
         }

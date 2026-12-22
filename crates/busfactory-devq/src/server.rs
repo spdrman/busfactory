@@ -12,6 +12,7 @@ use busfactory_devq_core::api::{
     MAX_WAIT_MS,
 };
 use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
@@ -253,7 +254,13 @@ impl Api {
                 let reason = error.message.replace(['\n', '\r'], " ");
                 tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
-                json(status_of(error.code), &error)
+                let mut reply = json(status_of(error.code), &error);
+                if error.code == ErrorCode::QuotaExceeded {
+                    reply
+                        .headers_mut()
+                        .insert(header::RETRY_AFTER, RETRY_AFTER_SECONDS.into());
+                }
+                reply
             }
         }
     }
@@ -307,6 +314,7 @@ impl Api {
             (&Method::GET, ["v1", "images"]) => ok(&ImagesResponse {
                 images: c.config().images.clone(),
             }),
+            (&Method::GET, ["v1", "queue"]) => ok(&c.queue().await?),
             (&Method::POST, ["v1", "workers", node, "load"]) => {
                 if !who.operator {
                     return Err(DevqError::new(

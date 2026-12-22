@@ -21,10 +21,11 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::config::Image;
+use crate::config::{DevqConfig, Image};
 use crate::id::{AttemptId, JobId};
-use crate::job::JobStatus;
+use crate::job::{JobStatus, Placement};
 use crate::report::LogChunk;
+use crate::request::JobRequest;
 use crate::resources::ResourceRequest;
 use crate::state::JobState;
 use crate::worker::{Availability, Platform, WorkerInfo};
@@ -168,6 +169,97 @@ pub struct ImagesResponse {
 pub struct DiscoveryResponse {
     pub pool: String,
     pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfileQueue {
+    pub profile: String,
+    pub queued: u32,
+    pub oldest_wait_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueResponse {
+    pub queued: u32,
+    pub outstanding: u32,
+    pub accepted_limit: u32,
+    pub per_project_limit: u32,
+    pub queue_timeout_seconds: u64,
+    pub startable_within_timeout: u32,
+    pub profiles: Vec<ProfileQueue>,
+    pub head: Option<Placement>,
+    pub observed_at_ms: u64,
+}
+
+impl QueueResponse {
+    pub fn build(
+        config: &DevqConfig,
+        workers: &[WorkerInfo],
+        queued: &[JobStatus],
+        head: Option<Placement>,
+        outstanding: usize,
+        now: u64,
+    ) -> Self {
+        let mut queued: Vec<&JobStatus> = queued.iter().collect();
+        queued.sort_by_key(|j| std::cmp::Reverse(j.request.priority));
+        let mut profiles: Vec<ProfileQueue> = Vec::new();
+        for job in &queued {
+            let name = job.request.profile.as_deref().unwrap_or("custom");
+            let waited = now.saturating_sub(job.attempt.created_at_ms);
+            match profiles.iter_mut().find(|p| p.profile == name) {
+                Some(p) => {
+                    p.queued += 1;
+                    p.oldest_wait_ms = p.oldest_wait_ms.max(waited);
+                }
+                None => profiles.push(ProfileQueue {
+                    profile: name.to_string(),
+                    queued: 1,
+                    oldest_wait_ms: waited,
+                }),
+            }
+        }
+        profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+        let timeout = config.limits.queue_timeout_seconds;
+        let startable = if queued.is_empty() {
+            0
+        } else {
+            let count = queued.len() as u64;
+            let mean = |pick: fn(&JobRequest) -> u64| {
+                (queued.iter().map(|j| pick(&j.request)).sum::<u64>() / count).max(1)
+            };
+            let cpu = mean(|r| r.resources.nano_cpus);
+            let memory = mean(|r| r.resources.memory_bytes);
+            let waves = 1 + timeout / mean(|r| r.execution_timeout_seconds);
+            let slots: u64 = workers
+                .iter()
+                .filter(|w| w.eligible && w.availability == Availability::Ready)
+                .map(|w| (w.total.nano_cpus / cpu).min(w.total.memory_bytes / memory))
+                .sum();
+            u32::try_from(slots.saturating_mul(waves)).unwrap_or(u32::MAX)
+        };
+        Self {
+            queued: queued.len() as u32,
+            outstanding: outstanding as u32,
+            accepted_limit: config.pool.max_accepted_jobs,
+            per_project_limit: config.pool.max_jobs_per_project,
+            queue_timeout_seconds: timeout,
+            startable_within_timeout: startable,
+            profiles,
+            head,
+            observed_at_ms: now,
+        }
+    }
+
+    pub fn warning(&self) -> Option<String> {
+        (self.queued > self.startable_within_timeout).then(|| {
+            format!(
+                "{} jobs are queued and the pool can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
+                self.queued,
+                self.startable_within_timeout,
+                self.queue_timeout_seconds / 60
+            )
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -20,8 +20,8 @@ use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
-    Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
-    ResourceRequest,
+    Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
+    Platform, ResourceRequest,
 };
 use serde::Serialize;
 
@@ -461,6 +461,32 @@ async fn act(
                 ));
             }
         }
+        Action::Queue => {
+            let reply = client.queue().await?;
+            if json {
+                say_json(&reply);
+            } else {
+                say(&format!(
+                    "{} queued, {} running or starting (the pool accepts {} unfinished jobs, {} per project)",
+                    reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
+                ));
+                for p in &reply.profiles {
+                    say(&format!(
+                        "{:<16}  {:>4} queued  oldest {}s",
+                        plain(&p.profile),
+                        p.queued,
+                        p.oldest_wait_ms / 1000
+                    ));
+                }
+                if let Some(head) = &reply.head {
+                    say("head of the queue:");
+                    say_nodes(head);
+                }
+                if let Some(warning) = reply.warning() {
+                    say(&format!("warning: {warning}"));
+                }
+            }
+        }
         Action::Serve
         | Action::Config(_)
         | Action::Tune
@@ -545,6 +571,21 @@ fn size(r: &ResourceRequest) -> String {
     )
 }
 
+fn say_nodes(placement: &Placement) {
+    for node in &placement.nodes {
+        let why = if node.blockers.is_empty() {
+            "has room now".to_string()
+        } else {
+            node.blockers
+                .iter()
+                .map(blocker)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        say(&format!("node     {}: {why}", plain(&node.worker)));
+    }
+}
+
 fn blocker(b: &Blocker) -> String {
     let cpus = |n: u64| n as f64 / 1e9;
     let gib = |n: u64| n as f64 / f64::from(1u32 << 30);
@@ -597,14 +638,7 @@ fn describe(job: &JobStatus) {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        for node in &placement.nodes {
-            let why = if node.blockers.is_empty() {
-                "has room now".to_string()
-            } else {
-                node.blockers.iter().map(blocker).collect::<Vec<_>>().join(", ")
-            };
-            say(&format!("node     {}: {why}", plain(&node.worker)));
-        }
+        say_nodes(placement);
     }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));

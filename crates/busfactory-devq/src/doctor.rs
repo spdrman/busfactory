@@ -193,6 +193,16 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         }
                     }
                     seen = Some(reply);
+                    if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
+                        match queue.warning() {
+                            Some(warning) => checks.push(check("queue", Verdict::Warn, warning)),
+                            None => checks.push(check(
+                                "queue",
+                                Verdict::Ok,
+                                format!("{} queued", queue.queued),
+                            )),
+                        }
+                    }
                     pool_images = tokio::time::timeout(PROBE, client.images())
                         .await
                         .ok()

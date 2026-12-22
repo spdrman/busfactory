@@ -11,7 +11,8 @@ use async_trait::async_trait;
 
 use crate::api::{
     ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
-    PoolStatus, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    PoolStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
     WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
@@ -451,6 +452,29 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             ..PoolStatus::default()
         })
+    }
+
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        let state = self.up()?;
+        let queued: Vec<JobStatus> = state
+            .jobs
+            .values()
+            .map(|j| j.status.clone())
+            .filter(|s| s.state == JobState::Queued)
+            .collect();
+        let outstanding = state
+            .jobs
+            .values()
+            .filter(|j| j.status.state.is_outstanding())
+            .count();
+        Ok(QueueResponse::build(
+            &self.config,
+            &state.workers,
+            &queued,
+            None,
+            outstanding,
+            self.clock.now_ms(),
+        ))
     }
 
     async fn images(&self) -> Result<ImagesResponse, DevqError> {
