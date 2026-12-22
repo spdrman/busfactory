@@ -1,8 +1,42 @@
-use busfactory_devq_core::journal_disk::WARN_P99_FSYNC_MS;
+use std::collections::VecDeque;
+
+use busfactory_devq_core::journal_disk::{fsync_stats, WARN_P99_FSYNC_MS};
 use busfactory_devq_core::{DevqError, ErrorCode};
 use rusqlite::Connection;
 
 pub const SLOW_WRITE_MS: f64 = WARN_P99_FSYNC_MS;
+
+const WINDOW_MS: u64 = 60_000;
+const MAX_SAMPLES: usize = 512;
+
+#[derive(Default)]
+pub struct WriteTimes {
+    samples: VecDeque<(u64, f64)>,
+}
+
+impl WriteTimes {
+    pub fn record(&mut self, now_ms: u64, ms: f64) {
+        self.samples.push_back((now_ms, ms));
+        while self.samples.len() > MAX_SAMPLES
+            || self
+                .samples
+                .front()
+                .is_some_and(|(at, _)| now_ms.saturating_sub(*at) > WINDOW_MS)
+        {
+            self.samples.pop_front();
+        }
+    }
+
+    pub fn p99(&self, now_ms: u64) -> Option<f64> {
+        let live: Vec<f64> = self
+            .samples
+            .iter()
+            .filter(|(at, _)| now_ms.saturating_sub(*at) <= WINDOW_MS)
+            .map(|(_, ms)| *ms)
+            .collect();
+        fsync_stats(&live).map(|s| s.p99_ms)
+    }
+}
 
 pub fn record_heartbeat(db: &Connection, now_ms: u64) -> Result<f64, DevqError> {
     let started = std::time::Instant::now();
@@ -19,6 +53,24 @@ pub fn record_heartbeat(db: &Connection, now_ms: u64) -> Result<f64, DevqError> 
 mod tests {
     use super::*;
     use crate::store;
+
+    #[test]
+    fn the_rolling_p99_follows_the_slow_writes_666() {
+        let mut times = WriteTimes::default();
+        for _ in 0..9 {
+            times.record(1_000, 2.0);
+        }
+        times.record(1_000, 800.0);
+        assert_eq!(times.p99(1_000), Some(800.0));
+    }
+
+    #[test]
+    fn old_writes_age_out_of_the_window_666() {
+        let mut times = WriteTimes::default();
+        times.record(1_000, 800.0);
+        assert_eq!(times.p99(1_000 + 59_000), Some(800.0));
+        assert_eq!(times.p99(1_000 + 61_000), None);
+    }
 
     #[test]
     fn a_heartbeat_is_one_synced_write_and_says_how_long_it_took() {

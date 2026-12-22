@@ -20,6 +20,16 @@ Do this on the worker, as root. It changes the host, so drain the node first (`d
 5. In `/etc/nvidia-container-runtime/config.toml` set `swarm-resource = "DOCKER_RESOURCE_NVIDIA-GPU"`, so a task is only given the cards Swarm assigned to it.
 6. Restart Docker: `systemctl restart docker`.
 
+## The host edit as a script
+
+Steps 4 to 6 are scripted in `tools/devq-lab/mars-gpu-swarm.sh`, in the same shape as `mars-docker-root.sh`, because MARS has no passwordless sudo:
+
+* `bash tools/devq-lab/mars-gpu-swarm.sh check` prints the cards, `daemon.json` and the `swarm-resource` line, and changes nothing.
+* `sudo bash tools/devq-lab/mars-gpu-swarm.sh apply` refuses while pool jobs (containers labelled `devq.managed=true`) run on the host (drain first, or `ALLOW_BUSY=1`), keeps `daemon.json.before-gpu` and `config.toml.before-gpu`, advertises every card `nvidia-smi -L` lists as `NVIDIA-GPU=<uuid>`, sets `swarm-resource`, restarts Docker and runs `nvidia-smi -L` in `GPU_PROBE_IMAGE` (default `192.168.0.10:5000/devq-rust:1`) with `--gpus all`. `GPU_DEFAULT_RUNTIME=0` leaves `default-runtime` out, for trying whether it is needed.
+* `sudo bash tools/devq-lab/mars-gpu-swarm.sh rollback` puts both files back from the backups and restarts Docker.
+
+The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` against a fake host (fake `docker`, `systemctl` and `nvidia-smi`, copies of both files), so what it writes is checked. What Docker and Swarm do with it on MARS has not been run.
+
 ## Checking it
 
 * On the worker: `docker run --rm --gpus all <an image with nvidia-smi> nvidia-smi -L` lists the card.
@@ -44,8 +54,20 @@ A failed query, or fewer cards than expected, marks the node's cards unhealthy. 
 
 Jobs already running on the node are not touched.
 
+## Proving the probe on MARS
+
+This is the run that has not been done yet, in the order to do it. The coordinator side (what a failed or short report does to placement, the operator-only endpoint, the doctor warning) is covered by tests; what is left needs the card.
+
+1. `busfactory --devq probe --node <id> --gpu-image 192.168.0.10:5000/devq-rust:1 --gpu-expect 1 --once`, then `busfactory --devq workers` shows `0/1` with no problem text.
+2. Same with `--gpu-expect 2`: `workers` and `doctor` name the shortage, a `--gpus 1` job stays `queued` with `mars gpu probe failed: ...`, a CPU job still runs.
+3. Same with `--gpu-image` set to an image that is not on the node: the query fails, same result.
+4. Report with `--gpu-expect 1` again: the queued job goes.
+5. Paste the outputs below.
+
+Running the probe from the guard service (today a plain `alpine` `sleep infinity` service) is not done: it needs the engine socket and the `busfactory` binary in that service, and I want to see it on MARS first.
+
 ## What is proven
 
-The parsing of the card list, the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
+The parsing of the card list, the doctor warning for a failed or short card, the operator-only report over HTTP (a runner token is refused and nothing changes), the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
 
 The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.

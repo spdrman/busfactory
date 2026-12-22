@@ -56,6 +56,20 @@ pub struct Report {
     nodes: Vec<Node>,
 }
 
+fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            worker
+                .gpus
+                .problem
+                .iter()
+                .chain(&worker.gpus.unhealthy)
+                .map(|why| check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()))
+        })
+        .collect()
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     Check {
         check: name.into(),
@@ -322,11 +336,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
-    for worker in seen.iter().flat_map(|s| &s.workers) {
-        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
-            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
-        }
-    }
+    let reported: Vec<WorkerInfo> = seen.iter().flat_map(|s| s.workers.clone()).collect();
+    checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
     match (explained, seen) {
@@ -493,6 +504,21 @@ pub async fn examine(config: &DevqConfig) -> Report {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
+        match crate::audit::last_start_warning(&db) {
+            Ok(Some(warning)) => checks.push(check("last start", Verdict::Warn, warning)),
+            Ok(None) => {}
+            Err(e) => checks.push(check("last start", Verdict::Warn, e.message)),
+        }
+        match crate::roster::all(&db) {
+            Ok(members) => {
+                let differences = crate::roster::config_differences(&members, &config.pool.expected_workers);
+                if !members.is_empty() && differences.is_empty() {
+                    checks.push(check("roster", Verdict::Ok, "pool.expected_workers and the roster agree"));
+                }
+                checks.extend(differences.into_iter().map(|d| check("roster", Verdict::Warn, d)));
+            }
+            Err(e) => checks.push(check("roster", Verdict::Warn, e.message)),
+        }
         match crate::tuning::warnings(&db, config, now) {
             Ok(found) if found.is_empty() => checks.push(check(
                 "timeouts",
@@ -623,6 +649,24 @@ mod tests {
             disk: None,
             load: None,
         }
+    }
+
+    #[test]
+    fn a_failed_card_probe_and_a_missing_declared_card_are_each_a_warning_naming_the_node() {
+        let mut broken = worker(true, &[]);
+        broken.hostname = "MARS".into();
+        broken.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
+        let mut short = worker(true, &[]);
+        short.hostname = "OTHER".into();
+        short.gpus.problem = Some("declared 1, Swarm advertises 0".into());
+        let fine = worker(true, &[]);
+        let checks = gpu_checks(&[broken, short, fine]);
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
+        assert_eq!(checks[0].check, "gpu MARS");
+        assert!(checks[0].detail.contains("Driver/library version mismatch"), "{}", checks[0].detail);
+        assert_eq!(checks[1].check, "gpu OTHER");
+        assert!(checks[1].detail.contains("declared 1"), "{}", checks[1].detail);
     }
 
     #[test]
