@@ -142,12 +142,13 @@ async fn jobs_are_handed_over_in_submission_order() {
     pool.tick().await;
     assert!(waiting.iter().all(|j| !pool.handed_over(*j)));
 
+    use JobState::{Queued, Running, Succeeded};
     pool.finish(first).await;
-    let handed: Vec<bool> = waiting.iter().map(|j| pool.handed_over(*j)).collect();
-    assert_eq!(handed, [true, true, false, false]);
+    let states: Vec<JobState> = waiting.iter().map(|j| pool.state(*j)).collect();
+    assert_eq!(states, [Running, Running, Queued, Queued]);
     pool.finish(waiting[0]).await;
-    let handed: Vec<bool> = waiting.iter().map(|j| pool.handed_over(*j)).collect();
-    assert_eq!(handed, [true, true, true, false]);
+    let states: Vec<JobState> = waiting.iter().map(|j| pool.state(*j)).collect();
+    assert_eq!(states, [Succeeded, Running, Running, Queued]);
 }
 
 #[tokio::test]

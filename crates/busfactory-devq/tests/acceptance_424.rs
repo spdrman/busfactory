@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use busfactory_devq_core::{JobState, ResourceRequest};
 use reqwest::StatusCode;
-use rig::{digest, request, rig, rig_with, Attempt, Rig};
+use rig::{digest, operator, request, rig, rig_with, Attempt, Rig};
 use tokio::task::JoinHandle;
 
 /// An upload that sends one byte at a time and never ends. Gives the status the coordinator
@@ -104,12 +104,18 @@ async fn a_job_that_fits_only_the_sum_of_two_workers_waits() {
     let second = rig.start(wants("second", 3_500_000_000)).await;
     assert_eq!(rig.state(first.job), JobState::Running);
     assert_eq!(rig.state(second.job), JobState::Running);
-    let split = rig.start(wants("split", 1_250_000_000)).await;
-    assert_eq!(rig.state(split.job), JobState::Queued);
-    assert_eq!(rig.status(split.job).attempt.worker_id, None);
+    let split = rig
+        .coordinator
+        .submit(&operator(), &wants("split", 1_250_000_000))
+        .unwrap()
+        .job_id;
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(split), JobState::Queued);
+    assert_eq!(rig.status(split).attempt.worker_id, None);
 
     rig.finish(&second, 0).await;
-    assert_eq!(rig.state(split.job), JobState::Running);
+    assert_eq!(rig.state(split), JobState::Running);
 }
 
 // #424, found by the lab run: five clients sending their source at once is the normal case, and the
