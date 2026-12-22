@@ -620,7 +620,10 @@ pub struct Input {
 fn tippable(id: HitId) -> bool {
     matches!(
         id,
-        HitId::Card(_) | HitId::LogRow(_) | HitId::Status(Segment::Ledger | Segment::Alert)
+        HitId::Card(_)
+            | HitId::LogRow(_)
+            | HitId::DevqCell(_)
+            | HitId::Status(Segment::Ledger | Segment::Alert)
     )
 }
 
@@ -1209,7 +1212,11 @@ impl Input {
                 }
             }
             HitId::Button(name) => self.button(name, cx, drawn, prompt, out),
-            HitId::Backdrop | HitId::Modal | HitId::MenuBox | HitId::MenuItem(_) => {}
+            HitId::Backdrop
+            | HitId::Modal
+            | HitId::MenuBox
+            | HitId::MenuItem(_)
+            | HitId::DevqCell(_) => {}
         }
     }
 
