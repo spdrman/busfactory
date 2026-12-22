@@ -99,6 +99,8 @@ mod tests {
                 oom_killed: false,
                 peak_memory_bytes: None,
                 cpu_usec: None,
+                memory_stall_percent: None,
+                refault_bytes: None,
                 cache: None,
                 message: None,
                 collection_error: None,

@@ -19,7 +19,7 @@ A node can say `[nodes.<name>] role = "control"` or `"worker"`. The node the coo
 
 `busfactory --devq reload` (or SIGHUP) makes the coordinator re-read its config and apply `[pool]` (except `name`, `node_label`, `node_engines` and `manager_takes_jobs`), `[nodes]` (except roles), `[limits]`, `[profiles]`, `[images]` and `[cleanup]`. `[server]` changes, `pool.name` and the keys above keep their old values and are reported as needing a restart. The changed keys go to the coordinator's log. The command reads the config from inside the container (`/devq/config.toml`, or the path `--config` names inside it) and signals `devq-coordinator`.
 
-`busfactory --devq restart --reason "<why>"` leaves who, why and when in `restart-intent.json` in the state directory and restarts the container. The next start reads and deletes it and logs the reason; a start without one is logged as restarted from outside devq. Both go to the log and to `restarts.log` in the state directory.
+`busfactory --devq restart --reason "<why>"` posts the reason to the audit (kind `restart_intent`, so it needs an operator token), then restarts the container. The next start carries the reason in its `start` entry; a start without one shows up as unexplained in `doctor`. The control node's label being dropped is recorded as `label_drop`, with `"control": true` in its detail.
 
 ## Shared hosts
 
@@ -36,8 +36,9 @@ On a machine that also does other work, treat all of this as best effort. Swarm 
 | worker unreachable | the job reads `outcome_unknown`; nothing reruns it | wait for the worker, or `retry --acknowledge-unknown` |
 | cancel while the worker is unreachable | stays `cancel_requested`: the container may well still be running | wait for the worker |
 | a finished service that won't go | tried again each pass; other jobs carry on | look at the manager's log |
+| the journal disk is slow, or passes keep running long | a pass follows running jobs first, then places queued ones, then does housekeeping (retention, expired removals, image pulls, node membership, sweeps) while it stays inside `limits.pass_budget_ms` (2000); what is left waits for the next pass, oldest first, and at least one housekeeping step runs every pass. While three passes in a row take over 5 s, nothing new is placed and `queue` and `status` say `held: control plane degraded (...)`. It lifts by itself on the first pass that is back under 5 s. A slow but working journal is only warned about (the coordinator log reports the p99 of its synced writes once a minute) and never stops placement | check the journal volume with `busfactory doctor --devq`; the slow-pass warning in the coordinator log names the slowest phase |
 
-devq never runs anything twice by itself. A retry is always somebody asking, and an unknown outcome has to be acknowledged.
+devq never runs a command twice unless the job asked for retries (`--retries N`, at most `limits.max_auto_retries`, default 2, never above 5), and never after an unknown outcome. Only `infrastructure_failed` is retried by itself, and `timed_out` only with `--retry-on timed_out`; `failed` and `cancelled` never are. Each retry waits 30 s, 60 s, 120 s (with jitter), prefers another node, and the pool retries at most `limits.max_auto_retries_per_hour` times an hour (default 20), holding the rest as `queued` with the reason in `status`. A manual `retry` does not count against the automatic budget, and a job stops at 50 attempts.
 
 ## Security boundary
 

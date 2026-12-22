@@ -8,7 +8,7 @@ use busfactory_devq_core::{DevqError, ErrorCode, JobId};
 use rusqlite::params;
 
 use super::{lock, Coordinator};
-use crate::store::{int, internal};
+use crate::store::{self, int, internal};
 
 fn dir_bytes(dir: &std::path::Path) -> u64 {
     std::fs::read_dir(dir)
@@ -90,6 +90,8 @@ impl Coordinator {
             if dir.exists() {
                 std::fs::remove_dir_all(&dir).map_err(io)?;
             }
+            let file_dropped =
+                store::remove_log_file(self.config().server.blob_dir(), &attempt).map_err(io)?;
             let dropped = db
                 .execute("DELETE FROM logs WHERE attempt_id = ?1", [&attempt])
                 .map_err(internal)?;
@@ -99,7 +101,7 @@ impl Coordinator {
             db.execute(
                 "UPDATE attempts SET purged = 1, report = NULL, log_bytes = 0,
                      logs_truncated = logs_truncated OR ?2 WHERE id = ?1",
-                params![attempt, dropped > 0],
+                params![attempt, file_dropped || dropped > 0],
             )
             .map_err(internal)?;
             names.push(service_name(
@@ -122,7 +124,7 @@ impl Coordinator {
             .map_err(internal)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(internal)?;
-        let snapshots = self.config().server.state_dir.join("snapshots");
+        let snapshots = self.config().server.blob_dir().join("snapshots");
         for digest in unused {
             db.execute("DELETE FROM snapshots WHERE digest = ?1", [&digest])
                 .map_err(internal)?;

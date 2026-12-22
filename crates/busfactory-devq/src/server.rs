@@ -327,6 +327,15 @@ impl Api {
         reply
     }
 
+    async fn take_load(&self, node: &str, request: Request<Incoming>) -> Result<Reply, DevqError> {
+        let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+        self.coordinator.report_load(node, report.load);
+        if let Some(probe) = report.gpu {
+            self.coordinator.report_gpu(node, probe);
+        }
+        Ok(bytes(Bytes::new()))
+    }
+
     async fn route(&self, request: Request<Incoming>) -> Result<Reply, DevqError> {
         let authorization = request
             .headers()
@@ -344,6 +353,17 @@ impl Api {
                 pool: config.pool.name.clone(),
                 url: config.server.public_url.clone(),
             });
+        }
+        if request.method() == Method::POST && self.tokens.reports_load(authorization.as_deref()) {
+            let path = request.uri().path().to_string();
+            let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+            return match segments.as_slice() {
+                ["v1", "workers", node, "load"] => self.take_load(node, request).await,
+                _ => Err(DevqError::new(
+                    ErrorCode::PermissionDenied,
+                    "this token only reports a node's load",
+                )),
+            };
         }
         let who = self.tokens.check(authorization.as_deref())?;
         let method = request.method().clone();
@@ -384,11 +404,23 @@ impl Api {
                         "only an operator token reports a node's load",
                     ));
                 }
-                let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.report_load(node, report.load);
-                if let Some(probe) = report.gpu {
-                    c.report_gpu(node, probe);
+                self.take_load(node, request).await
+            }
+            (&Method::GET, ["v1", "roster"]) => ok(&c.roster()?),
+            (&Method::POST, ["v1", "nodes", name]) => {
+                let change: crate::roster::NodeChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.set_node(&who, name, &change).await?;
+                Ok(bytes(Bytes::new()))
+            }
+            (&Method::GET, ["v1", "audit"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(ErrorCode::PermissionDenied, "the audit is for operators"));
                 }
+                ok(&c.audit_since(number("since_ms")?.unwrap_or(0))?)
+            }
+            (&Method::POST, ["v1", "audit"]) => {
+                let posted: crate::audit::Posted = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.post_audit(&who, &posted)?;
                 Ok(bytes(Bytes::new()))
             }
             (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(

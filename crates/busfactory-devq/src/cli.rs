@@ -118,13 +118,18 @@ pub enum Action {
     Workers,
     #[command(about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /devq/config.toml)")]
     Reload,
-    #[command(about = "Restart the coordinator and record why (run on the manager; --config is a path inside the container, default /devq/config.toml)")]
+    #[command(about = "Restart the coordinator and record why (run on the manager, with an operator token in the client config)")]
     Restart {
         #[arg(long, value_name = "WHY")]
         reason: String,
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
+    Audit {
+        #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
+        since: String,
+    },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
     /// Change the config file
@@ -216,7 +221,23 @@ pub enum Action {
 #[derive(Subcommand, Debug)]
 pub enum NodeAction {
     #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
-    Remove { name: String },
+    Remove {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+    #[command(about = "Put a node in the pool: roster entry in, label on")]
+    Add {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+    #[command(about = "Keep a node in the roster but out of placement until node add: label off")]
+    Maintain {
+        name: String,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -295,6 +316,12 @@ pub struct JobArgs {
     /// GPUs to reserve, e.g. 1
     #[arg(long, value_name = "N", default_value_t = 0)]
     pub gpus: u32,
+    /// Run again by itself this many times when the pool, not the command, ended the job
+    #[arg(long, value_name = "N")]
+    pub retries: Option<u32>,
+    /// Also retry after this ending (only timed_out)
+    #[arg(long = "retry-on", value_name = "ENDING", value_parser = ["timed_out"])]
+    pub retry_on: Option<String>,
     /// A label the worker must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,
@@ -361,6 +388,28 @@ fn invalid_write(path: &Path, e: std::io::Error) -> DevqError {
     )
 }
 
+pub(crate) fn set_client_setting(
+    config: Option<&Path>,
+    key: &str,
+    value: &str,
+) -> Result<PathBuf, DevqError> {
+    let path = busfactory_devq_core::config::discover(config)
+        .or_else(|| {
+            let home = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            Some(home.join("devq").join("config.toml"))
+        })
+        .unwrap_or_else(|| PathBuf::from("config.toml"));
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let written = DevqConfig::with_client_setting(&text, key, value)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
+    }
+    std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))?;
+    Ok(path)
+}
+
 /// Says that `what` has no body in this build.
 pub fn not_built(what: &str) -> u8 {
     eprintln!("devq: {what} is not built yet");
@@ -379,23 +428,8 @@ pub fn run(cli: DevqCli) -> u8 {
             }
         },
         Some(Action::Config(ConfigAction::Set { key, value })) => {
-            let path = busfactory_devq_core::config::discover(cli.config.as_deref())
-                .or_else(|| {
-                    let home = std::env::var_os("XDG_CONFIG_HOME")
-                        .map(PathBuf::from)
-                        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-                    Some(home.join("devq").join("config.toml"))
-                })
-                .unwrap_or_else(|| PathBuf::from("config.toml"));
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let written = DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
-                }
-                std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
-            });
-            match written {
-                Ok(()) => {
+            match set_client_setting(cli.config.as_deref(), &key, &value) {
+                Ok(path) => {
                     println!("{key} is set in {}", path.display());
                     0
                 }
@@ -412,7 +446,6 @@ pub fn run(cli: DevqCli) -> u8 {
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
-        Some(Action::Restart { reason }) => crate::restart::restart(cli.config.as_deref(), &reason),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
@@ -444,6 +477,6 @@ pub fn run(cli: DevqCli) -> u8 {
 }
 
 /// `busfactory doctor --devq`.
-pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    crate::doctor::run(config, coordinator, json)
+pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
+    crate::doctor::run(config, coordinator, json, fix)
 }

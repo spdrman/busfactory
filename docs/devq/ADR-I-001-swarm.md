@@ -20,7 +20,7 @@ actually do it, and to know where it does not.
 * Headroom comes from a reservation-only guard service per node, or a bounded VM.
 * The Docker API goes through `bollard` 0.22.0. The docker CLI adapter is not needed.
 * "Never fits" is devq's own call, from each eligible node's capacity minus its guard.
-* Since #590 devq also picks the node: priority then submission order, best fit, and a later job only goes
+* Since #590 devq also picks the node: priority then submission order, highest placement score (room left minus measured pressure), and a later job only goes
   first when it can't delay the head of the queue. The service is pinned with `node.id==<id>`, and Swarm's
   reservation still stops anything landing on a full node.
 * The supported engine is Docker 29 (tested: 29.10.1, API 1.57).

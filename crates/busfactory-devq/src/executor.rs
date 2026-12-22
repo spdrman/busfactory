@@ -37,6 +37,7 @@ pub struct PoolExecutor {
     pub queue: Option<String>,
     pub node_label: String,
     pub helper_image: String,
+    pub guard_image: Option<String>,
     pub hook_path: String,
     pub files: Files,
     pub client: ClientSetup,
@@ -128,6 +129,7 @@ impl PoolExecutor {
                 reserve: self.defaults.reserve_for(&node.name).clone(),
                 label: self.node_label.clone(),
                 helper_image: self.helper_image.clone(),
+                guard_image: self.guard_image.clone(),
                 wait_tries: 30,
                 wait_delay_ms: 2000,
             },
@@ -266,6 +268,8 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         disk_bytes: None,
         requires: Vec::new(),
         gpus: 0,
+        retries: 0,
+        retry_on_timeout: false,
         reserve_memory_bytes: None,
     }
 }

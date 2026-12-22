@@ -1,6 +1,6 @@
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::pool_watch::{
-    degraded, guard_without_label, labels_to_restore, without_expected, NodeEvent, NodeWatch, REPEAT_WARN_MS,
+    degraded, guard_without_label, labels_to_restore, silent_nodes, without_expected, NodeEvent, NodeWatch, REPEAT_WARN_MS,
 };
 use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
 
@@ -166,4 +166,17 @@ fn a_name_listed_twice_or_empty_is_refused() {
         let e = DevqConfig::parse(&format!("[pool]\nexpected_workers = {bad}\n")).unwrap_err();
         assert!(e.message.contains("expected_workers"), "{bad}: {}", e.message);
     }
+}
+
+#[test]
+fn a_node_that_takes_jobs_but_sends_no_load_report_is_named_with_the_fix_667() {
+    let mut reporting = worker("HIGARA", Availability::Ready, &[]);
+    reporting.load = Some(busfactory_devq_core::worker::NodeLoad::default());
+    let silent = worker("MARS", Availability::Ready, &[]);
+    let down = worker("NAS", Availability::Down, &[]);
+    let unlabelled = worker("OLD", Availability::Ready, &[NO_LABEL]);
+    let out = silent_nodes(&[reporting, silent, down, unlabelled]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].contains("MARS"), "{out:?}");
+    assert!(out[0].contains("busfactory --devq join"), "{out:?}");
 }

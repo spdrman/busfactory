@@ -160,7 +160,7 @@ impl NodeDocker for DockerNode {
             found.extend(self.resource(&c));
             for mount in c.mounts.unwrap_or_default() {
                 let name = mount.name.unwrap_or_default();
-                if is_anonymous_volume(&name) {
+                if is_anonymous_volume(&name) || name.starts_with("devq-work-") {
                     found.push(Resource { id: name.clone(), name, bytes: 0, volume: true, service: None });
                 }
             }

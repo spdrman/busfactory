@@ -24,6 +24,8 @@ struct Entry {
     token: String,
     #[serde(default)]
     operator: bool,
+    #[serde(default)]
+    load_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,7 +35,10 @@ struct TokenFile {
 }
 
 /// Token digests only: the tokens themselves are dropped once read.
-pub struct Tokens(Vec<([u8; 32], Principal)>);
+pub struct Tokens {
+    callers: Vec<([u8; 32], Principal)>,
+    load_reporters: Vec<[u8; 32]>,
+}
 
 fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
@@ -89,8 +94,10 @@ impl Tokens {
                 path.display()
             )));
         }
-        Ok(Self(
-            file.tokens
+        let (reporters, callers): (Vec<Entry>, Vec<Entry>) =
+            file.tokens.into_iter().partition(|t| t.load_only);
+        Ok(Self {
+            callers: callers
                 .into_iter()
                 .map(|t| {
                     let digest = Sha256::digest(t.token.as_bytes()).into();
@@ -103,7 +110,11 @@ impl Tokens {
                     )
                 })
                 .collect(),
-        ))
+            load_reporters: reporters
+                .into_iter()
+                .map(|t| Sha256::digest(t.token.as_bytes()).into())
+                .collect(),
+        })
     }
 
     /// For a coordinator without `server.tokens_file`: `<state>/tokens.json`, made on first start
@@ -121,12 +132,31 @@ impl Tokens {
             }
             let token = std::fs::read_to_string(&client)
                 .map_err(|e| invalid(format!("cannot read {}: {e}", client.display())))?;
+            let guard = state_dir.join("guard.token");
+            if !guard.exists() {
+                let load_token: String = rand::random::<[u8; 32]>()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                write_private(&guard, &load_token)?;
+            }
+            let load_token = std::fs::read_to_string(&guard)
+                .map_err(|e| invalid(format!("cannot read {}: {e}", guard.display())))?;
             let file = TokenFile {
-                tokens: vec![Entry {
-                    principal: "local".into(),
-                    token: token.trim().into(),
-                    operator: true,
-                }],
+                tokens: vec![
+                    Entry {
+                        principal: "local".into(),
+                        token: token.trim().into(),
+                        operator: true,
+                        load_only: false,
+                    },
+                    Entry {
+                        principal: "guard".into(),
+                        token: load_token.trim().into(),
+                        operator: false,
+                        load_only: true,
+                    },
+                ],
             };
             write_private(
                 &path,
@@ -134,6 +164,16 @@ impl Tokens {
             )?;
         }
         Self::load(&path)
+    }
+
+    pub fn reports_load(&self, header: Option<&str>) -> bool {
+        let Some(token) = header.and_then(|h| h.strip_prefix("Bearer ")) else {
+            return false;
+        };
+        let digest: [u8; 32] = Sha256::digest(token.trim().as_bytes()).into();
+        self.load_reporters
+            .iter()
+            .fold(false, |found, known| found | bool::from(known.ct_eq(&digest)))
     }
 
     /// The caller behind an `Authorization` header. Compares digests in constant time.
@@ -144,7 +184,7 @@ impl Tokens {
             .and_then(|h| h.strip_prefix("Bearer "))
             .ok_or_else(refused)?;
         let digest: [u8; 32] = Sha256::digest(token.trim().as_bytes()).into();
-        self.0
+        self.callers
             .iter()
             .fold(None, |found, (known, who)| {
                 if bool::from(known.ct_eq(&digest)) {

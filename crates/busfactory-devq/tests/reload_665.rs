@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::restart::{config_command, intent_command, start_record, write_intent, Intent};
+use busfactory_devq::restart::config_command;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -48,27 +48,6 @@ fn a_server_change_is_reported_and_not_applied() {
 }
 
 #[test]
-fn a_restart_with_a_reason_is_recorded_once_and_the_intent_is_used_up() {
-    let dir = tempfile::tempdir().unwrap();
-    let intent = Intent { who: "rom".into(), reason: "new server.reserve".into(), at_ms: 5 };
-    write_intent(dir.path(), &intent).unwrap();
-    let said = start_record(dir.path(), 9_000);
-    assert!(said.contains("rom") && said.contains("new server.reserve"), "{said}");
-    assert!(!dir.path().join("restart-intent.json").exists());
-    let log = std::fs::read_to_string(dir.path().join("restarts.log")).unwrap();
-    assert!(log.contains("new server.reserve"), "{log}");
-}
-
-#[test]
-fn a_start_with_no_intent_is_recorded_as_from_outside_devq() {
-    let dir = tempfile::tempdir().unwrap();
-    let said = start_record(dir.path(), 9_000);
-    assert!(said.contains("restarted from outside devq"), "{said}");
-    let log = std::fs::read_to_string(dir.path().join("restarts.log")).unwrap();
-    assert!(log.contains("restarted from outside devq"), "{log}");
-}
-
-#[test]
 fn restart_needs_a_reason_and_reload_takes_none() {
     use busfactory_devq::cli::{Action, DevqCli};
     use clap::Parser;
@@ -78,16 +57,6 @@ fn restart_needs_a_reason_and_reload_takes_none() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(DevqCli::try_parse_from(["devq", "reload"]).unwrap().action, Some(Action::Reload)));
-}
-
-#[test]
-fn the_intent_path_is_one_argument_of_its_own_so_nothing_in_it_reaches_the_shell() {
-    let hostile = std::path::Path::new("/devq/state'; touch /x; '");
-    let argv = intent_command(hostile);
-    assert_eq!(argv.last().unwrap(), "/devq/state'; touch /x; '/restart-intent.json");
-    assert!(argv.iter().filter(|a| a.contains("touch")).count() == 1);
-    let script = &argv[argv.iter().position(|a| a == "-c").unwrap() + 1];
-    assert!(!script.contains("touch"), "{script}");
 }
 
 #[test]

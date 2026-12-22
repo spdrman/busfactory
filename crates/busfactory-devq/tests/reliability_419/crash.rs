@@ -95,10 +95,8 @@ async fn a_kill_in_the_middle_of_a_cancel_still_ends_cancelled() {
     }
 }
 
-/// The one case where the journal cannot say what happened: the stop went through and nothing was
-/// written down. It has to read as unknown, never as success, and never run again by itself.
 #[tokio::test]
-async fn a_kill_after_a_deadline_stop_is_unknown_and_not_run_again() {
+async fn a_kill_after_a_deadline_stop_finishes_as_timed_out_and_is_not_run_again() {
     let pool = pool();
     let job = pool.submit("a");
     let name = pool.name(job);
@@ -106,10 +104,10 @@ async fn a_kill_after_a_deadline_stop_is_unknown_and_not_run_again() {
     pool.clock.advance(3_600_000);
     let pool = die_at(pool, Point::AfterRemove).await;
     pool.tick(3).await;
-    assert_eq!(pool.state(job), JobState::OutcomeUnknown);
+    assert_eq!(pool.state(job), JobState::TimedOut);
     assert_eq!(pool.chaos.creates_of(&name), 1);
-    let outcome = pool.status(job).attempt.outcome;
-    assert!(outcome.is_none_or(|o| o.outcome != OutcomeKind::Succeeded));
+    let outcome = pool.status(job).attempt.outcome.unwrap();
+    assert_eq!(outcome.outcome, OutcomeKind::TimedOut);
 }
 
 #[tokio::test]

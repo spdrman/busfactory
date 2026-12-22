@@ -102,8 +102,16 @@ fn rig(expected: &[&str], restore: bool, workers: Vec<WorkerInfo>) -> Rig {
     config.server.state_dir = dir.path().join("state");
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
     config.pool.restore_label = restore;
+    config.pool.label_drift_grace_seconds = 0;
     let coordinator = Coordinator::open(config, None, scripted.clone(), clock).unwrap();
     Rig { _dir: dir, scripted, coordinator }
+}
+
+async fn take_out(rig: &Rig, host: &str) {
+    let operator = busfactory_devq::auth::Principal { name: "rom".into(), operator: true };
+    let change = busfactory_devq::roster::NodeChange { standing: busfactory_devq::roster::Standing::Out, why: "test".into() };
+    rig.coordinator.set_node(&operator, host, &change).await.unwrap();
+    rig.scripted.restored.lock().unwrap().clear();
 }
 
 #[tokio::test]
@@ -169,7 +177,7 @@ async fn a_node_taken_out_of_the_expected_list_is_not_restored() {
 #[tokio::test]
 async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded_even_with_the_old_config() {
     let rig = rig(&["HIGARA", "MARS"], true, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
-    busfactory_devq::nodes::set_removed(&rig._dir.path().join("state"), "HIGARA", true).unwrap();
+    take_out(&rig, "HIGARA").await;
     rig.coordinator.reconcile().await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.scripted.restored.lock().unwrap().is_empty());
@@ -177,12 +185,13 @@ async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded
 }
 
 #[tokio::test]
-async fn a_removed_node_that_gets_its_label_back_by_hand_is_expected_again() {
+async fn a_removed_node_that_gets_its_label_back_by_hand_stays_out_in_the_roster() {
     let rig = rig(&["HIGARA"], true, vec![worker("HIGARA", Availability::Ready, &[])]);
-    let state = rig._dir.path().join("state");
-    busfactory_devq::nodes::set_removed(&state, "HIGARA", true).unwrap();
+    take_out(&rig, "HIGARA").await;
     rig.coordinator.reconcile().await.unwrap();
-    assert!(busfactory_devq::nodes::removed(&state).is_empty());
+    let members = rig.coordinator.roster().unwrap();
+    assert_eq!(members[0].standing, busfactory_devq::roster::Standing::Out);
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -202,7 +211,7 @@ fn node_remove_is_a_devq_action_with_a_name() {
     use clap::Parser;
     let cli = DevqCli::try_parse_from(["devq", "node", "remove", "MARS"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Remove { name })) => assert_eq!(name, "MARS"),
+        Some(Action::Node(NodeAction::Remove { name, .. })) => assert_eq!(name, "MARS"),
         other => panic!("{other:?}"),
     }
     assert!(DevqCli::try_parse_from(["devq", "node", "remove"]).is_err());

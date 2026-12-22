@@ -73,6 +73,8 @@ fn request() -> JobRequest {
         disk_bytes: None,
         requires: Vec::new(),
         gpus: 0,
+        retries: 0,
+        retry_on_timeout: false,
         reserve_memory_bytes: None,
     }
 }
@@ -91,6 +93,7 @@ fn status() -> JobStatus {
             started_at_ms: Some(2000),
             finished_at_ms: Some(3000),
             freed_bytes: None,
+            leftover_note: None,
             outcome: Some(JobOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
@@ -236,6 +239,7 @@ fn runner_protocol_and_snapshot() {
             max_log_bytes: 32 << 20,
             max_artifact_bytes: 1 << 30,
             report_retry_seconds: 1800,
+            max_memory_stall_seconds: None,
         },
     );
     golden("log_ack", &LogAck { stored_seq: 7 });
@@ -257,6 +261,8 @@ fn runner_protocol_and_snapshot() {
             oom_killed: false,
             peak_memory_bytes: None,
             cpu_usec: None,
+            memory_stall_percent: None,
+            refault_bytes: None,
             message: None,
             collection_error: None,
             cache: None,
