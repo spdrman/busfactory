@@ -82,6 +82,10 @@ fn worker(
         reserved,
         observed_at_ms: T0,
         ineligible_reasons: Vec::new(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 

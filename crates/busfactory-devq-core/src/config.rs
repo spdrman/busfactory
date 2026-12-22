@@ -13,8 +13,10 @@ use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU};
-use crate::worker::{Platform, WorkerInfo};
+use crate::resources::{
+    format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
+};
+use crate::worker::{NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -43,6 +45,23 @@ pub struct Pool {
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_memory_overcommit: f64,
+    pub manager_takes_jobs: bool,
+    pub max_cpu_pressure: u32,
+    pub max_io_pressure: u32,
+    pub max_memory_pressure: u32,
+}
+
+impl Pool {
+    pub fn holds_back(&self, load: &NodeLoad) -> Option<String> {
+        [
+            ("io", load.io_pct, self.max_io_pressure),
+            ("cpu", load.cpu_pct, self.max_cpu_pressure),
+            ("memory", load.memory_pct, self.max_memory_pressure),
+        ]
+        .into_iter()
+        .find(|(_, now, limit)| now > limit)
+        .map(|(what, now, _)| format!("{what} pressure {now}%"))
+    }
 }
 
 impl Default for Pool {
@@ -53,6 +72,10 @@ impl Default for Pool {
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_memory_overcommit: 1.0,
+            manager_takes_jobs: true,
+            max_cpu_pressure: 80,
+            max_io_pressure: 30,
+            max_memory_pressure: 30,
         }
     }
 }
@@ -72,6 +95,14 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub reserve: Option<Reserve>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reserve {
+    pub cpu: String,
+    pub memory: String,
 }
 
 impl Default for Server {
@@ -84,6 +115,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            reserve: None,
         }
     }
 }
@@ -353,6 +385,7 @@ impl DevqConfig {
                 )));
             }
         }
+        self.server_reserve()?;
         let overcommit = self.pool.max_memory_overcommit;
         if !overcommit.is_finite() || overcommit < 1.0 {
             return Err(invalid(
@@ -407,6 +440,17 @@ impl DevqConfig {
         Ok(())
     }
 
+    pub fn server_reserve(&self) -> Result<Option<ResourceRequest>, DevqError> {
+        self.server
+            .reserve
+            .as_ref()
+            .map(|r| {
+                ResourceRequest::parse(&r.cpu, &r.memory)
+                    .map_err(|e| invalid(format!("server.reserve: {e}")))
+            })
+            .transpose()
+    }
+
     /// The per-job resource ceiling.
     pub fn cap(&self) -> Result<ResourceRequest, DevqError> {
         Ok(ResourceRequest {
@@ -441,6 +485,29 @@ impl DevqConfig {
                     ErrorCode::UnknownProfile,
                     format!("unknown profile {name:?}; one of: {}", names.join(", ")),
                 )
+            })
+    }
+
+    pub fn manager_guard_warning(&self, nodes: &[WorkerInfo]) -> Option<String> {
+        const PLAIN_GUARD_CPUS: u64 = NANOS_PER_CPU;
+        const PLAIN_GUARD_BYTES: u64 = 4 << 30;
+        if !self.pool.manager_takes_jobs || self.server.reserve.is_some() {
+            return None;
+        }
+        nodes
+            .iter()
+            .filter(|n| n.eligible && n.hosts_coordinator)
+            .find_map(|n| {
+                let guard = n.guard?;
+                (guard.nano_cpus <= PLAIN_GUARD_CPUS && guard.memory_bytes <= PLAIN_GUARD_BYTES)
+                    .then(|| {
+                        format!(
+                            "{} runs the coordinator and takes jobs, but its guard ({} cpu, {}) is no bigger than a plain worker's: set server.reserve, or pool.manager_takes_jobs = false",
+                            n.hostname,
+                            format_cpu(guard.nano_cpus),
+                            format_bytes(guard.memory_bytes)
+                        )
+                    })
             })
     }
 

@@ -99,6 +99,17 @@ pub fn internal(e: impl std::fmt::Display) -> DevqError {
     DevqError::new(ErrorCode::Internal, format!("journal: {e}"))
 }
 
+pub fn open_reader(path: &Path) -> Result<Connection, DevqError> {
+    let db = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(internal)?;
+    db.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(internal)?;
+    Ok(db)
+}
+
 pub fn open(path: &Path, pool: &str) -> Result<Connection, DevqError> {
     let mut db = Connection::open(path).map_err(internal)?;
     db.pragma_update(None, "journal_mode", "WAL")

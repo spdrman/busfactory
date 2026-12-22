@@ -39,6 +39,35 @@ pub enum Availability {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NodeLoad {
+    pub cpu_pct: u32,
+    pub io_pct: u32,
+    pub memory_pct: u32,
+    pub load1_x100: u32,
+}
+
+impl NodeLoad {
+    pub fn from_proc(cpu: &str, io: &str, memory: &str, loadavg: &str) -> Option<Self> {
+        let some_avg10 = |text: &str| -> Option<u32> {
+            let line = text.lines().find(|l| l.starts_with("some "))?;
+            let value = line
+                .split_whitespace()
+                .find_map(|field| field.strip_prefix("avg10="))?;
+            let percent: f64 = value.parse().ok()?;
+            (percent.is_finite() && percent >= 0.0).then(|| percent.round() as u32)
+        };
+        let load1: f64 = loadavg.split_whitespace().next()?.parse().ok()?;
+        (load1.is_finite() && load1 >= 0.0).then_some(())?;
+        Some(Self {
+            cpu_pct: some_avg10(cpu)?,
+            io_pct: some_avg10(io)?,
+            memory_pct: some_avg10(memory)?,
+            load1_x100: (load1 * 100.0).round() as u32,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkerInfo {
     pub id: String,
@@ -54,6 +83,14 @@ pub struct WorkerInfo {
     /// Declared reservations of the tasks placed on it, never measured use. `None` is unknown.
     pub reserved: Option<ResourceRequest>,
     pub observed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<NodeLoad>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<ResourceRequest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosts_coordinator: bool,
 }
 
 impl WorkerInfo {

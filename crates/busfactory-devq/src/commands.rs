@@ -15,6 +15,7 @@ use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
     ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
     ResourceRequest,
@@ -88,6 +89,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
+            if let Action::Probe {
+                node,
+                interval,
+                once,
+            } = &action
+            {
+                return probe(&client, node, Path::new("/proc"), *interval, *once).await;
+            }
             act(
                 action,
                 &config,
@@ -367,7 +376,9 @@ async fn act(
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
                         w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
-                        if w.ineligible_reasons.is_empty() {
+                        if let Some(why) = w.held_back.as_deref() {
+                            format!("held back: {why}")
+                        } else if w.ineligible_reasons.is_empty() {
                             w.bound().unwrap_or_default()
                         } else {
                             plain(&w.ineligible_reasons.join("; "))
@@ -385,8 +396,62 @@ async fn act(
             }
         }
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Probe { .. } => {
+            return Err(DevqError::new(
+                ErrorCode::Internal,
+                "probe talks to the coordinator over HTTP",
+            ))
+        }
     }
     Ok(0)
+}
+
+pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
+    let read = |name: &str| std::fs::read_to_string(proc_root.join(name)).ok();
+    NodeLoad::from_proc(
+        &read("pressure/cpu")?,
+        &read("pressure/io")?,
+        &read("pressure/memory")?,
+        &read("loadavg")?,
+    )
+}
+
+pub async fn probe(
+    client: &HttpClient,
+    node: &str,
+    proc_root: &Path,
+    interval: u64,
+    once: bool,
+) -> Result<u8, DevqError> {
+    loop {
+        match read_load(proc_root) {
+            Some(load) => {
+                if let Err(e) = client.report_load(node, &load).await {
+                    if once {
+                        return Err(e);
+                    }
+                    eprintln!("devq probe: {}", plain(&e.message));
+                }
+            }
+            None if once => {
+                return Err(DevqError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "cannot read pressure and load under {}",
+                        proc_root.display()
+                    ),
+                ))
+            }
+            None => eprintln!(
+                "devq probe: cannot read pressure and load under {}",
+                proc_root.display()
+            ),
+        }
+        if once {
+            return Ok(0);
+        }
+        tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+    }
 }
 
 fn size(r: &ResourceRequest) -> String {
