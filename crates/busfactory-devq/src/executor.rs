@@ -73,6 +73,13 @@ impl PoolExecutor {
     }
 
     async fn bootstrap(&self, manager: &HostSpec) -> Result<(), String> {
+        let state = self.shell.run(manager, "docker info --format '{{.Swarm.LocalNodeState}}'").await?;
+        if state.trim() == "inactive" {
+            let address = plain_path("address", &self.address)?;
+            self.shell
+                .run(manager, &format!("docker swarm init --advertise-addr {address}"))
+                .await?;
+        }
         let material = self.material()?;
         self.remember([material.server_key.0.clone(), material.token.0.clone()]);
         let plan = bootstrap::plan(
@@ -222,6 +229,7 @@ impl PoolExecutor {
 
 pub struct ClientCheck {
     pub config: PathBuf,
+    pub images: std::collections::BTreeMap<String, busfactory_devq_core::defaults::ImageAlias>,
     pub connect: Box<dyn Fn(&DevqConfig) -> Result<Arc<dyn DevqClient>, DevqError> + Send + Sync>,
 }
 
@@ -230,6 +238,38 @@ impl ClientCheck {
         let config = DevqConfig::load(Some(&self.config)).map_err(|e| e.message)?;
         let client = (self.connect)(&config).map_err(|e| e.message)?;
         Ok((config, client))
+    }
+}
+
+fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64) -> JobRequest {
+    JobRequest {
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        cwd: ".".into(),
+        image: alias.to_owned(),
+        resources: ResourceRequest { nano_cpus, memory_bytes: 128 << 20 },
+        platform: Platform { arch },
+        queue_timeout_seconds: Some(300),
+        execution_timeout_seconds: 120,
+        pids_limit: 256,
+        env: Default::default(),
+        artifacts: Vec::new(),
+        idempotency_key: key.to_owned(),
+        snapshot: None,
+        profile: None,
+        project: Some("setup".into()),
+        agent: None,
+        priority: Default::default(),
+    }
+}
+
+async fn settled(client: &dyn DevqClient, job: busfactory_devq_core::JobId) -> Result<busfactory_devq_core::JobStatus, String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(360);
+    loop {
+        let waited = client.wait(job, 30_000).await.map_err(|e| e.message)?;
+        if waited.terminal || std::time::Instant::now() >= deadline {
+            return Ok(waited.job);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -252,43 +292,19 @@ impl Check for ClientCheck {
     }
 
     async fn probe(&self, arch: Arch, key: &str) -> Result<String, String> {
-        let (config, client) = self.client()?;
-        let (alias, _) = config
+        let (_, client) = self.client()?;
+        let (alias, _) = self
             .images
             .iter()
-            .find(|(_, image)| image.platform.arch == arch)
+            .find(|(_, image)| image.arch == arch)
             .ok_or_else(|| format!("no approved image for {}", arch.as_str()))?;
-        let request = JobRequest {
-            argv: vec!["uname".into(), "-m".into()],
-            cwd: ".".into(),
-            image: alias.clone(),
-            resources: ResourceRequest { nano_cpus: 500_000_000, memory_bytes: 256 << 20 },
-            platform: Platform { arch },
-            queue_timeout_seconds: Some(300),
-            execution_timeout_seconds: 60,
-            pids_limit: 256,
-            env: Default::default(),
-            artifacts: Vec::new(),
-            idempotency_key: key.to_owned(),
-            snapshot: None,
-            profile: None,
-            project: Some("setup".into()),
-            agent: None,
-            priority: Default::default(),
-        };
+        let request = throw_away(alias, arch, key, &["uname", "-m"], 500_000_000);
         let sent = client.submit(&request).await.map_err(|e| e.message)?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(360);
-        let waited = loop {
-            let waited = client.wait(sent.job_id, 30_000).await.map_err(|e| e.message)?;
-            if waited.terminal || std::time::Instant::now() >= deadline {
-                break waited;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
-        if waited.job.state != busfactory_devq_core::state::JobState::Succeeded {
-            return Err(format!("job {} ended {}", sent.job_id, waited.job.state.as_str()));
+        let job = settled(client.as_ref(), sent.job_id).await?;
+        if job.state != busfactory_devq_core::state::JobState::Succeeded {
+            return Err(format!("job {} ended {}", sent.job_id, job.state.as_str()));
         }
-        let worker = waited.job.attempt.worker_id.clone().unwrap_or_default();
+        let worker = job.attempt.worker_id.clone().unwrap_or_default();
         let known = client.workers().await.map_err(|e| e.message)?;
         known
             .workers
@@ -296,5 +312,49 @@ impl Check for ClientCheck {
             .find(|w| w.id == worker)
             .map(|w| w.hostname)
             .ok_or_else(|| format!("job {} ran on a worker the pool no longer lists", sent.job_id))
+    }
+
+    async fn spread(&self, arch: Arch, nodes: &[String], key: &str) -> (std::collections::BTreeSet<String>, String) {
+        let outcome: Result<std::collections::BTreeSet<String>, String> = async {
+            let (_, client) = self.client()?;
+            let (alias, _) = self
+                .images
+                .iter()
+                .find(|(_, image)| image.arch == arch)
+                .ok_or_else(|| format!("no approved image for {}", arch.as_str()))?;
+            let listed = client.workers().await.map_err(|e| e.message)?.workers;
+            let here: Vec<_> = listed
+                .iter()
+                .filter(|w| w.eligible && w.availability == Availability::Ready && w.platform.arch == arch && nodes.contains(&w.hostname))
+                .collect();
+            let free = |w: &busfactory_devq_core::WorkerInfo| w.total.nano_cpus.saturating_sub(w.reserved.map_or(0, |r| r.nano_cpus));
+            let size = here.iter().map(|w| free(w)).min().unwrap_or(0).min(1_000_000_000);
+            if size < 100_000_000 {
+                return Err("a node has less than 0.1 CPU free, so no job fits beside the guard".into());
+            }
+            let slots: u64 = here.iter().map(|w| free(w) / size).sum();
+            let mut sent = Vec::new();
+            for i in 0..slots {
+                let request = throw_away(alias, arch, &format!("{key}-{i}"), &["sleep", "15"], size);
+                sent.push(client.submit(&request).await.map_err(|e| e.message)?.job_id);
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for id in sent {
+                let job = settled(client.as_ref(), id).await?;
+                if job.state != busfactory_devq_core::state::JobState::Succeeded {
+                    return Err(format!("job {id} ended {}", job.state.as_str()));
+                }
+                let worker = job.attempt.worker_id.clone().unwrap_or_default();
+                if let Some(w) = listed.iter().find(|w| w.id == worker) {
+                    seen.insert(w.hostname.clone());
+                }
+            }
+            Ok(seen)
+        }
+        .await;
+        match outcome {
+            Ok(seen) => (seen, String::new()),
+            Err(why) => (std::collections::BTreeSet::new(), why),
+        }
     }
 }

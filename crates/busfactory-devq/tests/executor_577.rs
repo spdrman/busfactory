@@ -49,6 +49,7 @@ struct Lab {
     joined: Mutex<BTreeSet<String>>,
     fail_on: Mutex<Option<String>>,
     config: Mutex<String>,
+    bare_manager: Mutex<bool>,
 }
 
 impl Lab {
@@ -71,7 +72,8 @@ impl HostShell for Lab {
         if command == "cat /srv/devq/config.toml" {
             return Ok(self.config.lock().unwrap().clone());
         }
-        let member = host.name == "higara" || self.joined.lock().unwrap().contains(&host.name);
+        let initialised = !*self.bare_manager.lock().unwrap() || self.ran.lock().unwrap().iter().any(|(_, c)| c.contains("swarm init"));
+        let member = (host.name == "higara" && initialised) || self.joined.lock().unwrap().contains(&host.name);
         let alias = command.split("devq/").nth(1).and_then(|r| r.split(':').next()).unwrap_or("").to_owned();
         Ok(if command.contains("ControlAvailable") || command.contains("State.Running") {
             "true".into()
@@ -197,6 +199,24 @@ async fn from_nothing_but_the_host_list_the_whole_plan_runs_each_step_on_its_own
     let joined = rig.lab.joined.lock().unwrap().clone();
     assert_eq!(joined, BTreeSet::from(["mars".to_owned(), "mercury".to_owned()]));
     assert_eq!(rig.lab.count("--label-add devq.enabled=true"), 3);
+}
+
+#[tokio::test]
+async fn a_manager_that_is_not_in_a_swarm_yet_is_initialised_first_and_one_that_is_is_left_alone() {
+    let bare = rig(None);
+    *bare.lab.bare_manager.lock().unwrap() = true;
+    let plan = plan(&reports(), &defaults()).unwrap();
+    apply(&plan, &bare.dir.path().join("setup.json"), &bare.executor).await.unwrap();
+    assert_eq!(bare.lab.count("docker swarm init --advertise-addr higara"), 1);
+    let ran = bare.lab.ran.lock().unwrap().clone();
+    let init = ran.iter().position(|(_, c)| c.contains("swarm init")).unwrap();
+    let coordinator = ran.iter().position(|(_, c)| c.contains("--name devq-coordinator")).unwrap();
+    assert!(init < coordinator);
+    assert_eq!(ran[init].0, "higara");
+
+    let existing = rig(None);
+    apply(&plan, &existing.dir.path().join("setup.json"), &existing.executor).await.unwrap();
+    assert_eq!(existing.lab.count("swarm init"), 0);
 }
 
 #[tokio::test]

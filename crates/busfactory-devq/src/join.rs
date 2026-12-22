@@ -160,7 +160,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
             "proof job",
             manager,
             &format!(
-                "docker service create --name {proof} --constraint node.hostname=={name} --restart-condition none --detach=false {} true",
+                "docker service create --name {proof} --mode replicated-job --constraint node.hostname=={name} --detach=false {} true",
                 spec.helper_image
             ),
             None,

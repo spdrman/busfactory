@@ -162,7 +162,7 @@ fn a_bad_host_list_is_refused_before_any_host_is_asked() {
 
 #[test]
 fn the_local_shell_runs_a_command_and_reports_a_failure_with_its_text() {
-    let shell = SshShell;
+    let shell = SshShell::default();
     let here = HostSpec {
         name: "here".into(),
         ssh: None,
@@ -191,6 +191,6 @@ fn the_shell_sees_an_open_port_and_a_closed_one() {
         .enable_all()
         .build()
         .unwrap();
-    assert!(rt.block_on(SshShell.tcp_open("127.0.0.1", open)));
-    assert!(!rt.block_on(SshShell.tcp_open("127.0.0.1", closed)));
+    assert!(rt.block_on(SshShell::default().tcp_open("127.0.0.1", open)));
+    assert!(!rt.block_on(SshShell::default().tcp_open("127.0.0.1", closed)));
 }
