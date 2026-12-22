@@ -94,21 +94,27 @@ pub fn audit_line(entry: &crate::audit::Entry) -> String {
     )
 }
 
-fn show_audit(since: &str, config_path: Option<&Path>, json: bool) -> u8 {
-    let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let journal = config.server.state_dir.join("journal.sqlite");
-        if !journal.is_file() {
-            return Err(DevqError::new(
-                ErrorCode::InvalidConfig,
-                format!("no journal at {}: run audit on the coordinator's host", journal.display()),
-            ));
-        }
-        let db = crate::store::open_reader(&journal)?;
-        crate::audit::since(&db, audit_floor_ms(since, now)?)
-    });
+fn show_audit(since: &str, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let done = DevqConfig::load(discover(config_path).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
+        })
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            runtime.block_on(async {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                HttpClient::connect_following(&config)
+                    .await?
+                    .audit(audit_floor_ms(since, now)?)
+                    .await
+            })
+        });
     match done {
         Ok(entries) => {
             if json {
@@ -125,7 +131,6 @@ fn show_audit(since: &str, config_path: Option<&Path>, json: bool) -> u8 {
 }
 
 fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
-    use busfactory_devq_core::backend::Backend;
     use crate::roster::Standing;
     let path = discover(config_path);
     let done = DevqConfig::load(path.as_deref()).and_then(|config| {
@@ -133,19 +138,8 @@ fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        std::fs::create_dir_all(&config.server.state_dir)
-            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot create {}: {e}", config.server.state_dir.display())))?;
-        let db = crate::store::open(&config.server.state_dir.join("journal.sqlite"), &config.pool.name)?;
-        crate::roster::set(&db, now, name, standing, why, &crate::audit::current_actor())?;
-        let swarm = crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
-        let labelled = match standing {
-            Standing::In => runtime.block_on(swarm.restore_node_label(name)),
-            Standing::Out | Standing::Maintenance => runtime.block_on(swarm.drop_label(name)),
-        };
-        labelled.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        let change = crate::roster::NodeChange { standing, why: why.to_owned() };
+        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_node(name, &change).await })?;
         match (&path, standing) {
             (Some(file), Standing::Out) => crate::nodes::remove_from_config(file, name),
             _ => Ok(false),
@@ -187,7 +181,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         return change_node(name, standing, why, config, json);
     }
     if let Action::Audit { since } = &action {
-        return show_audit(since, config, json);
+        return show_audit(since, config, coordinator, json);
     }
     let outcome = DevqConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {

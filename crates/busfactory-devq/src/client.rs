@@ -246,6 +246,25 @@ impl HttpClient {
             .map(drop)
     }
 
+    pub async fn audit(&self, from_ms: u64) -> Result<Vec<crate::audit::Entry>, DevqError> {
+        Self::json(self.call(Method::GET, &["audit"]).query(&[("since_ms", from_ms.to_string())])).await
+    }
+
+    pub async fn post_audit(&self, posted: &crate::audit::Posted) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(posted)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("audit: {e}")))?;
+        Self::send(self.call(Method::POST, &["audit"]).body(body)).await.map(drop)
+    }
+
+    pub async fn roster(&self) -> Result<Vec<crate::roster::Member>, DevqError> {
+        unimplemented!()
+    }
+
+    pub async fn set_node(&self, name: &str, change: &crate::roster::NodeChange) -> Result<(), DevqError> {
+        let _ = (name, change);
+        unimplemented!()
+    }
+
     /// `/v1/<segments>`, each segment encoded.
     fn call(&self, method: Method, segments: &[&str]) -> RequestBuilder {
         let mut url = self.base.clone();

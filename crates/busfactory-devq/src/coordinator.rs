@@ -100,6 +100,7 @@ pub struct Coordinator {
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
     drift_since: Mutex<HashMap<String, u64>>,
+    host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -261,11 +262,7 @@ impl Coordinator {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let host = std::env::var("HOSTNAME")
-            .ok()
-            .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_owned()))
-            .unwrap_or_else(|| "unknown".into());
-        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name, &host) {
+        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name) {
             tracing::warn!(error = %e, "could not record the start in the audit");
         }
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
@@ -330,6 +327,7 @@ impl Coordinator {
             node_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
             drift_since: Mutex::default(),
+            host_named: std::sync::atomic::AtomicBool::new(false),
             _locks: locks,
         }))
     }
@@ -338,6 +336,38 @@ impl Coordinator {
         if let Err(e) = audit::record_stop(&lock(&self.db), self.clock.now_ms(), signal) {
             tracing::warn!(error = %e, "could not record the stop in the audit");
         }
+    }
+
+    pub fn audit_since(&self, from_ms: u64) -> Result<Vec<audit::Entry>, DevqError> {
+        audit::since(&lock(&self.reader), from_ms)
+    }
+
+    pub fn post_audit(&self, who: &Principal, posted: &audit::Posted) -> Result<(), DevqError> {
+        if !who.operator {
+            return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token writes to the audit"));
+        }
+        let db = lock(&self.db);
+        let now = self.clock.now_ms();
+        if posted.kind == "restart_intent" {
+            let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
+            return audit::record_intent(&db, now, &who.name, reason);
+        }
+        if !posted.kind.starts_with("node_") {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+            ));
+        }
+        audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
+    }
+
+    pub fn roster(&self) -> Result<Vec<roster::Member>, DevqError> {
+        unimplemented!()
+    }
+
+    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+        let _ = (who, name, change);
+        unimplemented!()
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {

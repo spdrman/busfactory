@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_devq::audit;
+use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::roster::{self, Member, Standing};
-use busfactory_devq::store;
+use busfactory_devq::roster::{Member, NodeChange, Standing};
 use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
@@ -15,12 +15,6 @@ use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, Worker
 const NO_LABEL: &str = "no node label devq.enabled=true";
 const GRACE_S: u64 = 600;
 
-fn journal() -> (tempfile::TempDir, rusqlite::Connection) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = store::open(&dir.path().join("journal.sqlite"), "p").unwrap();
-    (dir, db)
-}
-
 fn names(members: &[Member], standing: Standing) -> Vec<String> {
     members.iter().filter(|m| m.standing == standing).map(|m| m.hostname.clone()).collect()
 }
@@ -29,63 +23,8 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-#[test]
-fn an_empty_roster_is_seeded_once_from_the_config_list() {
-    let (_dir, db) = journal();
-    assert!(roster::seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap());
-    let members = roster::all(&db).unwrap();
-    assert_eq!(names(&members, Standing::In), ["HIGARA", "MARS"]);
-    assert_eq!(members[0].at_ms, 1_000);
-    assert!(!roster::seed(&db, 2_000, &strings(&["NAS"]), &[]).unwrap());
-    assert_eq!(names(&roster::all(&db).unwrap(), Standing::In), ["HIGARA", "MARS"]);
-}
-
-#[test]
-fn nodes_taken_out_before_the_roster_existed_are_seeded_as_out() {
-    let (_dir, db) = journal();
-    roster::seed(&db, 1_000, &strings(&["MARS"]), &strings(&["HIGARA"])).unwrap();
-    let members = roster::all(&db).unwrap();
-    assert_eq!(names(&members, Standing::Out), ["HIGARA"]);
-    assert_eq!(names(&members, Standing::In), ["MARS"]);
-}
-
-#[test]
-fn a_change_keeps_who_when_and_why_and_writes_an_audit_entry_of_the_matching_kind() {
-    let (_dir, db) = journal();
-    roster::seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap();
-    roster::set(&db, 5_000, "higara", Standing::Maintenance, "disk swap", "rom").unwrap();
-    roster::set(&db, 6_000, "MARS", Standing::Out, "retired", "rom").unwrap();
-    roster::set(&db, 7_000, "HIGARA", Standing::In, "back", "rom").unwrap();
-    let members = roster::all(&db).unwrap();
-    assert_eq!(members.len(), 2);
-    let higara = members.iter().find(|m| m.hostname.eq_ignore_ascii_case("HIGARA")).unwrap();
-    assert_eq!((higara.standing, higara.why.as_str(), higara.actor.as_str(), higara.at_ms), (Standing::In, "back", "rom", 7_000));
-    let trail: Vec<(String, String, String)> = audit::since(&db, 0).unwrap().into_iter().map(|e| (e.kind, e.subject, e.actor)).collect();
-    assert_eq!(
-        trail,
-        [
-            ("node_maintain".to_owned(), "higara".to_owned(), "rom".to_owned()),
-            ("node_remove".to_owned(), "MARS".to_owned(), "rom".to_owned()),
-            ("node_add".to_owned(), "HIGARA".to_owned(), "rom".to_owned()),
-        ]
-    );
-    let first = &audit::since(&db, 0).unwrap()[0];
-    assert_eq!(first.detail["why"], "disk swap");
-}
-
-#[test]
-fn the_config_list_after_the_first_start_is_only_reported_when_it_differs() {
-    let (_dir, db) = journal();
-    roster::seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap();
-    roster::set(&db, 2_000, "HIGARA", Standing::Out, "gone", "rom").unwrap();
-    let members = roster::all(&db).unwrap();
-    assert!(roster::config_differences(&members, &strings(&["MARS"])).is_empty());
-    let differences = roster::config_differences(&members, &strings(&["HIGARA", "MARS"]));
-    assert_eq!(differences.len(), 1);
-    assert!(differences[0].contains("HIGARA") && differences[0].contains("out"), "{differences:?}");
-    let added = roster::config_differences(&members, &strings(&["MARS", "NAS"]));
-    assert_eq!(added.len(), 1);
-    assert!(added[0].contains("NAS"), "{added:?}");
+fn operator() -> Principal {
+    Principal { name: "rom".into(), operator: true }
 }
 
 #[test]
@@ -183,16 +122,12 @@ impl Rig {
         self.dir.path().join("state")
     }
 
-    fn journal(&self) -> rusqlite::Connection {
-        store::open_reader(&self.state().join("journal.sqlite")).unwrap()
-    }
-
     fn set_workers(&self, workers: Vec<WorkerInfo>) {
         *self.backend.workers.lock().unwrap() = workers;
     }
 
     fn drift_entries(&self) -> Vec<audit::Entry> {
-        audit::since(&self.journal(), 0).unwrap().into_iter().filter(|e| e.kind == "label_drift").collect()
+        self.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind == "label_drift").collect()
     }
 }
 
@@ -215,13 +150,19 @@ fn rig(expected: &[&str], grace_s: u64, workers: Vec<WorkerInfo>) -> Rig {
 }
 
 fn standing_of(rig: &Rig, host: &str) -> Standing {
-    roster::all(&rig.journal()).unwrap().into_iter().find(|m| m.hostname.eq_ignore_ascii_case(host)).unwrap().standing
+    rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname.eq_ignore_ascii_case(host)).unwrap().standing
+}
+
+async fn put(rig: &Rig, host: &str, standing: Standing) {
+    rig.coordinator.set_node(&operator(), host, &NodeChange { standing, why: "test".into() }).await.unwrap();
+    rig.backend.restored.lock().unwrap().clear();
+    rig.backend.dropped.lock().unwrap().clear();
 }
 
 #[tokio::test]
 async fn the_first_start_seeds_the_roster_from_expected_workers() {
     let rig = rig(&["HIGARA", "MARS"], GRACE_S, Vec::new());
-    assert_eq!(names(&roster::all(&rig.journal()).unwrap(), Standing::In), ["HIGARA", "MARS"]);
+    assert_eq!(names(&rig.coordinator.roster().unwrap(), Standing::In), ["HIGARA", "MARS"]);
 }
 
 #[tokio::test]
@@ -237,7 +178,7 @@ async fn a_restart_with_a_different_config_list_does_not_change_the_roster() {
     };
     drop(open(&["HIGARA", "MARS"]));
     drop(open(&["MARS"]));
-    let members = roster::all(&store::open_reader(&state.join("journal.sqlite")).unwrap()).unwrap();
+    let members = open(&["MARS"]).roster().unwrap();
     assert_eq!(names(&members, Standing::In), ["HIGARA", "MARS"]);
 }
 
@@ -273,8 +214,7 @@ async fn a_label_that_comes_back_by_hand_inside_the_grace_ends_the_drift() {
 #[tokio::test]
 async fn a_node_in_maintenance_is_not_restored_even_after_the_grace() {
     let rig = rig(&["HIGARA", "MARS"], 0, vec![worker("HIGARA", &[NO_LABEL]), worker("MARS", &[])]);
-    let db = store::open(&rig.state().join("journal.sqlite"), &DevqConfig::default().pool.name).unwrap();
-    roster::set(&db, 1_000_000, "HIGARA", Standing::Maintenance, "disk swap", "rom").unwrap();
+    put(&rig, "HIGARA", Standing::Maintenance).await;
     rig.coordinator.reconcile().await.unwrap();
     rig.clock.advance(3_600_000);
     rig.coordinator.reconcile().await.unwrap();
@@ -286,8 +226,7 @@ async fn a_node_in_maintenance_is_not_restored_even_after_the_grace() {
 #[tokio::test]
 async fn a_label_on_a_node_the_roster_has_out_is_reported_and_dropped_only_after_the_grace() {
     let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
-    let db = store::open(&rig.state().join("journal.sqlite"), &DevqConfig::default().pool.name).unwrap();
-    roster::set(&db, 1_000_000, "HIGARA", Standing::Out, "retired", "rom").unwrap();
+    put(&rig, "HIGARA", Standing::Out).await;
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.backend.dropped.lock().unwrap().is_empty());
     let drift = rig.drift_entries();
@@ -318,6 +257,30 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
     clock.advance(3_600_000);
     coordinator.reconcile().await.unwrap();
     assert!(backend.restored.lock().unwrap().is_empty());
-    let journal = store::open_reader(&dir.path().join("state").join("journal.sqlite")).unwrap();
-    assert!(audit::since(&journal, 0).unwrap().iter().any(|e| e.kind == "label_drift"));
+    assert!(coordinator.audit_since(0).unwrap().iter().any(|e| e.kind == "label_drift"));
+}
+
+#[tokio::test]
+async fn a_node_change_writes_the_roster_the_audit_under_the_operator_and_the_label() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    let change = |standing| NodeChange { standing, why: "disk swap".into() };
+    rig.coordinator.set_node(&operator(), "HIGARA", &change(Standing::Maintenance)).await.unwrap();
+    assert_eq!(*rig.backend.dropped.lock().unwrap(), ["HIGARA"]);
+    let member = rig.coordinator.roster().unwrap().into_iter().find(|m| m.hostname == "HIGARA").unwrap();
+    assert_eq!((member.standing, member.why.as_str(), member.actor.as_str()), (Standing::Maintenance, "disk swap", "rom"));
+    rig.coordinator.set_node(&operator(), "HIGARA", &change(Standing::In)).await.unwrap();
+    assert_eq!(*rig.backend.restored.lock().unwrap(), ["HIGARA"]);
+    let trail: Vec<String> = rig.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind.starts_with("node_a") || e.kind.starts_with("node_m")).map(|e| format!("{} {} {}", e.actor, e.kind, e.subject)).collect();
+    assert_eq!(trail, ["rom node_maintain HIGARA", "rom node_add HIGARA"]);
+}
+
+#[tokio::test]
+async fn only_an_operator_changes_a_node_and_the_name_must_be_a_host_name() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
+    let change = NodeChange { standing: Standing::Out, why: "x".into() };
+    let guest = Principal { name: "alice".into(), operator: false };
+    assert!(rig.coordinator.set_node(&guest, "MARS", &change).await.is_err());
+    assert!(rig.coordinator.set_node(&operator(), "MARS; rm", &change).await.is_err());
+    assert_eq!(standing_of(&rig, "MARS"), Standing::In);
+    assert!(rig.backend.dropped.lock().unwrap().is_empty());
 }

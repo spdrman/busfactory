@@ -1,11 +1,11 @@
 use busfactory_devq_core::DevqError;
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::audit;
 use crate::store::{int, internal};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
     In,
@@ -31,13 +31,19 @@ impl Standing {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Member {
     pub hostname: String,
     pub standing: Standing,
     pub why: String,
     pub actor: String,
     pub at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct NodeChange {
+    pub standing: Standing,
+    pub why: String,
 }
 
 pub fn all(db: &Connection) -> Result<Vec<Member>, DevqError> {
@@ -132,4 +138,85 @@ pub fn config_differences(members: &[Member], expected: &[String]) -> Vec<String
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store;
+
+    fn journal() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        (dir, db)
+    }
+
+    fn names(members: &[Member], standing: Standing) -> Vec<String> {
+        members.iter().filter(|m| m.standing == standing).map(|m| m.hostname.clone()).collect()
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_empty_roster_is_seeded_once_from_the_config_list() {
+        let (_dir, db) = journal();
+        assert!(seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap());
+        let members = all(&db).unwrap();
+        assert_eq!(names(&members, Standing::In), ["HIGARA", "MARS"]);
+        assert_eq!(members[0].at_ms, 1_000);
+        assert!(!seed(&db, 2_000, &strings(&["NAS"]), &[]).unwrap());
+        assert_eq!(names(&all(&db).unwrap(), Standing::In), ["HIGARA", "MARS"]);
+    }
+
+    #[test]
+    fn nodes_taken_out_before_the_roster_existed_are_seeded_as_out() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["MARS"]), &strings(&["HIGARA"])).unwrap();
+        let members = all(&db).unwrap();
+        assert_eq!(names(&members, Standing::Out), ["HIGARA"]);
+        assert_eq!(names(&members, Standing::In), ["MARS"]);
+    }
+
+    #[test]
+    fn a_change_keeps_who_when_and_why_and_writes_an_audit_entry_of_the_matching_kind() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap();
+        set(&db, 5_000, "higara", Standing::Maintenance, "disk swap", "rom").unwrap();
+        set(&db, 6_000, "MARS", Standing::Out, "retired", "rom").unwrap();
+        set(&db, 7_000, "HIGARA", Standing::In, "back", "rom").unwrap();
+        let members = all(&db).unwrap();
+        assert_eq!(members.len(), 2);
+        let higara = members.iter().find(|m| m.hostname.eq_ignore_ascii_case("HIGARA")).unwrap();
+        assert_eq!((higara.standing, higara.why.as_str(), higara.actor.as_str(), higara.at_ms), (Standing::In, "back", "rom", 7_000));
+        let trail: Vec<(String, String, String)> = audit::since(&db, 0).unwrap().into_iter().map(|e| (e.kind, e.subject, e.actor)).collect();
+        assert_eq!(
+            trail,
+            [
+                ("node_maintain".to_owned(), "higara".to_owned(), "rom".to_owned()),
+                ("node_remove".to_owned(), "MARS".to_owned(), "rom".to_owned()),
+                ("node_add".to_owned(), "HIGARA".to_owned(), "rom".to_owned()),
+            ]
+        );
+        let first = &audit::since(&db, 0).unwrap()[0];
+        assert_eq!(first.detail["why"], "disk swap");
+    }
+
+    #[test]
+    fn the_config_list_after_the_first_start_is_only_reported_when_it_differs() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["HIGARA", "MARS"]), &[]).unwrap();
+        set(&db, 2_000, "HIGARA", Standing::Out, "gone", "rom").unwrap();
+        let members = all(&db).unwrap();
+        assert!(config_differences(&members, &strings(&["MARS"])).is_empty());
+        let differences = config_differences(&members, &strings(&["HIGARA", "MARS"]));
+        assert_eq!(differences.len(), 1);
+        assert!(differences[0].contains("HIGARA") && differences[0].contains("out"), "{differences:?}");
+        let added = config_differences(&members, &strings(&["MARS", "NAS"]));
+        assert_eq!(added.len(), 1);
+        assert!(added[0].contains("NAS"), "{added:?}");
+    }
+
+
 }

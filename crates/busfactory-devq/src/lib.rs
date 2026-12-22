@@ -31,7 +31,7 @@ pub mod serve;
 pub mod server;
 pub mod setup;
 pub mod setup_config;
-pub mod store;
+mod store;
 pub mod swarm;
 mod tuning;
 pub mod trust;
