@@ -446,7 +446,7 @@ async fn act(
                 ));
             }
         }
-        Action::Serve | Action::DiskProbe { .. } => {
+        Action::Serve | Action::LabHost { .. } | Action::DiskProbe { .. } => {
             return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
         }
         Action::Probe { .. } => {

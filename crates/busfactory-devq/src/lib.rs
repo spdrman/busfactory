@@ -9,6 +9,7 @@ pub mod commands;
 pub mod coordinator;
 mod disk_probe;
 mod doctor;
+mod lab_hosts;
 mod journal_health;
 pub mod serve;
 pub mod register;

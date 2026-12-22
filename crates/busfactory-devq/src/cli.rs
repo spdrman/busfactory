@@ -105,6 +105,18 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
+    /// Pick the host that takes the lab from the host inventory and what is free on each
+    LabHost {
+        /// The host inventory (TOML)
+        #[arg(long, value_name = "PATH")]
+        inventory: PathBuf,
+        /// Allow privileged containers on a host whose inventory entry does not agree to it
+        #[arg(long)]
+        privileged_ok: bool,
+        /// Print shell assignments for tools/devq-lab/up.sh
+        #[arg(long)]
+        env: bool,
+    },
     /// Time each candidate volume for the coordinator's journal and say which one to use
     DiskProbe {
         /// A volume to time (repeatable; default the disks mounted here)
@@ -264,6 +276,11 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(Action::LabHost {
+            inventory,
+            privileged_ok,
+            env,
+        }) => crate::lab_hosts::run(&inventory, privileged_ok, env, cli.json),
         Some(Action::DiskProbe {
             volumes,
             image,
