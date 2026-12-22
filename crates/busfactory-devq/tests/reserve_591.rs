@@ -10,10 +10,7 @@ fn request(cpus: u64, gib: u64) -> ResourceRequest {
 
 #[test]
 fn the_coordinators_node_loses_the_reserve_on_top_of_its_guard() {
-    assert_eq!(
-        held_back(request(1, 4), request(1, 4), true),
-        request(2, 8)
-    );
+    assert_eq!(held_back(request(1, 4), request(1, 4), true), request(2, 8));
 }
 
 #[test]

@@ -26,7 +26,11 @@ fn no_reserve_means_nothing_is_held_back() {
 #[test]
 fn a_reserve_that_is_not_a_size_is_refused() {
     let error = parse("reserve = { cpu = \"2\", memory = \"lots\" }").unwrap_err();
-    assert!(error.message.contains("server.reserve"), "{}", error.message);
+    assert!(
+        error.message.contains("server.reserve"),
+        "{}",
+        error.message
+    );
 }
 
 #[test]

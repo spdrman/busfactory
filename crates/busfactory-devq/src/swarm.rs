@@ -46,6 +46,7 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    reserve: ResourceRequest,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -194,8 +195,18 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
-pub fn held_back(guarded: ResourceRequest, _reserve: ResourceRequest, _is_local: bool) -> ResourceRequest {
-    guarded
+pub fn held_back(
+    guarded: ResourceRequest,
+    reserve: ResourceRequest,
+    is_local: bool,
+) -> ResourceRequest {
+    if !is_local {
+        return guarded;
+    }
+    ResourceRequest {
+        nano_cpus: guarded.nano_cpus.saturating_add(reserve.nano_cpus),
+        memory_bytes: guarded.memory_bytes.saturating_add(reserve.memory_bytes),
+    }
 }
 
 impl SwarmBackend {
@@ -209,7 +220,13 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            reserve: ResourceRequest::default(),
         }
+    }
+
+    pub fn with_reserve(mut self, reserve: ResourceRequest) -> Self {
+        self.reserve = reserve;
+        self
     }
 
     async fn docker(&self) -> Result<&Docker, BackendError> {
@@ -410,6 +427,12 @@ impl SwarmBackend {
             .into_iter()
             .filter_map(|s| s.id)
             .collect();
+        let local_node = docker
+            .info()
+            .await
+            .map_err(unavailable("docker info"))?
+            .swarm
+            .and_then(|s| s.node_id);
         let tasks = self.tasks(None).await?;
         let now = SystemClock.now_ms();
         let (key, value) = &self.node_label;
@@ -462,6 +485,7 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
+                let guarded = held_back(guarded, self.reserve, local_node.as_ref() == Some(&id));
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
                         .and_then(|t| u64::try_from(t).ok())

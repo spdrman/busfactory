@@ -331,6 +331,7 @@ impl DevqConfig {
                 )));
             }
         }
+        self.server_reserve()?;
         let cap = self.cap()?;
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
@@ -376,7 +377,14 @@ impl DevqConfig {
     }
 
     pub fn server_reserve(&self) -> Result<Option<ResourceRequest>, DevqError> {
-        Ok(None)
+        self.server
+            .reserve
+            .as_ref()
+            .map(|r| {
+                ResourceRequest::parse(&r.cpu, &r.memory)
+                    .map_err(|e| invalid(format!("server.reserve: {e}")))
+            })
+            .transpose()
     }
 
     /// The per-job resource ceiling.
