@@ -1,0 +1,50 @@
+use std::path::PathBuf;
+
+use busfactory_devq_core::defaults::{PoolDefaults, SHIPPED};
+use busfactory_devq_core::Arch;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(root().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+#[test]
+fn the_shipped_pool_approves_an_amd64_gpu_image_built_from_its_own_dockerfile() {
+    let d = PoolDefaults::layered(SHIPPED, None, None).unwrap();
+    let image = &d.images["gpu-amd64"];
+    assert_eq!((image.arch, image.build_on), (Arch::Amd64, Arch::Amd64));
+    assert_eq!(image.dockerfile, "docker/devq-gpu/Dockerfile");
+    assert!(root().join(&image.dockerfile).exists());
+    assert!(!d.images.contains_key("gpu-arm64"));
+}
+
+#[test]
+fn the_gpu_image_sits_on_the_rust_image_and_asks_the_runtime_for_graphics() {
+    let text = read("docker/devq-gpu/Dockerfile");
+    assert!(text.contains("ARG BASE\n"), "the base is a build argument, so no new base is pulled");
+    assert!(text.contains("FROM ${BASE}"));
+    assert!(text.contains("NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics"));
+    assert!(text.contains("libvulkan1"));
+    let after_root = text.rsplit("USER root").next().unwrap();
+    assert!(after_root.contains("USER 10001:10001"), "the job runs as the pool user again");
+}
+
+#[test]
+fn the_image_carries_the_vulkan_icd_that_points_at_the_nvidia_driver() {
+    let text = read("docker/devq-gpu/Dockerfile");
+    assert!(text.contains("/etc/vulkan/icd.d/nvidia_icd.json"));
+    let icd: serde_json::Value = serde_json::from_str(&read("docker/devq-gpu/nvidia_icd.json")).unwrap();
+    assert_eq!(icd["ICD"]["library_path"], "libGLX_nvidia.so.0");
+    assert!(icd["file_format_version"].is_string());
+}
+
+#[test]
+fn the_probe_and_the_pool_use_the_same_image_in_the_docs() {
+    let doc = read("docs/devq/GPU.md");
+    assert!(doc.contains("gpu-amd64"));
+    assert!(doc.contains("--gpu-image"));
+    assert!(doc.contains("issue_2179_atlas_charge"));
+}
