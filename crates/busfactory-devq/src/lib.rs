@@ -9,6 +9,7 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod coordinator;
+pub mod nodes;
 pub mod images;
 mod backup_cli;
 mod disk_probe;

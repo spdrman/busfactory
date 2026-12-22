@@ -60,6 +60,8 @@ pub struct Pool {
     pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
+    pub expected_workers: Vec<String>,
+    pub restore_label: bool,
     pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
     pub manager_takes_jobs: bool,
@@ -89,6 +91,8 @@ impl Default for Pool {
             node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
+            expected_workers: Vec::new(),
+            restore_label: false,
             max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
             manager_takes_jobs: true,
@@ -535,6 +539,16 @@ impl DevqConfig {
                 "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
                     .into(),
             ));
+        }
+        let mut listed = std::collections::BTreeSet::new();
+        for name in &self.pool.expected_workers {
+            let plain = !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            if !plain || !listed.insert(name.to_ascii_lowercase()) {
+                return Err(invalid(format!(
+                    "pool.expected_workers entry {name:?} must be a host name (letters, digits, `.`, `_`, `-`) listed once"
+                )));
+            }
         }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {
             invalid(format!(
