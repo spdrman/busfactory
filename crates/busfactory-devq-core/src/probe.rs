@@ -139,6 +139,10 @@ fn major(version: &str) -> Option<u32> {
 
 fn describe(report: &mut HostReport, info: &Value) {
     let text = |key: &str| info.get(key).and_then(Value::as_str).unwrap_or_default();
+    report.docker_root_dir = info
+        .get("DockerRootDir")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     report.cpus = info.get("NCPU").and_then(Value::as_u64).map(|n| n as u32);
     report.memory_bytes = info.get("MemTotal").and_then(Value::as_u64);
     let version = text("ServerVersion");
