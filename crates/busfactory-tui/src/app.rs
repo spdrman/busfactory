@@ -287,7 +287,12 @@ pub fn terminal_events<G: Graph>(
         let cx = Context::read(&app.graph);
         let out = match ev {
             // The wheel moves the devq screen's selection like its arrow keys do (#421).
-            Event::Mouse(m) if mouse && cx.keys() == Ctx::Devq => {
+            Event::Mouse(m)
+                if mouse
+                    && cx.keys() == Ctx::Devq
+                    && m.kind != MouseEventKind::Moved
+                    && !(ui.drawn.tip_more > 0 && input.pointer.tip.is_some()) =>
+            {
                 let code = match m.kind {
                     MouseEventKind::ScrollUp => KeyCode::Up,
                     MouseEventKind::ScrollDown => KeyCode::Down,
