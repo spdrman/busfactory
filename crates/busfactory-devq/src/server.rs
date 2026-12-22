@@ -314,7 +314,7 @@ impl Api {
                 let jobs = query("jobs")
                     .unwrap_or_default()
                     .split(',')
-                    .map(|id| job(id))
+                    .map(&job)
                     .collect::<Result<Vec<_>, _>>()?;
                 let all = match query("mode").as_deref() {
                     Some("all") => true,
