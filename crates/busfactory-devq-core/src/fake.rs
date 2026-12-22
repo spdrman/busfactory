@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::backend::{
     Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState,
+    Snapshot, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -137,6 +137,19 @@ impl FakeBackend {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn workers_of(&self, state: &State) -> Vec<WorkerInfo> {
+        let now = self.clock.now_ms();
+        state
+            .workers
+            .iter()
+            .map(|w| WorkerInfo {
+                reserved: Some(state.reserved(&w.id)),
+                observed_at_ms: now,
+                ..w.clone()
+            })
+            .collect()
+    }
+
     fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
         let mut state = self.lock();
         state.calls += 1;
@@ -262,16 +275,20 @@ impl Backend for FakeBackend {
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         self.stall().await;
         let state = self.up()?;
-        let now = self.clock.now_ms();
-        Ok(state
-            .workers
-            .iter()
-            .map(|w| WorkerInfo {
-                reserved: Some(state.reserved(&w.id)),
-                observed_at_ms: now,
-                ..w.clone()
-            })
-            .collect())
+        Ok(self.workers_of(&state))
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        self.stall().await;
+        let state = self.up()?;
+        Ok(Snapshot {
+            workers: self.workers_of(&state),
+            services: state
+                .services
+                .iter()
+                .map(|(n, s)| State::observe(n, s))
+                .collect(),
+        })
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
