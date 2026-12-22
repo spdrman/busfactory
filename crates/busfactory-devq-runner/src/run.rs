@@ -827,6 +827,8 @@ async fn starvation(
     let mut window: std::collections::VecDeque<(Instant, u64, u64)> =
         std::collections::VecDeque::from([(Instant::now(), stall_base, refault_base)]);
     let mut warned = false;
+    let mut last = (Instant::now(), stall_base);
+    let mut sustained = Duration::ZERO;
     loop {
         tokio::time::sleep(poll).await;
         let (Some(stall), refaults) =
@@ -854,11 +856,21 @@ async fn starvation(
             );
             let _ = warnings.send((LogStream::Stderr, line)).await;
         }
-        let stalled_seconds = stall.saturating_sub(stall_base) / 1_000_000;
+        let step = now.duration_since(last.0);
+        let step_usec = u64::try_from(step.as_micros()).unwrap_or(u64::MAX).max(1);
+        let step_percent = stall.saturating_sub(last.1) * 100 / step_usec;
+        last = (now, stall);
+        if step_percent >= STALL_WARN_PERCENT {
+            sustained += step;
+        } else {
+            sustained = Duration::ZERO;
+        }
         if let Some(limit) = limit_seconds {
-            if stalled_seconds >= limit {
+            if sustained >= Duration::from_secs(limit) {
                 return format!(
-                    "stopped for memory starvation: stalled on memory for {stalled_seconds}s, {} re-read, ask for more memory",
+                    "stopped for memory starvation: stalled on memory at {}% or more for {}s straight, {} re-read, ask for more memory",
+                    STALL_WARN_PERCENT,
+                    sustained.as_secs(),
                     format_gib(refaults.saturating_sub(refault_base) * PAGE_BYTES),
                 );
             }

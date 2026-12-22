@@ -165,7 +165,11 @@ fn a_command_that_does_not_stall_is_left_alone() {
 fn a_long_job_with_a_moderate_stall_is_not_stopped() {
     let job = job(&stalling(30_000, 45), Some(1));
     let (code, report, _) = run(&job);
-    assert_eq!((code, report.termination), (0, Termination::Exited), "{report:?}");
+    assert_eq!(
+        (code, report.termination),
+        (0, Termination::Exited),
+        "{report:?}"
+    );
     assert!(report.memory_stall_percent.unwrap() < 50, "{report:?}");
 }
 
@@ -176,5 +180,9 @@ fn a_stall_that_comes_in_short_bursts_is_not_stopped() {
         Some(1),
     );
     let (code, report, _) = run(&job);
-    assert_eq!((code, report.termination), (0, Termination::Exited), "{report:?}");
+    assert_eq!(
+        (code, report.termination),
+        (0, Termination::Exited),
+        "{report:?}"
+    );
 }
