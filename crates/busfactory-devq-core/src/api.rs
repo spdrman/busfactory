@@ -9,8 +9,6 @@
 //! | `GET /v1/jobs` | [`ListQuery`] as query | [`ListPage`] |
 //! | `GET /v1/jobs/{id}` | | [`crate::JobStatus`] |
 //! | `GET /v1/jobs/{id}/wait?timeout_ms=` | | [`WaitResponse`] |
-//! | `GET /v1/jobs/wait?jobs=&mode=&timeout_ms=` | | [`WaitManyResponse`] |
-//! | `GET /v1/events?jobs=&since=` | | server-sent [`JobEvent`]s |
 //! | `GET /v1/jobs/{id}/logs?cursor=&max_bytes=` | | [`LogPage`] |
 //! | `POST /v1/jobs/{id}/cancel` | | [`CancelResponse`] |
 //! | `POST /v1/jobs/{id}/retry` | [`RetryRequest`] | [`RetryResponse`] |

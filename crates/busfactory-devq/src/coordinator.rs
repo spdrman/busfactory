@@ -43,9 +43,7 @@ pub struct Coordinator {
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
-    /// A counter for each job somebody waits on, bumped when that job changes.
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
-    /// The newest engine output number seen for a job somebody waits on, on pools without runners.
     live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
@@ -93,6 +91,18 @@ fn exclusive(path: &Path) -> Result<File, DevqError> {
 }
 
 /// The record of `job`, if `who` may see it.
+fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DevqError> {
+    let record = store::job(db, job)?
+        .ok_or_else(|| DevqError::new(ErrorCode::NotFound, format!("no job {job}")))?;
+    if !who.operator && record.job.principal != who.name {
+        return Err(DevqError::new(
+            ErrorCode::PermissionDenied,
+            format!("job {job} belongs to somebody else"),
+        ));
+    }
+    Ok(record)
+}
+
 #[derive(Clone)]
 pub struct Told {
     pub state: Option<(JobState, u32)>,
@@ -108,18 +118,6 @@ fn check_job_count(jobs: &[JobId]) -> Result<(), DevqError> {
         ));
     }
     Ok(())
-}
-
-fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DevqError> {
-    let record = store::job(db, job)?
-        .ok_or_else(|| DevqError::new(ErrorCode::NotFound, format!("no job {job}")))?;
-    if !who.operator && record.job.principal != who.name {
-        return Err(DevqError::new(
-            ErrorCode::PermissionDenied,
-            format!("job {job} belongs to somebody else"),
-        ));
-    }
-    Ok(record)
 }
 
 fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DevqError> {
