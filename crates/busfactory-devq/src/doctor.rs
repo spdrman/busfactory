@@ -128,6 +128,10 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     (nodes, takers)
 }
 
+fn gpu_checks(_workers: &[WorkerInfo]) -> Vec<Check> {
+    Vec::new()
+}
+
 fn expected_check(expected: &[String], workers: &[WorkerInfo]) -> Option<Check> {
     if expected.is_empty() {
         return None;
@@ -322,10 +326,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
-    for worker in seen.iter().flat_map(|s| &s.workers) {
-        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
-            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
-        }
+    for snapshot in &seen {
+        checks.extend(gpu_checks(&snapshot.workers));
     }
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
@@ -623,6 +625,36 @@ mod tests {
             disk: None,
             load: None,
         }
+    }
+
+    #[test]
+    fn a_failed_gpu_probe_is_a_doctor_warning_naming_the_node_and_why() {
+        let mut mars = worker(true, &[]);
+        mars.hostname = "MARS".into();
+        mars.gpus.total = 1;
+        mars.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
+        let found = gpu_checks(&[worker(true, &[]), mars]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert_eq!(found[0].check, "gpu MARS");
+        assert!(found[0].detail.contains("Driver/library version mismatch"), "{}", found[0].detail);
+    }
+
+    #[test]
+    fn fewer_cards_than_declared_is_a_doctor_warning_too() {
+        let mut mars = worker(true, &[]);
+        mars.hostname = "MARS".into();
+        mars.gpus.problem = Some("declared 1, Swarm advertises 0".into());
+        let found = gpu_checks(&[mars]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].detail.contains("Swarm advertises 0"), "{}", found[0].detail);
+    }
+
+    #[test]
+    fn a_healthy_card_is_no_doctor_warning() {
+        let mut mars = worker(true, &[]);
+        mars.gpus.total = 1;
+        assert!(gpu_checks(&[mars]).is_empty());
     }
 
     #[test]
