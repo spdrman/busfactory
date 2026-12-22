@@ -202,3 +202,40 @@ fn a_reference_that_is_not_pinned_by_digest_never_reaches_the_config() {
     let bad = [Built { alias: "rust-arm64".into(), arch: Arch::Arm64, reference: "higara:5000/devq-rust:1".into() }];
     assert!(with_images("", &bad).is_err());
 }
+
+#[tokio::test]
+async fn a_registry_repository_tag_or_ssh_target_that_could_become_shell_syntax_builds_nothing() {
+    for bad in ["x; touch /tmp/pwned", "x$(id)", "x`id`", "-x", "x y", "x'", "x\nid", ""] {
+        for field in ["registry", "repository", "tag", "ssh"] {
+            let shell = script();
+            let mut request = request(None);
+            let mut t = target(false);
+            let value = bad.to_owned();
+            match field {
+                "registry" => request.registry = value,
+                "repository" => t.repository = value,
+                "tag" => t.tag = value,
+                _ => t.builder.ssh = Some(value),
+            }
+            let failure = build_and_push(&shell, &request, &t).await.unwrap_err();
+            assert_eq!(failure.step, "input", "{field} {bad:?}");
+            assert!(shell.calls.lock().unwrap().is_empty(), "{field} {bad:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_registry_repository_tag_and_ssh_target_still_build() {
+    let shell = script();
+    let mut request = request(None);
+    request.registry = "higara.lab:5000".into();
+    let mut t = target(false);
+    t.repository = "pool/devq-rust".into();
+    t.tag = "1.2_rc-3".into();
+    t.builder.ssh = Some("rom@mars.lab:22".into());
+    let failure = build_and_push(&shell, &request, &t).await;
+    if let Err(failure) = failure {
+        assert_ne!(failure.step, "input");
+    }
+    assert!(shell.calls.lock().unwrap()[0].contains("docker --host ssh://rom@mars.lab:22 build"));
+}
