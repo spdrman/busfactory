@@ -551,6 +551,11 @@ impl Server {
         self
     }
 
+    pub fn with_setup(mut self, setup: std::sync::Arc<dyn crate::Setup>) -> Self {
+        self.setup = Some(setup);
+        self
+    }
+
     pub fn with_devq(mut self, devq: Devq) -> Self {
         self.devq = Some(devq);
         self.shared

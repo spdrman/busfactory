@@ -36,7 +36,7 @@ pub(crate) fn tools(changeable: bool) -> Vec<Tool> {
         .iter()
         .filter(|(_, change, _)| changeable || !change)
         .map(|(name, change, about)| {
-            let input = if *change { object(json!({ "capability": { "type": "string", "enum": ALL } }), vec!["capability"]) } else { object(json!({}), vec![]) };
+            let input = if *change { object(json!({ "capability": { "type": "string", "enum": ALL.as_slice() } }), vec!["capability"]) } else { object(json!({}), vec![]) };
             let output = if *change {
                 object(
                     json!({ "capability": { "type": "string" }, "on": { "type": "boolean" }, "changed": { "type": "boolean" }, "tools": names }),

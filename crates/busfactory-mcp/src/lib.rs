@@ -11,6 +11,7 @@ mod cmd;
 mod confirm;
 mod devq;
 mod hosts;
+mod setup;
 mod limits;
 pub mod prompts;
 mod read;
@@ -43,6 +44,7 @@ use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
 pub use hosts::SshShell;
+pub use setup::Setup;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
@@ -112,6 +114,7 @@ pub struct Caps {
     /// `--allow devq-control`: `devq_cancel` and `devq_retry`, on top of `--devq` (#420). They reach
     /// any job the token owns, and a retry can answer for an outcome nobody knows.
     pub devq_control: bool,
+    pub devq_setup: bool,
     /// The command tools (#473): one capability each, as named in `docs/MCP.md`.
     pub commands: std::collections::BTreeSet<String>,
     /// `--allow tools`: `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools (#477).
@@ -169,6 +172,7 @@ impl Caps {
             "present" => &mut self.present,
             "attach-run" => &mut self.attach_run,
             "devq-control" => &mut self.devq_control,
+            "devq-setup" => &mut self.devq_setup,
             "tools" => &mut self.tools,
             other if cmd::CMDS.iter().any(|c| c.cap == other) => {
                 if on {
@@ -201,6 +205,7 @@ impl Caps {
             "present" => self.present,
             "attach-run" => self.attach_run,
             "devq-control" => self.devq_control,
+            "devq-setup" => self.devq_setup,
             "tools" => self.tools,
             other => self.commands.contains(other),
         }
@@ -244,6 +249,7 @@ pub struct Server {
     /// Why `--devq` has no pool (#493).
     devq_off: Option<String>,
     host_shell: Option<Arc<dyn busfactory_devq_core::probe::HostShell>>,
+    setup: Option<Arc<dyn Setup>>,
     /// The binary the command tools start (#473).
     commands: Option<PathBuf>,
     /// The token of the step this server handed its client and has no result for yet (#322).
@@ -290,6 +296,7 @@ impl Server {
                 "present": caps.present,
                 "attach_run": caps.attach_run,
                 "devq_control": caps.devq_control,
+                "devq_setup": caps.devq_setup,
                 "commands": caps.commands,
                 "tools": caps.tools,
             }),
@@ -316,6 +323,7 @@ impl Server {
             devq: None,
             devq_off: None,
             host_shell: None,
+            setup: None,
             commands: None,
             session_limiter: Mutex::new(RateLimiter::new(
                 SESSION_CHANGES_PER_MINUTE,
@@ -960,6 +968,9 @@ pub(crate) fn listing(
         tools.extend(devq::tools(caps.devq_control));
         if hosts {
             tools.push(hosts::tool());
+            if caps.devq_setup {
+                tools.extend(setup::tools());
+            }
         }
     }
     tools.extend(cmd::tools(|cap| caps.on(cap)));

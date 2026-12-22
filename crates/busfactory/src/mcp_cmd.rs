@@ -61,6 +61,11 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             "--allow devq-control needs --devq: it adds to the devq tools".into(),
         ));
     }
+    if caps.devq_setup && !args.devq {
+        return Err(BusfactoryError::Usage(
+            "--allow devq-setup needs --devq: it adds to the devq tools".into(),
+        ));
+    }
     let capped = args.max_runs.is_some()
         || args.max_concurrent_runs.is_some()
         || args.max_cost_usd.is_some();

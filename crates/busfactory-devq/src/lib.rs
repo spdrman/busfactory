@@ -16,6 +16,7 @@ mod doctor;
 pub mod serve;
 pub mod register;
 pub mod server;
+pub mod setup;
 mod store;
 pub mod swarm;
 pub mod trust;
