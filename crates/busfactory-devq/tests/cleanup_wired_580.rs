@@ -28,23 +28,24 @@ impl NodeDocker for Disk {
         Ok(self.images.lock().unwrap().clone())
     }
 
-    async fn remove_image(&self, id: &str) -> Result<u64, String> {
+    async fn remove_image(&self, id: &str) -> Result<(), String> {
         self.removed.lock().unwrap().push(id.to_owned());
         let mut images = self.images.lock().unwrap();
         let at = images.iter().position(|i| i.id == id).ok_or("no such image")?;
-        Ok(images.remove(at).size)
+        images.remove(at);
+        Ok(())
     }
 
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
         Ok(Vec::new())
     }
 
-    async fn remove_container(&self, _id: &str) -> Result<u64, String> {
-        Ok(self.leftovers.lock().unwrap().pop().map_or(0, |r| r.bytes))
+    async fn remove_container(&self, _id: &str) -> Result<(), String> {
+        Ok(())
     }
 
-    async fn remove_volume(&self, _id: &str) -> Result<u64, String> {
-        Ok(0)
+    async fn remove_volume(&self, _id: &str) -> Result<(), String> {
+        Ok(())
     }
 
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
@@ -129,7 +130,7 @@ impl Rig {
 #[tokio::test]
 async fn after_a_task_the_node_is_asked_what_it_left_and_the_bytes_freed_are_in_the_job_record() {
     let rig = rig();
-    *rig.disk.leftovers.lock().unwrap() = vec![Resource { id: "c1".into(), name: "c1".into(), bytes: 4096, volume: false }];
+    *rig.disk.leftovers.lock().unwrap() = vec![Resource { id: "c1".into(), name: "c1".into(), bytes: 4096, volume: false, service: None }];
     let job = rig.run_one_job().await;
     assert!(rig.disk.asked.lock().unwrap().contains(&service_name("local", job, 1)));
     assert_eq!(rig.coordinator.status(&alice(), job).unwrap().attempt.freed_bytes, Some(4096));
@@ -200,4 +201,53 @@ async fn passes_closer_together_than_the_interval_do_nothing() {
     rig.clock.advance(1_000);
     rig.coordinator.cleanup_pass().await;
     assert_eq!(rig.disk.removed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_that_never_answers_does_not_hold_up_the_pass() {
+    struct Stuck;
+    #[async_trait]
+    impl NodeDocker for Stuck {
+        async fn images(&self) -> Result<Vec<ImageInfo>, String> {
+            std::future::pending().await
+        }
+        async fn remove_image(&self, _id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
+            std::future::pending().await
+        }
+        async fn remove_container(&self, _id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        async fn remove_volume(&self, _id: &str) -> Result<(), String> {
+            Ok(())
+        }
+        async fn leftovers(&self, _service: &str) -> Result<Vec<Resource>, String> {
+            std::future::pending().await
+        }
+    }
+    let rig = rig();
+    let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+    nodes.insert("w1".into(), Arc::new(Stuck));
+    rig.coordinator.set_janitor(Janitor { nodes, policy: Policy { approved: Vec::new(), keep_last: 1, pool_repos: vec![REPO.into()] } });
+    rig.backend.set_disk("w1", 10 * GIB, 100 * GIB);
+    rig.tick().await;
+    let one_hour = std::time::Duration::from_secs(3600);
+    tokio::time::timeout(one_hour, rig.coordinator.cleanup_pass()).await.expect("the pass waited on a node for an hour");
+    tokio::time::timeout(one_hour, rig.run_one_job()).await.expect("a finished job waited on a node for an hour");
+}
+
+#[tokio::test]
+async fn the_workers_list_shows_the_last_sweep_of_each_node() {
+    let rig = rig();
+    *rig.disk.images.lock().unwrap() = vec![old_image("bbb", 30 * GIB), old_image("ccc", 30 * GIB)];
+    rig.backend.set_disk("w1", 10 * GIB, 100 * GIB);
+    rig.tick().await;
+    assert!(rig.coordinator.workers().await.sweeps.is_empty());
+    rig.coordinator.cleanup_pass().await;
+    let sweeps = rig.coordinator.workers().await.sweeps;
+    assert_eq!(sweeps.len(), 1, "{sweeps:?}");
+    assert_eq!((sweeps[0].node.as_str(), sweeps[0].removed, sweeps[0].freed_bytes), ("w1", 1, 30 * GIB));
+    assert_eq!(sweeps[0].shortfall_bytes, 10 * GIB);
 }

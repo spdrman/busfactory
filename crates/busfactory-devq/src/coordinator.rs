@@ -87,6 +87,8 @@ pub struct Coordinator {
     expiring: Mutex<HashSet<AttemptId>>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
     last_cleanup_ms: Mutex<Option<u64>>,
+    live_services: Mutex<std::collections::HashSet<String>>,
+    last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
@@ -301,6 +303,8 @@ impl Coordinator {
             expiring: Default::default(),
             janitor: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
+            live_services: Mutex::default(),
+            last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
             last_pass_ms: Mutex::new(None),
@@ -1313,6 +1317,7 @@ impl Coordinator {
             pool_now,
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
+            sweeps: lock(&self.last_sweeps).values().cloned().collect(),
         }
     }
 
@@ -1526,6 +1531,7 @@ impl Coordinator {
                 }
             }
         }
+        *lock(&self.live_services) = services.keys().cloned().collect();
         self.sweep(services.into_values().collect()).await?;
         self.cleanup_pass().await;
         self.watch_pool(&workers).await;

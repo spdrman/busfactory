@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 
 #[derive(Clone, Debug)]
@@ -17,6 +19,7 @@ pub struct Resource {
     pub name: String,
     pub bytes: u64,
     pub volume: bool,
+    pub service: Option<String>,
 }
 
 pub struct Policy {
@@ -48,11 +51,15 @@ pub struct Freed {
 #[async_trait]
 pub trait NodeDocker: Send + Sync {
     async fn images(&self) -> Result<Vec<ImageInfo>, String>;
-    async fn remove_image(&self, id: &str) -> Result<u64, String>;
+    async fn remove_image(&self, id: &str) -> Result<(), String>;
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String>;
-    async fn remove_container(&self, id: &str) -> Result<u64, String>;
-    async fn remove_volume(&self, id: &str) -> Result<u64, String>;
+    async fn remove_container(&self, id: &str) -> Result<(), String>;
+    async fn remove_volume(&self, id: &str) -> Result<(), String>;
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String>;
+}
+
+pub fn pool_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    references.into_iter().map(|r| repo_of(r).to_owned()).collect()
 }
 
 pub fn repo_of(reference: &str) -> &str {
@@ -87,9 +94,9 @@ async fn drop_images(node: &dyn NodeDocker, doomed: &[ImageInfo], enough: u64, r
             break;
         }
         match node.remove_image(&image.id).await {
-            Ok(bytes) => {
-                report.freed += bytes;
-                report.removed.push(Removed { kind: "image", what: image.tags.first().cloned().unwrap_or_else(|| image.id.clone()), bytes });
+            Ok(()) => {
+                report.freed += image.size;
+                report.removed.push(Removed { kind: "image", what: image.tags.first().cloned().unwrap_or_else(|| image.id.clone()), bytes: image.size });
             }
             Err(why) => report.failed.push(format!("image {}: {why}", image.id)),
         }
@@ -108,7 +115,7 @@ pub async fn trim_images(node: &dyn NodeDocker, policy: &Policy) -> Result<Sweep
     Ok(report)
 }
 
-pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64) -> Result<SweepReport, String> {
+pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64, live: &HashSet<String>) -> Result<SweepReport, String> {
     let mut report = SweepReport::default();
     if shortfall == 0 {
         return Ok(report);
@@ -120,9 +127,9 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64) -> Re
             break;
         }
         match node.remove_container(&container.id).await {
-            Ok(bytes) => {
-                report.freed += bytes;
-                report.removed.push(Removed { kind: "container", what: container.name.clone(), bytes });
+            Ok(()) => {
+                report.freed += container.bytes;
+                report.removed.push(Removed { kind: "container", what: container.name.clone(), bytes: container.bytes });
             }
             Err(why) => report.failed.push(format!("container {}: {why}", container.id)),
         }
@@ -133,9 +140,9 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64) -> Re
 pub async fn after_task(node: &dyn NodeDocker, service: &str) -> Result<Freed, String> {
     let mut freed = Freed::default();
     for left in node.leftovers(service).await? {
-        let bytes = if left.volume { node.remove_volume(&left.id).await } else { node.remove_container(&left.id).await }
+        if left.volume { node.remove_volume(&left.id).await } else { node.remove_container(&left.id).await }
             .map_err(|why| format!("{}: {why}", left.name))?;
-        freed.bytes += bytes;
+        freed.bytes += left.bytes;
         freed.removed.push(left.id);
     }
     let still = node.leftovers(service).await?;

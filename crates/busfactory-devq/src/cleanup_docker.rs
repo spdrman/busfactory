@@ -50,8 +50,8 @@ impl DockerNode {
         is_pool_service(&self.pool, service.map(String::as_str))
     }
 
-    async fn containers(&self, filters: HashMap<&str, Vec<&str>>) -> Result<Vec<bollard::models::ContainerSummary>, String> {
-        let options = ListContainersOptionsBuilder::new().all(true).size(true).filters(&filters).build();
+    async fn containers(&self, filters: HashMap<&str, Vec<&str>>, sized: bool) -> Result<Vec<bollard::models::ContainerSummary>, String> {
+        let options = ListContainersOptionsBuilder::new().all(true).size(sized).filters(&filters).build();
         self.docker.list_containers(Some(options)).await.map_err(text("list containers"))
     }
 
@@ -62,6 +62,7 @@ impl DockerNode {
             name: c.names.as_ref().and_then(|n| n.first()).map_or_else(|| id.clone(), |n| n.trim_start_matches('/').to_owned()),
             bytes: u64::try_from(c.size_rw.unwrap_or(0)).unwrap_or(0),
             volume: false,
+            service: labels.get(SERVICE_LABEL).cloned(),
             id,
         })
     }
@@ -77,7 +78,7 @@ impl NodeDocker for DockerNode {
             .map_err(text("list images"))?;
         let mut used = HashSet::new();
         let mut last_used: HashMap<String, u64> = HashMap::new();
-        for c in self.containers(HashMap::new()).await? {
+        for c in self.containers(HashMap::new(), false).await? {
             let Some(image) = c.image_id.clone() else { continue };
             let created = u64::try_from(c.created.unwrap_or(0)).unwrap_or(0);
             let seen = last_used.entry(image.clone()).or_default();
@@ -100,39 +101,31 @@ impl NodeDocker for DockerNode {
             .collect())
     }
 
-    async fn remove_image(&self, id: &str) -> Result<u64, String> {
-        let size = self.images().await?.into_iter().find(|i| i.id == id).map_or(0, |i| i.size);
+    async fn remove_image(&self, id: &str) -> Result<(), String> {
         self.docker
             .remove_image(id, Some(RemoveImageOptionsBuilder::new().force(false).build()), None)
             .await
-            .map_err(text("remove image"))?;
-        Ok(size)
+            .map(drop)
+            .map_err(text("remove image"))
     }
 
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
-        let filters = HashMap::from([("status", vec!["exited", "dead", "created"])]);
-        Ok(self.containers(filters).await?.iter().filter_map(|c| self.resource(c)).collect())
+        let filters = HashMap::from([("status", vec!["exited", "dead"])]);
+        Ok(self.containers(filters, true).await?.iter().filter_map(|c| self.resource(c)).collect())
     }
 
-    async fn remove_container(&self, id: &str) -> Result<u64, String> {
-        let size = self
-            .containers(HashMap::new())
-            .await?
-            .iter()
-            .find(|c| c.id.as_deref() == Some(id))
-            .and_then(|c| c.size_rw)
-            .map_or(0, |s| u64::try_from(s).unwrap_or(0));
+    async fn remove_container(&self, id: &str) -> Result<(), String> {
         match self.docker.remove_container(id, Some(RemoveContainerOptionsBuilder::new().v(true).force(false).build())).await {
-            Ok(()) => Ok(size),
-            Err(e) if is_gone(&e) => Ok(0),
+            Ok(()) => Ok(()),
+            Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove container: {e}")),
         }
     }
 
-    async fn remove_volume(&self, id: &str) -> Result<u64, String> {
+    async fn remove_volume(&self, id: &str) -> Result<(), String> {
         match self.docker.remove_volume(id, Some(RemoveVolumeOptionsBuilder::new().force(false).build())).await {
-            Ok(()) => Ok(0),
-            Err(e) if is_gone(&e) => Ok(0),
+            Ok(()) => Ok(()),
+            Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove volume: {e}")),
         }
     }
@@ -140,12 +133,12 @@ impl NodeDocker for DockerNode {
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
         let label = format!("{SERVICE_LABEL}={service}");
         let mut found = Vec::new();
-        for c in self.containers(HashMap::from([("label", vec![label.as_str()])])).await? {
+        for c in self.containers(HashMap::from([("label", vec![label.as_str()])]), true).await? {
             found.extend(self.resource(&c));
             for mount in c.mounts.unwrap_or_default() {
                 let name = mount.name.unwrap_or_default();
                 if is_anonymous_volume(&name) {
-                    found.push(Resource { id: name.clone(), name, bytes: 0, volume: true });
+                    found.push(Resource { id: name.clone(), name, bytes: 0, volume: true, service: None });
                 }
             }
         }

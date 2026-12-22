@@ -39,7 +39,7 @@ async fn the_docker_calls_touch_only_what_the_pool_made_on_a_real_engine() {
     assert!(node.leftovers("devq-lab-j1-1").await.unwrap().is_empty());
 
     let policy = Policy { approved: Vec::new(), keep_last: 0, pool_repos: vec!["registry.local/devq-rust".into()] };
-    let report = sweep(node.as_ref(), &policy, u64::MAX).await.unwrap();
+    let report = sweep(node.as_ref(), &policy, u64::MAX, &Default::default()).await.unwrap();
     println!("sweep removed {:?} failed {:?}", report.removed.iter().map(|r| (r.kind, r.what.clone())).collect::<Vec<_>>(), report.failed);
     let after: Vec<String> = node.images().await.unwrap().iter().flat_map(|i| i.tags.clone()).collect();
     assert!(!after.contains(&"registry.local/devq-rust:old".to_owned()), "{after:?}");

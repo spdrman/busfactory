@@ -56,7 +56,7 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
                 policy: crate::cleanup::Policy {
                     approved,
                     keep_last: cleanup.keep_last_images as usize,
-                    pool_repos: coordinator.config().images.values().map(|image| crate::cleanup::repo_of(&image.reference).to_owned()).collect(),
+                    pool_repos: crate::cleanup::pool_repos(coordinator.config().images.values().map(|image| image.reference.as_str())),
                 },
             });
         }

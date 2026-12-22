@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use busfactory_devq_core::resources::parse_bytes;
@@ -82,7 +83,7 @@ impl Coordinator {
             if shortfall == 0 {
                 continue;
             }
-            match sweep(node.as_ref(), &janitor.policy, shortfall).await {
+            match sweep(node.as_ref(), &janitor.policy, shortfall, &HashSet::new()).await {
                 Ok(report) if report.removed.is_empty() && report.failed.is_empty() => {
                     tracing::warn!(node = %hostname, shortfall, "a node is below the free-space floor and the pool has nothing of its own to remove there");
                 }

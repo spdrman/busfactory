@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -29,32 +30,35 @@ impl NodeDocker for Node {
         Ok(self.state.lock().unwrap().images.clone())
     }
 
-    async fn remove_image(&self, id: &str) -> Result<u64, String> {
+    async fn remove_image(&self, id: &str) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("image {id}"));
         if s.fail.iter().any(|f| f == id) {
             return Err("busy".into());
         }
         let at = s.images.iter().position(|i| i.id == id).ok_or("no such image")?;
-        Ok(s.images.remove(at).size)
+        s.images.remove(at);
+        Ok(())
     }
 
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
         Ok(self.state.lock().unwrap().containers.clone())
     }
 
-    async fn remove_container(&self, id: &str) -> Result<u64, String> {
+    async fn remove_container(&self, id: &str) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("container {id}"));
         let at = s.containers.iter().position(|c| c.id == id).ok_or("no such container")?;
-        Ok(s.containers.remove(at).bytes)
+        s.containers.remove(at);
+        Ok(())
     }
 
-    async fn remove_volume(&self, id: &str) -> Result<u64, String> {
+    async fn remove_volume(&self, id: &str) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("volume {id}"));
         let at = s.volumes.iter().position(|v| v.id == id).ok_or("no such volume")?;
-        Ok(s.volumes.remove(at).bytes)
+        s.volumes.remove(at);
+        Ok(())
     }
 
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
@@ -77,7 +81,7 @@ fn image(id: &str, repo: &str, digest: &str, size: u64, last_used: u64) -> Image
 }
 
 fn resource(id: &str, bytes: u64) -> Resource {
-    Resource { id: id.into(), name: id.into(), bytes, volume: false }
+    Resource { id: id.into(), name: id.into(), bytes, volume: false, service: None }
 }
 
 fn policy() -> Policy {
@@ -137,7 +141,7 @@ async fn trim_never_touches_an_image_that_is_not_the_pools_own_runner_image() {
 async fn with_no_shortfall_a_sweep_removes_nothing() {
     let n = Node::default();
     n.state.lock().unwrap().images = vec![image("old", "registry:5000/devq-rust", "ddd", GB, 1)];
-    let report = sweep(&n, &policy(), 0).await.unwrap();
+    let report = sweep(&n, &policy(), 0, &HashSet::new()).await.unwrap();
     assert!(report.removed.is_empty());
     assert!(n.state.lock().unwrap().calls.is_empty());
 }
@@ -156,7 +160,7 @@ async fn a_sweep_takes_the_oldest_unapproved_images_first_and_stops_once_the_sho
         ];
         s.containers = vec![resource("c1", GB)];
     }
-    let report = sweep(&n, &policy(), 5 * GB).await.unwrap();
+    let report = sweep(&n, &policy(), 5 * GB, &HashSet::new()).await.unwrap();
     assert_eq!(ids(&n), ["approved", "newer"]);
     assert_eq!(report.freed, 6 * GB);
     assert_eq!(n.state.lock().unwrap().containers.len(), 1);
@@ -171,7 +175,7 @@ async fn when_images_are_not_enough_it_goes_on_to_the_pools_stopped_containers_a
         s.containers = vec![resource("c1", 4 * GB), resource("c2", 2 * GB)];
         s.volumes = vec![resource("v1", 5 * GB)];
     }
-    let report = sweep(&n, &policy(), 4 * GB).await.unwrap();
+    let report = sweep(&n, &policy(), 4 * GB, &HashSet::new()).await.unwrap();
     let kinds: Vec<&str> = report.removed.iter().map(|r| r.kind).collect();
     assert_eq!(kinds, ["image", "container"]);
     let s = n.state.lock().unwrap();
@@ -189,7 +193,7 @@ async fn a_removal_that_fails_is_reported_and_the_sweep_carries_on() {
         s.containers = vec![resource("c1", 12 * GB)];
         s.fail = vec!["old".into()];
     }
-    let report = sweep(&n, &policy(), 10 * GB).await.unwrap();
+    let report = sweep(&n, &policy(), 10 * GB, &HashSet::new()).await.unwrap();
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].contains("old"));
     assert!(report.removed.iter().any(|r| r.kind == "container"));
@@ -252,4 +256,33 @@ fn snapshots_count_toward_the_ceiling_along_with_logs_and_artifacts() {
     assert_eq!(entries, [(1, 10), (2, 100), (8, 100)]);
     assert_eq!(retention_for_ceiling(&entries, 120, 10), 7);
     assert_eq!(retention_for_ceiling(&ceiling_entries(&attempts, &[], now), 120, 10), 10);
+}
+
+#[tokio::test]
+async fn a_stopped_container_whose_service_still_exists_is_left_for_its_logs() {
+    let n = Node::default();
+    let mut live = resource("live", GB);
+    live.service = Some("devq-lab-j1-1".into());
+    let mut gone = resource("gone", GB);
+    gone.service = Some("devq-lab-j0-1".into());
+    n.state.lock().unwrap().containers = vec![live, gone];
+    let services = HashSet::from(["devq-lab-j1-1".to_owned()]);
+    let report = sweep(&n, &policy(), 10 * GB, &services).await.unwrap();
+    assert_eq!(report.removed.iter().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["gone"]);
+    assert_eq!(n.state.lock().unwrap().containers.len(), 1);
+}
+
+#[test]
+fn a_public_image_is_never_a_pool_repository_but_the_pools_own_registry_is() {
+    let refs = [
+        "rust@sha256:aaaa",
+        "ubuntu:24.04",
+        "registry.local:5000/devq-rust@sha256:bbbb",
+        "10.0.0.5:5000/devq-node:1",
+        "localhost:5000/devq-x",
+    ];
+    assert_eq!(
+        busfactory_devq::cleanup::pool_repos(refs),
+        ["registry.local:5000/devq-rust", "10.0.0.5:5000/devq-node", "localhost:5000/devq-x"]
+    );
 }
