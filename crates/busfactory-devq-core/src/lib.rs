@@ -14,14 +14,15 @@ pub mod fake;
 pub mod fake_client;
 pub mod id;
 pub mod job;
-pub mod lab_host;
 pub mod journal_disk;
+pub mod lab_host;
 pub mod outcome;
 pub mod report;
 pub mod request;
 pub mod resources;
 pub mod snapshot;
 pub mod state;
+pub mod tuning;
 pub mod toolchain;
 pub mod worker;
 

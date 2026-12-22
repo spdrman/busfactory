@@ -174,6 +174,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
             target: "devq-token".into(),
             data: Some("tok".into()),
         }],
+        binds: Vec::new(),
         reserve_memory_bytes: None,
     };
     let others = [

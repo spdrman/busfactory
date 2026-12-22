@@ -7,7 +7,7 @@ use busfactory_devq_core::lab_host::{
 };
 use busfactory_devq_core::outcome::exit;
 
-type Ask = dyn Fn(&str, &[String]) -> Result<String, String>;
+type Ask<'a> = dyn Fn(&str, &[String]) -> Result<String, String> + 'a;
 
 const GIB: u64 = 1 << 30;
 
@@ -30,10 +30,7 @@ pub fn civil_date(unix_seconds: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn probe_host(
-    entry: &HostEntry,
-    ask: &Ask,
-) -> Result<HostProbe, String> {
+fn probe_host(entry: &HostEntry, ask: &Ask<'_>) -> Result<HostProbe, String> {
     let docker = entry.docker.as_deref().unwrap_or("docker");
     let words = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
     let info = parse_docker_info(&ask(docker, &words(&["info", "--format", "{{json .}}"]))?)?;
@@ -54,11 +51,7 @@ fn probe_host(
     ))
 }
 
-pub fn candidates(
-    inventory: &Inventory,
-    today: &str,
-    ask: &Ask,
-) -> Vec<Candidate> {
+pub fn candidates(inventory: &Inventory, today: &str, ask: &Ask<'_>) -> Vec<Candidate> {
     inventory
         .hosts
         .iter()

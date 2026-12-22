@@ -35,6 +35,7 @@ use tokio::sync::{watch, Notify};
 use crate::auth::Principal;
 use crate::journal_health;
 use crate::store::{self, int, internal, Record};
+use crate::tuning;
 
 mod gc;
 mod pool;
@@ -233,6 +234,16 @@ impl Coordinator {
             .flatten()
         {
             let _ = std::fs::remove_file(left.path());
+        }
+        match tuning::record_outage_on_start(&db, clock.now_ms()) {
+            Ok(Some(seconds)) => {
+                tracing::warn!(
+                    seconds,
+                    "the coordinator was down: the gap is recorded for tune"
+                )
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "could not record the last outage"),
         }
         let runner_key = runner::key(dir)?;
         let worker_ca = config
@@ -2111,6 +2122,7 @@ impl Coordinator {
             platform: request.platform,
             constraints,
             secrets: Vec::new(),
+            binds: Vec::new(),
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);

@@ -104,6 +104,8 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
     pub journal_volume: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
@@ -115,6 +117,14 @@ pub struct Reserve {
     pub memory: String,
 }
 
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -125,6 +135,8 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            report_wait_seconds: None,
+            spool_dir: None,
             journal_volume: None,
             reserve: None,
         }

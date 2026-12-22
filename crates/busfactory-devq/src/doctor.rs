@@ -371,6 +371,28 @@ async fn examine(config: &DevqConfig) -> Report {
         });
     }
 
+    let journal = state_dir.join("journal.sqlite");
+    if let Ok(db) =
+        rusqlite::Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        match crate::tuning::warnings(&db, config, now) {
+            Ok(found) if found.is_empty() => checks.push(check(
+                "timeouts",
+                Verdict::Ok,
+                "the recorded durations fit the timeouts",
+            )),
+            Ok(found) => checks.extend(
+                found
+                    .into_iter()
+                    .map(|w| check("timeouts", Verdict::Warn, w)),
+            ),
+            Err(e) => checks.push(check("timeouts", Verdict::Warn, e.message)),
+        }
+    }
+
     checks.push(check(
         "register",
         Verdict::Ok,

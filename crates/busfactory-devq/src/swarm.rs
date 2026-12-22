@@ -788,6 +788,17 @@ impl Backend for SwarmBackend {
                     env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
                     labels: Some(container_labels),
                     secrets: Some(secrets),
+                    mounts: Some(
+                        spec.binds
+                            .iter()
+                            .map(|(source, target)| models::Mount {
+                                typ: Some(models::MountType::BIND),
+                                source: Some(source.clone()),
+                                target: Some(target.clone()),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    ),
                     init: Some(true),
                     // A setuid program in the image gains nothing.
                     privileges: Some(TaskSpecContainerSpecPrivileges {

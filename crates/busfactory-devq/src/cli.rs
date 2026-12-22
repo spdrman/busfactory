@@ -117,6 +117,8 @@ pub enum Action {
         #[arg(long)]
         env: bool,
     },
+    /// What the recorded durations say about the timeouts and the report wait
+    Tune,
     /// Time each candidate volume for the coordinator's journal and say which one to use
     DiskProbe {
         /// A volume to time (repeatable; default the disks mounted here)
@@ -276,6 +278,7 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
+        Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
             privileged_ok,

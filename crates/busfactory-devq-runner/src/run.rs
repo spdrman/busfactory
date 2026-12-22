@@ -187,9 +187,24 @@ pub async fn attempt() -> Result<u8, String> {
     }
     report.finished_at_ms = now_ms();
     let delivered = coordinator.post("report", &report).await;
-    // Ours, made above. Nothing in it is wanted once the report is out.
     let _ = std::fs::remove_dir_all(&dir);
-    delivered?;
+    if let Err(error) = delivered {
+        let spooled = std::env::var_os("DEVQ_SPOOL_DIR").map(|spool_dir| {
+            crate::spool::write(
+                std::path::Path::new(&spool_dir),
+                &crate::spool::Spooled {
+                    base: coordinator.base.clone(),
+                    token: coordinator.token.clone(),
+                    ca_pem: coordinator.ca_pem.clone(),
+                    report: report.clone(),
+                },
+            )
+        });
+        match spooled {
+            Some(Ok(path)) => eprintln!("devq-runner: report kept in {}: {error}", path.display()),
+            _ => return Err(error),
+        }
+    }
 
     Ok(match report.termination {
         Termination::Exited => report
@@ -562,8 +577,8 @@ fn oom_kills() -> u64 {
 }
 
 fn peak_memory() -> Option<u64> {
-    let path = std::env::var_os("DEVQ_MEMORY_PEAK")
-        .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
+    let path =
+        std::env::var_os("DEVQ_MEMORY_PEAK").unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
