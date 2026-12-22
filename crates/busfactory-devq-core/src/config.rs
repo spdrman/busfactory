@@ -32,6 +32,7 @@ pub struct DevqConfig {
     pub server: Server,
     pub client: Client,
     pub limits: Limits,
+    pub cleanup: Cleanup,
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
@@ -203,6 +204,39 @@ impl Default for Client {
             exclude: Vec::new(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cleanup {
+    pub keep_last_images: u32,
+    pub state_dir_ceiling: String,
+    pub docker_hosts: BTreeMap<String, String>,
+}
+
+impl Default for Cleanup {
+    fn default() -> Self {
+        Self {
+            keep_last_images: 3,
+            state_dir_ceiling: "50GiB".into(),
+            docker_hosts: BTreeMap::new(),
+        }
+    }
+}
+
+fn loopback_or_socket(url: &str) -> bool {
+    if url.starts_with("unix://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("tcp://").or_else(|| url.strip_prefix("http://")) else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -540,6 +574,15 @@ impl DevqConfig {
                     .into(),
             ));
         }
+        for (node, url) in &self.cleanup.docker_hosts {
+            if !loopback_or_socket(url) {
+                return Err(invalid(format!(
+                    "cleanup.docker_hosts.{node} {url:?} must be a unix:// socket or a loopback tcp:// address: the Docker API takes no password, so forward a remote node's socket (for example over ssh) instead of exposing it"
+                )));
+            }
+        }
+        parse_bytes(&self.cleanup.state_dir_ceiling)
+            .map_err(|e| invalid(format!("cleanup.state_dir_ceiling: {}", e.message)))?;
         let mut listed = std::collections::BTreeSet::new();
         for name in &self.pool.expected_workers {
             let plain = !name.is_empty()

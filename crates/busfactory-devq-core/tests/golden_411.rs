@@ -90,6 +90,7 @@ fn status() -> JobStatus {
             created_at_ms: 1000,
             started_at_ms: Some(2000),
             finished_at_ms: Some(3000),
+            freed_bytes: None,
             outcome: Some(JobOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),

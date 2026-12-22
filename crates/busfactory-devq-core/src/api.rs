@@ -277,6 +277,17 @@ pub struct WorkersResponse {
     pub pool_peak_24h: ResourceRequest,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded: Vec<crate::pool_watch::Degraded>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sweeps: Vec<LastSweep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LastSweep {
+    pub node: String,
+    pub at_ms: u64,
+    pub shortfall_bytes: u64,
+    pub freed_bytes: u64,
+    pub removed: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

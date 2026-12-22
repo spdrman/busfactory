@@ -43,6 +43,7 @@ use crate::journal_health;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
 
+mod cleaning;
 mod gc;
 mod pool;
 mod pool_watch;
@@ -84,6 +85,11 @@ pub struct Coordinator {
     worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
+    janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
+    last_cleanup_ms: Mutex<Option<u64>>,
+    live_services: Mutex<std::collections::HashSet<String>>,
+    last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
+    last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
     last_pass_ms: Mutex<Option<u64>>,
@@ -295,6 +301,11 @@ impl Coordinator {
             loads: Mutex::default(),
             reader: Mutex::new(reader),
             expiring: Default::default(),
+            janitor: Mutex::default(),
+            last_cleanup_ms: Mutex::default(),
+            live_services: Mutex::default(),
+            last_sweeps: Mutex::default(),
+            last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
@@ -1306,6 +1317,7 @@ impl Coordinator {
             pool_now,
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
+            sweeps: lock(&self.last_sweeps).values().cloned().collect(),
         }
     }
 
@@ -1519,7 +1531,9 @@ impl Coordinator {
                 }
             }
         }
+        *lock(&self.live_services) = services.keys().cloned().collect();
         self.sweep(services.into_values().collect()).await?;
+        self.cleanup_pass().await;
         self.watch_pool(&workers).await;
         self.watch_output().await;
         self.dispatch(&workers).await
@@ -1598,6 +1612,8 @@ impl Coordinator {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
         self.remove(name).await.map_err(backend_error)?;
+        let worker = self.worker_of(attempt);
+        self.clean_after(name, attempt, worker.as_deref()).await;
         if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
             if report.oom_killed {
@@ -2143,7 +2159,10 @@ impl Coordinator {
             self.drop_unlisted_blobs(&id)?;
         }
         self.touch(job.id);
-        self.remove(name).await.map_err(backend_error)
+        self.remove(name).await.map_err(backend_error)?;
+        let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
+        self.clean_after(name, attempt, worker.as_deref()).await;
+        Ok(())
     }
 
     /// Whether the service carries an attempt this journal made for the job it names.

@@ -186,6 +186,7 @@ impl FakeClient {
             started_at_ms: None,
             finished_at_ms: None,
             outcome: None,
+            freed_bytes: None,
             cpu_usec: None,
             peak_memory_bytes: None,
         }

@@ -719,6 +719,7 @@ mod tests {
                 outcome: None,
                 peak_memory_bytes: None,
                 cpu_usec: None,
+                freed_bytes: None,
             },
             request,
             principal: "alice".into(),

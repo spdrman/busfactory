@@ -81,12 +81,14 @@ const MIGRATIONS: &[&str] = &["
         memory_bytes INTEGER NOT NULL,
         gone INTEGER NOT NULL DEFAULT 0
     );
+", "
+    ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
 const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
-    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report
+    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes
     FROM jobs j JOIN attempts a ON a.id = j.attempt_id";
 
 /// A job and whether the backend has been seen to hold its current attempt.
@@ -193,6 +195,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 outcome,
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
+                freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
             },
             request,
             principal: r.get(1)?,
@@ -362,6 +365,15 @@ pub fn add_log(db: &Connection, attempt: &str, chunk: &LogChunk) -> Result<(), D
     )
     .map_err(internal)?;
     Ok(())
+}
+
+pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
+        params![attempt, int(bytes)],
+    )
+    .map(drop)
+    .map_err(internal)
 }
 
 pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DevqError> {

@@ -129,6 +129,15 @@ pub struct DiskInfo {
 }
 
 impl DiskInfo {
+    pub fn shortfall(&self, percent: u8, bytes: u64) -> u64 {
+        let (Some(free), Some(total)) = (self.free, self.total) else {
+            return 0;
+        };
+        let wanted = u128::from(total) * u128::from(percent) / 100;
+        let wanted = u64::try_from(wanted).unwrap_or(u64::MAX).max(bytes);
+        wanted.saturating_sub(free)
+    }
+
     pub fn below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
         let (free, total) = (self.free?, self.total?);
         let low = free < bytes || u128::from(free) * 100 < u128::from(total) * u128::from(percent);

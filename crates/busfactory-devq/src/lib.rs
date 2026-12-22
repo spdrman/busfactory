@@ -6,6 +6,8 @@ pub mod auth;
 pub mod bench;
 pub mod backup;
 pub mod bootstrap;
+pub mod cleanup;
+pub mod cleanup_docker;
 pub mod cli;
 pub mod client;
 pub mod commands;

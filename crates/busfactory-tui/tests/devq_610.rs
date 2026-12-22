@@ -56,6 +56,7 @@ fn job(
             outcome: None,
             peak_memory_bytes: None,
             cpu_usec: None,
+            freed_bytes: None,
         },
         request,
         principal: "local".into(),
@@ -150,6 +151,7 @@ fn pool(argv: &[&str]) -> Pool {
             pool_now: ResourceRequest::default(),
             pool_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
+            sweeps: Vec::new(),
         },
         observed_at_ms: T0,
     }
