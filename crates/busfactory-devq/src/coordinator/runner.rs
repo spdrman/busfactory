@@ -184,7 +184,7 @@ impl Coordinator {
     fn snapshot_file(&self, digest: &str, suffix: &str) -> PathBuf {
         self.config
             .server
-            .state_dir
+            .blob_dir()
             .join("snapshots")
             .join(format!("{digest}.{suffix}"))
     }
@@ -215,7 +215,7 @@ impl Coordinator {
             if chunk.seq != last + 1 {
                 break;
             }
-            store::add_log(&tx, &id, chunk)?;
+            store::add_log(&tx, self.config.server.blob_dir(), &id, chunk)?;
             (last, used) = (chunk.seq, bytes);
         }
         tx.execute(
@@ -233,7 +233,7 @@ impl Coordinator {
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {
-        self.config.server.state_dir.join("artifacts").join(attempt)
+        self.config.server.blob_dir().join("artifacts").join(attempt)
     }
 
     /// How many bytes an attempt may still upload.

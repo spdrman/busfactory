@@ -71,6 +71,8 @@ pub struct Pool {
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
     pub max_memory_pressure: u32,
+    pub placement_io_weight: f64,
+    pub placement_cpu_weight: f64,
 }
 
 impl Pool {
@@ -103,6 +105,8 @@ impl Default for Pool {
             max_cpu_pressure: 80,
             max_io_pressure: 30,
             max_memory_pressure: 30,
+            placement_io_weight: 1.0,
+            placement_cpu_weight: 0.5,
         }
     }
 }
@@ -127,6 +131,7 @@ pub struct Server {
     pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
     pub journal_volume: Option<PathBuf>,
+    pub blob_dir: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -164,6 +169,12 @@ impl Server {
         }
     }
 }
+impl Server {
+    pub fn blob_dir(&self) -> &std::path::Path {
+        self.blob_dir.as_deref().unwrap_or(&self.state_dir)
+    }
+}
+
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -179,6 +190,7 @@ impl Default for Server {
             report_wait_seconds: None,
             spool_dir: None,
             journal_volume: None,
+            blob_dir: None,
             reserve: None,
         }
     }

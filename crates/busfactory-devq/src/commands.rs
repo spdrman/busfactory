@@ -719,7 +719,13 @@ fn say_nodes(placement: &Placement) {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        say(&format!("node     {}: {why}", plain(&node.worker)));
+        let scored = node.score.map_or_else(String::new, |s| {
+            let mut parts = vec![format!("room {}", s.room_permille)];
+            parts.extend(s.io_pct.map(|p| format!("io {p}%")));
+            parts.extend(s.cpu_pct.map(|p| format!("cpu {p}%")));
+            format!(" (score {}: {})", s.total_permille, parts.join(", "))
+        });
+        say(&format!("node     {}: {why}{scored}", plain(&node.worker)));
     }
 }
 
