@@ -23,8 +23,9 @@ use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
-    AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
-    JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
+    AttemptId, Availability, Blocker, DevqError, ErrorCode, JobId, JobOutcome, JobRequest,
+    JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
+    WorkerInfo,
 };
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
@@ -389,7 +390,32 @@ impl Coordinator {
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        Ok(owned(&lock(&self.db), who, job)?.job)
+        let db = lock(&self.db);
+        let mut status = owned(&db, who, job)?.job;
+        if matches!(
+            status.state,
+            JobState::Queued | JobState::Submitted | JobState::PendingCapacity
+        ) {
+            let queue_position = if status.state == JobState::Queued {
+                let mut queued = store::in_states(&db, &[JobState::Queued])?;
+                queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+                queued
+                    .iter()
+                    .position(|r| r.job.id == status.id)
+                    .and_then(|i| u32::try_from(i + 1).ok())
+            } else {
+                None
+            };
+            let nodes = lock(&self.seen_workers)
+                .iter()
+                .map(|w| node_fit(w, &status.request))
+                .collect();
+            status.placement = Some(Placement {
+                queue_position,
+                nodes,
+            });
+        }
+        Ok(status)
     }
 
     pub fn list(&self, who: &Principal, query: &ListQuery) -> Result<ListPage, DevqError> {
@@ -405,6 +431,7 @@ impl Coordinator {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
             observed_at_ms: self.clock.now_ms(),
+            workers: lock(&self.seen_workers).clone(),
         })
     }
 
@@ -691,6 +718,9 @@ impl Coordinator {
         if health.is_err() {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
+        }
+        if let Ok(workers) = self.backend.workers().await {
+            *lock(&self.seen_workers) = workers;
         }
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
@@ -1394,6 +1424,43 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
 
 fn backend_error(e: BackendError) -> DevqError {
     DevqError::new(ErrorCode::BackendError, e.message)
+}
+
+fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
+    let mut blockers = Vec::new();
+    if !worker.eligible {
+        blockers.push(Blocker::NotEligible);
+    }
+    if worker.availability != Availability::Ready {
+        blockers.push(Blocker::NotReady {
+            availability: worker.availability,
+        });
+    }
+    if worker.platform != request.platform {
+        blockers.push(Blocker::Platform {
+            wanted: request.platform,
+            node: worker.platform,
+        });
+    }
+    let reserved = worker.reserved.unwrap_or_default();
+    let free_cpus = worker.total.nano_cpus.saturating_sub(reserved.nano_cpus);
+    let free_bytes = worker.total.memory_bytes.saturating_sub(reserved.memory_bytes);
+    if request.resources.nano_cpus > free_cpus {
+        blockers.push(Blocker::Cpu {
+            wanted_nano_cpus: request.resources.nano_cpus,
+            free_nano_cpus: free_cpus,
+        });
+    }
+    if request.resources.memory_bytes > free_bytes {
+        blockers.push(Blocker::Memory {
+            wanted_bytes: request.resources.memory_bytes,
+            free_bytes,
+        });
+    }
+    NodeFit {
+        worker: worker.id.clone(),
+        blockers,
+    }
 }
 
 /// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
