@@ -126,6 +126,7 @@ fn pool() -> Pool {
         Image {
             reference: format!("registry.local/devq@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let tokens = dir.path().join("tokens.json");
@@ -178,15 +179,15 @@ fn two_clients_queue_on_two_workers_and_jobs_run_as_capacity_frees() {
         .collect();
     let states = || -> Vec<String> { jobs.iter().map(|(who, j)| state(who, j)).collect() };
     let count = |s: &[String], is: &str| s.iter().filter(|x| *x == is).count();
-    until("three running and two pending", || {
+    until("three running and two queued", || {
         let s = states();
-        count(&s, "running") == 3 && count(&s, "pending_capacity") == 2
+        count(&s, "running") == 3 && count(&s, "queued") == 2
     });
 
     // Each client sees its own jobs only.
     let listed = json(alice, &["list", "--json"]);
     assert_eq!(listed["jobs"].as_array().unwrap().len(), 3);
-    let queued = json(bob, &["list", "--state", "pending_capacity", "--json"]);
+    let queued = json(bob, &["list", "--state", "queued", "--json"]);
     assert!(queued["jobs"]
         .as_array()
         .unwrap()

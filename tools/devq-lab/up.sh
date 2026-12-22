@@ -2,6 +2,10 @@
 # Start the disposable 2-node Swarm. It runs PRIVILEGED containers, so it refuses to start unless whoever
 # runs it says that is allowed on the target host: DEVQ_LAB_PRIVILEGED_OK=1.
 set -euo pipefail
+hosts=${DEVQ_LAB_HOSTS:-$(dirname "$0")/hosts.toml}
+if [ -z "${DEVQ_LAB_HOST:-}" ] && [ -f "$hosts" ]; then
+  eval "$(busfactory --devq lab-host --env --inventory "$hosts")" || die "no host in $hosts can take the lab right now"
+fi
 . "$(dirname "$0")/lib.sh"
 [ "${DEVQ_LAB_PRIVILEGED_OK:-}" = 1 ] || die "this starts privileged containers; set DEVQ_LAB_PRIVILEGED_OK=1 once the host's owner has agreed"
 for c in "$REG" "$NODE_A" "$NODE_B" "$NODE_A-hold" "$NODE_B-hold"; do

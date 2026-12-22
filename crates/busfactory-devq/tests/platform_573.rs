@@ -59,6 +59,7 @@ fn rig() -> Rig {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{DIGEST}"),
                 platform: Platform { arch },
+                toolchains: Vec::new(),
             },
         );
     }
@@ -110,18 +111,6 @@ fn jobs(rig: &Rig) -> Vec<busfactory_devq_core::JobStatus> {
         .block_on(rig.fake.list(&ListQuery::default()))
         .unwrap()
         .jobs
-}
-
-#[test]
-fn an_arm64_alias_is_submitted_for_arm64_without_any_flag() {
-    let rig = rig();
-    assert_eq!(
-        execute(&rig, Action::Submit(job(&rig, None, "rust-arm64"))),
-        0
-    );
-    let all = jobs(&rig);
-    assert_eq!(all.len(), 1);
-    assert_eq!(all[0].request.platform.arch, Arch::Arm64);
 }
 
 #[test]

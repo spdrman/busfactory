@@ -20,7 +20,7 @@ use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 10] = [
+const TOOLS: [&str; 11] = [
     "devq_submit",
     "devq_status",
     "devq_list",
@@ -29,6 +29,7 @@ const TOOLS: [&str; 10] = [
     "devq_cancel",
     "devq_retry",
     "devq_workers",
+    "devq_queue",
     "devq_artifacts",
     "devq_fetch_artifact",
 ];
@@ -276,6 +277,31 @@ fn a_job_made_by_another_client_is_the_same_job_here() {
 }
 
 #[test]
+fn submit_takes_a_platform() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["uname", "-m"], "profile": "unit-test", "image": "rust", "idempotency_key": "amd", "platform": "amd64"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["platform"]["arch"], "amd64");
+    assert_eq!(
+        r.code(
+            "devq_submit",
+            json!({"workspace": ".", "argv": ["uname", "-m"], "profile": "unit-test", "image": "rust", "idempotency_key": "arm", "platform": "arm64"})
+        ),
+        "invalid_argument"
+    );
+    assert_eq!(
+        r.code(
+            "devq_submit",
+            json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "idempotency_key": "bad", "platform": "riscv"})
+        ),
+        "invalid_argument"
+    );
+}
+
+#[test]
 fn repeating_a_submission_returns_the_same_job() {
     let r = rig();
     let first = r.submit("same");
@@ -451,6 +477,28 @@ fn workers_can_be_filtered() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn the_queue_tool_reports_depth_and_takes_no_arguments() {
+    let r = rig_with(&[]);
+    r.job("a");
+    r.job("b");
+    let queue = r.ok("devq_queue", json!({}));
+    assert_eq!(queue["queued"], 2, "{queue}");
+    assert_eq!(queue["profiles"][0]["profile"], "unit-test", "{queue}");
+    assert!(queue["accepted_limit"].as_u64().unwrap() > 0, "{queue}");
+    let tool = r
+        .server
+        .tools()
+        .into_iter()
+        .find(|t| t.name == "devq_queue")
+        .unwrap();
+    assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+    assert_eq!(
+        r.raw("devq_queue", json!({"x": 1})).unwrap_err().code.0,
+        -32602
+    );
 }
 
 #[test]
