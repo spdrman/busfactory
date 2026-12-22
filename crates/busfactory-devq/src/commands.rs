@@ -17,7 +17,8 @@ use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
+    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
+    ResourceRequest,
 };
 use serde::Serialize;
 
@@ -265,15 +266,21 @@ async fn act(
                 say_json(&page);
             } else {
                 say(&format!(
-                    "{:<36}  {:<21}  {:<12}  {:>9}  COMMAND",
-                    "JOB", "STATE", "BY", "PEAK"
+                    "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  COMMAND",
+                    "JOB", "STATE", "BY", "OUTCOME", "PEAK"
                 ));
                 for job in &page.jobs {
                     say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {:>9}  {}",
+                        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {}",
                         job.id.to_string(),
                         job.state.as_str(),
                         plain(&job.principal),
+                        plain(
+                            &job.attempt
+                                .outcome
+                                .as_ref()
+                                .map_or_else(String::new, |o| o.summary())
+                        ),
                         job.attempt
                             .peak_memory_bytes
                             .map_or_else(|| "-".into(), format_bytes),
@@ -283,9 +290,25 @@ async fn act(
                 if let Some(next) = page.next_cursor {
                     eprintln!("devq: more jobs: --cursor {next}");
                 }
+                for w in &page.workers {
+                    say(&format!(
+                        "worker {}: reserved {} of {}",
+                        plain(&w.hostname),
+                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+                        size(&w.total)
+                    ));
+                }
             }
         }
-        Action::Status { job } => {
+        Action::Status { job: None } => {
+            let pool = client.pool_status().await?;
+            if json {
+                say_json(&pool);
+            } else {
+                say(&plain(&pool.render()));
+            }
+        }
+        Action::Status { job: Some(job) } => {
             let status = client.status(job).await?;
             if json {
                 say_json(&status);
@@ -342,7 +365,7 @@ async fn act(
                 say_json(&reply);
             } else {
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  BOUND",
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND",
                     "WORKER", "STATE", "ELIGIBLE", "CAPACITY", "RESERVED"
                 ));
                 for w in &reply.workers {
@@ -353,13 +376,23 @@ async fn act(
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
                         w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
-                        w.held_back
-                            .as_deref()
-                            .map(|why| format!("held back: {why}"))
-                            .or_else(|| w.bound())
-                            .unwrap_or_default()
+                        if let Some(why) = w.held_back.as_deref() {
+                            format!("held back: {why}")
+                        } else if w.ineligible_reasons.is_empty() {
+                            w.bound().unwrap_or_default()
+                        } else {
+                            plain(&w.ineligible_reasons.join("; "))
+                        }
                     ));
                 }
+                for gone in &reply.gone {
+                    say(&plain(&gone.describe()));
+                }
+                say(&format!(
+                    "pool now {}, most in the last 24h {}",
+                    size(&reply.pool_now),
+                    size(&reply.pool_peak_24h)
+                ));
             }
         }
         Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
@@ -429,6 +462,36 @@ fn size(r: &ResourceRequest) -> String {
     )
 }
 
+fn blocker(b: &Blocker) -> String {
+    let cpus = |n: u64| n as f64 / 1e9;
+    let gib = |n: u64| n as f64 / f64::from(1u32 << 30);
+    match b {
+        Blocker::Cpu {
+            wanted_nano_cpus,
+            free_nano_cpus,
+        } => format!(
+            "cpu (wants {}, free {})",
+            cpus(*wanted_nano_cpus),
+            cpus(*free_nano_cpus)
+        ),
+        Blocker::Memory {
+            wanted_bytes,
+            free_bytes,
+        } => format!(
+            "memory (wants {:.1} GiB, free {:.1} GiB)",
+            gib(*wanted_bytes),
+            gib(*free_bytes)
+        ),
+        Blocker::Platform { wanted, node } => {
+            format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
+        }
+        Blocker::NotEligible => "not in this pool".to_string(),
+        Blocker::NotReady { availability } => {
+            format!("not ready ({})", format!("{availability:?}").to_lowercase())
+        }
+    }
+}
+
 fn describe(job: &JobStatus) {
     say(&format!("job      {}", job.id));
     say(&format!("state    {}", job.state.as_str()));
@@ -446,6 +509,19 @@ fn describe(job: &JobStatus) {
     }
     if let Some(hint) = &job.hint {
         say(&format!("hint     {}", plain(hint)));
+    }
+    if let Some(placement) = &job.placement {
+        if let Some(position) = placement.queue_position {
+            say(&format!("queue    number {position}"));
+        }
+        for node in &placement.nodes {
+            let why = if node.blockers.is_empty() {
+                "has room now".to_string()
+            } else {
+                node.blockers.iter().map(blocker).collect::<Vec<_>>().join(", ")
+            };
+            say(&format!("node     {}: {why}", plain(&node.worker)));
+        }
     }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));
@@ -631,6 +707,7 @@ async fn send(
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
+        platform: job.platform.map(|arch| Platform { arch }),
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,

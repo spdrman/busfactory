@@ -245,7 +245,8 @@ impl Api {
             Ok(reply) => reply,
             Err(mut error) => {
                 let correlation = AttemptId::new().to_string();
-                tracing::info!(%method, %path, code = %error.code.as_str(), %correlation, "request refused");
+                let reason = error.message.replace(['\n', '\r'], " ");
+                tracing::info!(%method, %path, code = %error.code.as_str(), %reason, %correlation, "request refused");
                 error.correlation_id = Some(correlation);
                 json(status_of(error.code), &error)
             }
@@ -301,6 +302,19 @@ impl Api {
                 let load: NodeLoad = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.report_load(node, load);
                 Ok(bytes(Bytes::new()))
+            }
+            (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
+                ErrorCode::PermissionDenied,
+                "the pool status and metrics are for operators",
+            )),
+            (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
+            (&Method::GET, ["metrics"]) => {
+                let mut reply = bytes(c.pool_status().await.prometheus());
+                reply.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    header::HeaderValue::from_static("text/plain; version=0.0.4"),
+                );
+                Ok(reply)
             }
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;

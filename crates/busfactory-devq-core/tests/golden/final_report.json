@@ -18,7 +18,6 @@
   ],
   "missing_artifacts": [],
   "oom_killed": false,
-  "peak_memory_bytes": null,
   "cpu_usec": null,
   "message": null,
   "collection_error": null

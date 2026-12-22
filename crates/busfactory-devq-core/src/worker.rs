@@ -12,6 +12,18 @@ pub enum Arch {
     Arm64,
 }
 
+impl std::str::FromStr for Arch {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text {
+            "amd64" => Ok(Arch::Amd64),
+            "arm64" => Ok(Arch::Arm64),
+            other => Err(format!("platform {other:?} is not amd64 or arm64")),
+        }
+    }
+}
+
 /// Jobs run in Linux containers only, so the platform is the CPU architecture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Platform {
@@ -63,6 +75,8 @@ pub struct WorkerInfo {
     pub platform: Platform,
     /// Carries the pool's opt-in node label.
     pub eligible: bool,
+    #[serde(default)]
+    pub ineligible_reasons: Vec<String>,
     pub availability: Availability,
     /// What Docker advertises for the node.
     pub total: ResourceRequest,

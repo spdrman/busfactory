@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{JobId, JobState, Priority};
+use busfactory_devq_core::{Arch, JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
@@ -56,8 +56,8 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    /// One job
-    Status { job: JobId },
+    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
+    Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
         job: JobId,
@@ -130,6 +130,12 @@ pub struct JobArgs {
     /// An approved image alias
     #[arg(long, value_name = "ALIAS")]
     pub image: Option<String>,
+    #[arg(
+        long,
+        value_name = "ARCH",
+        help = "amd64 or arm64 (default: what the image alias is built for)"
+    )]
+    pub platform: Option<Arch>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
