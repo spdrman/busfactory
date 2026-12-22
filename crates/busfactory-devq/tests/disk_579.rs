@@ -4,7 +4,7 @@ use busfactory_devq::auth::Principal;
 use busfactory_devq::commands::worker_lines;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq_core::clock::FakeClock;
-use busfactory_devq_core::config::{DevqConfig, Image, JobSpec, NodeBudget, Profile};
+use busfactory_devq_core::config::{DevqConfig, Image, JobSpec, Node, Profile};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::worker::{disk_from_labels, DiskInfo};
 use busfactory_devq_core::{Availability, Blocker, ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
@@ -46,8 +46,9 @@ fn pool_with(change: impl FnOnce(&mut DevqConfig)) -> Pool {
     );
     config.nodes.insert(
         "w1".into(),
-        NodeBudget {
-            disk: "20GiB".into(),
+        Node {
+            disk: Some("20GiB".into()),
+            ..Node::default()
         },
     );
     change(&mut config);
@@ -238,6 +239,7 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
             execution_timeout_seconds: 600,
             image: None,
             disk: Some("10GiB".into()),
+            requires: Vec::new(),
         },
     );
     config.images.insert(

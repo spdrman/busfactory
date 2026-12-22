@@ -3,7 +3,7 @@
 //! Precedence: command line flags, then the file `DEVQ_CONFIG` names, then the file in the user's
 //! config directory, then the built-in defaults. A flag overrides the one value it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -35,9 +35,16 @@ pub struct DevqConfig {
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
     pub coordinators: BTreeMap<String, Client>,
-    pub nodes: BTreeMap<String, NodeBudget>,
-    #[serde(skip)]
+        #[serde(skip)]
     pub source: Option<PathBuf>,
+    pub nodes: BTreeMap<String, Node>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub labels: Vec<String>,
+    pub disk: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -194,12 +201,6 @@ impl Default for Limits {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NodeBudget {
-    pub disk: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Profile {
     #[serde(deserialize_with = "cpu_text")]
     pub cpu: String,
@@ -211,6 +212,8 @@ pub struct Profile {
     pub image: Option<String>,
     #[serde(default)]
     pub disk: Option<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -256,9 +259,11 @@ pub struct JobSpec {
     /// A fresh one is made when absent, so only a caller that repeats a key gets deduplication.
     pub idempotency_key: Option<String>,
     pub snapshot: Option<String>,
+    pub extra_snapshots: BTreeMap<String, String>,
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
+    pub requires: Vec<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -448,7 +453,9 @@ impl DevqConfig {
         }
         let cap = self.cap()?;
         for (name, node) in &self.nodes {
-            parse_bytes(&node.disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+            if let Some(disk) = &node.disk {
+                parse_bytes(disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+            }
         }
         if let Some(max) = &self.limits.max_disk {
             parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
@@ -490,7 +497,28 @@ impl DevqConfig {
                 )));
             }
         }
+        let declared: BTreeSet<&str> = self
+            .nodes
+            .values()
+            .flat_map(|n| n.labels.iter().map(String::as_str))
+            .collect();
+        for (name, node) in &self.nodes {
+            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+        }
         for (name, profile) in &self.profiles {
+            if let Some(label) = profile
+                .requires
+                .iter()
+                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                )));
+            }
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
@@ -546,6 +574,7 @@ impl DevqConfig {
                 execution_timeout_seconds: minutes * 60,
                 image: None,
                 disk: None,
+                requires: Vec::new(),
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -669,11 +698,19 @@ impl DevqConfig {
                 .idempotency_key
                 .unwrap_or_else(|| JobId::new().to_string()),
             snapshot: spec.snapshot,
+            extra_snapshots: spec.extra_snapshots,
             profile: spec.profile,
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
             disk_bytes,
+            requires: spec
+                .requires
+                .into_iter()
+                .chain(profile.iter().flat_map(|p| p.requires.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

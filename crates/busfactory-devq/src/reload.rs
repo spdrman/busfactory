@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
     ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, QueueResponse, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
@@ -104,6 +104,17 @@ impl DevqClient for ReloadingClient {
     }
     async fn wait(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
         through!(self, wait(job, timeout_ms))
+    }
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        through!(self, wait_change(job, timeout_ms))
+    }
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        through!(self, wait_many(jobs, all, timeout_ms))
     }
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
         through!(self, logs(job, cursor, max_bytes))

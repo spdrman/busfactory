@@ -377,6 +377,7 @@ mod tests {
             total: ResourceRequest::default(),
             reserved: None,
             observed_at_ms: 0,
+            labels: Vec::new(),
             guard: None,
             held_back: None,
             hosts_coordinator: false,

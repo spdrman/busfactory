@@ -21,6 +21,7 @@ fn node(guard: Option<ResourceRequest>, hosts_coordinator: bool) -> WorkerInfo {
         total: size(5, 27),
         reserved: None,
         observed_at_ms: 0,
+        labels: Vec::new(),
         load: None,
         held_back: None,
         guard,

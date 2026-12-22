@@ -199,6 +199,7 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         held_back: None,
         hosts_coordinator: false,
         load: None,
+        labels: Vec::new(),
         host: None,
         availability_reason: None,
         disk: None,

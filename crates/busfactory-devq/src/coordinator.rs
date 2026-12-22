@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use busfactory_devq_core::api::{
-    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, PoolStatus, QueueResponse,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, API_VERSION,
-    DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
@@ -49,8 +50,8 @@ pub struct Coordinator {
     backend: Arc<dyn Backend>,
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
-    /// Bumped on every journalled change, for waiters.
-    changed: watch::Sender<u64>,
+    changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
+    live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
     /// One reconciliation at a time.
@@ -135,6 +136,23 @@ fn owned(db: &Connection, who: &Principal, job: JobId) -> Result<Record, DevqErr
         ));
     }
     Ok(record)
+}
+
+#[derive(Clone)]
+pub struct Told {
+    pub state: Option<(JobState, u32)>,
+    pub cursor: u64,
+    pub ended: bool,
+}
+
+fn check_job_count(jobs: &[JobId]) -> Result<(), DevqError> {
+    if jobs.is_empty() || jobs.len() > MAX_WAIT_JOBS {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("wait for between 1 and {MAX_WAIT_JOBS} jobs at a time"),
+        ));
+    }
+    Ok(())
 }
 
 fn snapshot_known(db: &Connection, digest: &str) -> Result<bool, DevqError> {
@@ -224,7 +242,8 @@ impl Coordinator {
             backend,
             clock,
             db: Mutex::new(db),
-            changed: watch::Sender::new(0),
+            changed: Mutex::default(),
+            live: Mutex::default(),
             wake: Notify::new(),
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
@@ -256,8 +275,25 @@ impl Coordinator {
         }
     }
 
-    fn touched(&self) {
-        self.changed.send_modify(|n| *n += 1);
+    fn watch(&self, job: JobId) -> watch::Receiver<u64> {
+        let mut channels = lock(&self.changed);
+        channels.retain(|_, channel| channel.receiver_count() > 0);
+        channels
+            .entry(job)
+            .or_insert_with(|| watch::Sender::new(0))
+            .subscribe()
+    }
+
+    fn touch(&self, job: JobId) {
+        if let Some(channel) = lock(&self.changed).get(&job) {
+            channel.send_modify(|n| *n += 1);
+        }
+    }
+
+    fn touch_all(&self) {
+        for channel in lock(&self.changed).values() {
+            channel.send_modify(|n| *n += 1);
+        }
     }
 
     /// Journals a move of an attempt if the transition table allows it from where it is now, which
@@ -317,7 +353,12 @@ impl Coordinator {
             )
             .map_err(internal)?;
         }
-        self.touched();
+        let job: String = db
+            .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
+                r.get(0)
+            })
+            .map_err(internal)?;
+        self.touch(job.parse::<JobId>()?);
         Ok(moves)
     }
 
@@ -382,7 +423,7 @@ impl Coordinator {
         self.config.admit(request)?;
         let hint = hint_from(&peaks, request);
         let tx = db.transaction().map_err(internal)?;
-        if let Some(digest) = &request.snapshot {
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
             if !snapshot_known(&tx, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotInvalid,
@@ -447,7 +488,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(SubmitResponse {
             job_id: job,
@@ -568,7 +609,7 @@ impl Coordinator {
         job: JobId,
         timeout_ms: u64,
     ) -> Result<WaitResponse, DevqError> {
-        let mut changed = self.changed.subscribe();
+        let mut changed = self.watch(job);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
         loop {
@@ -584,6 +625,173 @@ impl Coordinator {
                     job: status,
                     terminal,
                 });
+            }
+        }
+    }
+
+    pub async fn wait_change(
+        &self,
+        who: &Principal,
+        job: JobId,
+        timeout_ms: u64,
+    ) -> Result<WaitResponse, DevqError> {
+        let mut changed = self.watch(job);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        let (mut current, mut log) = self.pulse(who, job)?;
+        let seen = (current.state, current.attempt.id, log);
+        loop {
+            let terminal = current.state.is_settled();
+            let moved = (current.state, current.attempt.id, log) != seen;
+            if terminal || moved || tokio::time::Instant::now() >= deadline {
+                return Ok(WaitResponse {
+                    job: current,
+                    terminal,
+                });
+            }
+            let _ = tokio::time::timeout_at(deadline, changed.changed()).await;
+            (current, log) = self.pulse(who, job)?;
+        }
+    }
+
+    fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DevqError> {
+        let db = lock(&self.db);
+        let record = owned(&db, who, job)?;
+        let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
+        let live = lock(&self.live).get(&job).copied().unwrap_or(0);
+        Ok((record.job, last.max(live)))
+    }
+
+    pub async fn wait_many(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        check_job_count(jobs)?;
+        let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            changed.iter_mut().for_each(watch::Receiver::mark_unchanged);
+            let waits = jobs
+                .iter()
+                .map(|&job| {
+                    let status = self.status(who, job)?;
+                    Ok(WaitResponse {
+                        terminal: status.state.is_settled(),
+                        job: status,
+                    })
+                })
+                .collect::<Result<Vec<_>, DevqError>>()?;
+            let done = if all {
+                waits.iter().all(|w| w.terminal)
+            } else {
+                waits.iter().any(|w| w.terminal)
+            };
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if done || tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok(WaitManyResponse { jobs: waits, done });
+            }
+        }
+    }
+
+    pub async fn events(
+        &self,
+        who: &Principal,
+        jobs: &[JobId],
+        seen: &mut [Told],
+        timeout_ms: u64,
+    ) -> Result<(Vec<JobEvent>, bool), DevqError> {
+        check_job_count(jobs)?;
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(MAX_WAIT_MS));
+        loop {
+            let mut changed: Vec<_> = jobs.iter().map(|&job| self.watch(job)).collect();
+            let mut events = Vec::new();
+            let mut again = false;
+            for (&job, seen) in jobs.iter().zip(seen.iter_mut()) {
+                if seen.ended {
+                    continue;
+                }
+                let status = self.status(who, job)?;
+                let now = (status.state, status.attempt.number);
+                if seen.state != Some(now) {
+                    if seen.state.is_some_and(|(_, number)| number != now.1) {
+                        seen.cursor = 0;
+                    }
+                    seen.state = Some(now);
+                    events.push(JobEvent::State {
+                        job: Box::new(status.clone()),
+                    });
+                }
+                loop {
+                    let page = self.logs(who, job, seen.cursor, MAX_LOG_PAGE_BYTES).await?;
+                    seen.cursor = page.next_cursor;
+                    let more = !page.chunks.is_empty();
+                    events.extend(
+                        page.chunks
+                            .into_iter()
+                            .map(|chunk| JobEvent::Log { job, chunk }),
+                    );
+                    if page.eof {
+                        if status.state.is_settled() {
+                            seen.ended = true;
+                            events.push(JobEvent::End { job });
+                        } else {
+                            again = true;
+                        }
+                        break;
+                    }
+                    if !more {
+                        break;
+                    }
+                }
+            }
+            let finished = seen.iter().all(|s| s.ended);
+            if !events.is_empty() || finished {
+                return Ok((events, finished));
+            }
+            if again {
+                continue;
+            }
+            let woke =
+                futures_util::future::select_all(changed.iter_mut().map(|c| Box::pin(c.changed())));
+            if tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return Ok((events, false));
+            }
+        }
+    }
+
+    async fn watch_output(&self) {
+        if self.config.server.worker_url.is_some() {
+            return;
+        }
+        let watched: Vec<JobId> = lock(&self.changed)
+            .iter()
+            .filter(|(_, channel)| channel.receiver_count() > 0)
+            .map(|(&job, _)| job)
+            .collect();
+        lock(&self.live).retain(|job, _| watched.contains(job));
+        for job in watched {
+            let record = {
+                let db = lock(&self.db);
+                store::job(&db, job)
+            };
+            let Ok(Some(record)) = record else { continue };
+            if !record.confirmed || record.job.state.is_settled() {
+                continue;
+            }
+            let name = service_name(&self.config.pool.name, job, record.job.attempt.number);
+            let Ok((chunks, _)) = self.output(&name).await else {
+                continue;
+            };
+            let end = chunks.last().map_or(0, |c| c.seq);
+            let before = lock(&self.live).insert(job, end).unwrap_or(0);
+            if end > before {
+                self.touch(job);
             }
         }
     }
@@ -708,7 +916,12 @@ impl Coordinator {
                 format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
-        if let Some(digest) = &status.request.snapshot {
+        let digests = status
+            .request
+            .snapshot
+            .iter()
+            .chain(status.request.extra_snapshots.values());
+        for digest in digests {
             if !snapshot_known(&db, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotExpired,
@@ -732,7 +945,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job);
         self.wake.notify_one();
         Ok(RetryResponse {
             job_id: job,
@@ -767,7 +980,7 @@ impl Coordinator {
             let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
                 .into_iter()
                 .find_map(|name| self.config.nodes.get(name))
-                .and_then(|node| parse_bytes(&node.disk).ok());
+                .and_then(|node| parse_bytes(node.disk.as_deref()?).ok());
             let reserved: u64 = placed
                 .iter()
                 .map(|r| &r.job)
@@ -791,6 +1004,21 @@ impl Coordinator {
                 }
             }
         }
+    }
+
+    async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        let mut workers = self.with_loads(self.backend.workers().await?);
+        for w in &mut workers {
+            let declared = self
+                .config
+                .nodes
+                .get(&w.hostname)
+                .or_else(|| self.config.nodes.get(&w.id));
+            w.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+        }
+        let placed = self.placed();
+        self.overlay_disk(&mut workers, &placed);
+        Ok(workers)
     }
 
     pub async fn pool_status(&self) -> PoolStatus {
@@ -829,11 +1057,8 @@ impl Coordinator {
     }
 
     pub async fn workers(&self) -> WorkersResponse {
-        let (workers, backend_error) = match self.backend.workers().await {
+        let (workers, backend_error) = match self.pool_workers().await {
             Ok(workers) => {
-                let mut workers = self.with_loads(workers);
-                let placed = self.placed();
-                self.overlay_disk(&mut workers, &placed);
                 *lock(&self.seen_workers) = workers.clone();
                 if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
                     tracing::warn!(error = %e, "could not journal the nodes");
@@ -936,7 +1161,7 @@ impl Coordinator {
             let now = health.as_ref().err().map(|e| e.message.clone());
             if *error != now {
                 *error = now;
-                self.touched();
+                self.touch_all();
             }
         }
         self.expire_queued()?;
@@ -977,6 +1202,7 @@ impl Coordinator {
             }
         }
         self.sweep().await?;
+        self.watch_output().await;
         self.dispatch().await
     }
 
@@ -1229,7 +1455,7 @@ impl Coordinator {
                 return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                let workers = self.backend.workers().await.map_err(backend_error)?;
+                let workers = self.pool_workers().await.map_err(backend_error)?;
                 if let Some(message) = never_fits(&workers, &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
@@ -1342,7 +1568,7 @@ impl Coordinator {
             tx.commit().map_err(internal)?;
         }
         self.drop_unlisted_blobs(&id)?;
-        self.touched();
+        self.touch(job.id);
         self.backend.remove(name).await.map_err(backend_error)
     }
 
@@ -1389,6 +1615,8 @@ impl Coordinator {
     async fn dispatch(&self) -> Result<(), DevqError> {
         struct Node {
             id: String,
+            name: String,
+            labels: Vec<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -1418,8 +1646,7 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let mut workers = self.with_loads(self.backend.workers().await.map_err(backend_error)?);
-        self.overlay_disk(&mut workers, &placed);
+        let workers = self.pool_workers().await.map_err(backend_error)?;
         *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
@@ -1467,6 +1694,8 @@ impl Coordinator {
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
                     id: w.id.clone(),
+                    name: w.hostname.clone(),
+                    labels: w.labels.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -1493,6 +1722,8 @@ impl Coordinator {
             }
             let want = job.request.reservation();
             let platform = job.request.platform;
+            let requires = &job.request.requires;
+            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
@@ -1500,6 +1731,7 @@ impl Coordinator {
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| carries(n))
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| {
@@ -1516,7 +1748,7 @@ impl Coordinator {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform || !want.fits(&n.total) {
+                            if n.platform != platform || !carries(n) || !want.fits(&n.total) {
                                 return None;
                             }
                             let mut held = n.held.clone();
@@ -1540,6 +1772,16 @@ impl Coordinator {
                 waiting += 1;
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a worker");
+                for n in nodes.iter().filter(|n| n.platform == platform) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
@@ -1735,23 +1977,33 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
 /// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
 /// all the answer is "wait": nodes come and go.
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
-    let eligible: Vec<&WorkerInfo> = workers.iter().filter(|w| w.eligible).collect();
-    if eligible.is_empty() {
-        return None;
-    }
+    let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
+    eligible.peek()?;
+    let eligible: Vec<&WorkerInfo> = eligible.collect();
+    let holds = |w: &&WorkerInfo, requires: &[String]| {
+        w.could_fit(&request.reservation(), request.platform, requires)
+    };
     let holds_disk = |w: &WorkerInfo| {
         request
             .disk_bytes
             .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
     };
-    let holds = |w: &&WorkerInfo| w.could_fit(&request.reservation(), request.platform);
-    if eligible.iter().any(|w| holds(w) && holds_disk(w)) {
+    if eligible
+        .iter()
+        .any(|w| holds(w, &request.requires) && holds_disk(w))
+    {
         return None;
     }
-    if eligible.iter().any(holds) {
+    if eligible.iter().any(|w| holds(w, &request.requires)) {
         return Some(format!(
             "no eligible worker has a disk budget of {}",
             format_bytes(request.disk_bytes.unwrap_or(0))
+        ));
+    }
+    if eligible.iter().any(|w| holds(w, &[])) {
+        return Some(format!(
+            "no eligible worker carries every label the job requires: {}",
+            request.requires.join(", ")
         ));
     }
     Some(format!(
