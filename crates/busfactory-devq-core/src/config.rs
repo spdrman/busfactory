@@ -191,7 +191,7 @@ pub struct JobSpec {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
-    pub platform: Platform,
+    pub platform: Option<Platform>,
     pub execution_timeout_seconds: Option<u64>,
     pub queue_timeout_seconds: Option<u64>,
     pub env: BTreeMap<String, String>,
@@ -438,7 +438,7 @@ impl DevqConfig {
                 .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
                 .unwrap_or_else(|| DEFAULT_IMAGE.into()),
             resources: ResourceRequest::parse(&cpu, &memory)?,
-            platform: spec.platform,
+            platform: spec.platform.unwrap_or_default(),
             queue_timeout_seconds: spec.queue_timeout_seconds,
             execution_timeout_seconds: spec
                 .execution_timeout_seconds
@@ -458,6 +458,10 @@ impl DevqConfig {
         };
         request.check()?;
         Ok(request)
+    }
+
+    pub fn fan_out(&self, _spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        unimplemented!()
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.

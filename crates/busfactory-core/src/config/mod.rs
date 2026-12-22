@@ -354,6 +354,8 @@ pub struct DevqRoute {
     pub pattern: String,
     /// The devq resource profile the job asks for.
     pub profile: String,
+    #[serde(default)]
+    pub platform: Option<String>,
 }
 
 /// `[tools] sandbox`: what `bash` runs inside, if anything.

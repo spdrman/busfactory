@@ -121,6 +121,8 @@ pub struct JobArgs {
     /// An approved image alias
     #[arg(long, value_name = "ALIAS")]
     pub image: Option<String>,
+    #[arg(long, value_name = "ARCH")]
+    pub platform: Option<PlatformChoice>,
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
@@ -175,6 +177,13 @@ pub struct JobArgs {
     /// The command, after `--`; it runs without a shell
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub argv: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum PlatformChoice {
+    Amd64,
+    Arm64,
+    Any,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
