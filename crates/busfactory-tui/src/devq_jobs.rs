@@ -103,40 +103,22 @@ pub(crate) fn render(buf: &mut Buffer, body: &mut Lines, jobs: &Jobs, now_ms: u6
     );
     let room = usize::from(body.left.height / 3).max(3);
     let shown = jobs.rows.len().min(room);
-    let (origin_w, profile_w) = if body.left.width >= 100 {
-        (14, 14)
-    } else {
-        (10, 10)
-    };
+    let (origin_w, profile_w) = if body.left.width >= 100 { (14, 14) } else { (10, 10) };
     let columns = |buf: &mut Buffer, row: Rect, text: [&str; 6], styles: [Style; 6]| {
         let widths = [8, 17, 5, origin_w, profile_w, 0];
         let mut x = 0u16;
         for ((w, t), s) in widths.iter().zip(text).zip(styles) {
-            let w = if *w == 0 {
-                row.width.saturating_sub(x)
-            } else {
-                *w
-            };
+            let w = if *w == 0 { row.width.saturating_sub(x) } else { *w };
             put(buf, row, x, 0, &clip(t, usize::from(w)), s);
             x = x.saturating_add(w + 1);
         }
     };
     let row = body.next();
-    columns(
-        buf,
-        row,
-        ["job", "state", "for", "origin", "profile", "command"],
-        [dim; 6],
-    );
+    columns(buf, row, ["job", "state", "for", "origin", "profile", "command"], [dim; 6]);
     for r in jobs.rows.iter().take(shown) {
         let row = body.next();
         let mut command = clean(&r.entry.argv.join(" "), 200);
-        if let Some(why) = r
-            .lost
-            .as_ref()
-            .map(|l| format!("lost: {l}"))
-            .or_else(|| r.reason.clone())
-        {
+        if let Some(why) = r.lost.as_ref().map(|l| format!("lost: {l}")).or_else(|| r.reason.clone()) {
             command = format!("{} ({})", clip(&command, 28), clean(&why, 120));
         }
         let mut styles = [fg; 6];
@@ -183,9 +165,7 @@ pub(crate) fn follow(client: Arc<dyn DevqClient>, job: JobId, updates: mpsc::Sen
                     e.code != ErrorCode::CoordinatorUnavailable || since.elapsed() >= RECONNECT
                 }
             };
-            let sent = updates
-                .send(Update::Followed(job, reply.map(Box::new)))
-                .await;
+            let sent = updates.send(Update::Followed(job, reply.map(Box::new))).await;
             if settled || sent.is_err() {
                 return;
             }

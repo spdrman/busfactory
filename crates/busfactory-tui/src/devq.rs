@@ -22,8 +22,8 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
-pub use crate::devq_detail::{Detail, JobView};
 use crate::devq_jobs::{self, Entry, Jobs};
+pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
