@@ -19,5 +19,14 @@
   ],
   "observed_at_ms": 4000,
   "backend_healthy": false,
-  "backend_error": "manager unreachable"
+  "backend_error": "manager unreachable",
+  "gone": [],
+  "pool_now": {
+    "nano_cpus": 0,
+    "memory_bytes": 0
+  },
+  "pool_peak_24h": {
+    "nano_cpus": 0,
+    "memory_bytes": 0
+  }
 }

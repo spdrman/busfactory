@@ -145,6 +145,7 @@ fn pool() -> Pool {
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
         },
         observed_at_ms: T0,
     }

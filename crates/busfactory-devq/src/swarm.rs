@@ -194,6 +194,13 @@ fn reservation(task: &Task) -> ResourceRequest {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolService {
+    pub name: String,
+    pub running: u32,
+    pub failed: Vec<String>,
+}
+
 impl SwarmBackend {
     /// Nothing is contacted until the first call, so a manager that is down at start-up only makes
     /// the pool unhealthy.
@@ -496,6 +503,10 @@ impl SwarmBackend {
                 Some((worker, why))
             })
             .collect())
+    }
+
+    pub async fn pool_services(&self) -> Result<Vec<PoolService>, BackendError> {
+        Ok(Vec::new())
     }
 
     /// Asks the image's registry, through the manager, whether the pinned image is there.

@@ -19,11 +19,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 use crate::id::{AttemptId, JobId};
 use crate::job::JobStatus;
 use crate::report::LogChunk;
+use crate::resources::ResourceRequest;
 use crate::state::JobState;
-use crate::worker::WorkerInfo;
+use crate::worker::{Availability, Platform, WorkerInfo};
 
 pub const API_VERSION: &str = "v1";
 /// The longest one wait request blocks. Longer waits are repeated requests.
@@ -135,11 +138,75 @@ pub struct ArtifactList {
     pub artifacts: Vec<ArtifactInfo>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkersResponse {
     pub workers: Vec<WorkerInfo>,
     pub observed_at_ms: u64,
     /// `false` means the list is stale or empty because the manager could not be asked.
     pub backend_healthy: bool,
     pub backend_error: Option<String>,
+    #[serde(default)]
+    pub gone: Vec<GoneNode>,
+    #[serde(default)]
+    pub pool_now: ResourceRequest,
+    #[serde(default)]
+    pub pool_peak_24h: ResourceRequest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GoneNode {
+    pub id: String,
+    pub hostname: String,
+    pub platform: Platform,
+    pub last_seen_ms: u64,
+    pub last_state: Availability,
+    pub total: ResourceRequest,
+}
+
+impl GoneNode {
+    pub fn describe(&self) -> String {
+        String::new()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Spread {
+    pub count: u32,
+    pub p50: u64,
+    pub p95: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkerUse {
+    pub id: String,
+    pub hostname: String,
+    pub capacity: ResourceRequest,
+    pub reserved: Option<ResourceRequest>,
+    pub binds_first: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PoolStatus {
+    pub observed_at_ms: u64,
+    pub queue: BTreeMap<String, u32>,
+    pub oldest_pending_age_ms: Option<u64>,
+    pub queue_wait_ms_hour: Spread,
+    pub queue_wait_ms_day: Spread,
+    pub run_time_ms_hour: Spread,
+    pub run_time_ms_day: Spread,
+    pub cancelled_before_start_day: u32,
+    pub stuck_removals: u64,
+    pub pass_duration_ms: Option<u64>,
+    pub memory_peak_percent_of_reserved_day: Spread,
+    pub workers: Vec<WorkerUse>,
+}
+
+impl PoolStatus {
+    pub fn render(&self) -> String {
+        String::new()
+    }
+
+    pub fn prometheus(&self) -> String {
+        String::new()
+    }
 }

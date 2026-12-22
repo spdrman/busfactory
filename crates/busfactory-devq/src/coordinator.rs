@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
+    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse, StageResponse,
     SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
     MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
@@ -599,6 +599,13 @@ impl Coordinator {
         }
     }
 
+    pub async fn pool_status(&self) -> PoolStatus {
+        PoolStatus {
+            observed_at_ms: self.clock.now_ms(),
+            ..PoolStatus::default()
+        }
+    }
+
     /// What the backend says now, else the last list it gave, marked unhealthy.
     pub async fn workers(&self) -> WorkersResponse {
         let (workers, backend_error) = match self.backend.workers().await {
@@ -613,6 +620,7 @@ impl Coordinator {
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: backend_error.is_none(),
             backend_error,
+            ..WorkersResponse::default()
         }
     }
 

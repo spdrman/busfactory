@@ -11,11 +11,11 @@ use busfactory_devq_core::backend::{Backend, BackendError};
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::{Availability, DevqError, ErrorCode, WorkerInfo};
+use busfactory_devq_core::{Availability, DevqError, ErrorCode, Platform, WorkerInfo};
 use serde::Serialize;
 
 use crate::client::HttpClient;
-use crate::swarm::SwarmBackend;
+use crate::swarm::{PoolService, SwarmBackend};
 
 /// How long one question may take.
 const PROBE: Duration = Duration::from_secs(15);
@@ -80,6 +80,29 @@ fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
         availability: worker.availability,
         not_taking_jobs: why,
     }
+}
+
+fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
+    let mut nodes = Vec::new();
+    let mut takers = Vec::new();
+    for worker in workers {
+        let platform = worker.platform;
+        let why = if worker.eligible {
+            Vec::new()
+        } else {
+            vec!["not eligible (run doctor on the manager for the reason)".into()]
+        };
+        let n = node(worker, why);
+        if n.not_taking_jobs.is_empty() {
+            takers.push(platform);
+        }
+        nodes.push(n);
+    }
+    (nodes, takers)
+}
+
+fn services_check(_services: &[PoolService]) -> Check {
+    check("pool services", Verdict::Ok, "")
 }
 
 async fn examine(config: &DevqConfig) -> Report {
@@ -282,5 +305,71 @@ pub fn run(config: Option<&Path>, json: bool) -> u8 {
         0
     } else {
         exit::INFRASTRUCTURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use busfactory_devq_core::ResourceRequest;
+
+    fn worker(eligible: bool, reasons: &[&str]) -> WorkerInfo {
+        WorkerInfo {
+            id: "n".into(),
+            hostname: "h".into(),
+            platform: Platform::default(),
+            eligible,
+            ineligible_reasons: reasons.iter().map(|r| r.to_string()).collect(),
+            availability: Availability::Ready,
+            total: ResourceRequest::default(),
+            reserved: None,
+            observed_at_ms: 0,
+        }
+    }
+
+    fn service(name: &str, running: u32, failed: &[&str]) -> PoolService {
+        PoolService {
+            name: name.into(),
+            running,
+            failed: failed.iter().map(|f| f.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_client_is_told_why_a_node_is_out_by_the_coordinator_597() {
+        let (nodes, takers) = from_coordinator(vec![
+            worker(false, &["no node label devq.enabled=true"]),
+            worker(true, &[]),
+        ]);
+        assert_eq!(
+            nodes[0].not_taking_jobs,
+            vec!["no node label devq.enabled=true".to_string()]
+        );
+        assert!(nodes[1].not_taking_jobs.is_empty());
+        assert_eq!(takers.len(), 1);
+    }
+
+    #[test]
+    fn pool_services_that_run_are_ok_596() {
+        let c = services_check(&[service("devq-registry", 1, &[]), service("devq-guard", 1, &[])]);
+        assert!(c.verdict == Verdict::Ok);
+        assert!(c.detail.contains("devq-registry") && c.detail.contains("devq-guard"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_pool_service_with_nothing_running_fails_and_is_named_596() {
+        let c = services_check(&[
+            service("devq-registry", 0, &["exited (2)"]),
+            service("devq-guard", 1, &[]),
+        ]);
+        assert!(c.verdict == Verdict::Fail);
+        assert!(c.detail.contains("devq-registry") && c.detail.contains("exited (2)"), "{}", c.detail);
+    }
+
+    #[test]
+    fn a_running_service_with_failed_tasks_behind_it_warns_596() {
+        let c = services_check(&[service("devq-guard", 1, &["task failed: no space left"])]);
+        assert!(c.verdict == Verdict::Warn);
+        assert!(c.detail.contains("no space left"), "{}", c.detail);
     }
 }

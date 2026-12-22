@@ -187,6 +187,7 @@ fn api_bodies() {
             observed_at_ms: 4000,
             backend_healthy: false,
             backend_error: Some("manager unreachable".into()),
+            ..WorkersResponse::default()
         },
     );
     let mut error = DevqError::new(ErrorCode::ManagerUnavailable, "manager unreachable");
@@ -227,6 +228,7 @@ fn runner_protocol_and_snapshot() {
             artifacts: vec![artifact()],
             missing_artifacts: Vec::new(),
             oom_killed: false,
+            peak_memory_bytes: None,
             message: None,
             collection_error: None,
         },
