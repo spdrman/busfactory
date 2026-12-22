@@ -75,6 +75,7 @@ async fn a_node_that_comes_back_is_no_longer_gone_597() {
 
 #[tokio::test]
 async fn every_change_in_membership_is_logged_597() {
+    logged();
     let pool = pool(&[("watched-1", size(4, 8))]);
     pool.tick().await;
     let text = logged();

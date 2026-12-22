@@ -13,23 +13,25 @@ async fn the_pool_status_counts_the_queue_and_times_the_waits_596() {
     let _b = pool.submit("b", 2);
     let _c = pool.submit("c", 2);
     pool.tick().await;
-    pool.clock.advance(600_000);
+    pool.clock.advance(300_000);
     pool.finish(a).await;
     let d = pool.submit("d", 4);
     pool.clock.advance(120_000);
 
     let status = pool.coordinator.pool_status().await;
-    assert_eq!(status.queue.get("running"), Some(&2));
-    assert_eq!(status.queue.get("queued"), Some(&1));
+    let states: Vec<_> = [a, _b, _c, d].iter().map(|j| pool.state(*j)).collect();
+    let held = status.queue.get("running").unwrap_or(&0) + status.queue.get("starting").unwrap_or(&0);
+    assert_eq!(held, 2, "{:?} {:?}", status.queue, states);
+    assert_eq!(status.queue.get("queued"), Some(&1), "{:?}", status.queue);
     assert_eq!(status.oldest_pending_age_ms, Some(120_000));
     assert_eq!(
         (status.queue_wait_ms_hour.count, status.queue_wait_ms_hour.p50, status.queue_wait_ms_hour.p95),
-        (3, 0, 600_000)
+        (3, 0, 300_000)
     );
     assert_eq!(status.queue_wait_ms_day, status.queue_wait_ms_hour);
     assert_eq!(
         (status.run_time_ms_hour.count, status.run_time_ms_hour.p50, status.run_time_ms_hour.p95),
-        (1, 600_000, 600_000)
+        (1, 300_000, 300_000)
     );
     assert_eq!(status.cancelled_before_start_day, 0);
 

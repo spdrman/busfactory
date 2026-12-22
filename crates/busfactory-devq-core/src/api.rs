@@ -247,7 +247,7 @@ impl PoolStatus {
         let mut lines = vec![
             format!("{:<15} {queue}", "queue"),
             format!(
-                "{:<15} {}",
+                "{} {}",
                 "oldest pending",
                 self.oldest_pending_age_ms
                     .map_or_else(|| "none".to_string(), span)

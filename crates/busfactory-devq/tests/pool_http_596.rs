@@ -86,6 +86,7 @@ async fn metrics_are_prometheus_text_for_operators_only_596() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_request_is_logged_with_what_was_wrong_596() {
+    logged();
     let pool = pool(&[("w1", size(4, 8))]);
     let address = pool.serve().await;
     let reply = send(address, "POST", "/v1/jobs", "alice", "{\"nonsense_field_596\": 1}").await;
