@@ -57,6 +57,7 @@ pub struct HostReport {
     pub memory_bytes: Option<u64>,
     pub docker_version: Option<String>,
     pub docker_supported: Option<bool>,
+    pub docker_root_dir: Option<String>,
     pub daemon: Option<Daemon>,
     pub runtime: Option<Runtime>,
     pub swarm: Option<SwarmRole>,
@@ -138,6 +139,10 @@ fn major(version: &str) -> Option<u32> {
 
 fn describe(report: &mut HostReport, info: &Value) {
     let text = |key: &str| info.get(key).and_then(Value::as_str).unwrap_or_default();
+    report.docker_root_dir = info
+        .get("DockerRootDir")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     report.cpus = info.get("NCPU").and_then(Value::as_u64).map(|n| n as u32);
     report.memory_bytes = info.get("MemTotal").and_then(Value::as_u64);
     let version = text("ServerVersion");
@@ -201,6 +206,7 @@ pub async fn probe_host(shell: &dyn HostShell, host: &HostSpec) -> HostReport {
         memory_bytes: None,
         docker_version: None,
         docker_supported: None,
+        docker_root_dir: None,
         daemon: None,
         runtime: None,
         swarm: None,

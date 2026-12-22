@@ -20,3 +20,4 @@ pub mod server;
 mod store;
 pub mod swarm;
 mod tuning;
+pub mod trust;
