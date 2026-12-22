@@ -209,6 +209,8 @@ pub struct Image {
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
