@@ -358,6 +358,8 @@ fn cpu_text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     })
 }
 
+pub const RETRY_BRAKE_REASON: &str = "held back by the pool's limit of";
+
 /// A job as a person or an agent describes it, before the profile is applied.
 #[derive(Clone, Debug, Default)]
 pub struct JobSpec {

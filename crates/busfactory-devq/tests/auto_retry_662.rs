@@ -6,6 +6,9 @@ use busfactory_devq_core::backend::{service_name, TaskState, MAX_ATTEMPTS};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, Limits};
 use busfactory_devq_core::fake::FakeBackend;
+#[path = "common/runner_rig.rs"]
+mod rig;
+
 use busfactory_devq_core::{ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
@@ -244,4 +247,70 @@ async fn a_manual_retry_does_not_use_the_automatic_budget() {
 #[test]
 fn the_manual_attempt_ceiling_is_fifty() {
     assert_eq!(MAX_ATTEMPTS, 50);
+}
+
+impl Pool {
+    async fn run_past_its_execution_timeout(&self, job: JobId) {
+        self.tick().await;
+        self.tick().await;
+        self.wait_out(601_000).await;
+        self.tick().await;
+    }
+}
+
+#[tokio::test]
+async fn an_execution_timeout_is_retried_only_when_the_job_asked_for_it() {
+    let pool = pool(quiet());
+    let mut asked = request("asked", 2);
+    asked.retry_on_timeout = true;
+    let asked = pool.coordinator.submit(&alice(), &asked).unwrap().job_id;
+    let plain = pool.submit("plain", 2);
+    pool.run_past_its_execution_timeout(asked).await;
+    let retried = pool.status(asked);
+    assert_eq!(retried.attempt.number, 2);
+    assert_eq!(retried.state, JobState::Queued);
+    let left = pool.status(plain);
+    assert_eq!(left.attempt.number, 1);
+    assert_eq!(left.state, JobState::TimedOut);
+}
+
+#[tokio::test]
+async fn a_start_timeout_requeue_is_not_an_automatic_retry() {
+    let pool = pool(quiet());
+    let mut asked = request("asked", 2);
+    asked.retry_on_timeout = true;
+    let job = pool.coordinator.submit(&alice(), &asked).unwrap().job_id;
+    pool.tick().await;
+    pool.backend
+        .set_task(&service_name("local", job, 1), TaskState::Starting, None);
+    pool.tick().await;
+    pool.wait_out(601_000).await;
+    pool.tick().await;
+    pool.tick().await;
+    assert_eq!(pool.status(job).attempt.number, 2);
+}
+
+#[tokio::test]
+async fn a_failed_command_is_never_retried() {
+    let rig = rig::rig().await;
+    let mut asked = rig::request("failing", &[]);
+    asked.retries = 2;
+    asked.retry_on_timeout = true;
+    let a = rig.start(asked).await;
+    rig.report(&a, &a.exited(&rig, 7)).await;
+    rig.finish(&a, 7).await;
+    rig.clock.advance(10 * 60_000);
+    rig.tick().await;
+    let status = rig.status(a.job);
+    assert_eq!(status.state, JobState::Failed);
+    assert_eq!(status.attempt.number, 1);
+}
+
+#[tokio::test]
+async fn a_retry_says_why_it_exists_in_the_status() {
+    let pool = pool(quiet());
+    let job = pool.submit("a", 2);
+    pool.lose(job).await;
+    let reason = pool.status(job).reason.unwrap_or_default();
+    assert!(reason.contains("automatic retry after infrastructure_failed"), "{reason}");
 }

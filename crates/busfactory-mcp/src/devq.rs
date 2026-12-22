@@ -81,6 +81,7 @@ fn input_schema(tool: &str) -> Value {
                 "requires": strings,
                 "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the job waits for a worker with that many free." },
                 "retries": { "type": "integer", "minimum": 0, "maximum": 5, "default": 0, "description": "How many times the pool may run the job again by itself when the pool, not the command, ended it. The pool refuses more than its limit." },
+                "retry_on": { "type": "string", "enum": ["timed_out"], "description": "Also retry after an execution timeout. Without it only an ending caused by the pool is retried." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
             }),
@@ -396,6 +397,7 @@ async fn answer(
                     "requires",
                     "gpus",
                     "retries",
+                    "retry_on",
                     "artifacts",
                     "required_artifacts",
                     "idempotency_key",
@@ -443,6 +445,11 @@ async fn answer(
                         .as_u64()
                         .and_then(|n| u32::try_from(n).ok())
                         .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
+                },
+                retry_on_timeout: match string(name, m, "retry_on")? {
+                    None => false,
+                    Some("timed_out") => true,
+                    Some(_) => return Err(bad(format!("{name}: retry_on can only be timed_out")).into()),
                 },
                 retries: match m.get("retries") {
                     None => None,

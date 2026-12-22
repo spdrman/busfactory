@@ -21,7 +21,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -454,6 +454,10 @@ impl Coordinator {
         let now = int(self.clock.now_ms());
         let started = matches!(next, JobState::Running | JobState::Collecting).then_some(now);
         let finished = next.is_terminal().then_some(now);
+        let ran_out = change
+            .outcome
+            .as_ref()
+            .is_some_and(|o| o.error_code == Some(ErrorCode::ExecutionTimeout));
         let outcome = change
             .outcome
             .map(|o| serde_json::to_string(&o))
@@ -488,7 +492,7 @@ impl Coordinator {
                 r.get(0)
             })
             .map_err(internal)?;
-        if moves && matches!(next, JobState::InfrastructureFailed | JobState::TimedOut) {
+        if moves && (next == JobState::InfrastructureFailed || next == JobState::TimedOut) {
             self.retry_automatically(db, &id, next)?;
         }
         self.touch(job.parse::<JobId>()?);
@@ -555,7 +559,7 @@ impl Coordinator {
                 .map_or(now, |oldest| oldest + AUTO_RETRY_WINDOW_MS);
             not_before = not_before.max(frees);
             reason.push_str(&format!(
-                "; held back by the pool's limit of {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
+                "; {RETRY_BRAKE_REASON} {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
             ));
         }
         let next = self.insert_attempt(db, job.parse()?, number + 1)?;
@@ -565,10 +569,16 @@ impl Coordinator {
         )
         .map_err(internal)?;
         db.execute(
+            "UPDATE events SET reason = ?2 WHERE attempt_id = ?1 AND state = 'queued'",
+            params![next.to_string(), reason],
+        )
+        .map_err(internal)?;
+        db.execute(
             "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
             [&job, &next.to_string()],
         )
         .map_err(internal)?;
+        tracing::info!(job = %job, attempt = number + 1, "{reason}");
         self.wake.notify_one();
         Ok(())
     }
