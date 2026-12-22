@@ -58,6 +58,9 @@ const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const HEARTBEAT_EVERY_MS: u64 = 60_000;
 const STALLED_PASSES: usize = 3;
 const STALL_MS: u64 = 5_000;
+const SLOW_PASSES_MINUTES: u64 = 5;
+
+type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
 
 
 
@@ -73,7 +76,7 @@ pub struct Coordinator {
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     pending_removals: Mutex<Vec<String>>,
-    over_budget: Mutex<Option<(u64, Option<(Phase, u64)>)>>,
+    over_budget: Mutex<OverBudget>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
     activity: AtomicU64,
     live: Mutex<HashMap<JobId, u64>>,
@@ -423,7 +426,30 @@ impl Coordinator {
             .then(|| format!("held: control plane degraded ({})", causes.join(", ")))
     }
 
-    pub(crate) fn track_budget(&self, _duration_ms: u64, _slowest: Option<(Phase, u64)>) {}
+    fn track_budget(&self, duration_ms: u64, slowest: Option<(Phase, u64)>) {
+        let mut over = lock(&self.over_budget);
+        if duration_ms < self.config.limits.pass_budget_ms {
+            *over = None;
+            return;
+        }
+        let since = over.map_or(self.clock.now_ms(), |(since, _)| since);
+        *over = Some((since, slowest));
+    }
+
+    fn slow_passes(&self) -> Option<String> {
+        let (since, slowest) = (*lock(&self.over_budget))?;
+        let minutes = self.clock.now_ms().saturating_sub(since) / 60_000;
+        if minutes < SLOW_PASSES_MINUTES {
+            return None;
+        }
+        let phase = slowest.map_or(String::new(), |(phase, ms)| {
+            format!("; the slowest phase was {} ({ms} ms)", format!("{phase:?}").to_lowercase())
+        });
+        Some(format!(
+            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes{phase}",
+            self.config.limits.pass_budget_ms
+        ))
+    }
 
     pub(crate) fn note_pass(&self, duration_ms: u64) {
         let mut recent = lock(&self.recent_passes_ms);
@@ -716,7 +742,7 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
-        response.slow_passes = None;
+        response.slow_passes = self.slow_passes();
         Ok(response)
     }
 
@@ -1464,6 +1490,7 @@ impl Coordinator {
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
         self.note_pass(duration_ms);
+        self.track_budget(duration_ms, budget::slowest(&timings));
         let backend_calls = self.backend.calls().saturating_sub(calls);
         let journal_ms = self
             .journal_micros
