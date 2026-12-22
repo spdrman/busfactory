@@ -70,6 +70,26 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub backup: Option<Backup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
 }
 
 impl Default for Server {
@@ -82,6 +102,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            backup: None,
         }
     }
 }

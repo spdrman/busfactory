@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use busfactory_devq_core::config::Backup;
 use busfactory_devq_core::{DevqError, ErrorCode};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -225,6 +226,93 @@ pub fn overdue(
     late
 }
 
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub last_backup_ms: Option<u64>,
+    pub last_drill_ms: Option<u64>,
+    pub last_drill_ok: Option<bool>,
+    pub last_passing_drill_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub what: String,
+    pub argv: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failover {
+    pub target_host: String,
+    pub old_host: Option<String>,
+    pub unit: String,
+    pub state_dir: String,
+    pub restore_dir: String,
+    pub new_url: String,
+    pub pointer_file: Option<String>,
+}
+
+pub fn restore(backup: &Path, state_dir: &Path) -> Result<DrillReport, DevqError> {
+    let _ = (backup, state_dir);
+    todo!()
+}
+
+pub fn status(to: &Path) -> Status {
+    let _ = to;
+    todo!()
+}
+
+pub fn latest(to: &Path) -> Option<std::path::PathBuf> {
+    let _ = to;
+    todo!()
+}
+
+pub fn record_drill(to: &Path, at_ms: u64, result: &Result<DrillReport, DevqError>) -> Result<(), DevqError> {
+    let _ = (to, at_ms, result);
+    todo!()
+}
+
+pub fn drill_container_args(image: &str, backup: &Path) -> Vec<String> {
+    let _ = (image, backup);
+    todo!()
+}
+
+pub fn cycle(
+    state_dir: &Path,
+    settings: &Backup,
+    pool: &str,
+    now_ms: u64,
+    docker: &dyn Fn(&[String]) -> Result<String, String>,
+) -> Result<CycleReport, DevqError> {
+    let _ = (state_dir, settings, pool, now_ms, docker);
+    todo!()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CycleReport {
+    pub backup: String,
+    pub pruned: Vec<String>,
+    pub drilled: Option<bool>,
+}
+
+pub fn health(settings: &Backup, now_ms: u64) -> Vec<String> {
+    let _ = (settings, now_ms);
+    todo!()
+}
+
+pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
+    let _ = (plan, backup);
+    todo!()
+}
+
+pub fn run_steps(
+    steps: &[Step],
+    run: &dyn Fn(&[String]) -> Result<String, String>,
+) -> Result<Vec<String>, String> {
+    let _ = (steps, run);
+    todo!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,5 +489,205 @@ mod tests {
         let old_drill = overdue(now, Some(now - 1000), every, Some(now - 8 * day));
         assert_eq!(old_drill.len(), 1);
         assert!(old_drill[0].contains("drill"));
+    }
+
+    fn settings(to: &Path) -> Backup {
+        Backup {
+            to: to.to_path_buf(),
+            every: "15m".into(),
+            keep: 2,
+            drill_image: None,
+        }
+    }
+
+    fn quiet(_: &[String]) -> Result<String, String> {
+        Ok(String::new())
+    }
+
+    #[test]
+    fn a_restore_puts_the_backup_in_place_and_sets_the_old_files_aside() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("state");
+        let _db = state(&live);
+        let target = root.path().join("copies").join(dir_name(20_000));
+        take(&live, &target, POOL, 20_000).unwrap();
+
+        let fresh = root.path().join("fresh");
+        let report = restore(&target, &fresh).unwrap();
+        assert_eq!(report.job_count, 3);
+        assert!(fresh.join("runner.key").exists());
+        let db = store::open(&fresh.join("journal.sqlite"), POOL).unwrap();
+        let jobs: i64 = db.query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
+        assert_eq!(jobs, 3);
+        drop(db);
+
+        restore(&target, &fresh).unwrap();
+        assert!(fresh.join("journal.sqlite.superseded").exists());
+        assert!(fresh.join("runner.key.superseded").exists());
+    }
+
+    #[test]
+    fn a_restore_refuses_a_damaged_backup_and_touches_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("state");
+        let _db = state(&live);
+        let target = root.path().join("copies").join(dir_name(21_000));
+        take(&live, &target, POOL, 21_000).unwrap();
+        std::fs::write(target.join("runner.key"), b"tampered").unwrap();
+        let fresh = root.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::write(fresh.join("runner.key"), b"mine").unwrap();
+        assert!(restore(&target, &fresh).is_err());
+        assert_eq!(std::fs::read(fresh.join("runner.key")).unwrap(), b"mine");
+        assert!(!fresh.join("runner.key.superseded").exists());
+    }
+
+    #[test]
+    fn the_status_reads_the_newest_backup_and_the_last_drill_results() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(status(root.path()), Status::default());
+        for ms in [1_000u64, 5_000, 3_000] {
+            std::fs::create_dir_all(root.path().join(dir_name(ms))).unwrap();
+        }
+        assert_eq!(status(root.path()).last_backup_ms, Some(5_000));
+        assert_eq!(latest(root.path()).unwrap(), root.path().join(dir_name(5_000)));
+
+        let ok = Ok(DrillReport { job_count: 1, files_checked: 1 });
+        record_drill(root.path(), 6_000, &ok).unwrap();
+        let bad: Result<DrillReport, DevqError> = Err(DevqError::new(ErrorCode::Internal, "digest"));
+        record_drill(root.path(), 9_000, &bad).unwrap();
+        let s = status(root.path());
+        assert_eq!(s.last_drill_ms, Some(9_000));
+        assert_eq!(s.last_drill_ok, Some(false));
+        assert_eq!(s.last_passing_drill_ms, Some(6_000));
+    }
+
+    #[test]
+    fn the_drill_container_has_no_socket_no_network_and_a_read_only_backup() {
+        let args = drill_container_args("busfactory-devq:1", Path::new("/mnt/copies/backup-1"));
+        assert_eq!(args[0], "run");
+        assert!(args.contains(&"--rm".to_string()));
+        let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
+        assert_eq!(args[at("--network") + 1], "none");
+        assert!(args.contains(&"--read-only".to_string()));
+        let mounts: Vec<&String> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.as_str() == "-v")
+            .map(|(i, _)| &args[i + 1])
+            .collect();
+        assert_eq!(mounts, ["/mnt/copies/backup-1:/backup:ro"]);
+        assert!(args.iter().all(|a| !a.contains("docker.sock")));
+        let image = args.iter().position(|a| a == "busfactory-devq:1").unwrap();
+        assert_eq!(&args[image + 1..], ["busfactory", "--devq", "backup-drill", "/backup", "--scratch", "/scratch"]);
+        assert!(args.contains(&"--tmpfs".to_string()));
+    }
+
+    #[test]
+    fn a_cycle_backs_up_prunes_and_drills_in_process_without_an_image() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("state");
+        let _db = state(&live);
+        let to = root.path().join("copies");
+        let s = settings(&to);
+        let first = cycle(&live, &s, POOL, 1_000, &quiet).unwrap();
+        assert_eq!(first.backup, dir_name(1_000));
+        assert_eq!(first.drilled, Some(true));
+        cycle(&live, &s, POOL, 1_000 + 900_000, &quiet).unwrap();
+        let third = cycle(&live, &s, POOL, 1_000 + 1_800_000, &quiet).unwrap();
+        assert_eq!(third.pruned, [dir_name(1_000)]);
+        assert_eq!(third.drilled, None);
+        let st = status(&to);
+        assert_eq!(st.last_backup_ms, Some(1_000 + 1_800_000));
+        assert_eq!(st.last_passing_drill_ms, Some(1_000));
+        let daily = cycle(&live, &s, POOL, 1_000 + 86_400_000 + 1, &quiet).unwrap();
+        assert_eq!(daily.drilled, Some(true));
+    }
+
+    #[test]
+    fn a_cycle_with_an_image_drills_in_a_container_and_records_a_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("state");
+        let _db = state(&live);
+        let mut s = settings(&root.path().join("copies"));
+        s.drill_image = Some("busfactory-devq:1".into());
+        let failing = |args: &[String]| -> Result<String, String> {
+            assert!(args.contains(&"busfactory-devq:1".to_string()));
+            Err("the drill said no".into())
+        };
+        let report = cycle(&live, &s, POOL, 2_000, &failing).unwrap();
+        assert_eq!(report.drilled, Some(false));
+        let st = status(&s.to);
+        assert_eq!(st.last_drill_ok, Some(false));
+        assert_eq!(st.last_passing_drill_ms, None);
+    }
+
+    #[test]
+    fn the_failover_plan_lists_every_step_in_order_and_dry_run_runs_none() {
+        let plan = Failover {
+            target_host: "mars".into(),
+            old_host: Some("higara".into()),
+            unit: "devq".into(),
+            state_dir: "/var/lib/devq/state".into(),
+            restore_dir: "/var/lib/devq/restore".into(),
+            new_url: "https://mars:8787".into(),
+            pointer_file: Some("/srv/devq/coordinator.url".into()),
+        };
+        let steps = failover_plan(&plan, Path::new("/mnt/copies/backup-7"));
+        let whats: Vec<&str> = steps.iter().map(|s| s.what.as_str()).collect();
+        assert_eq!(
+            whats,
+            [
+                "verify the latest backup restores",
+                "stop the old coordinator",
+                "copy the backup to the target",
+                "restore it into the state directory",
+                "start the coordinator on the target",
+                "publish the new coordinator address",
+            ]
+        );
+        assert_eq!(steps[0].argv, ["busfactory", "--devq", "backup-drill", "/mnt/copies/backup-7"]);
+        assert!(steps[1].argv.contains(&"higara".to_string()) && steps[1].argv.contains(&"stop".to_string()));
+        assert!(steps[2].argv.iter().any(|a| a == "mars:/var/lib/devq/restore/"));
+        assert!(steps[3].argv.contains(&"backup-restore".to_string()));
+        assert!(steps[5].argv.iter().any(|a| a.contains("https://mars:8787") && a.contains("coordinator.url")));
+
+        let bare = Failover { old_host: None, pointer_file: None, ..plan };
+        let whats: Vec<String> = failover_plan(&bare, Path::new("/b")).into_iter().map(|s| s.what).collect();
+        assert_eq!(whats.len(), 4);
+        assert!(!whats.iter().any(|w| w.contains("stop") || w.contains("publish")));
+    }
+
+    #[test]
+    fn steps_stop_at_the_first_failure() {
+        let steps: Vec<Step> = ["a", "b", "c"]
+            .iter()
+            .map(|n| Step { what: n.to_string(), argv: vec![n.to_string()] })
+            .collect();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let run = |argv: &[String]| -> Result<String, String> {
+            seen.borrow_mut().push(argv[0].clone());
+            if argv[0] == "b" { Err("boom".into()) } else { Ok("fine".into()) }
+        };
+        let err = run_steps(&steps, &run).unwrap_err();
+        assert!(err.contains("b") && err.contains("boom"));
+        assert_eq!(*seen.borrow(), ["a", "b"]);
+        let seen2 = std::cell::RefCell::new(0);
+        let ok = |_: &[String]| -> Result<String, String> { *seen2.borrow_mut() += 1; Ok("x".into()) };
+        assert_eq!(run_steps(&steps, &ok).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn doctor_reads_the_backup_directory_for_overdue_work() {
+        let root = tempfile::tempdir().unwrap();
+        let s = settings(root.path());
+        assert_eq!(health(&s, 1_000_000).len(), 2);
+        std::fs::create_dir_all(root.path().join(dir_name(900_000))).unwrap();
+        let ok = Ok(DrillReport { job_count: 1, files_checked: 1 });
+        record_drill(root.path(), 950_000, &ok).unwrap();
+        assert!(health(&s, 1_000_000).is_empty());
+        let late = health(&s, 900_000 + 1_900_000);
+        assert_eq!(late.len(), 1);
+        assert!(late[0].contains("backup"));
     }
 }
