@@ -21,12 +21,12 @@ use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
+    Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
     ResourceRequest,
 };
 use serde::Serialize;
 
-use crate::cli::{Action, ArtifactsAction, JobArgs};
+use crate::cli::{Action, ArtifactsAction, JobArgs, PlatformChoice};
 use crate::client::{download_artifact, HttpClient};
 use crate::register;
 
@@ -383,8 +383,12 @@ async fn act(
                 waited = wait_many(client, &jobs, !any, limit) => waited.map(waited_out),
             };
         }
-        Action::Cancel { job } => {
-            let reply = client.cancel(job).await?;
+        Action::Cancel { job, force } => {
+            let reply = if force {
+                client.force_cancel(job).await?
+            } else {
+                client.cancel(job).await?
+            };
             if json {
                 say_json(&reply);
             } else {
@@ -444,7 +448,16 @@ async fn act(
                 ));
             }
         }
-        Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Serve
+        | Action::Tune
+        | Action::LabHost { .. }
+        | Action::DiskProbe { .. }
+        | Action::BackupDrill { .. }
+        | Action::BackupRestore { .. }
+        | Action::BackupStatus
+        | Action::Failover { .. } => {
+            return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
+        }
         Action::Probe { .. } => {
             return Err(DevqError::new(
                 ErrorCode::Internal,
@@ -728,6 +741,21 @@ async fn send(
     config: &DevqConfig,
     client: &dyn DevqClient,
 ) -> Result<(SubmitResponse, String), DevqError> {
+    if job.platform == Some(PlatformChoice::Any) {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            "--platform any needs run: it follows the first job to finish",
+        ));
+    }
+    let (mut replies, shown) = send_all(job, config, client).await?;
+    Ok((replies.remove(0), shown))
+}
+
+async fn send_all(
+    job: JobArgs,
+    config: &DevqConfig,
+    client: &dyn DevqClient,
+) -> Result<(Vec<SubmitResponse>, String), DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -781,14 +809,20 @@ async fn send(
         .and_then(Path::to_str)
         .map(str::to_string);
     let pattern = |required| move |glob| ArtifactPattern { glob, required };
+    let any = job.platform == Some(PlatformChoice::Any);
+    let platform = match job.platform {
+        Some(PlatformChoice::Amd64) => Some(Platform { arch: Arch::Amd64 }),
+        Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
+        _ => None,
+    };
     // Checked before anything is packed, so a typo costs nothing.
-    let mut request = config.request(JobSpec {
+    let spec = JobSpec {
         argv: job.argv,
         profile: job.profile,
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
-        platform: job.platform.map(|arch| Platform { arch }),
+        platform,
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
@@ -805,31 +839,92 @@ async fn send(
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()
-    })?;
+    };
+    let mut requests = if any {
+        config.fan_out(spec)?
+    } else {
+        vec![config.request(spec)?]
+    };
     if let Ok(pool) = client.images().await {
-        if !pool.images.contains_key(&request.image) {
-            return Err(unknown_image_alias(&request.image, &pool.images));
+        for request in &requests {
+            if !pool.images.contains_key(&request.image) {
+                return Err(unknown_image_alias(&request.image, &pool.images));
+            }
         }
     }
+    if let Some(said) = root
+        .as_deref()
+        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &requests[0].image, root))
+    {
+        eprintln!("devq: warning: {said}");
+    }
     match root {
-        Some(root) => request.snapshot = Some(stage_workspace(client, config, root).await?),
+        Some(root) => {
+            let digest = stage_workspace(client, config, root).await?;
+            for request in &mut requests {
+                request.snapshot = Some(digest.clone());
+            }
+        }
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
         ),
     }
     for (name, tree) in extras {
         let digest = stage_workspace(client, config, tree).await?;
-        request.extra_snapshots.insert(name, digest);
-    }
-    let reply = client.submit(&request).await.inspect_err(|e| {
-        if e.code == ErrorCode::CoordinatorUnavailable {
-            eprintln!(
-                "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
-                request.idempotency_key
-            );
+        for request in &mut requests {
+            request.extra_snapshots.insert(name.clone(), digest.clone());
         }
-    })?;
-    Ok((reply, shown))
+    }
+    let mut replies = Vec::new();
+    for request in &requests {
+        let reply = client.submit(request).await.inspect_err(|e| {
+            if e.code == ErrorCode::CoordinatorUnavailable {
+                eprintln!(
+                    "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
+                    request.idempotency_key
+                );
+            }
+        })?;
+        replies.push(reply);
+    }
+    Ok((replies, shown))
+}
+
+async fn first_finished(
+    client: &dyn DevqClient,
+    mut pending: Vec<SubmitResponse>,
+) -> Result<SubmitResponse, DevqError> {
+    let ids: Vec<String> = pending.iter().map(|r| r.job_id.to_string()).collect();
+    eprintln!(
+        "devq: one job per architecture, the first to succeed wins: {}",
+        ids.join(" ")
+    );
+    let mut failed: Vec<SubmitResponse> = Vec::new();
+    loop {
+        let round = tokio::time::Instant::now();
+        let mut at = 0;
+        while at < pending.len() {
+            let waited = client.wait(pending[at].job_id, 300).await?;
+            if !waited.terminal {
+                at += 1;
+                continue;
+            }
+            let done = pending.remove(at);
+            if waited.job.state == JobState::Succeeded {
+                for other in &pending {
+                    let _ = client.cancel(other.job_id).await;
+                }
+                return Ok(done);
+            }
+            failed.push(done);
+        }
+        if pending.is_empty() {
+            return Ok(failed.remove(0));
+        }
+        if round.elapsed() < Duration::from_millis(200) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
 }
 
 /// Where a log page goes.
@@ -946,7 +1041,12 @@ async fn run_job(
         Ok(pending) => pending,
         Err(code) => return Ok(code),
     };
-    let (reply, workspace) = send(job, config, client).await?;
+    let (mut replies, workspace) = send_all(job, config, client).await?;
+    let reply = if replies.len() > 1 {
+        first_finished(client, replies).await?
+    } else {
+        replies.remove(0)
+    };
     let id = reply.job_id;
     let registered = match pending.after(&reply, &workspace) {
         Ok(registered) => registered,

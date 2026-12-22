@@ -140,6 +140,7 @@ pub struct RetryResponse {
     pub job_id: JobId,
     pub attempt_id: AttemptId,
     pub attempt_number: u32,
+    pub previous_attempt_id: AttemptId,
     pub previous_outcome_unknown: bool,
 }
 

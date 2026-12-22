@@ -57,6 +57,7 @@ impl Default for FakeClient {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
                 platform: Default::default(),
+                toolchains: Vec::new(),
             },
         );
         Self::new(config)
@@ -390,6 +391,10 @@ impl DevqClient for FakeClient {
         })
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel(job).await
+    }
+
     async fn retry(
         &self,
         job: JobId,
@@ -418,6 +423,7 @@ impl DevqClient for FakeClient {
                 job_id: job,
                 attempt_id: attempt.id,
                 attempt_number: attempt.number,
+                previous_attempt_id: status.attempt.id,
                 previous_outcome_unknown: unknown,
             };
             j.status.attempt = attempt;

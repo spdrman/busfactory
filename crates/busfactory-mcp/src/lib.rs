@@ -10,6 +10,7 @@ mod cli_read;
 mod cmd;
 mod confirm;
 mod devq;
+mod hosts;
 mod limits;
 pub mod prompts;
 mod read;
@@ -41,6 +42,7 @@ use audit::AuditLog;
 use confirm::Confirm;
 pub use confirm::ConfirmConfig;
 pub use devq::{Devq, Stage, DEVQ_LOG_MAX_BYTES};
+pub use hosts::SshShell;
 pub use limits::{
     RateLimiter, CALLS_PER_MINUTE, MAX_ARGS_BYTES, RUNS_PER_MINUTE, SESSION_CHANGES_PER_MINUTE,
     SESSION_TEXT_MAX, WRITES_PER_MINUTE,
@@ -241,6 +243,7 @@ pub struct Server {
     devq: Option<devq::Devq>,
     /// Why `--devq` has no pool (#493).
     devq_off: Option<String>,
+    host_shell: Option<Arc<dyn busfactory_devq_core::probe::HostShell>>,
     /// The binary the command tools start (#473).
     commands: Option<PathBuf>,
     /// The token of the step this server handed its client and has no result for yet (#322).
@@ -312,6 +315,7 @@ impl Server {
             client_name: None,
             devq: None,
             devq_off: None,
+            host_shell: None,
             commands: None,
             session_limiter: Mutex::new(RateLimiter::new(
                 SESSION_CHANGES_PER_MINUTE,
@@ -896,7 +900,13 @@ pub fn serve_stdio(server: Server) -> Result<(), String> {
 }
 
 /// The tools a set of flags lists, in the epic's table order. A tool that is off is not listed.
-pub(crate) fn listing(caps: &Caps, session: bool, devq: bool, changeable: bool) -> Vec<Tool> {
+pub(crate) fn listing(
+    caps: &Caps,
+    session: bool,
+    devq: bool,
+    hosts: bool,
+    changeable: bool,
+) -> Vec<Tool> {
     let item = json!({
         "type": "object",
         "properties": {
@@ -948,6 +958,9 @@ pub(crate) fn listing(caps: &Caps, session: bool, devq: bool, changeable: bool) 
     }
     if devq {
         tools.extend(devq::tools(caps.devq_control));
+        if hosts {
+            tools.push(hosts::tool());
+        }
     }
     tools.extend(cmd::tools(|cap| caps.on(cap)));
     if caps.tools {

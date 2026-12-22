@@ -12,6 +12,15 @@ pub enum Arch {
     Arm64,
 }
 
+impl Arch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Arch::Amd64 => "amd64",
+            Arch::Arm64 => "arm64",
+        }
+    }
+}
+
 impl std::str::FromStr for Arch {
     type Err = String;
 

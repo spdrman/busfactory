@@ -17,7 +17,7 @@ use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PID
 use crate::resources::{
     format_bytes, format_cpu, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
-use crate::worker::{NodeLoad, Platform, WorkerInfo};
+use crate::worker::{Arch, NodeLoad, Platform, WorkerInfo};
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
 /// The image alias used when neither a flag nor a profile names one.
@@ -50,6 +50,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
     pub max_memory_overcommit: f64,
@@ -77,6 +78,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
             max_memory_overcommit: 1.0,
@@ -103,6 +105,10 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub backup: Option<Backup>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -113,6 +119,33 @@ pub struct Reserve {
     pub memory: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
+}
+
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -123,6 +156,10 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            backup: None,
+            report_wait_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
             reserve: None,
         }
     }
@@ -164,6 +201,9 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
+    pub start_timeout_seconds: u64,
+    pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -180,6 +220,9 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
+            start_timeout_seconds: 600,
+            prepull_images: true,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -200,6 +243,8 @@ pub struct Profile {
     #[serde(default)]
     pub image: Option<String>,
     #[serde(default)]
+    pub caches: Vec<String>,
+    #[serde(default)]
     pub requires: Vec<String>,
 }
 
@@ -209,6 +254,8 @@ pub struct Image {
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
 }
 
 pub fn unknown_image_alias(alias: &str, approved: &BTreeMap<String, Image>) -> DevqError {
@@ -382,6 +429,17 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
+        }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
             return Err(invalid(
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
@@ -427,6 +485,8 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
+            || self.limits.start_timeout_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0
@@ -474,6 +534,16 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
             if let Some(reserve) = &profile.reserve_memory {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
@@ -522,6 +592,7 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                caches: Vec::new(),
                 requires: Vec::new(),
             })
             .ok_or_else(|| {
@@ -663,6 +734,39 @@ impl DevqConfig {
         Ok(request)
     }
 
+    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
+        let key = spec.idempotency_key.clone();
+        let first = self.request(spec)?;
+        let family = first.image.clone();
+        let mut found: Vec<(String, Platform)> = Vec::new();
+        for arch in [Arch::Amd64, Arch::Arm64] {
+            let suffixed = format!("{family}-{}", arch.as_str());
+            let alias = [suffixed, family.clone()]
+                .into_iter()
+                .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
+            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
+                found.push((alias, Platform { arch }));
+            }
+        }
+        if found.len() < 2 {
+            return Ok(vec![first]);
+        }
+        found
+            .into_iter()
+            .map(|(image, platform)| {
+                let mut request = first.clone();
+                request.image = image;
+                request.platform = platform;
+                request.idempotency_key = match &key {
+                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
+                    None => JobId::new().to_string(),
+                };
+                request.check()?;
+                Ok(request)
+            })
+            .collect()
+    }
+
     /// The coordinator's admission check; returns the approved image the alias names.
     pub fn admit(&self, request: &JobRequest) -> Result<&Image, DevqError> {
         request.check()?;
@@ -674,8 +778,12 @@ impl DevqConfig {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "image {:?} is built for {:?}, the job asks for {:?}",
-                    request.image, image.platform.arch, request.platform.arch
+                    "image {:?} is built for {}, the job asks for {}: pass --platform {} or use an image built for {}",
+                    request.image,
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str(),
+                    image.platform.arch.as_str(),
+                    request.platform.arch.as_str()
                 ),
             ));
         }

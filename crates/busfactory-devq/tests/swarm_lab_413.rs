@@ -8,12 +8,12 @@ use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::swarm::SwarmBackend;
 use busfactory_devq_core::backend::{
-    Backend, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec, TaskState,
+    Backend, BackendErrorKind, PendingReason, Pull, ServiceObservation, ServiceSpec, TaskState,
 };
 use busfactory_devq_core::clock::SystemClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::{
-    AttemptId, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
+    Arch, AttemptId, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
 };
 use serde_json::json;
 
@@ -22,6 +22,15 @@ const WAIT: Duration = Duration::from_secs(240);
 
 fn image() -> String {
     std::env::var("DEVQ_LAB_IMAGE").expect("DEVQ_LAB_IMAGE: run tools/devq-lab/test-413.sh")
+}
+
+fn platform() -> Platform {
+    Platform {
+        arch: match std::env::var("DEVQ_LAB_ARCH").as_deref() {
+            Ok("arm64") => Arch::Arm64,
+            _ => Arch::Amd64,
+        },
+    }
 }
 
 fn backend(pool: &str) -> SwarmBackend {
@@ -42,9 +51,11 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
             memory_bytes,
         },
         pids_limit: 64,
-        platform: Platform::default(),
+        platform: platform(),
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
+        caches: Vec::new(),
+        binds: Vec::new(),
         reserve_memory_bytes: None,
     }
 }
@@ -251,7 +262,8 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
             "job".into(),
             Image {
                 reference: image(),
-                platform: Platform::default(),
+                platform: platform(),
+                toolchains: Vec::new(),
             },
         );
         Coordinator::open(
@@ -272,6 +284,7 @@ async fn the_coordinator_runs_a_job_through_a_restart_and_keeps_its_history() {
         "resources": {"nano_cpus": 500_000_000u64, "memory_bytes": 128 * MIB},
         "execution_timeout_seconds": 600,
         "idempotency_key": "lab",
+        "platform": platform(),
     }))
     .unwrap();
 
@@ -323,4 +336,106 @@ async fn a_lost_worker_makes_the_stop_unconfirmed() {
     }
     println!("DEVQ-UNPAUSE-B");
     removed(&backend, &name).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Swarm lab"]
+async fn one_snapshot_agrees_with_each_call_and_costs_three() {
+    let backend = backend("lab");
+    let running = small("sleep 120");
+    let failing = small("exit 3");
+    let stubborn = small("trap '' TERM; while :; do sleep 1; done");
+    for spec in [&running, &failing, &stubborn] {
+        backend.create(spec).await.unwrap();
+    }
+    until(&backend, &running.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &stubborn.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &failing.name(), "finished", |s| s.task == TaskState::Failed).await;
+    backend.remove(&stubborn.name()).await.unwrap_err();
+
+    let before = backend.calls();
+    let snapshot = backend.snapshot().await.unwrap();
+    assert_eq!(backend.calls() - before, 3);
+
+    assert_eq!(snapshot.workers.iter().filter(|w| w.eligible).count(), 2);
+    for spec in [&running, &failing] {
+        let seen = snapshot
+            .services
+            .iter()
+            .find(|s| s.name == spec.name())
+            .unwrap_or_else(|| panic!("{} is missing from {snapshot:#?}", spec.name()));
+        let asked = backend.inspect(&spec.name()).await.unwrap().unwrap();
+        assert_eq!(seen.task, asked.task, "{}", spec.name());
+        assert_eq!(seen.exit_code, asked.exit_code, "{}", spec.name());
+        assert_eq!(seen.worker_id, asked.worker_id, "{}", spec.name());
+    }
+    let gone = snapshot
+        .services
+        .iter()
+        .find(|s| s.name == stubborn.name())
+        .expect("a removed service whose container still runs stays in the snapshot");
+    println!("removed but running: {gone:?}");
+    assert_eq!(gone.task, TaskState::Running);
+
+    for spec in [&running, &failing, &stubborn] {
+        removed(&backend, &spec.name()).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the Swarm lab"]
+async fn removing_a_stubborn_service_does_not_wait_inside_the_call() {
+    let backend = backend("lab");
+    let spec = small("trap '' TERM; while :; do sleep 1; done");
+    backend.create(&spec).await.unwrap();
+    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
+    let started = Instant::now();
+    let refused = backend.remove(&spec.name()).await.unwrap_err();
+    let took = started.elapsed();
+    println!("remove answered after {took:?}: {refused}");
+    assert_eq!(refused.kind, BackendErrorKind::Ambiguous);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    removed(&backend, &spec.name()).await;
+}
+
+#[tokio::test]
+#[ignore = "needs the Swarm lab"]
+async fn an_image_is_pulled_ahead_and_the_one_shot_service_goes_away() {
+    let backend = backend("lab");
+    let node = biggest().await;
+    let started = Instant::now();
+    loop {
+        match backend.prepull(&image(), &node.id).await.unwrap() {
+            Pull::Pulled => break,
+            Pull::Pulling => tokio::time::sleep(Duration::from_secs(1)).await,
+            Pull::Failed(why) => panic!("the pull failed: {why}"),
+        }
+        assert!(started.elapsed() < WAIT, "still pulling");
+    }
+    println!("pulled on {} after {:?}", node.hostname, started.elapsed());
+    let left: Vec<_> = backend
+        .list_owned()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.labels.contains_key("devq.prepull"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs the Swarm lab"]
+async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
+    let backend = backend("lab");
+    let spec = small("trap '' TERM; while :; do sleep 1; done");
+    backend.create(&spec).await.unwrap();
+    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
+    backend.remove(&spec.name()).await.unwrap_err();
+    let left = backend.leftovers().await.unwrap();
+    println!("{left:?}");
+    let ours = left.iter().find(|l| l.service == spec.name()).expect("it is listed");
+    assert!(ours.worker.starts_with("bf-lab-"), "{ours:?}");
+    assert!(!ours.container.is_empty());
+    removed(&backend, &spec.name()).await;
+    assert!(backend.leftovers().await.unwrap().iter().all(|l| l.service != spec.name()));
 }

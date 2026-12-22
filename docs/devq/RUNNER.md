@@ -58,7 +58,50 @@ The command runs as the same user as the runner, so it can read the job token. T
 its own attempt only: a hostile job can lie about itself, not about anybody else. Run only source you
 would run on a build machine.
 
+## Toolchains in the image
+
+Build from the repository root with `docker build -f docker/devq-rust/Dockerfile -t devq-rust .`, push it
+to the pool's registry and approve it by digest, never by tag. The `TOOLCHAINS` build argument (default
+`"1.89 1.99"`) names the toolchains baked in, so a project that pins one of them does not download it at
+job time. `rustup` and the cargo proxies are copied under the image's `CARGO_HOME`, which rustup insists
+on, and the build ends with `check-rustup.sh` as uid 10001: it lists the toolchains, fails if one of
+`TOOLCHAINS` is missing, and installs one into a scratch `RUSTUP_HOME` the way a job would.
+
+Name the same toolchains in the pool's config, so `run` and `submit` can warn when the source pins
+a toolchain the image lacks:
+
+```toml
+[images.rust]
+reference = "registry.example/devq-rust@sha256:..."
+toolchains = ["1.89", "1.99"]
+```
+
+An image with no `toolchains` is never warned about.
+
+## Caches
+
+A profile can ask for named caches:
+
+```toml
+[profiles.unit-test]
+cpu = 2
+memory = "4GiB"
+execution_timeout_seconds = 1800
+caches = ["cargo-registry", "sccache"]
+```
+
+`cargo-registry` mounts `CARGO_HOME/registry` and `CARGO_HOME/git`, which cargo locks itself, so jobs
+sharing them are fine. `sccache` mounts `/home/devq/.sccache` and sets `SCCACHE_DIR`, `RUSTC_WRAPPER=sccache`
+and a 10G `SCCACHE_CACHE_SIZE`. A name the pool doesn't know is a config error.
+
+The coordinator names each volume after the pool, the principal and the cache, so one person's jobs never
+read what another's wrote, and Swarm makes each volume on the node the job lands on. Volumes carry the
+`devq.managed`, `devq.pool` and `devq.cache` labels for the disk budget and cleanup work. When `sccache` is on, the
+report's `cache` object gives `hits` and `misses` plus `compile_ms`, `cache_read_ms` and `cache_write_ms` (time
+spent compiling the misses, reading hits and writing entries) from `sccache --show-stats`, taken before the
+command's process group is cleaned up.
+
 ## Limits for now
 
-Snapshots over 1 GiB are refused. The image has no dependency cache: a job downloads its crates
-again each time.
+Snapshots over 1 GiB are refused. A job without a profile that asks for caches has none: the image has no
+dependency cache of its own.
