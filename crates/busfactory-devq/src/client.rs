@@ -6,14 +6,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -164,6 +165,14 @@ impl HttpClient {
         Ok(Self { http, base, token })
     }
 
+    pub async fn report_load(&self, node: &str, load: &NodeLoad) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(load)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
+        Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
+            .await
+            .map(drop)
+    }
+
     /// `/v1/<segments>`, each segment encoded.
     fn call(&self, method: Method, segments: &[&str]) -> RequestBuilder {
         let mut url = self.base.clone();
@@ -299,6 +308,10 @@ impl DevqClient for HttpClient {
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
         Self::json(self.call(Method::GET, &["workers"])).await
+    }
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        Self::json(self.call(Method::GET, &["pool"])).await
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {
