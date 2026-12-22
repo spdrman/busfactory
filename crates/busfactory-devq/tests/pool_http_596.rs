@@ -58,13 +58,23 @@ async fn a_client_can_ask_for_the_pool_status_596() {
     pool.tick().await;
     let address = pool.serve().await;
     let file = pool.dir.path().join("alice.token");
-    std::fs::write(&file, token("alice")).unwrap();
+    std::fs::write(&file, token("op")).unwrap();
     let mut config = DevqConfig::default();
     config.client.url = format!("http://{address}");
     config.client.token_file = Some(file);
     let status = HttpClient::connect(&config).unwrap().pool_status().await.unwrap();
     assert_eq!(status.queue.get("running"), Some(&1));
     assert_eq!(status.workers.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pool_status_is_for_operators_only_596() {
+    let pool = pool(&[("w1", size(4, 8))]);
+    let address = pool.serve().await;
+    let denied = send(address, "GET", "/v1/pool", "alice", "").await;
+    assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+    let allowed = send(address, "GET", "/v1/pool", "op", "").await;
+    assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

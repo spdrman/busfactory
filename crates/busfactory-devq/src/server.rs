@@ -283,14 +283,12 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
+                ErrorCode::PermissionDenied,
+                "the pool status and metrics are for operators",
+            )),
             (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
             (&Method::GET, ["metrics"]) => {
-                if !who.operator {
-                    return Err(DevqError::new(
-                        ErrorCode::PermissionDenied,
-                        "the metrics are for operators",
-                    ));
-                }
                 let mut reply = bytes(c.pool_status().await.prometheus());
                 reply.headers_mut().insert(
                     header::CONTENT_TYPE,

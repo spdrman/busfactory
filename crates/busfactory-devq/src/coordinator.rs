@@ -720,7 +720,6 @@ impl Coordinator {
         self.workers().await;
     }
 
-    /// One pass: expire, follow what was submitted, tidy up, then submit more.
     async fn pass(&self) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
         let health = self.backend.health().await;

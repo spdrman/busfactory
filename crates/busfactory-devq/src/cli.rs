@@ -56,7 +56,7 @@ pub enum Action {
         #[arg(long, value_name = "ID")]
         cursor: Option<JobId>,
     },
-    /// One job, or with no job id the pool: queue, waits, workers and what binds first
+    #[command(about = "One job, or with no job id the pool: queue, waits, workers and what binds first")]
     Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
