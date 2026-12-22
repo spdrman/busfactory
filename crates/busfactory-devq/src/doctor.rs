@@ -359,7 +359,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
     for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
-        checks.push(check("load report", Verdict::Fail, warning));
+        checks.push(check("load report", Verdict::Warn, warning));
     }
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
