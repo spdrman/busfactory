@@ -31,6 +31,7 @@ fn job() -> Job {
         cwd: ".".into(),
         env: BTreeMap::new(),
         snapshot: None,
+        extra_snapshots: BTreeMap::new(),
         execution_timeout_seconds: 60,
         artifacts: Vec::new(),
         max_log_bytes: 1 << 20,
