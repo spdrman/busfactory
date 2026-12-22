@@ -14,7 +14,7 @@ fn attempt(profile: &str, to_running: f64, run: f64, timeout: u64) -> AttemptTim
 
 fn knobs() -> Knobs {
     Knobs {
-        report_grace_s: 600,
+        report_wait_s: 600,
         start_timeout_s: 600,
         queue_timeout_s: 14_400,
         execution_timeouts_s: vec![("rust".into(), 1800)],
@@ -40,10 +40,10 @@ fn spread_gives_p50_p95_and_max() {
 }
 
 #[test]
-fn report_grace_covers_the_longest_outage_plus_a_margin() {
+fn report_wait_covers_the_longest_outage_plus_a_margin() {
     let attempts = [attempt("rust", 5.0, 100.0, 1800)];
     let t = tune(&attempts, &[30.0, 7200.0, 90.0], &knobs());
-    let r = find(&t, "report_grace");
+    let r = find(&t, "report_wait");
     assert_eq!(r.current_s, 600);
     assert_eq!(r.recommended_s, 9000);
     assert!(r.reason.contains("longest outage 7200 s"));
@@ -52,9 +52,9 @@ fn report_grace_covers_the_longest_outage_plus_a_margin() {
 #[test]
 fn a_short_outage_history_still_gets_a_minimum_grace() {
     let t = tune(&[attempt("rust", 5.0, 100.0, 1800)], &[10.0], &knobs());
-    assert_eq!(find(&t, "report_grace").recommended_s, 300);
+    assert_eq!(find(&t, "report_wait").recommended_s, 300);
     let none = tune(&[attempt("rust", 5.0, 100.0, 1800)], &[], &knobs());
-    assert_eq!(find(&none, "report_grace").recommended_s, 300);
+    assert_eq!(find(&none, "report_wait").recommended_s, 300);
 }
 
 #[test]
@@ -99,20 +99,20 @@ fn jobs_that_timed_out_but_would_have_finished_raise_a_warning() {
 }
 
 #[test]
-fn a_report_grace_far_above_the_need_warns_and_one_below_it_warns() {
+fn a_report_wait_far_above_the_need_warns_and_one_below_it_warns() {
     let a = [attempt("rust", 5.0, 100.0, 1800)];
     let mut high = knobs();
-    high.report_grace_s = 21_600;
+    high.report_wait_s = 21_600;
     let t = tune(&a, &[60.0], &high);
     assert!(t
         .warnings
         .iter()
-        .any(|w| w.contains("report_grace") && w.contains("far above")));
+        .any(|w| w.contains("report_wait") && w.contains("far above")));
     let t = tune(&a, &[3600.0], &knobs());
     assert!(t
         .warnings
         .iter()
-        .any(|w| w.contains("report_grace") && w.contains("below")));
+        .any(|w| w.contains("report_wait") && w.contains("below")));
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn a_fitting_setup_has_no_warnings_and_summaries_are_filled() {
         .map(|i| attempt("rust", f64::from(i), 100.0 + f64::from(i), 1800))
         .collect();
     let mut k = knobs();
-    k.report_grace_s = 400;
+    k.report_wait_s = 400;
     k.start_timeout_s = 120;
     let t = tune(&attempts, &[100.0], &k);
     assert!(t.warnings.is_empty(), "{:?}", t.warnings);

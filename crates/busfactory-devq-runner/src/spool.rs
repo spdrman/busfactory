@@ -35,11 +35,18 @@ pub fn write(dir: &Path, spooled: &Spooled) -> std::io::Result<PathBuf> {
 }
 
 pub fn pending(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+    let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
+        .collect();
+    let mut found: Vec<PathBuf> = entries
+        .iter()
+        .filter(|path| path.is_dir())
+        .flat_map(|job| std::fs::read_dir(job).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .chain(entries.iter().filter(|path| path.is_file()).cloned())
         .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .collect();
     found.sort();

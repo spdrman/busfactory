@@ -101,7 +101,7 @@ pub enum Action {
         #[arg(long)]
         env: bool,
     },
-    /// What the recorded durations say about the timeouts and the report grace
+    /// What the recorded durations say about the timeouts and the report wait
     Tune,
     /// Time each candidate volume for the coordinator's journal and say which one to use
     DiskProbe {
