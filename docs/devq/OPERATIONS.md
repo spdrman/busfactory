@@ -6,7 +6,8 @@ Setup is in [INSTALL.md](INSTALL.md), how Swarm's states are read in [SWARM.md](
 
 A dedicated worker is a machine, or a VM with fixed CPU and memory, whose only load is this Swarm. On one:
 
-* Every job reserves exactly what it is limited to, so Swarm never places more than the node's declared CPU and memory.
+* Every job reserves exactly what it is limited to, so Swarm never places more than the node's declared CPU and memory. A profile may set `reserve_memory` below its `memory` (the limit stays the OOM ceiling, swap stays 0), as deep as `pool.max_memory_overcommit` allows (default 1.0, no overcommit). With an overcommit above 1 and ten runs of a profile on record, a job that sets no reserve gets the p95 of their peak memory plus 25%, never below the overcommit floor.
+* The runner reports each attempt's peak memory and CPU time. `status` and `list` show them, and `status` and a submit say how far under its reservation similar jobs stayed. `workers` names the resource that runs out first on a node, and `doctor` warns about a profile whose memory per CPU no eligible node can serve.
 * A job gets no swap, a PID limit and `no-new-privileges`.
 * What a job asks for that no eligible node could ever hold ends `unschedulable` instead of waiting.
 
