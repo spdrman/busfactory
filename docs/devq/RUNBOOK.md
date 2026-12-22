@@ -28,6 +28,7 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 | `limits.max_log_per_job` | 32MiB |
 | `limits.max_artifacts_per_job` | 1GiB (and 1000 files) |
 | `limits.max_execution_timeout_seconds` | 86400 |
+| `limits.max_memory_stall_minutes` | 15 |
 | `limits.retention_days` | 7 |
 | `limits.artifact_upload_timeout_seconds` (one upload, start to end) | 900 |
 | `limits.max_concurrent_staging` (source uploads at once; clients wait up to a minute for a slot) | 4 |
@@ -54,12 +55,15 @@ devq is for code you'd run on a build machine anyway. It isn't a sandbox for hos
 
 ```sh
 docker node update --availability drain <node>    # no new jobs; running ones are shut down
-docker node update --label-rm devq.enabled <node> # no new jobs; running ones finish
+busfactory --devq node maintain <node> --why "disk swap"   # no new jobs; running ones finish
+busfactory --devq node add <node>                          # back in the pool
 ```
 
-Prefer removing the label and waiting. Draining stops running jobs, and those end `outcome_unknown`.
+`node maintain` keeps the node in the roster, takes its label off, and records why and who in the roster and the audit. Don't remove the label with `docker node update --label-rm` by hand: with `restore_label = true` the coordinator reports that as drift at once (with the command to make it stick) and puts the label back after `pool.label_drift_grace_seconds` (default 600).
 
-Name the nodes the pool should have in `[pool] expected_workers = ["HIGARA", "MARS"]`. A listed node that is missing, down, drained or without the label puts the pool in a degraded state: the coordinator logs a WARN with the rule the node fails (and again every half hour while it stays out, then an INFO when it returns), `workers` and the devq screen show the reason next to `ineligible`, the screen header says POOL DEGRADED, and `doctor --devq` fails. A guard service on a node that has no label is called out the same way. With `restore_label = true` the coordinator puts the label back on an expected node that is ready and lost only its label, and logs it; it never touches a drained, paused or down node. To take a node out on purpose use `busfactory --devq node remove <name>` on the manager: it removes the label and drops the name from `expected_workers`.
+Prefer maintenance and waiting. Draining stops running jobs, and those end `outcome_unknown`.
+
+Name the nodes the pool should have in `[pool] expected_workers = ["HIGARA", "MARS"]`. A listed node that is missing, down, drained or without the label puts the pool in a degraded state: the coordinator logs a WARN with the rule the node fails (and again every half hour while it stays out, then an INFO when it returns), `workers` and the devq screen show the reason next to `ineligible`, the screen header says POOL DEGRADED, and `doctor --devq` fails. A guard service on a node that has no label is called out the same way. The roster in the journal is the one list of which nodes are in: `expected_workers` only seeds it the first time the coordinator starts, and `doctor --devq` reports when the two differ. Change it with `busfactory --devq node add | maintain | remove <name> --why <text>` on the manager; each writes the roster, an audit entry (`busfactory --devq audit`) and the label. With `restore_label = true` the coordinator reconciles labels to the roster: a label lost on a node that is in and ready is put back, and a label found on a node the roster has out or in maintenance is dropped, in both cases only after `label_drift_grace_seconds` and after logging the drift with the exact command; it never touches a drained, paused or down node.
 
 ## Backup and restore
 

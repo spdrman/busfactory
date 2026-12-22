@@ -2,6 +2,7 @@
 //! backend (#413) and the HTTP client land here; the types they speak are in `busfactory-devq-core`.
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod auth;
 pub mod bench;
 pub mod backup;
@@ -24,6 +25,7 @@ mod journal_health;
 mod lab_hosts;
 pub mod gpu_probe;
 pub mod register;
+pub mod roster;
 pub mod reload;
 pub mod serve;
 pub mod server;

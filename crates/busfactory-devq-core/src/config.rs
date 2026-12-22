@@ -64,6 +64,7 @@ pub struct Pool {
     pub max_accepted_jobs: u32,
     pub expected_workers: Vec<String>,
     pub restore_label: bool,
+    pub label_drift_grace_seconds: u64,
     pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
     pub manager_takes_jobs: bool,
@@ -95,6 +96,7 @@ impl Default for Pool {
             max_accepted_jobs: 1000,
             expected_workers: Vec::new(),
             restore_label: false,
+            label_drift_grace_seconds: 600,
             max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
             manager_takes_jobs: true,
@@ -255,6 +257,7 @@ pub struct Limits {
     pub start_timeout_seconds: u64,
     pub prepull_images: bool,
     pub max_execution_timeout_seconds: u64,
+    pub max_memory_stall_minutes: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
     /// How long one artifact upload from a runner may take, start to end.
@@ -264,6 +267,7 @@ pub struct Limits {
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
     pub disk_floor_bytes: String,
+    pub pass_budget_ms: u64,
 }
 
 impl Default for Limits {
@@ -279,6 +283,7 @@ impl Default for Limits {
             start_timeout_seconds: 600,
             prepull_images: true,
             max_execution_timeout_seconds: 86_400,
+            max_memory_stall_minutes: 15,
             max_concurrent_staging: 4,
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,
@@ -287,6 +292,7 @@ impl Default for Limits {
             max_disk: None,
             disk_floor_percent: 10,
             disk_floor_bytes: "20GiB".into(),
+            pass_budget_ms: 2_000,
         }
     }
 }
@@ -655,6 +661,9 @@ impl DevqConfig {
             ("max_artifacts_per_job", &self.limits.max_artifacts_per_job),
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
+        }
+        if self.limits.pass_budget_ms == 0 {
+            return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0

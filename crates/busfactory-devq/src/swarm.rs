@@ -825,6 +825,10 @@ impl Backend for SwarmBackend {
         self.change_labels(hostname, true).await
     }
 
+    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+        self.change_labels(hostname, false).await
+    }
+
     async fn health(&self) -> Result<String, BackendError> {
         let info = self
             .docker()
