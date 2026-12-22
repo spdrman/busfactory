@@ -101,8 +101,16 @@ async fn a_session_picks_up_a_fixed_config_and_a_rotated_token_without_a_restart
     let client = ReloadingClient::new(Some(&config), None);
 
     let broken = client.workers().await.unwrap_err();
-    assert!(broken.message.contains("client.token_file"), "{}", broken.message);
-    assert!(broken.message.contains(config.to_str().unwrap()), "{}", broken.message);
+    assert!(
+        broken.message.contains("client.token_file"),
+        "{}",
+        broken.message
+    );
+    assert!(
+        broken.message.contains(config.to_str().unwrap()),
+        "{}",
+        broken.message
+    );
 
     let good = token_file(dir.path(), "good.token", ALICE);
     write_config(
@@ -161,7 +169,10 @@ async fn several_coordinators_are_chosen_by_name() {
     );
     let default = ReloadingClient::new(Some(&config), None);
     let named = ReloadingClient::new(Some(&config), Some("lab"));
-    assert_eq!(default.workers().await.unwrap().workers[0].id, "home-worker");
+    assert_eq!(
+        default.workers().await.unwrap().workers[0].id,
+        "home-worker"
+    );
     assert_eq!(named.workers().await.unwrap().workers[0].id, "lab-worker");
 
     let missing = ReloadingClient::new(Some(&config), Some("nas"));
@@ -212,9 +223,15 @@ fn workers_are_named_for_the_host_with_the_hostname_and_arch_beside_it() {
     }
     let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();
     let mercury = row("mercury");
-    assert!(mercury.contains("colima") && mercury.contains("arm64"), "{mercury}");
+    assert!(
+        mercury.contains("colima") && mercury.contains("arm64"),
+        "{mercury}"
+    );
     let macbook = row("macbook");
-    assert!(macbook.contains("docker-desktop") && macbook.contains("amd64"), "{macbook}");
+    assert!(
+        macbook.contains("docker-desktop") && macbook.contains("amd64"),
+        "{macbook}"
+    );
     assert!(
         macbook.contains("draining") && macbook.contains("paused for the benchmark run"),
         "{macbook}"
@@ -234,8 +251,14 @@ fn the_reason_comes_from_the_label_or_from_the_engines_setting() {
         availability_reason(Some("pause"), &labelled).as_deref(),
         Some("benchmark in progress")
     );
-    assert_eq!(availability_reason(Some("pause"), &none).as_deref(), Some("paused"));
-    assert_eq!(availability_reason(Some("drain"), &none).as_deref(), Some("drained"));
+    assert_eq!(
+        availability_reason(Some("pause"), &none).as_deref(),
+        Some("paused")
+    );
+    assert_eq!(
+        availability_reason(Some("drain"), &none).as_deref(),
+        Some("drained")
+    );
     assert_eq!(availability_reason(Some("active"), &labelled), None);
     assert_eq!(availability_reason(None, &none), None);
 }

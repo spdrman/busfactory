@@ -80,24 +80,29 @@ pub async fn run_with(
 }
 
 /// Runs one of the client actions; `cli::run` keeps `serve`.
-pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
-    let outcome = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        runtime.block_on(async {
-            let client = HttpClient::connect(&config)?;
-            act(
-                action,
-                &config,
-                &client,
-                json,
-                &busfactory_control::default_runtime_dir(),
-            )
-            .await
+pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let outcome = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
         })
-    });
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            runtime.block_on(async {
+                let client = HttpClient::connect(&config)?;
+                act(
+                    action,
+                    &config,
+                    &client,
+                    json,
+                    &busfactory_control::default_runtime_dir(),
+                )
+                .await
+            })
+        });
     outcome.unwrap_or_else(|e| failed(&e, json))
 }
 
@@ -330,19 +335,8 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
-                say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  RESERVED",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
-                ));
-                for w in &reply.workers {
-                    say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {}",
-                        plain(&w.hostname),
-                        format!("{:?}", w.availability).to_lowercase(),
-                        if w.eligible { "yes" } else { "no" },
-                        size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
-                    ));
+                for line in worker_lines(&reply) {
+                    say(&line);
                 }
             }
         }
@@ -377,7 +371,27 @@ async fn act(
 }
 
 pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
-    Vec::new()
+    let mut lines = vec![format!(
+        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  RESERVED",
+        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY"
+    )];
+    for w in &reply.workers {
+        let why = w
+            .availability_reason
+            .as_deref()
+            .map_or_else(String::new, |r| format!("  ({})", plain(r)));
+        lines.push(format!(
+            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {}{why}",
+            plain(w.display_name()),
+            plain(&w.hostname),
+            format!("{:?}", w.platform.arch).to_lowercase(),
+            format!("{:?}", w.availability).to_lowercase(),
+            if w.eligible { "yes" } else { "no" },
+            size(&w.total),
+            w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+        ));
+    }
+    lines
 }
 
 fn size(r: &ResourceRequest) -> String {

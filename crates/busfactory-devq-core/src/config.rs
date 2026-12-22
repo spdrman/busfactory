@@ -32,9 +32,7 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
-    /// More pools by name, for `--coordinator NAME`; the `[client]` table is the default.
     pub coordinators: BTreeMap<String, Client>,
-    /// The file this was read from.
     #[serde(skip)]
     pub source: Option<PathBuf>,
 }
@@ -286,7 +284,29 @@ impl DevqConfig {
     }
 
     pub fn select(&self, name: &str) -> Result<Self, DevqError> {
-        Ok(self.clone())
+        let chosen = self.coordinators.get(name).ok_or_else(|| {
+            let known: Vec<&str> = self.coordinators.keys().map(String::as_str).collect();
+            let known = if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            };
+            invalid(format!(
+                "no coordinator {name:?} in {}; its [coordinators.<name>] tables: {known}",
+                self.where_from()
+            ))
+        })?;
+        Ok(Self {
+            client: chosen.clone(),
+            ..self.clone()
+        })
+    }
+
+    pub fn where_from(&self) -> String {
+        match &self.source {
+            Some(path) => path.display().to_string(),
+            None => "no devq config file (looked for $DEVQ_CONFIG, then <config home>/devq/config.toml, so the defaults apply)".to_string(),
+        }
     }
 
     pub fn validate(&self) -> Result<(), DevqError> {

@@ -142,10 +142,19 @@ impl HttpClient {
             )));
         }
         let path = client.token_file.as_ref().ok_or_else(|| {
-            invalid("client.token_file is not set; it names the file holding your token".into())
+            invalid(format!(
+                "client.token_file is not set in {}; it names the file holding your token",
+                config.where_from()
+            ))
         })?;
         let token = std::fs::read_to_string(path)
-            .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?
+            .map_err(|e| {
+                invalid(format!(
+                    "cannot read {} (client.token_file of {}): {e}",
+                    path.display(),
+                    config.where_from()
+                ))
+            })?
             .trim()
             .to_string();
         let mut http = reqwest::Client::builder()

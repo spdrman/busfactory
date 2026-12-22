@@ -3,6 +3,7 @@
 //! give (warnings by default).
 
 use std::io::IsTerminal;
+use std::path::Path;
 use std::sync::Arc;
 
 use busfactory_core::config;
@@ -10,6 +11,7 @@ use busfactory_core::persist::paths::project_dir;
 use busfactory_core::{AccountName, BusfactoryError, Redactor};
 use busfactory_devq::client::HttpClient;
 use busfactory_devq::commands::stage_workspace;
+use busfactory_devq::reload::ReloadingClient;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{self as devq_config, DevqConfig};
 use busfactory_devq_core::DevqError;
@@ -93,7 +95,13 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         let path = devq_config::discover(g.config.as_deref());
         let config =
             DevqConfig::load(path.as_deref()).map_err(|e| BusfactoryError::Usage(e.message))?;
-        match devq_pool(config) {
+        let config = match args.coordinator.as_deref() {
+            Some(name) => config
+                .select(name)
+                .map_err(|e| BusfactoryError::Usage(e.message))?,
+            None => config,
+        };
+        match devq_pool(config, g.config.as_deref(), args.coordinator.as_deref()) {
             Ok(pool) => Some(pool),
             Err(e) if !std::io::stdout().is_terminal() => {
                 devq_off = Some(format!(
@@ -225,8 +233,13 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
 
 /// The pool behind `--devq`: the coordinator over HTTP, and the same snapshot packer
 /// `busfactory --devq submit` uses. The MCP tools check the workspace roots before they call it.
-fn devq_pool(config: DevqConfig) -> Result<Devq, DevqError> {
-    let client: Arc<dyn DevqClient> = Arc::new(HttpClient::connect(&config)?);
+fn devq_pool(
+    config: DevqConfig,
+    flag: Option<&Path>,
+    coordinator: Option<&str>,
+) -> Result<Devq, DevqError> {
+    HttpClient::connect(&config)?;
+    let client: Arc<dyn DevqClient> = Arc::new(ReloadingClient::new(flag, coordinator));
     let (pool, settings) = (client.clone(), config.clone());
     Ok(Devq {
         client,

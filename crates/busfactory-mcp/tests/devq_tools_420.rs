@@ -470,7 +470,10 @@ fn the_queue_tool_reports_depth_and_takes_no_arguments() {
         .find(|t| t.name == "devq_queue")
         .unwrap();
     assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
-    assert_eq!(r.raw("devq_queue", json!({"x": 1})).unwrap_err().code.0, -32602);
+    assert_eq!(
+        r.raw("devq_queue", json!({"x": 1})).unwrap_err().code.0,
+        -32602
+    );
 }
 
 #[test]

@@ -246,14 +246,19 @@ async fn examine(config: &DevqConfig) -> Report {
 
 /// Exit 0 when nothing failed, [`exit::INFRASTRUCTURE`] when something did, and
 /// [`exit::VALIDATION`] for a config that cannot be read.
-pub fn run(config: Option<&Path>, json: bool) -> u8 {
-    let loaded = DevqConfig::load(discover(config).as_deref()).and_then(|config| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        Ok(runtime.block_on(examine(&config)))
-    });
+pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let loaded = DevqConfig::load(discover(config).as_deref())
+        .and_then(|config| match coordinator {
+            Some(name) => config.select(name),
+            None => Ok(config),
+        })
+        .and_then(|config| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+            Ok(runtime.block_on(examine(&config)))
+        });
     let report = match loaded {
         Ok(report) => report,
         Err(e) => {

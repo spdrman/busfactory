@@ -194,6 +194,20 @@ fn the_screen_at_80x24_120x40_and_narrow() {
 }
 
 #[test]
+fn a_host_label_and_a_pause_reason_are_on_the_worker_row() {
+    let mut r = open((120, 40), Theme::recording());
+    let mut p = pool();
+    p.workers.workers[0].host = Some("benchhost".into());
+    p.workers.workers[0].availability_reason = Some("benchmark".into());
+    let hostname = p.workers.workers[0].hostname.clone();
+    show(&mut r, p);
+    let text = r.text();
+    assert!(text.contains("benchhost"), "{text}");
+    assert!(text.contains(&format!("[{hostname}]")), "{text}");
+    assert!(text.contains("(benchmark)"), "{text}");
+}
+
+#[test]
 fn capacity_pending_jobs_assignments_reasons_and_ages_are_on_screen() {
     let mut r = open((120, 40), Theme::recording());
     show(&mut r, pool());

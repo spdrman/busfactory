@@ -50,7 +50,7 @@ pub struct Devq {
 }
 
 /// Name, whether it only reads, whether it stops work, and what it says it does.
-const TOOLS: [(&str, bool, bool, &str); 10] = [
+const TOOLS: [(&str, bool, bool, &str); 11] = [
     ("devq_submit", false, false, "Snapshot a workspace, uncommitted changes included, and queue a command on the devq pool. Give a profile, or cpu and memory. Returns at once with the job id; send the same idempotency_key to retry a submission safely."),
     ("devq_status", true, false, "One job: state, reason, attempt, worker, resource request, timestamps and outcome."),
     ("devq_list", true, false, "Jobs of the pool, newest first, a page at a time."),
@@ -59,6 +59,7 @@ const TOOLS: [(&str, bool, bool, &str); 10] = [
     ("devq_cancel", false, true, "Ask for a job to stop. It is cancel_requested until the stop is confirmed."),
     ("devq_retry", false, false, "A new attempt of a settled job. When the previous outcome is unknown the command may already have had effects, so acknowledge_unknown has to be true."),
     ("devq_workers", true, false, "The pool's workers: capacity, declared reservations (not measured use), availability and when they were seen."),
+    ("devq_queue", true, false, "The queue: how many jobs wait and run, the oldest wait per profile, why the head of the queue waits, the pool's limits, and a warning when more jobs wait than the pool can start before the queue timeout."),
     ("devq_artifacts", true, false, "The files a job saved: ids, names, sizes and sha256."),
     ("devq_fetch_artifact", false, false, "Save one artifact into a new file inside the workspace roots and check its sha256."),
 ];
@@ -104,6 +105,7 @@ fn input_schema(tool: &str) -> Value {
             json!({ "job_id": string, "acknowledge_unknown": boolean }),
             &["job_id"],
         ),
+        "devq_queue" => (json!({}), &[]),
         "devq_workers" => (
             json!({ "eligible_only": boolean, "arch": { "type": "string", "enum": ["amd64", "arm64"] } }),
             &[],
@@ -502,6 +504,13 @@ async fn answer(
                 (!eligible_only || w.eligible) && arch.is_none_or(|a| w.platform.arch == a)
             });
             json!(all)
+        }
+        "devq_queue" => {
+            arguments(name, args, &[], &[])?;
+            let queue = devq.client.queue().await?;
+            let mut answer = json!(queue);
+            answer["warning"] = json!(queue.warning());
+            answer
         }
         "devq_artifacts" => {
             let m = arguments(name, args, &["job_id"], &[])?;

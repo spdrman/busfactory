@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
@@ -14,10 +15,23 @@ use busfactory_devq_core::{DevqError, JobId, JobRequest, JobStatus};
 
 use crate::client::HttpClient;
 
+type Stamp = Option<(SystemTime, u64)>;
+
+struct Connected {
+    config: Option<PathBuf>,
+    watched: Vec<(PathBuf, Stamp)>,
+    client: Arc<Result<HttpClient, DevqError>>,
+}
+
 pub struct ReloadingClient {
     flag: Option<PathBuf>,
     coordinator: Option<String>,
-    current: Mutex<Option<std::sync::Arc<Result<HttpClient, DevqError>>>>,
+    current: Mutex<Option<Connected>>,
+}
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 impl ReloadingClient {
@@ -29,27 +43,40 @@ impl ReloadingClient {
         }
     }
 
-    fn connect(&self) -> std::sync::Arc<Result<HttpClient, DevqError>> {
+    fn client(&self) -> Arc<Result<HttpClient, DevqError>> {
+        let config_path = discover(self.flag.as_deref());
         let mut held = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        held.get_or_insert_with(|| {
-            let config = DevqConfig::load(discover(self.flag.as_deref()).as_deref())
-                .and_then(|config| match &self.coordinator {
-                    Some(name) => config.select(name),
-                    None => Ok(config),
-                });
-            std::sync::Arc::new(config.and_then(|config| HttpClient::connect(&config)))
-        })
-        .clone()
-    }
-
-    fn client(&self) -> Result<std::sync::Arc<Result<HttpClient, DevqError>>, DevqError> {
-        Ok(self.connect())
+        if let Some(c) = held.as_ref() {
+            let unchanged = c.config == config_path
+                && c.watched.iter().all(|(path, seen)| stamp(path) == *seen);
+            if unchanged {
+                return c.client.clone();
+            }
+        }
+        let mut watched: Vec<(PathBuf, Stamp)> =
+            config_path.iter().map(|p| (p.clone(), stamp(p))).collect();
+        let config =
+            DevqConfig::load(config_path.as_deref()).and_then(|config| match &self.coordinator {
+                Some(name) => config.select(name),
+                None => Ok(config),
+            });
+        if let Ok(config) = &config {
+            let files = [&config.client.token_file, &config.client.ca_file];
+            watched.extend(files.into_iter().flatten().map(|p| (p.clone(), stamp(p))));
+        }
+        let client = Arc::new(config.and_then(|config| HttpClient::connect(&config)));
+        *held = Some(Connected {
+            config: config_path,
+            watched,
+            client: client.clone(),
+        });
+        client
     }
 }
 
 macro_rules! through {
     ($self:ident, $call:ident($($arg:expr),*)) => {{
-        let held = $self.client()?;
+        let held = $self.client();
         match held.as_ref() {
             Ok(client) => client.$call($($arg),*).await,
             Err(e) => Err(e.clone()),
