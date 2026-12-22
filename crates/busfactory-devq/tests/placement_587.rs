@@ -48,6 +48,7 @@ fn pool(workers: &[(&str, ResourceRequest)]) -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock).unwrap();
@@ -177,6 +178,7 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
         total: size(16, 32),
         reserved: None,
         observed_at_ms: 0,
+        ineligible_reasons: Vec::new(),
     };
     pool.backend
         .add_worker_info(worker("arm", Arch::Arm64, true, Availability::Ready));
