@@ -24,6 +24,7 @@ fn report(name: &str, arch: Arch, swarm: SwarmRole) -> HostReport {
         runtime: Some(Runtime::Native),
         swarm: Some(swarm),
         ports: Vec::new(),
+        spec: None,
     }
 }
 

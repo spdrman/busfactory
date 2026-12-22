@@ -50,6 +50,7 @@ fn report(name: &str, arch: Option<Arch>, reachable: bool, supported: bool) -> (
         runtime: None,
         swarm: None,
         ports: Vec::new(),
+        spec: None,
     };
     (spec(name), r)
 }

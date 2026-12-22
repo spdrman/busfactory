@@ -62,6 +62,8 @@ pub struct HostReport {
     pub runtime: Option<Runtime>,
     pub swarm: Option<SwarmRole>,
     pub ports: Vec<PortCheck>,
+    #[serde(skip)]
+    pub spec: Option<HostSpec>,
 }
 
 #[async_trait]
@@ -211,6 +213,7 @@ pub async fn probe_host(shell: &dyn HostShell, host: &HostSpec) -> HostReport {
         runtime: None,
         swarm: None,
         ports: Vec::new(),
+        spec: Some(host.clone()),
     };
     match shell.run(host, INFO_COMMAND).await {
         Err(why) => report.problem = Some(why),

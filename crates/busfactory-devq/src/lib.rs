@@ -25,6 +25,7 @@ pub mod reload;
 pub mod serve;
 pub mod server;
 pub mod setup;
+pub mod setup_config;
 mod store;
 pub mod swarm;
 mod tuning;
