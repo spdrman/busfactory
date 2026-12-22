@@ -3,6 +3,7 @@ use busfactory_devq_core::probe::{HostReport, HostShell, HostSpec};
 use busfactory_devq_core::{Arch, DevqError, ErrorCode};
 
 use crate::bootstrap::{word, StepFailure};
+use crate::join::plain;
 use crate::trust::pinned_ok;
 
 pub struct BuildTarget {
@@ -66,6 +67,15 @@ pub async fn build_and_push(
         done: done.to_vec(),
         why,
     };
+    let ssh = target.builder.ssh.as_deref().unwrap_or("local");
+    for (field, value, extra) in [
+        ("registry", request.registry.as_str(), ":"),
+        ("repository", target.repository.as_str(), "/"),
+        ("tag", target.tag.as_str(), ""),
+        ("ssh target", ssh, "@:"),
+    ] {
+        plain(field, value, extra).map_err(|why| failure("input", &done, why))?;
+    }
     let tag = format!("{}/{}:{}", request.registry, target.repository, target.tag);
     let docker = match &target.builder.ssh {
         Some(ssh) => format!("docker --host ssh://{ssh}"),
