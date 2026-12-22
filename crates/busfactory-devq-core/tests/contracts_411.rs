@@ -431,7 +431,7 @@ async fn the_fake_pool_queues_by_reservation_and_places_when_room_frees() {
     assert_eq!(workers[0].reserved, Some(specs[0].resources));
     assert!(!workers
         .iter()
-        .any(|w| w.could_fit(&specs[3].resources, Default::default(), &[])));
+        .any(|w| w.could_fit(&specs[3].resources, Default::default(), &[], 0)));
     pool.finish(&specs[0].name(), 0);
     assert_eq!(task(2).await.task, TaskState::Running);
     assert_eq!(task(0).await.task.job_state(), JobState::Collecting);
