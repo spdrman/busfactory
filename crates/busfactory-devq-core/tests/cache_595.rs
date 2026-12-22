@@ -71,7 +71,11 @@ fn one_principal_never_shares_a_volume_with_another() {
     let bob = volumes("local", "bob", &all);
     assert_eq!(alice.len(), 3);
     assert!(alice.iter().all(|v| !bob.contains(v)), "{alice:?} {bob:?}");
-    assert_eq!(alice, volumes("local", "alice", &all), "stable between jobs");
+    assert_eq!(
+        alice,
+        volumes("local", "alice", &all),
+        "stable between jobs"
+    );
 }
 
 #[test]

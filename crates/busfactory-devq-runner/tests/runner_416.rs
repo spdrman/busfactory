@@ -179,7 +179,11 @@ fn with_fake_sccache(job: &Job) -> Command {
     std::fs::write(&script, format!("#!/bin/sh\necho '{SCCACHE_STATS}'\n")).unwrap();
     std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut command = job.command();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     command.env("PATH", path);
     command
 }
@@ -188,7 +192,8 @@ fn with_fake_sccache(job: &Job) -> Command {
 fn the_report_carries_the_cache_hits_when_sccache_is_on() {
     let job = Job::new(&["true"], false);
     job.edit(|m| {
-        m.env.insert("SCCACHE_DIR".into(), "/tmp/sccache-595".into());
+        m.env
+            .insert("SCCACHE_DIR".into(), "/tmp/sccache-595".into());
     });
     let output = with_fake_sccache(&job).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
@@ -202,7 +207,10 @@ fn the_report_has_no_cache_section_when_sccache_is_off() {
     let job = Job::new(&["true"], false);
     let output = with_fake_sccache(&job).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(job.report(&String::from_utf8_lossy(&output.stderr)).cache, None);
+    assert_eq!(
+        job.report(&String::from_utf8_lossy(&output.stderr)).cache,
+        None
+    );
 }
 
 #[test]

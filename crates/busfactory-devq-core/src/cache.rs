@@ -71,7 +71,10 @@ pub fn plan(
                 env.extend([
                     ("SCCACHE_DIR".to_string(), SCCACHE_DIR.to_string()),
                     ("RUSTC_WRAPPER".to_string(), "sccache".to_string()),
-                    ("SCCACHE_CACHE_SIZE".to_string(), SCCACHE_CACHE_SIZE.to_string()),
+                    (
+                        "SCCACHE_CACHE_SIZE".to_string(),
+                        SCCACHE_CACHE_SIZE.to_string(),
+                    ),
                 ]);
             }
             _ => {}

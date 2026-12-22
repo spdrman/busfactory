@@ -12,10 +12,11 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
-    self, Limit, Mount, MountTypeEnum, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
-    ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
-    TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
-    TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
+    self, Limit, Mount, MountType, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState,
+    ResourceObject, Service, ServiceSpecMode, ServiceSpecModeReplicatedJob, Task, TaskSpec,
+    TaskSpecContainerSpec, TaskSpecContainerSpecFile, TaskSpecContainerSpecPrivileges,
+    TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
+    TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
@@ -577,7 +578,7 @@ impl Backend for SwarmBackend {
                         spec.caches
                             .iter()
                             .map(|cache| Mount {
-                                typ: Some(MountTypeEnum::VOLUME),
+                                typ: Some(MountType::VOLUME),
                                 source: Some(cache.volume.clone()),
                                 target: Some(cache.target.clone()),
                                 read_only: Some(false),

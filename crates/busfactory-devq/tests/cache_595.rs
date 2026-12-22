@@ -117,7 +117,10 @@ async fn two_principals_on_the_same_profile_never_share_a_volume() {
     let alice = pool.handed_over("alice", "a", Some("cached")).await;
     let bob = pool.handed_over("bob", "b", Some("cached")).await;
     for mount in &alice.caches {
-        assert!(!bob.caches.iter().any(|m: &CacheMount| m.volume == mount.volume));
+        assert!(!bob
+            .caches
+            .iter()
+            .any(|m: &CacheMount| m.volume == mount.volume));
     }
     assert_eq!(bob.caches.len(), 3);
 }

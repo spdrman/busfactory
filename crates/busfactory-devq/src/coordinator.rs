@@ -1342,7 +1342,6 @@ impl Coordinator {
             constraints,
             secrets: Vec::new(),
             caches,
-            caches: Vec::new(),
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);
