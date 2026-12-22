@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use busfactory_devq_core::DevqError;
+use busfactory_devq_core::{DevqError, ErrorCode};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::store;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -18,9 +22,46 @@ pub struct DrillReport {
     pub files_checked: usize,
 }
 
+const MANIFEST: &str = "manifest.json";
+const BACKUP_PREFIX: &str = "backup-";
+const DRILL_WINDOW_MS: u64 = 7 * 86_400_000;
+
+fn io(what: &str, e: impl std::fmt::Display) -> DevqError {
+    DevqError::new(ErrorCode::Internal, format!("{what}: {e}"))
+}
+
+fn sha256_file(path: &Path) -> Result<String, DevqError> {
+    let mut file = std::fs::File::open(path).map_err(|e| io(&path.display().to_string(), e))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|e| io(&path.display().to_string(), e))?;
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+fn copy_in(
+    state_dir: &Path,
+    target: &Path,
+    relative: &str,
+    files: &mut BTreeMap<String, String>,
+) -> Result<(), DevqError> {
+    let from = state_dir.join(relative);
+    if !from.is_file() {
+        return Ok(());
+    }
+    let to = target.join(relative);
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| io("backup directory", e))?;
+    }
+    std::fs::copy(&from, &to).map_err(|e| io(relative, e))?;
+    files.insert(relative.to_string(), sha256_file(&to)?);
+    Ok(())
+}
+
 pub fn dir_name(created_ms: u64) -> String {
-    let _ = created_ms;
-    todo!()
+    format!("{BACKUP_PREFIX}{created_ms:020}")
 }
 
 pub fn take(
@@ -29,18 +70,134 @@ pub fn take(
     pool: &str,
     now_ms: u64,
 ) -> Result<Manifest, DevqError> {
-    let _ = (state_dir, target, pool, now_ms);
-    todo!()
+    std::fs::create_dir_all(target).map_err(|e| io("backup directory", e))?;
+    let journal = target.join("journal.sqlite");
+    let source = Connection::open_with_flags(
+        state_dir.join("journal.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|e| io("journal", e))?;
+    source
+        .busy_timeout(std::time::Duration::from_secs(30))
+        .map_err(|e| io("journal", e))?;
+    source
+        .execute("VACUUM INTO ?1", [journal.to_string_lossy().as_ref()])
+        .map_err(|e| io("journal copy", e))?;
+    let job_count: i64 = source
+        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+        .map_err(|e| io("journal", e))?;
+
+    let mut files = BTreeMap::new();
+    files.insert("journal.sqlite".to_string(), sha256_file(&journal)?);
+    copy_in(state_dir, target, "runner.key", &mut files)?;
+    copy_in(state_dir, target, "tokens.json", &mut files)?;
+    let mut digests = source
+        .prepare("SELECT digest FROM snapshots")
+        .map_err(|e| io("journal", e))?;
+    for digest in digests
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| io("journal", e))?
+    {
+        let digest = digest.map_err(|e| io("journal", e))?;
+        copy_in(
+            state_dir,
+            target,
+            &format!("snapshots/{digest}.json"),
+            &mut files,
+        )?;
+        copy_in(
+            state_dir,
+            target,
+            &format!("snapshots/{digest}.tar.zst"),
+            &mut files,
+        )?;
+    }
+    let mut artifacts = source
+        .prepare("SELECT attempt_id, sha256 FROM artifacts")
+        .map_err(|e| io("journal", e))?;
+    for row in artifacts
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| io("journal", e))?
+    {
+        let (attempt, digest) = row.map_err(|e| io("journal", e))?;
+        copy_in(
+            state_dir,
+            target,
+            &format!("artifacts/{attempt}/{digest}"),
+            &mut files,
+        )?;
+    }
+
+    let manifest = Manifest {
+        created_ms: now_ms,
+        pool: pool.to_string(),
+        job_count: job_count as u64,
+        files,
+    };
+    let json = serde_json::to_vec_pretty(&manifest).map_err(|e| io("manifest", e))?;
+    std::fs::write(target.join(MANIFEST), json).map_err(|e| io("manifest", e))?;
+    Ok(manifest)
 }
 
 pub fn drill(backup: &Path, scratch: &Path) -> Result<DrillReport, DevqError> {
-    let _ = (backup, scratch);
-    todo!()
+    let raw = std::fs::read(backup.join(MANIFEST)).map_err(|e| io("manifest", e))?;
+    let manifest: Manifest = serde_json::from_slice(&raw).map_err(|e| io("manifest", e))?;
+    for (name, digest) in &manifest.files {
+        let found = sha256_file(&backup.join(name))
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("{name}: {}", e.message)))?;
+        if &found != digest {
+            return Err(DevqError::new(
+                ErrorCode::Internal,
+                format!("{name} does not match its digest in the manifest"),
+            ));
+        }
+    }
+    std::fs::create_dir_all(scratch).map_err(|e| io("scratch directory", e))?;
+    let restored = scratch.join("journal.sqlite");
+    std::fs::copy(backup.join("journal.sqlite"), &restored).map_err(|e| io("journal", e))?;
+    let db = store::open(&restored, &manifest.pool)?;
+    let verdict: String = db
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .map_err(|e| io("integrity check", e))?;
+    if verdict != "ok" {
+        return Err(DevqError::new(
+            ErrorCode::Internal,
+            format!("integrity check: {verdict}"),
+        ));
+    }
+    let jobs: i64 = db
+        .query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0))
+        .map_err(|e| io("journal", e))?;
+    if jobs as u64 != manifest.job_count {
+        return Err(DevqError::new(
+            ErrorCode::Internal,
+            format!(
+                "the manifest says {} jobs, the restored journal has {jobs}",
+                manifest.job_count
+            ),
+        ));
+    }
+    Ok(DrillReport {
+        job_count: jobs as u64,
+        files_checked: manifest.files.len(),
+    })
 }
 
 pub fn prune(parent: &Path, keep: usize) -> Result<Vec<String>, DevqError> {
-    let _ = (parent, keep);
-    todo!()
+    let mut names: Vec<String> = std::fs::read_dir(parent)
+        .map_err(|e| io("backup directory", e))?
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(BACKUP_PREFIX))
+        .collect();
+    names.sort();
+    let drop_count = names.len().saturating_sub(keep);
+    let removed: Vec<String> = names.into_iter().take(drop_count).collect();
+    for name in &removed {
+        std::fs::remove_dir_all(parent.join(name)).map_err(|e| io(name, e))?;
+    }
+    Ok(removed)
 }
 
 pub fn overdue(
@@ -49,16 +206,29 @@ pub fn overdue(
     every_s: u64,
     last_passing_drill_ms: Option<u64>,
 ) -> Vec<String> {
-    let _ = (now_ms, last_backup_ms, every_s, last_passing_drill_ms);
-    todo!()
+    let mut late = Vec::new();
+    match last_backup_ms {
+        None => late.push("no backup has been taken".to_string()),
+        Some(at) if now_ms.saturating_sub(at) > every_s.saturating_mul(2000) => late.push(format!(
+            "the last backup is {} s old, over two intervals of {every_s} s",
+            now_ms.saturating_sub(at) / 1000
+        )),
+        Some(_) => {}
+    }
+    match last_passing_drill_ms {
+        None => late.push("no restore drill has passed".to_string()),
+        Some(at) if now_ms.saturating_sub(at) > DRILL_WINDOW_MS => {
+            late.push("no restore drill has passed in the last 7 days".to_string())
+        }
+        Some(_) => {}
+    }
+    late
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store;
     use rusqlite::params;
-    use sha2::{Digest, Sha256};
 
     const POOL: &str = "lab";
 
