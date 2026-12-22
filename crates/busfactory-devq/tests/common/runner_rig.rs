@@ -70,6 +70,7 @@ pub async fn rig_with(change: impl FnOnce(&mut DevqConfig, &Path)) -> Rig {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     change(&mut config, dir.path());
@@ -253,6 +254,8 @@ impl Attempt {
             artifacts: Vec::new(),
             missing_artifacts: Vec::new(),
             oom_killed: false,
+            peak_memory_bytes: None,
+            cpu_usec: None,
             message: None,
             collection_error: None,
         }

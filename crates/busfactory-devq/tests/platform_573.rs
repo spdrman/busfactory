@@ -59,6 +59,7 @@ fn rig() -> Rig {
             Image {
                 reference: format!("registry.local/devq-rust@sha256:{DIGEST}"),
                 platform: Platform { arch },
+                toolchains: Vec::new(),
             },
         );
     }
