@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod bench;
 pub mod bootstrap;
+pub mod cleanup;
 pub mod cli;
 pub mod client;
 pub mod commands;

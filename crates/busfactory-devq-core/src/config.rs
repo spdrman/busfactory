@@ -29,6 +29,7 @@ pub struct DevqConfig {
     pub server: Server,
     pub client: Client,
     pub limits: Limits,
+    pub cleanup: Cleanup,
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
@@ -107,6 +108,26 @@ impl Default for Client {
             ca_file: None,
             workspace_roots: Vec::new(),
             exclude: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cleanup {
+    pub free_floor_percent: u8,
+    pub keep_last_images: u32,
+    pub build_cache_max_age_hours: u32,
+    pub state_dir_ceiling: String,
+}
+
+impl Default for Cleanup {
+    fn default() -> Self {
+        Self {
+            free_floor_percent: 20,
+            keep_last_images: 3,
+            build_cache_max_age_hours: 72,
+            state_dir_ceiling: "50GiB".into(),
         }
     }
 }
