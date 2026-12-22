@@ -247,6 +247,10 @@ pub trait Backend: Send + Sync {
         Ok(())
     }
 
+    async fn drop_node_label(&self, _hostname: &str) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     fn calls(&self) -> u64 {
         0
     }
