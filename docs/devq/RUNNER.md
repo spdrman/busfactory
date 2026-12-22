@@ -97,6 +97,30 @@ toolchains = ["1.89", "1.99"]
 
 An image with no `toolchains` is never warned about.
 
+## Caches
+
+A profile can ask for named caches:
+
+```toml
+[profiles.unit-test]
+cpu = 2
+memory = "4GiB"
+execution_timeout_seconds = 1800
+caches = ["cargo-registry", "sccache"]
+```
+
+`cargo-registry` mounts `CARGO_HOME/registry` and `CARGO_HOME/git`, which cargo locks itself, so jobs
+sharing them are fine. `sccache` mounts `/home/devq/.sccache` and sets `SCCACHE_DIR`, `RUSTC_WRAPPER=sccache`
+and a 10G `SCCACHE_CACHE_SIZE`. A name the pool doesn't know is a config error.
+
+The coordinator names each volume after the pool, the principal and the cache, so one person's jobs never
+read what another's wrote, and Swarm makes each volume on the node the job lands on. Volumes carry the
+`devq.managed`, `devq.pool` and `devq.cache` labels for the disk budget and cleanup work. When `sccache` is on, the
+report's `cache` object gives `hits` and `misses` plus `compile_ms`, `cache_read_ms` and `cache_write_ms` (time
+spent compiling the misses, reading hits and writing entries) from `sccache --show-stats`, taken before the
+command's process group is cleaned up.
+
 ## Limits for now
 
-Snapshots over 1 GiB are refused. The image has no dependency cache unless the profile asks for one.
+Snapshots over 1 GiB are refused. A job without a profile that asks for caches has none: the image has no
+dependency cache of its own.

@@ -168,6 +168,8 @@ pub struct FinalReport {
     /// never writing it.
     #[serde(default)]
     pub collection_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<crate::cache::CacheReport>,
 }
 
 /// Whether a file, named relative to the job's working directory with `/`, matches an artifact

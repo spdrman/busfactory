@@ -252,6 +252,7 @@ fn runner_protocol_and_snapshot() {
             cpu_usec: None,
             message: None,
             collection_error: None,
+            cache: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![

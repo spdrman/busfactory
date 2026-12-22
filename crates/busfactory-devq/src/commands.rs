@@ -444,7 +444,16 @@ async fn act(
                 ));
             }
         }
-        Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Serve
+        | Action::Tune
+        | Action::LabHost { .. }
+        | Action::DiskProbe { .. }
+        | Action::BackupDrill { .. }
+        | Action::BackupRestore { .. }
+        | Action::BackupStatus
+        | Action::Failover { .. } => {
+            return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
+        }
         Action::Probe { .. } => {
             return Err(DevqError::new(
                 ErrorCode::Internal,

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_devq_core::api::ArtifactInfo;
+use busfactory_devq_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::{
     artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
@@ -88,6 +89,7 @@ pub async fn attempt() -> Result<u8, String> {
         cpu_usec: None,
         message: None,
         collection_error: None,
+        cache: None,
     };
 
     let retry = Duration::from_secs(manifest.report_retry_seconds);
@@ -206,6 +208,9 @@ pub async fn attempt() -> Result<u8, String> {
                             (Some(Termination::Cancelled), stop(&mut child, group).await)
                         }
                     };
+                    if stopped.is_none() && manifest.env.contains_key("SCCACHE_DIR") {
+                        report.cache = cache_stats(&manifest, &dir).await;
+                    }
                     if let Some(group) = group {
                         let _ = kill_process_group(group, Signal::KILL);
                     }
@@ -271,7 +276,23 @@ pub async fn attempt() -> Result<u8, String> {
         )
         .await;
     let _ = std::fs::remove_dir_all(&dir);
-    delivered?;
+    if let Err(error) = delivered {
+        let spooled = std::env::var_os("DEVQ_SPOOL_DIR").map(|spool_dir| {
+            crate::spool::write(
+                std::path::Path::new(&spool_dir),
+                &crate::spool::Spooled {
+                    base: coordinator.base.clone(),
+                    token: coordinator.token.clone(),
+                    ca_pem: coordinator.ca_pem.clone(),
+                    report: report.clone(),
+                },
+            )
+        });
+        match spooled {
+            Some(Ok(path)) => eprintln!("devq-runner: report kept in {}: {error}", path.display()),
+            _ => return Err(error),
+        }
+    }
 
     Ok(match report.termination {
         Termination::Exited => report
@@ -284,6 +305,26 @@ pub async fn attempt() -> Result<u8, String> {
         Termination::SnapshotInvalid => exit::INFRASTRUCTURE,
         Termination::SpawnFailed => 127,
     })
+}
+
+async fn cache_stats(manifest: &RunnerManifest, dir: &Path) -> Option<CacheReport> {
+    let mut command = Command::new("sccache");
+    command
+        .args(["--show-stats", "--stats-format", "json"])
+        .env_clear()
+        .env("HOME", dir)
+        .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(path) = std::env::var_os("PATH") {
+        command.env("PATH", path);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .ok()?
+        .ok()?;
+    parse_sccache_stats(&String::from_utf8_lossy(&output.stdout))
 }
 
 enum Unready {
@@ -692,8 +733,8 @@ fn oom_kills() -> u64 {
 }
 
 fn peak_memory() -> Option<u64> {
-    let path = std::env::var_os("DEVQ_MEMORY_PEAK")
-        .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
+    let path =
+        std::env::var_os("DEVQ_MEMORY_PEAK").unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 

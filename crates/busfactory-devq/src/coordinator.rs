@@ -2,7 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,8 +18,9 @@ use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
     ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
 };
+use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig};
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
@@ -35,7 +36,10 @@ use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
 use crate::auth::Principal;
+use crate::backup;
+use crate::journal_health;
 use crate::store::{self, int, internal, Record};
+use crate::tuning;
 
 mod gc;
 mod pool;
@@ -57,6 +61,7 @@ pub struct Coordinator {
     live: Mutex<HashMap<JobId, u64>>,
     /// Wakes the loop early after a submission, cancel or retry.
     wake: Notify,
+    backing_up: Arc<std::sync::atomic::AtomicBool>,
     /// One reconciliation at a time.
     tick: tokio::sync::Mutex<()>,
     /// `None` while the backend answers, else what it said.
@@ -235,6 +240,16 @@ impl Coordinator {
         {
             let _ = std::fs::remove_file(left.path());
         }
+        match tuning::record_outage_on_start(&db, clock.now_ms()) {
+            Ok(Some(seconds)) => {
+                tracing::warn!(
+                    seconds,
+                    "the coordinator was down: the gap is recorded for tune"
+                )
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "could not record the last outage"),
+        }
         let runner_key = runner::key(dir)?;
         let worker_ca = config
             .server
@@ -260,6 +275,7 @@ impl Coordinator {
             activity: AtomicU64::new(0),
             live: Mutex::default(),
             wake: Notify::new(),
+            backing_up: Arc::default(),
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
@@ -296,6 +312,8 @@ impl Coordinator {
             if let Err(e) = self.reconcile().await {
                 tracing::error!(error = %e, "reconciliation failed");
             }
+            self.heartbeat();
+            self.backup_if_due();
             let now = tokio::time::Instant::now();
             if self.activity.load(Ordering::Relaxed) != seen {
                 seen = self.activity.load(Ordering::Relaxed);
@@ -312,6 +330,53 @@ impl Coordinator {
                 () = self.wake.notified() => {}
                 () = tokio::time::sleep(pause) => {}
             }
+        }
+    }
+
+    fn backup_if_due(&self) {
+        use std::sync::atomic::Ordering;
+        let Some(settings) = self.config.server.backup.clone() else {
+            return;
+        };
+        let now = self.clock.now_ms();
+        let every_ms = parse_duration_seconds(&settings.every).unwrap_or(900) * 1000;
+        let due = backup::status(&settings.to)
+            .last_backup_ms
+            .is_none_or(|at| now.saturating_sub(at) >= every_ms);
+        if !due || self.backing_up.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let state_dir = self.config.server.state_dir.clone();
+        let pool = self.config.pool.name.clone();
+        let running = self.backing_up.clone();
+        tokio::task::spawn_blocking(move || {
+            let docker = |args: &[String]| {
+                let argv: Vec<String> = std::iter::once("docker".to_string())
+                    .chain(args.iter().cloned())
+                    .collect();
+                backup::command(&argv)
+            };
+            match backup::cycle(&state_dir, &settings, &pool, now, &docker) {
+                Ok(done) => {
+                    tracing::info!(backup = %done.backup, pruned = done.pruned.len(), drilled = ?done.drilled, "backup taken")
+                }
+                Err(e) => tracing::error!(error = %e, "backup failed"),
+            }
+            running.store(false, Ordering::SeqCst);
+        });
+    }
+
+    fn heartbeat(&self) {
+        let written = journal_health::record_heartbeat(&lock(&self.db), self.clock.now_ms());
+        match written {
+            Ok(ms) if ms > journal_health::SLOW_WRITE_MS => {
+                tracing::warn!(
+                    write_ms = ms,
+                    "journal writes are slow: run busfactory doctor --devq"
+                )
+            }
+            Ok(ms) => tracing::debug!(write_ms = ms, "journal write"),
+            Err(e) => tracing::warn!(error = %e, "journal heartbeat failed"),
         }
     }
 
@@ -2168,6 +2233,20 @@ impl Coordinator {
         }
     }
 
+    pub(crate) fn cache_plan(
+        &self,
+        job: &JobStatus,
+    ) -> (Vec<CacheMount>, BTreeMap<String, String>) {
+        let caches = job
+            .request
+            .profile
+            .as_deref()
+            .and_then(|name| self.config.profile(name).ok())
+            .map(|profile| profile.caches)
+            .unwrap_or_default();
+        busfactory_devq_core::cache::plan(&self.config.pool.name, &job.principal, &caches)
+    }
+
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let refuse = |message: String, code: ErrorCode| {
@@ -2187,6 +2266,7 @@ impl Coordinator {
             .unwrap_or_default();
         let mut constraints = vec![format!("node.labels.{key}=={value}")];
         constraints.extend(node.map(|id| format!("node.id=={id}")));
+        let (caches, cache_env) = self.cache_plan(job);
         let mut spec = ServiceSpec {
             pool: self.config.pool.name.clone(),
             job_id: job.id,
@@ -2194,13 +2274,15 @@ impl Coordinator {
             attempt_number: job.attempt.number,
             image,
             command: request.argv.clone(),
-            env: request.env.clone(),
+            env: request.env.clone().into_iter().chain(cache_env).collect(),
             resources: request.resources,
             reserve_memory_bytes: request.reserve_memory_bytes,
             pids_limit: request.pids_limit,
             platform: request.platform,
             constraints,
             secrets: Vec::new(),
+            caches,
+            binds: Vec::new(),
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);

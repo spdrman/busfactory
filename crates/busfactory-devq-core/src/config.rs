@@ -104,6 +104,10 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub backup: Option<Backup>,
+    pub report_wait_seconds: Option<u64>,
+    pub spool_dir: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
     pub reserve: Option<Reserve>,
 }
 
@@ -114,6 +118,33 @@ pub struct Reserve {
     pub memory: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    pub to: PathBuf,
+    #[serde(default = "backup_every")]
+    pub every: String,
+    #[serde(default = "backup_keep")]
+    pub keep: usize,
+    pub drill_image: Option<String>,
+}
+
+fn backup_every() -> String {
+    "15m".into()
+}
+
+fn backup_keep() -> usize {
+    96
+}
+
+impl Server {
+    pub fn report_wait(&self) -> u64 {
+        match self.worker_url {
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
+            None => 0,
+        }
+    }
+}
 impl Default for Server {
     fn default() -> Self {
         Self {
@@ -124,6 +155,10 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            backup: None,
+            report_wait_seconds: None,
+            spool_dir: None,
+            journal_volume: None,
             reserve: None,
         }
     }
@@ -210,6 +245,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub caches: Vec<String>,
     #[serde(default)]
     pub requires: Vec<String>,
 }
@@ -381,6 +418,17 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
+        if let Some(backup) = &self.server.backup {
+            if parse_duration_seconds(&backup.every).is_err() {
+                return Err(invalid(format!(
+                    "server.backup.every {:?} must be a duration such as 15m",
+                    backup.every
+                )));
+            }
+            if backup.keep == 0 {
+                return Err(invalid("server.backup.keep must be at least 1".into()));
+            }
+        }
         if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
             return Err(invalid(
                 "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
@@ -483,6 +531,16 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
             if let Some(reserve) = &profile.reserve_memory {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
@@ -531,6 +589,7 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                caches: Vec::new(),
                 requires: Vec::new(),
             })
             .ok_or_else(|| {
