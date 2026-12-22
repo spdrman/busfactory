@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    ListQuery, LogPage, SubmitResponse, WaitResponse, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
+use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
@@ -316,33 +318,67 @@ async fn act(
                 describe(&status);
             }
         }
-        Action::Wait { job, timeout } => {
-            // Prints what the wait saw and picks the exit status.
-            let waited_out = |waited: WaitResponse| {
-                if json {
-                    say_json(&waited);
-                } else {
-                    describe(&waited.job);
-                }
-                if !waited.terminal {
-                    eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
-                    return exit::WAIT_EXPIRED;
-                }
-                let outcome = waited.job.attempt.outcome.as_ref();
-                outcome.map_or(exit::UNKNOWN, |o| o.exit_code())
-            };
+        Action::Wait { jobs, any, timeout, .. } => {
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
                 .transpose()?
                 .map(Duration::from_secs);
+            if let [job] = jobs[..] {
+                let waited_out = |waited: WaitResponse| {
+                    if json {
+                        say_json(&waited);
+                    } else {
+                        describe(&waited.job);
+                    }
+                    if !waited.terminal {
+                        eprintln!("devq: gave up waiting; job {} goes on", waited.job.id);
+                        return exit::WAIT_EXPIRED;
+                    }
+                    let outcome = waited.job.attempt.outcome.as_ref();
+                    outcome.map_or(exit::UNKNOWN, |o| o.exit_code())
+                };
+                return tokio::select! {
+                    biased;
+                    _ = tokio::signal::ctrl_c() => {
+                        eprintln!("devq: detached; job {job} goes on. Come back with: busfactory --devq wait {job}");
+                        Ok(INTERRUPTED)
+                    }
+                    waited = wait(client, job, limit) => waited.map(waited_out),
+                };
+            }
+            let waited_out = |waited: WaitManyResponse| {
+                if json {
+                    say_json(&waited);
+                } else {
+                    for each in &waited.jobs {
+                        describe(&each.job);
+                    }
+                }
+                if !waited.done {
+                    eprintln!("devq: gave up waiting; the jobs go on");
+                    return exit::WAIT_EXPIRED;
+                }
+                let code = |each: &WaitResponse| {
+                    each.job
+                        .attempt
+                        .outcome
+                        .as_ref()
+                        .map_or(exit::UNKNOWN, |o| o.exit_code())
+                };
+                let mut settled = waited.jobs.iter().filter(|each| each.terminal);
+                if any {
+                    return settled.next().map_or(exit::UNKNOWN, code);
+                }
+                settled.map(code).find(|c| *c != 0).unwrap_or(0)
+            };
             return tokio::select! {
                 biased;
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("devq: detached; job {job} goes on. Come back with: busfactory --devq wait {job}");
+                    eprintln!("devq: detached; the jobs go on");
                     Ok(INTERRUPTED)
                 }
-                waited = wait(client, job, limit) => waited.map(waited_out),
+                waited = wait_many(client, &jobs, !any, limit) => waited.map(waited_out),
             };
         }
         Action::Cancel { job } => {
@@ -574,7 +610,7 @@ fn workspace(
             .ok_or_else(|| {
                 DevqError::new(
                     ErrorCode::InvalidArgument,
-                    format!("--workspace {} is not a directory", path.display()),
+                    format!("{} is not a directory", path.display()),
                 )
             })?,
         None => match &current {
@@ -702,6 +738,32 @@ async fn send(
             )
         })?;
     let root = workspace(config, &here, job.workspace.as_deref())?;
+    if job.extra_workspaces.len() > MAX_EXTRA_SNAPSHOTS {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("at most {MAX_EXTRA_SNAPSHOTS} --extra-workspace"),
+        ));
+    }
+    let mut extras: Vec<(String, PathBuf)> = Vec::new();
+    for pair in &job.extra_workspaces {
+        let (name, dir) = pair
+            .split_once('=')
+            .filter(|(name, dir)| is_env_name(name) && !dir.is_empty())
+            .ok_or_else(|| {
+                DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    "--extra-workspace takes NAME=DIR, where NAME is a variable name (letters, digits and _, not starting with DEVQ_)",
+                )
+            })?;
+        if env.contains_key(name) || extras.iter().any(|(taken, _)| taken == name) {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("{name} is set more than once"),
+            ));
+        }
+        let tree = workspace(config, &here, Some(Path::new(dir)))?;
+        extras.extend(tree.map(|tree| (name.to_string(), tree)));
+    }
     let shown = root.as_deref().unwrap_or(&here).display().to_string();
     // Standing in a subdirectory of what is sent, the command starts there too.
     let under = root
@@ -747,6 +809,10 @@ async fn send(
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
         ),
+    }
+    for (name, tree) in extras {
+        let digest = stage_workspace(client, config, tree).await?;
+        request.extra_snapshots.insert(name, digest);
     }
     let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
@@ -840,7 +906,7 @@ async fn follow(
         }
         if quiet {
             let asked = tokio::time::Instant::now();
-            match client.wait(job, 500).await {
+            match client.wait_change(job, MAX_WAIT_MS).await {
                 Ok(now) => {
                     // Why nothing is coming, once per state. Machines read `status` instead.
                     if to == To::Streams && state != Some(now.job.state) {
@@ -959,6 +1025,46 @@ async fn wait(
                     return Ok(reply);
                 }
                 // A coordinator that answers early is not asked in a tight loop.
+                if asked.elapsed() < Duration::from_millis(200) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+            Err(e) if e.code == ErrorCode::CoordinatorUnavailable => {
+                let since = *lost.get_or_insert_with(|| {
+                    eprintln!("devq: lost the coordinator, trying again: {}", e.message);
+                    asked
+                });
+                if since.elapsed() >= RECONNECT || left.is_some_and(|l| l.is_zero()) {
+                    return Err(e);
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+async fn wait_many(
+    client: &dyn DevqClient,
+    jobs: &[JobId],
+    all: bool,
+    limit: Option<Duration>,
+) -> Result<WaitManyResponse, DevqError> {
+    let started = tokio::time::Instant::now();
+    let mut lost: Option<tokio::time::Instant> = None;
+    loop {
+        let left = limit.map(|l| l.saturating_sub(started.elapsed()));
+        let slice = left.map_or(MAX_WAIT_MS, |l| {
+            u64::try_from(l.as_millis()).map_or(MAX_WAIT_MS, |ms| ms.min(MAX_WAIT_MS))
+        });
+        let asked = tokio::time::Instant::now();
+        match client.wait_many(jobs, all, slice).await {
+            Ok(reply) if reply.done => return Ok(reply),
+            Ok(reply) => {
+                lost = None;
+                if left.is_some_and(|l| l.is_zero()) {
+                    return Ok(reply);
+                }
                 if asked.elapsed() < Duration::from_millis(200) {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
