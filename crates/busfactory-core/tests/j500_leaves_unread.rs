@@ -6,9 +6,7 @@ use serde_json::json;
 
 #[test]
 fn j500_a_step_with_output_none_is_not_counted_among_the_leaves_nobody_reads() {
-    let step = |key: &str, output: Output| {
-        json!({ "key": key, "agent": "plan", "runtime": "busfactory", "output": output })
-    };
+    let step = |key: &str, output: Output| json!({ "key": key, "agent": "plan", "runtime": "busfactory", "output": output });
     let plan = json!({
         "steps": [step("a", Output::Summary), step("b", Output::None), step("c", Output::Summary)],
         "edges": [
@@ -17,5 +15,9 @@ fn j500_a_step_with_output_none_is_not_counted_among_the_leaves_nobody_reads() {
         ],
     });
     let d = distribution(&plan);
-    assert_eq!(d["leaves_unread"], json!({ "count": 1, "steps": ["c"] }), "{d}");
+    assert_eq!(
+        d["leaves_unread"],
+        json!({ "count": 1, "steps": ["c"] }),
+        "{d}"
+    );
 }

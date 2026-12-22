@@ -170,7 +170,15 @@ impl SchedulePort for Port {
 fn accept(att: &mut Attachments, client: &str, cwd: &str) {
     let now = Instant::now();
     let asked = att
-        .request_attach(client, None, &[], (Some(4242), Some(cwd), None, None), &[], None, now)
+        .request_attach(
+            client,
+            None,
+            &[],
+            (Some(4242), Some(cwd), None, None),
+            &[],
+            None,
+            now,
+        )
         .unwrap();
     att.accept(asked["code"].as_str().unwrap(), now).unwrap();
 }
@@ -601,7 +609,9 @@ fn j479_plan_reads_the_attached_count_from_a_live_session() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 2, "attached_capacity": 2})));
+                let _ = reply.send(Ok(
+                    serde_json::json!({"attached_sessions": 2, "attached_capacity": 2}),
+                ));
             }
         }
     });
@@ -659,7 +669,9 @@ fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
                 ..
             } = event
             {
-                let _ = reply.send(Ok(serde_json::json!({"attached_sessions": 1, "attached_capacity": 4})));
+                let _ = reply.send(Ok(
+                    serde_json::json!({"attached_sessions": 1, "attached_capacity": 4}),
+                ));
             }
         }
     });
@@ -672,5 +684,8 @@ fn j532_plan_counts_the_capacity_of_the_attached_sessions_not_their_number() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(text.contains("4 attached now"), "{text}");
-    assert!(!text.contains("short"), "one session that holds four steps is enough: {text}");
+    assert!(
+        !text.contains("short"),
+        "one session that holds four steps is enough: {text}"
+    );
 }

@@ -91,15 +91,16 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     let mut devq_off = None;
     let devq = if args.devq {
         let path = devq_config::discover(g.config.as_deref());
-        let config = DevqConfig::load(path.as_deref())
-            .map_err(|e| BusfactoryError::Usage(e.message))?;
+        let config =
+            DevqConfig::load(path.as_deref()).map_err(|e| BusfactoryError::Usage(e.message))?;
         match devq_pool(config) {
             Ok(pool) => Some(pool),
             Err(e) if !std::io::stdout().is_terminal() => {
                 devq_off = Some(format!(
                     "the devq tools are off: {} (devq config: {})",
                     e.message,
-                    path.as_deref().map_or("none found".into(), |p| p.display().to_string())
+                    path.as_deref()
+                        .map_or("none found".into(), |p| p.display().to_string())
                 ));
                 None
             }

@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    QueueResponse,
-    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
-    SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, QueueResponse, RetryResponse,
+    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT,
+    MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
@@ -20,6 +19,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
@@ -353,7 +353,27 @@ impl Coordinator {
         if open >= self.config.pool.max_accepted_jobs {
             return Err(DevqError::new(
                 ErrorCode::QuotaExceeded,
-                format!("the pool already holds {open} unfinished jobs, its limit"),
+                format!(
+                    "the pool already holds {open} unfinished jobs, its limit (pool.max_accepted_jobs); retry in about {RETRY_AFTER_SECONDS}s"
+                ),
+            ));
+        }
+        let share = request.project.as_deref().unwrap_or(&who.name);
+        let held: u32 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM jobs j JOIN attempts a ON a.id = j.attempt_id
+                 WHERE a.finished_ms IS NULL AND a.gone = 0
+                   AND COALESCE(json_extract(j.request, '$.project'), j.principal) = ?1",
+                [share],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if held >= self.config.pool.max_jobs_per_project {
+            return Err(DevqError::new(
+                ErrorCode::QuotaExceeded,
+                format!(
+                    "project {share:?} already holds {held} unfinished jobs, its share of the pool (pool.max_jobs_per_project); retry in about {RETRY_AFTER_SECONDS}s"
+                ),
             ));
         }
         let job = JobId::new();
@@ -389,8 +409,27 @@ impl Coordinator {
         })
     }
 
-    pub fn queue(&self) -> Result<QueueResponse, DevqError> {
-        Ok(QueueResponse::default())
+    pub async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        let workers = self.workers().await.workers;
+        let (queued, outstanding) = {
+            let db = lock(&self.db);
+            let outstanding: Vec<JobState> = JobState::ALL
+                .into_iter()
+                .filter(|s| s.is_outstanding())
+                .collect();
+            (
+                store::in_states(&db, &[JobState::Queued])?,
+                store::in_states(&db, &outstanding)?.len(),
+            )
+        };
+        let queued: Vec<JobStatus> = queued.into_iter().map(|r| r.job).collect();
+        Ok(QueueResponse::build(
+            &self.config,
+            &workers,
+            &queued,
+            outstanding,
+            self.clock.now_ms(),
+        ))
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
@@ -1261,7 +1300,38 @@ impl Coordinator {
                     }
                 }
                 waiting += 1;
-                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
+                let place = if outstanding >= ceiling {
+                    format!(
+                        "the pool already runs {ceiling} services (pool.max_outstanding_services)"
+                    )
+                } else {
+                    let views: Vec<String> = nodes
+                        .iter()
+                        .filter(|n| n.platform == platform)
+                        .map(|n| {
+                            if want.fits(&n.free) {
+                                format!("{} has room but is kept free for the job ahead", n.id)
+                            } else {
+                                format!(
+                                    "{} has {} cpu and {} free",
+                                    n.id,
+                                    format_cpu(n.free.nano_cpus),
+                                    format_bytes(n.free.memory_bytes)
+                                )
+                            }
+                        })
+                        .collect();
+                    if views.is_empty() {
+                        "no worker of its platform is taking jobs".to_string()
+                    } else {
+                        views.join("; ")
+                    }
+                };
+                let reason = format!(
+                    "number {waiting} in the queue, needs {} cpu and {}: {place}",
+                    format_cpu(want.nano_cpus),
+                    format_bytes(want.memory_bytes)
+                );
                 let change = Change {
                     reason: Some(&reason),
                     ..Change::default()

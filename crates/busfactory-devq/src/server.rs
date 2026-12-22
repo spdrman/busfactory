@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use busfactory_devq_core::api::{ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS};
 use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
@@ -238,7 +239,13 @@ impl Api {
                 let correlation = AttemptId::new().to_string();
                 tracing::info!(%method, %path, code = %error.code.as_str(), %correlation, "request refused");
                 error.correlation_id = Some(correlation);
-                json(status_of(error.code), &error)
+                let mut reply = json(status_of(error.code), &error);
+                if error.code == ErrorCode::QuotaExceeded {
+                    reply
+                        .headers_mut()
+                        .insert(header::RETRY_AFTER, RETRY_AFTER_SECONDS.into());
+                }
+                reply
             }
         }
     }
@@ -282,6 +289,7 @@ impl Api {
         match (&method, segments.as_slice()) {
             (&Method::GET, ["v1", "health"]) => ok(&c.health()),
             (&Method::GET, ["v1", "workers"]) => ok(&c.workers().await),
+            (&Method::GET, ["v1", "queue"]) => ok(&c.queue().await?),
             (&Method::HEAD, ["v1", "snapshots", digest]) => {
                 let found = is_digest(digest) && c.has_snapshot(digest)?;
                 let mut reply = bytes(Bytes::new());

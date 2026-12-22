@@ -580,11 +580,13 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
         // usual diagram (#528).
         Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
-            let line = Rect {
-                height: 1,
-                ..pane
+            let line = Rect { height: 1, ..pane };
+            let steps = |s: &str| {
+                flow.steps
+                    .iter()
+                    .filter(|x| x.status.as_deref() == Some(s))
+                    .count()
             };
-            let steps = |s: &str| flow.steps.iter().filter(|x| x.status.as_deref() == Some(s)).count();
             let mut about = format!(" {} {} steps", th.g("·"), flow.steps.len());
             if let Some(state) = &flow.state {
                 about.push_str(&format!(" {} {state}", th.g("·")));
@@ -992,7 +994,10 @@ pub struct Ui {
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
     /// The workflow tool that runs workflows without a lead, and the token that ends them (#531).
-    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
+    pub leadless: Option<(
+        std::sync::Arc<busfactory_core::tools::RunWorkflow>,
+        tokio_util::sync::CancellationToken,
+    )>,
     /// How many prompts clients have sent through `session_send`, and those still waiting on a
     /// busy lead, for `session_status` (#494).
     pub sends: u64,

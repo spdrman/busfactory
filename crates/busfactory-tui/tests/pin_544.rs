@@ -69,7 +69,6 @@ fn project(name: &str, text: &str) -> (tempfile::TempDir, WorkflowFiles) {
     (root, files)
 }
 
-
 fn agents() -> IndexMap<AgentName, AgentDef> {
     let dir = tempfile::tempdir().unwrap();
     discover(None, dir.path(), None, &[], &[]).unwrap().agents
@@ -118,8 +117,6 @@ fn done(r: &mut Rig, client: &str, token: &str) {
         .unwrap();
 }
 
-
-
 fn journal_of(root: &std::path::Path) -> Option<String> {
     std::fs::read_dir(root.join("runs"))
         .ok()?
@@ -148,20 +145,21 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     r.ui.attach = Attachments::new(true, false);
     r.ui.attach.set_pool(pool.clone());
     let now = Instant::now();
-    let asked = r
-        .ui
-        .attach
-        .request_attach(
-            "claude-a",
-            None,
-            &[],
-            (Some(4242), Some("/work/a"), None, None),
-            &[],
-            None,
-            now,
-        )
+    let asked =
+        r.ui.attach
+            .request_attach(
+                "claude-a",
+                None,
+                &[],
+                (Some(4242), Some("/work/a"), None, None),
+                &[],
+                None,
+                now,
+            )
+            .unwrap();
+    r.ui.attach
+        .accept(asked["code"].as_str().unwrap(), now)
         .unwrap();
-    r.ui.attach.accept(asked["code"].as_str().unwrap(), now).unwrap();
 
     let (bridge, mut rx) = mpsc::channel(16);
     let (tx, _msgs) = mpsc::channel(64);
@@ -198,9 +196,12 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         memory: None,
     };
     let run = tokio::spawn(async move {
-        tool.call(&cx, serde_json::json!({"name": "pool-fanout", "input": "x"}))
-            .await
-            .map(|o| o.content)
+        tool.call(
+            &cx,
+            serde_json::json!({"name": "pool-fanout", "input": "x"}),
+        )
+        .await
+        .map(|o| o.content)
     });
     let mut journal = None;
     for _ in 0..50 {
@@ -213,15 +214,27 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
     let journal = journal.expect("the run kept a journal");
     pump(&mut r, &mut rx).await;
 
-    command(&mut r, &format!("/workflow pin pool-fanout {journal}"), &files);
+    command(
+        &mut r,
+        &format!("/workflow pin pool-fanout {journal}"),
+        &files,
+    );
     assert!(r.ui.flow.as_ref().is_some_and(|f| f.pinned), "{}", r.text());
-    assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal.clone()));
+    assert_eq!(
+        r.ui.flow.as_ref().and_then(|f| f.run.clone()),
+        Some(journal.clone())
+    );
     r.ui.refresh_flow();
     r.settle();
     let text = r.text();
-    assert!(text.contains("◌ 4 queued") && !text.contains("✓ done"), "{text}");
+    assert!(
+        text.contains("◌ 4 queued") && !text.contains("✓ done"),
+        "{text}"
+    );
 
-    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
+    let split = pull(&mut r, &mut rx, "claude-a")
+        .await
+        .expect("the first step");
     r.ui.refresh_flow();
     r.settle();
     assert!(r.text().contains("● running on claude-a"), "{}", r.text());
@@ -244,11 +257,19 @@ async fn pin_544_a_pinned_pane_follows_an_attached_run_by_its_id() {
         pump(&mut r, &mut rx).await;
         r.ui.attach.settle(Instant::now());
     }
-    tokio::time::timeout(Duration::from_secs(20), run).await.unwrap().unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), run)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     r.ui.refresh_flow();
     r.settle();
     assert!(r.ui.flow.is_some());
-    assert!(r.text().contains("✓ done") && r.text().contains("pinned"), "{}", r.text());
+    assert!(
+        r.text().contains("✓ done") && r.text().contains("pinned"),
+        "{}",
+        r.text()
+    );
 }
 
 fn attached_pool(wf: &str) -> String {
@@ -263,7 +284,8 @@ fn attached_pool(wf: &str) -> String {
 }
 
 #[tokio::test]
-async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_has_taken_is_queued() {
+async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_has_taken_is_queued()
+{
     let (root, files) = project("pool-fanout", &attached_pool(POOL));
     let mut app = session();
     with_agents(&mut app, &["explore", "plan"]);
@@ -274,18 +296,34 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     r.ui.attach = Attachments::new(true, false);
     r.ui.attach.set_pool(pool.clone());
     let now = Instant::now();
-    let asked = r
-        .ui
-        .attach
-        .request_attach("claude-a", None, &[], (Some(4242), Some("/work/a"), None, Some(1)), &[], None, now)
+    let asked =
+        r.ui.attach
+            .request_attach(
+                "claude-a",
+                None,
+                &[],
+                (Some(4242), Some("/work/a"), None, Some(1)),
+                &[],
+                None,
+                now,
+            )
+            .unwrap();
+    r.ui.attach
+        .accept(asked["code"].as_str().unwrap(), now)
         .unwrap();
-    r.ui.attach.accept(asked["code"].as_str().unwrap(), now).unwrap();
 
     let (bridge, mut rx) = mpsc::channel(16);
     let (tx, _msgs) = mpsc::channel(64);
     let orch = Orchestrator::new(Limits::default(), tx);
     orch.set_roster(Roster::of(agents().values()));
-    let hooks = Arc::new(HookRunner::new(&Hooks::default(), vec![], root.path().to_path_buf(), "s".into(), None, None));
+    let hooks = Arc::new(HookRunner::new(
+        &Hooks::default(),
+        vec![],
+        root.path().to_path_buf(),
+        "s".into(),
+        None,
+        None,
+    ));
     let tool = Arc::new(RunWorkflow::new(
         orch,
         hooks,
@@ -302,7 +340,9 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     ));
     let token = CancellationToken::new();
     r.ui.leadless = Some((tool.clone(), token.clone()));
-    let run_id = tool.run_without_lead("pool-fanout", "x", &token).to_string();
+    let run_id = tool
+        .run_without_lead("pool-fanout", "x", &token)
+        .to_string();
     let mut journal = None;
     for _ in 0..50 {
         pump(&mut r, &mut rx).await;
@@ -313,10 +353,21 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     }
     let journal = journal.expect("the run kept a journal");
 
-    command(&mut r, &format!("/workflow pin pool-fanout {run_id}"), &files);
-    assert_eq!(r.ui.flow.as_ref().and_then(|f| f.run.clone()), Some(journal), "{}", r.text());
+    command(
+        &mut r,
+        &format!("/workflow pin pool-fanout {run_id}"),
+        &files,
+    );
+    assert_eq!(
+        r.ui.flow.as_ref().and_then(|f| f.run.clone()),
+        Some(journal),
+        "{}",
+        r.text()
+    );
 
-    let split = pull(&mut r, &mut rx, "claude-a").await.expect("the first step");
+    let split = pull(&mut r, &mut rx, "claude-a")
+        .await
+        .expect("the first step");
     r.ui.refresh_flow();
     r.settle();
     assert!(r.text().contains("● running on claude-a"), "{}", r.text());
@@ -325,7 +376,10 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     r.ui.refresh_flow();
     r.settle();
     let text = r.text();
-    assert!(text.contains("● 1 running") && text.contains("◌ 3 queued"), "{text}");
+    assert!(
+        text.contains("● 1 running") && text.contains("◌ 3 queued"),
+        "{text}"
+    );
     done(&mut r, "claude-a", &lane);
     for _ in 0..3 {
         let token = pull(&mut r, &mut rx, "claude-a").await.expect("a lane");
@@ -340,7 +394,11 @@ async fn pin_544_the_attached_run_id_itself_is_followed_and_a_lane_no_session_ha
     }
     r.ui.refresh_flow();
     r.settle();
-    assert!(r.text().contains("✓ done") && r.text().contains("pinned"), "{}", r.text());
+    assert!(
+        r.text().contains("✓ done") && r.text().contains("pinned"),
+        "{}",
+        r.text()
+    );
 }
 
 #[test]
@@ -368,7 +426,13 @@ fn pin_544_a_step_shows_how_long_it_has_been_in_its_state_and_that_it_was_retrie
     r.ui.open_flow(&flow, None);
     r.settle();
     let text = r.text();
-    assert!(text.contains("running on claude-a") && text.contains("2m"), "{text}");
+    assert!(
+        text.contains("running on claude-a") && text.contains("2m"),
+        "{text}"
+    );
     assert!(text.contains("retried 2"), "{text}");
-    assert!(!text.contains("retried 0") && !text.contains("retried 1"), "{text}");
+    assert!(
+        !text.contains("retried 0") && !text.contains("retried 1"),
+        "{text}"
+    );
 }

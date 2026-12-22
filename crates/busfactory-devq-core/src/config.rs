@@ -295,9 +295,13 @@ impl DevqConfig {
                 self.pool.node_label
             )));
         }
-        if self.pool.max_outstanding_services == 0 || self.pool.max_accepted_jobs == 0 {
+        if self.pool.max_outstanding_services == 0
+            || self.pool.max_accepted_jobs == 0
+            || self.pool.max_jobs_per_project == 0
+        {
             return Err(invalid(
-                "pool.max_outstanding_services and max_accepted_jobs must be at least 1".into(),
+                "pool.max_outstanding_services, max_accepted_jobs and max_jobs_per_project must be at least 1"
+                    .into(),
             ));
         }
         let listen: SocketAddr = self.server.listen.parse().map_err(|_| {

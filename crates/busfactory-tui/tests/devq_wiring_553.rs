@@ -30,7 +30,10 @@ fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
         ask,
         reply: tx,
     };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     rx.try_recv().expect("every call is answered at once")
 }
 

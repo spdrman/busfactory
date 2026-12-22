@@ -76,7 +76,8 @@ impl TelemetryScreen {
 
     fn at_cursor(&self) -> Option<&Row> {
         let rows = self.t.visible(&self.filter, self.now_ms);
-        rows.get(self.cursor.min(rows.len().saturating_sub(1))).copied()
+        rows.get(self.cursor.min(rows.len().saturating_sub(1)))
+            .copied()
     }
 
     fn visible_keys(&self) -> Vec<(String, String)> {
@@ -226,8 +227,12 @@ impl TelemetryScreen {
                 self.cursor = 0;
             }
             KeyCode::Char('S') => {
-                let mut sessions: Vec<String> =
-                    self.t.rows.iter().filter_map(|r| r.session.clone()).collect();
+                let mut sessions: Vec<String> = self
+                    .t
+                    .rows
+                    .iter()
+                    .filter_map(|r| r.session.clone())
+                    .collect();
                 sessions.sort();
                 sessions.dedup();
                 self.filter.session = match &self.filter.session {
@@ -269,8 +274,12 @@ impl TelemetryScreen {
     fn plan_key(&mut self, code: KeyCode) -> Option<Effect> {
         let last = self.plan.as_ref().map_or(0, |p| p.len().saturating_sub(1));
         match code {
-            KeyCode::Up | KeyCode::Char('k') => self.plan_cursor = self.plan_cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => self.plan_cursor = (self.plan_cursor + 1).min(last),
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.plan_cursor = self.plan_cursor.saturating_sub(1)
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.plan_cursor = (self.plan_cursor + 1).min(last)
+            }
             KeyCode::PageUp => self.plan_cursor = self.plan_cursor.saturating_sub(10),
             KeyCode::PageDown => self.plan_cursor = (self.plan_cursor + 10).min(last),
             KeyCode::Char('y') | KeyCode::Enter => {
@@ -308,8 +317,16 @@ pub fn render(buf: &mut Buffer, full: Rect, s: &TelemetryScreen) {
         s.filter.host.as_deref().unwrap_or("all"),
         s.filter.kind.map_or("all".to_owned(), |k| format!("{k:?}"))
     );
-    put(buf, format!("Telemetry: net new files and dirs ({filter})"), plain);
-    let totals: Vec<String> = s.t.totals().iter().map(|(h, b)| format!("{h} {}", gb(*b))).collect();
+    put(
+        buf,
+        format!("Telemetry: net new files and dirs ({filter})"),
+        plain,
+    );
+    let totals: Vec<String> =
+        s.t.totals()
+            .iter()
+            .map(|(h, b)| format!("{h} {}", gb(*b)))
+            .collect();
     put(buf, format!("Totals: {}", totals.join("  ")), plain);
     let reserved = 3;
     let room = (full.height as usize).saturating_sub(2 + reserved);
@@ -326,25 +343,59 @@ pub fn render(buf: &mut Buffer, full: Rect, s: &TelemetryScreen) {
                 Style::default().add_modifier(Modifier::BOLD),
             );
             let window = room.saturating_sub(2);
-            let start = if s.plan_cursor < window { 0 } else { s.plan_cursor + 1 - window };
+            let start = if s.plan_cursor < window {
+                0
+            } else {
+                s.plan_cursor + 1 - window
+            };
             for (i, p) in plan.iter().enumerate().skip(start).take(window) {
                 let mark = if i == s.plan_cursor { "> " } else { "  " };
-                let style = if i == s.plan_cursor { Style::default().add_modifier(Modifier::REVERSED) } else { plain };
-                put(buf, format!("{mark}{} {} {}", p.host, gb(p.bytes), p.path), style);
+                let style = if i == s.plan_cursor {
+                    Style::default().add_modifier(Modifier::REVERSED)
+                } else {
+                    plain
+                };
+                put(
+                    buf,
+                    format!("{mark}{} {} {}", p.host, gb(p.bytes), p.path),
+                    style,
+                );
             }
-            put(buf, format!("row {} of {}", s.plan_cursor + 1, plan.len()), plain);
-            let note = if s.include_in_flight { "in flight rows included" } else { "in flight rows skipped" };
-            put(buf, format!("{note}. y to delete  o toggle in flight  up/down/page scroll  esc to cancel"), plain);
+            put(
+                buf,
+                format!("row {} of {}", s.plan_cursor + 1, plan.len()),
+                plain,
+            );
+            let note = if s.include_in_flight {
+                "in flight rows included"
+            } else {
+                "in flight rows skipped"
+            };
+            put(
+                buf,
+                format!(
+                    "{note}. y to delete  o toggle in flight  up/down/page scroll  esc to cancel"
+                ),
+                plain,
+            );
         }
         None => {
             let rows = s.t.visible(&s.filter, s.now_ms);
             if rows.is_empty() {
-                put(buf, "No rows. Press s to scan, b to set the baseline.".into(), plain);
+                put(
+                    buf,
+                    "No rows. Press s to scan, b to set the baseline.".into(),
+                    plain,
+                );
             }
             let start = s.cursor.saturating_sub(room.saturating_sub(1));
             for (i, r) in rows.iter().enumerate().skip(start).take(room) {
                 let mark = if i == s.cursor { "> " } else { "  " };
-                let style = if i == s.cursor { Style::default().add_modifier(Modifier::REVERSED) } else { plain };
+                let style = if i == s.cursor {
+                    Style::default().add_modifier(Modifier::REVERSED)
+                } else {
+                    plain
+                };
                 put(buf, format!("{mark}{}", line(r, s.now_ms)), style);
             }
         }
@@ -360,7 +411,13 @@ pub fn render(buf: &mut Buffer, full: Rect, s: &TelemetryScreen) {
     }
     for (i, text) in footer.into_iter().enumerate() {
         if let Some(row) = (full.height as usize).checked_sub(2 - i) {
-            buf.set_stringn(full.x, full.y + row as u16, text, full.width as usize, plain);
+            buf.set_stringn(
+                full.x,
+                full.y + row as u16,
+                text,
+                full.width as usize,
+                plain,
+            );
         }
     }
 }
@@ -388,7 +445,12 @@ pub fn own_sessions(project: Option<&std::path::Path>) -> Vec<(String, String)> 
         .ok()
         .into_iter()
         .chain(project.map(std::path::Path::to_path_buf))
-        .map(|p| (format!("busfactory:{}", std::process::id()), p.to_string_lossy().into_owned()))
+        .map(|p| {
+            (
+                format!("busfactory:{}", std::process::id()),
+                p.to_string_lossy().into_owned(),
+            )
+        })
         .collect()
 }
 
@@ -422,7 +484,12 @@ fn scan_all(
     (rows, errors, ok)
 }
 
-fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[(String, String)]) -> Vec<Update> {
+fn act(
+    effect: Effect,
+    hosts: &[Host],
+    runner: &dyn Runner,
+    cwds: &[(String, String)],
+) -> Vec<Update> {
     match effect {
         Effect::Close => Vec::new(),
         Effect::Scan | Effect::ResetBaseline => {
@@ -435,7 +502,11 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[(String, Str
                     .filter(|h| !rows.iter().any(|r| &r.host == *h))
                     .cloned()
                     .collect();
-                out.push(if baseline { Update::Baselined(rows) } else { Update::Scanned(rows) });
+                out.push(if baseline {
+                    Update::Baselined(rows)
+                } else {
+                    Update::Scanned(rows)
+                });
                 if !baseline && !empty.is_empty() {
                     out.push(Update::Emptied(empty));
                 }
@@ -446,7 +517,11 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[(String, Str
             }
             out
         }
-        Effect::Delete { snapshot, plan, include_in_flight } => {
+        Effect::Delete {
+            snapshot,
+            plan,
+            include_in_flight,
+        } => {
             let mut t = *snapshot;
             let (rows, errors, ok) = scan_all(hosts, runner, cwds);
             t.sync(&ok, rows);
@@ -458,7 +533,10 @@ fn act(effect: Effect, hosts: &[Host], runner: &dyn Runner, cwds: &[(String, Str
                     }
                 }
             }
-            let plan: Vec<Planned> = plan.into_iter().filter(|p| unchecked(&p.host).is_none()).collect();
+            let plan: Vec<Planned> = plan
+                .into_iter()
+                .filter(|p| unchecked(&p.host).is_none())
+                .collect();
             let mut remover = HostRemover { hosts, runner };
             t.delete_pass(&plan, now_ms(), include_in_flight, &mut remover);
             vec![Update::Deleted(Box::new(t))]

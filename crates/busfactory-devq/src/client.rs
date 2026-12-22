@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, QueueResponse,
+    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
@@ -295,6 +296,10 @@ impl DevqClient for HttpClient {
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
         Self::json(self.call(Method::GET, &["workers"])).await
+    }
+
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        Self::json(self.call(Method::GET, &["queue"])).await
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

@@ -695,7 +695,16 @@ fn status_and_transcript_are_what_the_screen_holds() {
     assert_eq!(asks[0]["tool"], "bash");
     assert_eq!(status["client"], "editor");
 
-    let read = call(&mut r, Ask::Transcript { run: None, limit: None, since: None }, false).unwrap();
+    let read = call(
+        &mut r,
+        Ask::Transcript {
+            run: None,
+            limit: None,
+            since: None,
+        },
+        false,
+    )
+    .unwrap();
     assert_eq!(read["run"], lead.to_string());
     assert!(
         read["transcript"]

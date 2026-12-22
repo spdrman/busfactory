@@ -71,7 +71,11 @@ fn input_schema(tool: &str) -> Value {
         ),
         "attached_workflow_status" | "attached_workflow_cancel" => (
             json!({ "run": string }),
-            if tool == "attached_workflow_cancel" { vec!["run"] } else { vec![] },
+            if tool == "attached_workflow_cancel" {
+                vec!["run"]
+            } else {
+                vec![]
+            },
         ),
         "attached_workflow_resume" => (
             json!({
@@ -242,7 +246,12 @@ impl Server {
         let mut shown: Option<Value> = None;
         let request = match name {
             "busfactory_attach" => {
-                let m = arguments(name, args, &[], &["label", "lineage", "requires", "model", "capacity"])?;
+                let m = arguments(
+                    name,
+                    args,
+                    &[],
+                    &["label", "lineage", "requires", "model", "capacity"],
+                )?;
                 // How many steps this session holds at once, each run as a sub-agent; busfactory caps it.
                 let capacity = match m.get("capacity") {
                     None | Some(Value::Null) => None,
@@ -366,7 +375,8 @@ impl Server {
                             None,
                         ));
                     };
-                    reconcile.push(json!({ "step": self.redactor.redact(step), "applied": applied }));
+                    reconcile
+                        .push(json!({ "step": self.redactor.redact(step), "applied": applied }));
                 }
                 if reconcile.len() > 64 {
                     return Err(ErrorData::invalid_params(
@@ -582,9 +592,7 @@ impl Server {
         if let Some(claim) = answer.as_object_mut().and_then(|o| o.remove("claim")) {
             if let (Some(f), Some(c)) = (claim_file.as_deref(), claim.as_str()) {
                 if let Err(e) = store_token(f, c) {
-                    return Ok(self.fail(format!(
-                        "asked, but the claim could not be stored: {e}"
-                    )));
+                    return Ok(self.fail(format!("asked, but the claim could not be stored: {e}")));
                 }
             }
         }

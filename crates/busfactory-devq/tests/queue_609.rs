@@ -117,12 +117,18 @@ async fn two_hundred_waiting_jobs_cost_no_services_and_stay_cheap() {
     );
 
     assert_eq!(pool.backend.creates(), 4);
-    let running = first.iter().chain(&rest).filter(|j| pool.state(**j) == JobState::Running);
+    let running = first
+        .iter()
+        .chain(&rest)
+        .filter(|j| pool.state(**j) == JobState::Running);
     assert_eq!(running.count(), 4);
     assert_eq!(pool.backend.list_owned().await.unwrap().len(), 4);
 
     if let (Some(a), Some(b)) = (after_first, after_all) {
-        assert!(b < a + 32 * 1024, "resident memory grew from {a} to {b} KiB");
+        assert!(
+            b < a + 32 * 1024,
+            "resident memory grew from {a} to {b} KiB"
+        );
     }
 
     let waiting = *rest.last().unwrap();
@@ -134,7 +140,7 @@ async fn two_hundred_waiting_jobs_cost_no_services_and_stay_cheap() {
 
     let listed = Instant::now();
     pool.coordinator.workers().await;
-    pool.coordinator.queue().unwrap();
+    pool.coordinator.queue().await.unwrap();
     assert!(listed.elapsed() < Duration::from_secs(1));
 }
 
@@ -150,7 +156,11 @@ async fn the_queue_limit_says_which_setting_and_when_to_retry() {
         .unwrap_err();
     assert_eq!(full.code, ErrorCode::QuotaExceeded);
     assert!(full.retryable);
-    assert!(full.message.contains("pool.max_accepted_jobs"), "{}", full.message);
+    assert!(
+        full.message.contains("pool.max_accepted_jobs"),
+        "{}",
+        full.message
+    );
     assert!(full.message.contains("retry"), "{}", full.message);
 }
 
@@ -168,7 +178,11 @@ async fn one_project_cannot_fill_the_queue() {
         .unwrap_err();
     assert_eq!(over.code, ErrorCode::QuotaExceeded);
     assert!(over.message.contains("alpha"), "{}", over.message);
-    assert!(over.message.contains("pool.max_jobs_per_project"), "{}", over.message);
+    assert!(
+        over.message.contains("pool.max_jobs_per_project"),
+        "{}",
+        over.message
+    );
     pool.coordinator
         .submit(&alice(), &request("b0", Some("beta"), None))
         .unwrap();
@@ -182,7 +196,10 @@ async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() 
     let pool = pool_with(|_| {});
     for i in 0..4 {
         pool.coordinator
-            .submit(&alice(), &request(&format!("run{i}"), None, Some("unit-test")))
+            .submit(
+                &alice(),
+                &request(&format!("run{i}"), None, Some("unit-test")),
+            )
             .unwrap();
     }
     pool.tick().await;
@@ -195,7 +212,7 @@ async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() 
     pool.clock.advance(10_000);
     pool.tick().await;
 
-    let queue = pool.coordinator.queue().unwrap();
+    let queue = pool.coordinator.queue().await.unwrap();
     assert_eq!(queue.queued, 1);
     assert_eq!(queue.outstanding, 4);
     assert_eq!(queue.accepted_limit, 1000);
@@ -207,7 +224,11 @@ async fn the_queue_view_counts_waits_per_profile_and_names_why_the_head_waits() 
     let why = queue.head_reason.unwrap();
     assert!(why.contains("w1") && why.contains("cpu"), "{why}");
     assert_eq!(
-        pool.coordinator.status(&alice(), head).unwrap().reason.as_deref(),
+        pool.coordinator
+            .status(&alice(), head)
+            .unwrap()
+            .reason
+            .as_deref(),
         Some(why.as_str())
     );
 }
@@ -218,16 +239,19 @@ async fn a_queue_longer_than_the_pool_can_start_in_time_is_a_warning() {
     for i in 0..10 {
         pool.submit(&format!("k{i}"));
     }
-    let queue = pool.coordinator.queue().unwrap();
+    let queue = pool.coordinator.queue().await.unwrap();
     assert_eq!(queue.startable_within_timeout, 12);
     assert_eq!(queue.warning(), None);
     for i in 10..20 {
         pool.submit(&format!("k{i}"));
     }
-    let queue = pool.coordinator.queue().unwrap();
+    let queue = pool.coordinator.queue().await.unwrap();
     assert_eq!(queue.queued, 20);
     let warning = queue.warning().unwrap();
-    assert!(warning.contains("20") && warning.contains("12"), "{warning}");
+    assert!(
+        warning.contains("20") && warning.contains("12"),
+        "{warning}"
+    );
 }
 
 #[tokio::test]

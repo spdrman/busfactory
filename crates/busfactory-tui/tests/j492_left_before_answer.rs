@@ -126,10 +126,29 @@ fn claimed(mut ask: Ask, given: Option<&str>) -> Ask {
 }
 
 fn stranger_attach() -> Ask {
-    let Ask::Attach { label, lineage, cwd, requires, model, claim, capacity, .. } = attach_ask() else {
+    let Ask::Attach {
+        label,
+        lineage,
+        cwd,
+        requires,
+        model,
+        claim,
+        capacity,
+        ..
+    } = attach_ask()
+    else {
         unreachable!()
     };
-    Ask::Attach { label, lineage, pid: Some(999), cwd, requires, model, claim, capacity }
+    Ask::Attach {
+        label,
+        lineage,
+        pid: Some(999),
+        cwd,
+        requires,
+        model,
+        claim,
+        capacity,
+    }
 }
 
 fn screen_code(r: &Rig) -> String {
@@ -273,7 +292,10 @@ fn j492_the_first_pending_answer_carries_a_claim_and_the_reask_does_not_repeat_i
         let claim = asks_and_leaves(&mut r, ask.clone());
         let claim = claim.expect("the first answer carries a claim");
         assert!(claim.len() >= 32, "{claim}");
-        assert!(!r.text().contains(&claim), "the claim is never on the screen");
+        assert!(
+            !r.text().contains(&claim),
+            "the claim is never on the screen"
+        );
         connect_as(&mut r, "probe");
         let again = call_as(&mut r, "probe", claimed(ask, Some(&claim))).unwrap();
         assert!(again.get("claim").is_none(), "{again}");
@@ -299,8 +321,15 @@ fn j492_a_second_process_under_the_same_name_does_not_inherit_the_left_request()
             "it did not come back: {}",
             r.text()
         );
-        if let Some(banner) = r.ui.attach.banner().filter(|_| matches!(ask, Ask::Attach { .. })) {
-            assert!(banner.contains("pid 4123") && !banner.contains("999"), "{banner}");
+        if let Some(banner) =
+            r.ui.attach
+                .banner()
+                .filter(|_| matches!(ask, Ask::Attach { .. }))
+        {
+            assert!(
+                banner.contains("pid 4123") && !banner.contains("999"),
+                "{banner}"
+            );
         }
         let back = call_as(&mut r, "probe", claimed(ask, claim.as_deref())).unwrap();
         assert_eq!(back["status"], "pending", "the claimant still can: {back}");
@@ -319,7 +348,10 @@ fn j492_a_second_process_does_not_collect_what_was_accepted_while_the_client_was
         accept_in_popup(&mut r);
         connect_as(&mut r, "probe");
         let out = call_as(&mut r, "probe", intruder).unwrap();
-        assert_eq!(out["status"], "pending", "it is asked like a stranger: {out}");
+        assert_eq!(
+            out["status"], "pending",
+            "it is asked like a stranger: {out}"
+        );
         assert!(out.get("client_token").is_none(), "{out}");
         assert!(r.ui.attach.attached().is_none() && r.ui.presented.is_none());
         assert!(!r.ui.attach.presenting("probe"));

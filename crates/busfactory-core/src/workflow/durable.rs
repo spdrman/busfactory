@@ -336,15 +336,23 @@ pub fn peek(root: &Path, run_id: Uuid) -> Result<Peek, DurableError> {
         }
         let path = dir.join(format!("{attempt_id}.jsonl"));
         let mut since = std::collections::BTreeMap::new();
-        let mut last: std::collections::BTreeMap<String, Status> = std::collections::BTreeMap::new();
-        replay(&path, &records, run_id, attempt_id, &mut scheduler, &mut |sched, r| {
-            for (key, status) in sched.steps() {
-                if last.get(key) != Some(status) {
-                    last.insert(key.to_owned(), status.clone());
-                    since.insert(key.to_owned(), r.at_unix_ms);
+        let mut last: std::collections::BTreeMap<String, Status> =
+            std::collections::BTreeMap::new();
+        replay(
+            &path,
+            &records,
+            run_id,
+            attempt_id,
+            &mut scheduler,
+            &mut |sched, r| {
+                for (key, status) in sched.steps() {
+                    if last.get(key) != Some(status) {
+                        last.insert(key.to_owned(), status.clone());
+                        since.insert(key.to_owned(), r.at_unix_ms);
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         return Ok(Peek {
             scheduler,
             records,

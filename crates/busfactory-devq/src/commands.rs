@@ -87,7 +87,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
+            act(
+                action,
+                &config,
+                &client,
+                json,
+                &busfactory_control::default_runtime_dir(),
+            )
+            .await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -335,6 +342,31 @@ async fn act(
                         size(&w.total),
                         w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
                     ));
+                }
+            }
+        }
+        Action::Queue => {
+            let reply = client.queue().await?;
+            if json {
+                say_json(&reply);
+            } else {
+                say(&format!(
+                    "{} queued, {} running or starting (the pool accepts {} unfinished jobs, {} per project)",
+                    reply.queued, reply.outstanding, reply.accepted_limit, reply.per_project_limit
+                ));
+                for p in &reply.profiles {
+                    say(&format!(
+                        "{:<16}  {:>4} queued  oldest {}s",
+                        plain(&p.profile),
+                        p.queued,
+                        p.oldest_wait_ms / 1000
+                    ));
+                }
+                if let Some(why) = &reply.head_reason {
+                    say(&format!("head of the queue: {}", plain(why)));
+                }
+                if let Some(warning) = reply.warning() {
+                    say(&format!("warning: {warning}"));
                 }
             }
         }

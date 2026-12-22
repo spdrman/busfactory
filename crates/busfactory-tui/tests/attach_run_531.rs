@@ -20,8 +20,15 @@ fn rig(attach: bool) -> Rig {
 
 fn call(r: &mut Rig, ask: Ask) -> Result<Json, String> {
     let (tx, mut rx) = tokio::sync::oneshot::channel();
-    let event = Remote::Call { client: "editor".into(), ask, reply: tx };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    let event = Remote::Call {
+        client: "editor".into(),
+        ask,
+        reply: tx,
+    };
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     r.settle();
     rx.try_recv().expect("every call is answered at once")
 }
@@ -37,28 +44,56 @@ fn log_text(r: &Rig) -> String {
 }
 
 fn attach_and_accept(r: &mut Rig) {
-    let event = Remote::Connected { client: "editor".into() };
-    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| app.step(m)).unwrap();
+    let event = Remote::Connected {
+        client: "editor".into(),
+    };
+    remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
+        app.step(m)
+    })
+    .unwrap();
     call(
         r,
-        Ask::Attach { claim: None, label: None, lineage: vec![], pid: Some(4123), cwd: None, requires: vec![], model: None, capacity: None },
+        Ask::Attach {
+            claim: None,
+            label: None,
+            lineage: vec![],
+            pid: Some(4123),
+            cwd: None,
+            requires: vec![],
+            model: None,
+            capacity: None,
+        },
     )
     .unwrap();
     let log = log_text(r);
     let at = log.rfind("code ").unwrap() + 5;
     let line = format!("/attach accept {}", &log[at..at + 4]);
-    remote::keyboard(&line, &mut r.app, &mut r.ui, std::time::Instant::now(), &mut |app, m| app.step(m))
-        .unwrap()
-        .unwrap();
+    remote::keyboard(
+        &line,
+        &mut r.app,
+        &mut r.ui,
+        std::time::Instant::now(),
+        &mut |app, m| app.step(m),
+    )
+    .unwrap()
+    .unwrap();
     r.settle();
 }
 
 fn asks() -> [Ask; 4] {
     [
-        Ask::AttachedRun { name: "all-attached".into(), input: "go".into() },
+        Ask::AttachedRun {
+            name: "all-attached".into(),
+            input: "go".into(),
+        },
         Ask::AttachedRunStatus { run: None },
-        Ask::AttachedRunCancel { run: "run-01A".into() },
-        Ask::AttachedRunResume { run_id: "01JCRUN0000000000000000001".into(), reconcile: vec![] },
+        Ask::AttachedRunCancel {
+            run: "run-01A".into(),
+        },
+        Ask::AttachedRunResume {
+            run_id: "01JCRUN0000000000000000001".into(),
+            reconcile: vec![],
+        },
     ]
 }
 
@@ -86,7 +121,13 @@ fn j531_status_of_an_accepted_client_with_no_run_is_an_empty_list_not_an_error()
     attach_and_accept(&mut r);
     let out = call(&mut r, Ask::AttachedRunStatus { run: None }).unwrap();
     assert_eq!(out["runs"], serde_json::json!([]));
-    let why = call(&mut r, Ask::AttachedRunStatus { run: Some("run-nope".into()) }).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::AttachedRunStatus {
+            run: Some("run-nope".into()),
+        },
+    )
+    .unwrap_err();
     assert!(why.contains("no run"), "{why}");
 }
 
@@ -94,9 +135,20 @@ fn j531_status_of_an_accepted_client_with_no_run_is_an_empty_list_not_an_error()
 fn j531_a_start_of_a_workflow_that_does_not_exist_is_refused_and_logged_with_the_client() {
     let mut r = rig(true);
     attach_and_accept(&mut r);
-    let why = call(&mut r, Ask::AttachedRun { name: "no-such-workflow".into(), input: String::new() }).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::AttachedRun {
+            name: "no-such-workflow".into(),
+            input: String::new(),
+        },
+    )
+    .unwrap_err();
     assert!(why.contains("no-such-workflow"), "{why}");
-    assert!(log_text(&r).contains("attached (editor)"), "{}", log_text(&r));
+    assert!(
+        log_text(&r).contains("attached (editor)"),
+        "{}",
+        log_text(&r)
+    );
 }
 
 // The run host is the one #530 added: a start sends the same Command::Workflow the keyboard's
@@ -113,11 +165,21 @@ fn with_workflow(name: &str, text: &str) -> Rig {
     let dir = root.path().join("project/.busfactory/workflows");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{name}.toml")), text).unwrap();
-    let dirs = workflow::dirs(&root.path().join("project"), Some(&root.path().join("config")));
-    let mut app = App::new(busfactory_graph::mini::MiniGraph::new(), || busfactory_testkit::tui::NOW);
+    let dirs = workflow::dirs(
+        &root.path().join("project"),
+        Some(&root.path().join("config")),
+    );
+    let mut app = App::new(busfactory_graph::mini::MiniGraph::new(), || {
+        busfactory_testkit::tui::NOW
+    });
     let keys = busfactory_tui::register(&mut app.graph, app.store.clone());
     app.keys.extend(keys);
-    app.step(Msg::WorkflowsLoaded { rows: workflow::rows(&dirs), shown: None, said: None }).unwrap();
+    app.step(Msg::WorkflowsLoaded {
+        rows: workflow::rows(&dirs),
+        shown: None,
+        said: None,
+    })
+    .unwrap();
     let mut r = Rig::new(app, (120, 40), Theme::recording());
     r.ui.attach = Attachments::new(true, false);
     r
@@ -125,7 +187,11 @@ fn with_workflow(name: &str, text: &str) -> Rig {
 
 fn sent_by(r: &mut Rig, ask: Ask) -> (Result<Json, String>, Vec<String>) {
     let (tx, mut rx) = tokio::sync::oneshot::channel();
-    let event = Remote::Call { client: "editor".into(), ask, reply: tx };
+    let event = Remote::Call {
+        client: "editor".into(),
+        ask,
+        reply: tx,
+    };
     let mut seen = Vec::new();
     remote::handle(&mut r.app, &mut r.ui, event, false, &mut |app, m| {
         seen.push(format!("{m:?}"));
@@ -140,10 +206,17 @@ fn sent_by(r: &mut Rig, ask: Ask) -> (Result<Json, String>, Vec<String>) {
 fn j531_a_start_of_an_existing_workflow_sends_the_workflow_command_the_keyboard_sends() {
     let mut r = with_workflow("xl", ALL_ATTACHED);
     attach_and_accept(&mut r);
-    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: "check it".into() });
+    let (answer, seen) = sent_by(
+        &mut r,
+        Ask::AttachedRun {
+            name: "xl".into(),
+            input: "check it".into(),
+        },
+    );
     assert_eq!(answer.unwrap()["state"], "starting");
     assert!(
-        seen.iter().any(|m| m == "Command(Workflow { name: \"xl\", input: \"check it\" })"),
+        seen.iter()
+            .any(|m| m == "Command(Workflow { name: \"xl\", input: \"check it\" })"),
         "{seen:?}"
     );
 }
@@ -151,7 +224,13 @@ fn j531_a_start_of_an_existing_workflow_sends_the_workflow_command_the_keyboard_
 #[test]
 fn j531_a_start_from_a_client_that_is_not_attached_sends_nothing() {
     let mut r = with_workflow("xl", ALL_ATTACHED);
-    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: String::new() });
+    let (answer, seen) = sent_by(
+        &mut r,
+        Ask::AttachedRun {
+            name: "xl".into(),
+            input: String::new(),
+        },
+    );
     assert!(answer.unwrap_err().contains("not attached"));
     assert!(seen.iter().all(|m| !m.contains("Workflow {")), "{seen:?}");
 }
@@ -161,7 +240,11 @@ fn j531_status_answers_with_the_pool_the_queue_and_the_attached_sessions() {
     let mut r = with_workflow("xl", ALL_ATTACHED);
     attach_and_accept(&mut r);
     let out = call(&mut r, Ask::AttachedRunStatus { run: None }).unwrap();
-    assert_eq!(out["queue"], serde_json::json!([]), "nothing queued yet: {out}");
+    assert_eq!(
+        out["queue"],
+        serde_json::json!([]),
+        "nothing queued yet: {out}"
+    );
     assert_eq!(out["attached_sessions"][0]["client"], "editor", "{out}");
     assert_eq!(out["pool"][0]["capacity"], 1, "{out}");
 }
@@ -175,9 +258,18 @@ fn j531_a_start_of_a_workflow_with_a_busfactory_step_is_refused_and_sends_nothin
     // With a lead running, the keyboard's command would hand it to the lead and its account.
     let mut r = with_workflow("mixed", MIXED);
     attach_and_accept(&mut r);
-    let (answer, seen) = sent_by(&mut r, Ask::AttachedRun { name: "mixed".into(), input: "go".into() });
+    let (answer, seen) = sent_by(
+        &mut r,
+        Ask::AttachedRun {
+            name: "mixed".into(),
+            input: "go".into(),
+        },
+    );
     let why = answer.unwrap_err();
-    assert!(why.contains("not runtime = \"attached\"") && why.contains("nothing was started"), "{why}");
+    assert!(
+        why.contains("not runtime = \"attached\"") && why.contains("nothing was started"),
+        "{why}"
+    );
     assert!(seen.iter().all(|m| !m.contains("Workflow {")), "{seen:?}");
 }
 
@@ -190,7 +282,13 @@ async fn j531_a_start_names_only_the_run_it_added_never_an_older_one() {
     let older = host.0.run_without_lead("xl", "before", &host.1).to_string();
     // The rig's step does not reach the session's run host, so this start adds no run: the answer
     // must not hand back the older run as if it were this one.
-    let (answer, _) = sent_by(&mut r, Ask::AttachedRun { name: "xl".into(), input: "now".into() });
+    let (answer, _) = sent_by(
+        &mut r,
+        Ask::AttachedRun {
+            name: "xl".into(),
+            input: "now".into(),
+        },
+    );
     let answer = answer.unwrap();
     assert_ne!(answer["run"], older.as_str(), "{answer}");
     assert!(answer["run"].is_null(), "{answer}");
@@ -209,8 +307,22 @@ fn tool(r: &mut Rig, name: &str, text: &str) -> tempfile::TempDir {
     let (tx, rx) = tokio::sync::mpsc::channel(64);
     std::mem::forget(rx);
     let orch = Orchestrator::new(Limits::default(), tx);
-    let hooks = std::sync::Arc::new(HookRunner::new(&Hooks::default(), vec![], dir.path().to_path_buf(), "s".into(), None, None));
-    let tool = std::sync::Arc::new(busfactory_core::tools::RunWorkflow::new(orch, hooks, vec![wfs], None, None, None));
+    let hooks = std::sync::Arc::new(HookRunner::new(
+        &Hooks::default(),
+        vec![],
+        dir.path().to_path_buf(),
+        "s".into(),
+        None,
+        None,
+    ));
+    let tool = std::sync::Arc::new(busfactory_core::tools::RunWorkflow::new(
+        orch,
+        hooks,
+        vec![wfs],
+        None,
+        None,
+        None,
+    ));
     r.ui.leadless = Some((tool, tokio_util::sync::CancellationToken::new()));
     dir
 }
@@ -222,13 +334,25 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     attach_and_accept(&mut r);
     let (host, _) = (r.ui.leadless.clone().unwrap(), ());
     let id = host.0.run_without_lead("xl", "go", &host.1).to_string();
-    let seen = call(&mut r, Ask::AttachedRunStatus { run: Some(id.clone()) }).unwrap();
+    let seen = call(
+        &mut r,
+        Ask::AttachedRunStatus {
+            run: Some(id.clone()),
+        },
+    )
+    .unwrap();
     assert_eq!(seen["runs"][0]["workflow"], "xl", "{seen}");
     assert_eq!(seen["runs"][0]["run"], id.as_str());
     let all = call(&mut r, Ask::AttachedRunStatus { run: None }).unwrap();
     assert_eq!(all["runs"].as_array().unwrap().len(), 1, "{all}");
     // An id nobody started.
-    let why = call(&mut r, Ask::AttachedRunCancel { run: "run-nope".into() }).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::AttachedRunCancel {
+            run: "run-nope".into(),
+        },
+    )
+    .unwrap_err();
     assert!(why.contains("no run"), "{why}");
     // A run that already ended has nothing to cancel.
     for _ in 0..200 {
@@ -240,11 +364,21 @@ async fn j531_status_cancel_and_resume_go_through_the_run_host() {
     let why = call(&mut r, Ask::AttachedRunCancel { run: id }).unwrap_err();
     assert!(why.contains("not running"), "{why}");
     // A resume names a journal, and the host has no scheduler here.
-    let why = call(&mut r, Ask::AttachedRunResume { run_id: "not-a-uuid".into(), reconcile: vec![] }).unwrap_err();
+    let why = call(
+        &mut r,
+        Ask::AttachedRunResume {
+            run_id: "not-a-uuid".into(),
+            reconcile: vec![],
+        },
+    )
+    .unwrap_err();
     assert!(why.contains("journal id"), "{why}");
     let why = call(
         &mut r,
-        Ask::AttachedRunResume { run_id: uuid::Uuid::nil().to_string(), reconcile: vec![("find".into(), true)] },
+        Ask::AttachedRunResume {
+            run_id: uuid::Uuid::nil().to_string(),
+            reconcile: vec![("find".into(), true)],
+        },
     )
     .unwrap_err();
     assert!(why.contains("no scheduler"), "{why}");

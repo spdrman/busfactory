@@ -21,14 +21,21 @@ fn rig() -> (App<MiniGraph>, Ui) {
         (Some("jev"), true),
     )
     .unwrap();
-    app.step(Msg::SubmitPrompt { text: "edits + runs tests".into() }).unwrap();
+    app.step(Msg::SubmitPrompt {
+        text: "edits + runs tests".into(),
+    })
+    .unwrap();
     start(&mut app, 1, "lead", Role::Lead, "Sonnet 5.5");
     (app, Ui::new(Theme::recording()))
 }
 
 fn call(app: &mut App<MiniGraph>, ui: &mut Ui, ask: Ask) -> Result<Json, String> {
     let (tx, mut rx) = tokio::sync::oneshot::channel();
-    let event = Remote::Call { client: "editor".into(), ask, reply: tx };
+    let event = Remote::Call {
+        client: "editor".into(),
+        ask,
+        reply: tx,
+    };
     remote::handle(app, ui, event, false, &mut |a, m| a.step(m)).unwrap();
     rx.try_recv().expect("every call is answered at once")
 }
@@ -79,7 +86,11 @@ fn j494_status_has_an_empty_queued_list_when_nothing_waits() {
 fn j494_a_send_that_starts_a_run_returns_that_runs_id_at_position_zero() {
     let (mut app, mut ui) = rig();
     let a = send(&mut app, &mut ui, "@agent-search find the call sites");
-    let runs = as_list(app.graph.read_key(RUNS_ORDER).unwrap()).iter().filter_map(as_str).map(str::to_owned).collect::<Vec<_>>();
+    let runs = as_list(app.graph.read_key(RUNS_ORDER).unwrap())
+        .iter()
+        .filter_map(as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     assert_eq!(a["run"], runs.last().unwrap().as_str(), "{a}");
     assert_ne!(a["run"], run_id(1).to_string(), "{a}");
     assert_eq!(a["position"], 0, "{a}");
@@ -89,7 +100,11 @@ fn j494_a_send_that_starts_a_run_returns_that_runs_id_at_position_zero() {
 #[test]
 fn j494_a_send_to_an_idle_lead_is_not_queued() {
     let (mut app, mut ui) = rig();
-    poke(&mut app, &format!("model:run:{}:status", run_id(1)), Value::Str("completed".into()));
+    poke(
+        &mut app,
+        &format!("model:run:{}:status", run_id(1)),
+        Value::Str("completed".into()),
+    );
     let a = send(&mut app, &mut ui, "again");
     assert_eq!(a["run"], run_id(1).to_string(), "{a}");
     assert_eq!(a["lead_busy"], false, "{a}");
@@ -101,6 +116,10 @@ fn j494_a_send_to_an_idle_lead_is_not_queued() {
 fn j494_the_queue_empties_once_the_lead_is_done() {
     let (mut app, mut ui) = rig();
     send(&mut app, &mut ui, "first");
-    poke(&mut app, &format!("model:run:{}:status", run_id(1)), Value::Str("completed".into()));
+    poke(
+        &mut app,
+        &format!("model:run:{}:status", run_id(1)),
+        Value::Str("completed".into()),
+    );
     assert_eq!(status(&mut app, &mut ui)["queued"], serde_json::json!([]));
 }

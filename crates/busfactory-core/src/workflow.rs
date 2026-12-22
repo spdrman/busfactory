@@ -767,7 +767,8 @@ pub fn validate(text: &str, stem: &str, roster: &[AgentName]) -> Validation {
     }
     // Several unread steps are one entry that lists them, so a fan-out does not bury the rest.
     if unread.len() > 1 {
-        let is_unread = |p: &Problem| p.field.is_none() && p.step.is_some_and(|s| unread.contains(&s));
+        let is_unread =
+            |p: &Problem| p.field.is_none() && p.step.is_some_and(|s| unread.contains(&s));
         let at = warn.iter().position(is_unread).unwrap_or(0);
         warn.retain(|p| !is_unread(p));
         let list: Vec<String> = unread.iter().map(usize::to_string).collect();
@@ -1163,11 +1164,14 @@ pub fn load(dirs: &[PathBuf], name: &str) -> Result<Workflow, String> {
         None => Err(format!(
             "no workflow named {name} (busfactory workflow list)"
         )),
-        Some(found) => found.runnable().cloned().map_err(|why| match found.runner() {
-            // The scheduler can start it, only not from here (#499).
-            Ok(_) => format!("{why}; run it with busfactory workflow run {name} <input>"),
-            Err(_) => why,
-        }),
+        Some(found) => found
+            .runnable()
+            .cloned()
+            .map_err(|why| match found.runner() {
+                // The scheduler can start it, only not from here (#499).
+                Ok(_) => format!("{why}; run it with busfactory workflow run {name} <input>"),
+                Err(_) => why,
+            }),
     }
 }
 

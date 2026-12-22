@@ -130,7 +130,15 @@ fn rig_in(
     if client != Client::NotAccepted {
         let now = Instant::now();
         let asked = att
-            .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
+            .request_attach(
+                "claude-code",
+                None,
+                &[],
+                (None, None, None, None),
+                &[],
+                None,
+                now,
+            )
             .unwrap();
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }
@@ -566,7 +574,10 @@ async fn j538_a_plain_start_leaves_a_resume_grant_for_its_own_journal_alone() {
     // A plain start goes first and so reaches the scheduler first; the resume grant is in place
     // before either one has run.
     let plain = rig.tool.run_without_lead("att", "a fresh task", &stop);
-    let resumed = rig.tool.resume_without_lead(journal, &[("find".into(), false)], &stop).unwrap();
+    let resumed = rig
+        .tool
+        .resume_without_lead(journal, &[("find".into(), false)], &stop)
+        .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
     let plain = listed_as(&rig, plain, "completed").await;
@@ -591,8 +602,14 @@ async fn j538_two_resumes_at_once_each_carry_on_their_own_journal() {
     let (dir, second) = std::thread::spawn(move || went_down(dir)).join().unwrap();
     let mut rig = rig_in(dir, ATTACHED, true, Limits::default(), Client::Answers);
     let stop = CancellationToken::new();
-    let a = rig.tool.resume_without_lead(first, &[("find".into(), false)], &stop).unwrap();
-    let b = rig.tool.resume_without_lead(second, &[("find".into(), false)], &stop).unwrap();
+    let a = rig
+        .tool
+        .resume_without_lead(first, &[("find".into(), false)], &stop)
+        .unwrap();
+    let b = rig
+        .tool
+        .resume_without_lead(second, &[("find".into(), false)], &stop)
+        .unwrap();
     said(&mut rig).await.unwrap();
     said(&mut rig).await.unwrap();
     assert_eq!(listed_as(&rig, a, "completed").await.journal, Some(first));

@@ -89,11 +89,20 @@ pub struct About {
     pub step: String,
 }
 
-pub fn pick_report<'a>(unclaimed: &mut Vec<&'a Value>, workflow: &str, key: &str, agent: &str) -> Option<&'a Value> {
+pub fn pick_report<'a>(
+    unclaimed: &mut Vec<&'a Value>,
+    workflow: &str,
+    key: &str,
+    agent: &str,
+) -> Option<&'a Value> {
     let by_id = unclaimed
         .iter()
         .position(|r| r["step"] == key && r["workflow"] == workflow)
-        .or_else(|| unclaimed.iter().position(|r| r["step"].is_null() && r["name"] == agent))?;
+        .or_else(|| {
+            unclaimed
+                .iter()
+                .position(|r| r["step"].is_null() && r["name"] == agent)
+        })?;
     Some(unclaimed.remove(by_id))
 }
 
@@ -101,12 +110,21 @@ fn safe_run_name(run: &str) -> bool {
     !run.is_empty()
         && run.len() <= 200
         && !run.starts_with('.')
-        && run.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && run
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 pub fn telemetry_text(row: &Value) -> String {
-    let calls = row["tool_calls"].as_u64().map_or("tool calls not reported".to_owned(), |n| format!("tool calls {n}"));
-    let tokens = match (row["tokens"]["input"].as_u64(), row["tokens"]["output"].as_u64()) {
+    let calls = row["tool_calls"]
+        .as_u64()
+        .map_or("tool calls not reported".to_owned(), |n| {
+            format!("tool calls {n}")
+        });
+    let tokens = match (
+        row["tokens"]["input"].as_u64(),
+        row["tokens"]["output"].as_u64(),
+    ) {
         (None, None) => "tokens not reported".to_owned(),
         (i, o) => format!(
             "tokens {}, {}",
@@ -181,7 +199,10 @@ impl Step {
 
     fn tokens_evidence(&self) -> Value {
         let r = self.reported.as_ref();
-        let (input, output) = (r.and_then(|r| r.input_tokens), r.and_then(|r| r.output_tokens));
+        let (input, output) = (
+            r.and_then(|r| r.input_tokens),
+            r.and_then(|r| r.output_tokens),
+        );
         if input.is_none() && output.is_none() {
             return json!({"visibility": "unavailable", "quality": "unknown", "why": "not reported: the session sent no token counts"});
         }
@@ -194,8 +215,16 @@ impl Step {
     }
 
     pub fn row(&self) -> Value {
-        let tool_calls = if self.call_count == 0 { json!("not reported") } else { json!(self.call_count) };
-        let tokens = match self.reported.as_ref().filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some()) {
+        let tool_calls = if self.call_count == 0 {
+            json!("not reported")
+        } else {
+            json!(self.call_count)
+        };
+        let tokens = match self
+            .reported
+            .as_ref()
+            .filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some())
+        {
             Some(r) => json!({"input": r.input_tokens, "output": r.output_tokens}),
             None => json!("not reported"),
         };
@@ -449,8 +478,15 @@ impl Attachments {
             .collect();
         let dir = root.join(run);
         let written = std::fs::create_dir_all(&dir)
-            .and_then(|()| std::fs::write(dir.join("attached.json.tmp"), Value::Array(rows).to_string()))
-            .and_then(|()| std::fs::rename(dir.join("attached.json.tmp"), dir.join("attached.json")));
+            .and_then(|()| {
+                std::fs::write(
+                    dir.join("attached.json.tmp"),
+                    Value::Array(rows).to_string(),
+                )
+            })
+            .and_then(|()| {
+                std::fs::rename(dir.join("attached.json.tmp"), dir.join("attached.json"))
+            });
         drop(written);
     }
 
@@ -664,7 +700,15 @@ impl Attachments {
             .grants
             .iter()
             .find(|g| g.client == client && bool::from(g.hash.ct_eq(&want)))
-            .map(|g| (g.attach, g.present, g.cwd.clone(), g.model.clone(), g.capacity))
+            .map(|g| {
+                (
+                    g.attach,
+                    g.present,
+                    g.cwd.clone(),
+                    g.model.clone(),
+                    g.capacity,
+                )
+            })
         else {
             return Err(
                 "that is not a token this session gave this client, so it is asked again".into(),
@@ -925,7 +969,12 @@ impl Attachments {
         let old = old.map(|g| (g.attach, g.present));
         // Where and on what it runs is what an attach request said; a panel keeps what it had.
         let (cwd, model, capacity) = match &p.wants {
-            Wants::Attach { cwd, model, capacity, .. } => (cwd.clone(), model.clone(), *capacity),
+            Wants::Attach {
+                cwd,
+                model,
+                capacity,
+                ..
+            } => (cwd.clone(), model.clone(), *capacity),
             Wants::Present(_) => old_where.unwrap_or((String::new(), String::new(), 1)),
         };
         self.grants.retain(|g| g.client != p.client);
@@ -1096,17 +1145,30 @@ impl Attachments {
                 .as_array()
                 .and_then(|runs| runs.iter().find(|r| r["run"] == about.run))
                 .and_then(|r| r["lanes"].as_array())
-                .and_then(|lanes| lanes.iter().find(|l| l["sub_agents"].as_array().is_some_and(|a| a.iter().any(|x| x["token"] == token))))
+                .and_then(|lanes| {
+                    lanes.iter().find(|l| {
+                        l["sub_agents"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|x| x["token"] == token))
+                    })
+                })
                 .map_or(0, |l| l["lane"].as_u64().unwrap_or(0));
             step["run"] = json!(about.run);
             step["workflow"] = json!(about.workflow);
-            step["lane"] = json!(lane);            step["model"] = json!(self.model_of(client));
+            step["lane"] = json!(lane);
+            step["model"] = json!(self.model_of(client));
         }
         Ok(json!({"step": step, "status": status}))
     }
 
     fn model_of(&self, client: &str) -> String {
-        self.pool.with(|p| p.sessions().iter().find(|s| s.name == client).map(|s| s.model.clone()).unwrap_or_default())
+        self.pool.with(|p| {
+            p.sessions()
+                .iter()
+                .find(|s| s.name == client)
+                .map(|s| s.model.clone())
+                .unwrap_or_default()
+        })
     }
 
     pub fn tree(&self, client: Option<&str>) -> Value {

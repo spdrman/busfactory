@@ -10,9 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, QueueResponse,
+    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -398,6 +398,28 @@ impl DevqClient for FakeClient {
             backend_healthy: true,
             backend_error: None,
         })
+    }
+
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        let state = self.up()?;
+        let queued: Vec<JobStatus> = state
+            .jobs
+            .values()
+            .map(|j| j.status.clone())
+            .filter(|s| s.state == JobState::Queued)
+            .collect();
+        let outstanding = state
+            .jobs
+            .values()
+            .filter(|j| j.status.state.is_outstanding())
+            .count();
+        Ok(QueueResponse::build(
+            &self.config,
+            &state.workers,
+            &queued,
+            outstanding,
+            self.clock.now_ms(),
+        ))
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

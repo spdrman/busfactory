@@ -50,13 +50,27 @@ fn server() -> (busfactory_mcp::Server, busfactory_testkit::Xdg, Arc<Fake>) {
     let (s, home) = common::server(caps, Redactor::new());
     let dir = home.path().join("proj/.busfactory/workflows");
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("pool-fanout.toml"), format!("{POOL}\n[limits]\nmax_parallel = 2\n")).unwrap();
-    fs::write(dir.join("other.toml"), include_str!("../../../fixtures/workflows/graph/fan-out.toml")).unwrap();
+    fs::write(
+        dir.join("pool-fanout.toml"),
+        format!("{POOL}\n[limits]\nmax_parallel = 2\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("other.toml"),
+        include_str!("../../../fixtures/workflows/graph/fan-out.toml"),
+    )
+    .unwrap();
     (s.with_session(link.clone()), home, link)
 }
 
 fn show(s: &busfactory_mcp::Server, args: Value) -> rmcp::model::CallToolResult {
-    s.call(None, "workflow_show_in_session", args.as_object().cloned(), Instant::now()).unwrap()
+    s.call(
+        None,
+        "workflow_show_in_session",
+        args.as_object().cloned(),
+        Instant::now(),
+    )
+    .unwrap()
 }
 
 #[test]

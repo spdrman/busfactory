@@ -99,6 +99,16 @@ async fn examine(config: &DevqConfig) -> Report {
                         format!("answers at {}", config.client.url),
                     ));
                     seen = Some(reply);
+                    if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
+                        match queue.warning() {
+                            Some(warning) => checks.push(check("queue", Verdict::Warn, warning)),
+                            None => checks.push(check(
+                                "queue",
+                                Verdict::Ok,
+                                format!("{} queued", queue.queued),
+                            )),
+                        }
+                    }
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(

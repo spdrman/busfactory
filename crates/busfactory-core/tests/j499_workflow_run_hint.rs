@@ -17,10 +17,16 @@ fn j499_load_of_a_scheduler_workflow_says_to_run_it_with_the_cli() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("planviewer.toml"), SCHEDULED).unwrap();
     std::fs::write(dir.join("hosted.toml"), NEITHER).unwrap();
-    let dirs = workflow::dirs(&root.path().join("project"), Some(&root.path().join("config")));
+    let dirs = workflow::dirs(
+        &root.path().join("project"),
+        Some(&root.path().join("config")),
+    );
     let why = workflow::load(&dirs, "planviewer").unwrap_err();
     assert!(why.contains("nothing was started"), "{why}");
-    assert!(why.contains("busfactory workflow run planviewer <input>"), "{why}");
+    assert!(
+        why.contains("busfactory workflow run planviewer <input>"),
+        "{why}"
+    );
     // A workflow neither runner can start gets no such advice.
     let why = workflow::load(&dirs, "hosted").unwrap_err();
     assert!(!why.contains("busfactory workflow run"), "{why}");
