@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use busfactory_devq_core::journal_disk::{fsync_stats, FsyncStats, WARN_P99_FSYNC_MS};
+use busfactory_devq_core::journal_disk::{fsync_stats, WARN_P99_FSYNC_MS};
 use busfactory_devq_core::{DevqError, ErrorCode};
 use rusqlite::Connection;
 
@@ -8,7 +8,6 @@ pub const SLOW_WRITE_MS: f64 = WARN_P99_FSYNC_MS;
 
 const WINDOW_MS: u64 = 60_000;
 const MAX_SAMPLES: usize = 512;
-const MIN_SAMPLES: usize = 5;
 
 #[derive(Default)]
 pub struct WriteTimes {
@@ -28,25 +27,14 @@ impl WriteTimes {
         }
     }
 
-    fn stats(&self, now_ms: u64, at_least: usize) -> Option<FsyncStats> {
+    pub fn p99(&self, now_ms: u64) -> Option<f64> {
         let live: Vec<f64> = self
             .samples
             .iter()
             .filter(|(at, _)| now_ms.saturating_sub(*at) <= WINDOW_MS)
             .map(|(_, ms)| *ms)
             .collect();
-        if live.len() < at_least {
-            return None;
-        }
-        fsync_stats(&live)
-    }
-
-    pub fn p99(&self, now_ms: u64) -> Option<f64> {
-        self.stats(now_ms, 1).map(|s| s.p99_ms)
-    }
-
-    pub fn p99_when_measured(&self, now_ms: u64) -> Option<f64> {
-        self.stats(now_ms, MIN_SAMPLES).map(|s| s.p99_ms)
+        fsync_stats(&live).map(|s| s.p99_ms)
     }
 }
 

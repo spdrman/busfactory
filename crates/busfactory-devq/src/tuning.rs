@@ -377,6 +377,19 @@ mod tests {
     }
 
     #[test]
+    fn a_minute_between_heartbeats_is_not_an_outage() {
+        let (_dir, db) = journal();
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES ('heartbeat_ms', '1000000')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(record_outage_on_start(&db, 1_060_000).unwrap(), None);
+        assert_eq!(record_outage_on_start(&db, 1_089_000).unwrap(), None);
+        assert!(load_outages(&db, 0).unwrap().is_empty());
+    }
+
+    #[test]
     fn knobs_read_the_config_and_the_profiles_seen() {
         let mut config = DevqConfig::default();
         config.server.report_wait_seconds = Some(21_600);

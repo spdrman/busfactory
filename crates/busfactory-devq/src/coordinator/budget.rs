@@ -4,7 +4,6 @@ pub(super) enum Phase {
     Dispatch,
     Expire,
     Gc,
-    Removals,
     Prepull,
     Membership,
     Sweep,
@@ -13,10 +12,9 @@ pub(super) enum Phase {
 }
 
 impl Phase {
-    pub(super) const DEFERRABLE: [Phase; 8] = [
+    pub(super) const DEFERRABLE: [Phase; 7] = [
         Phase::Expire,
         Phase::Gc,
-        Phase::Removals,
         Phase::Prepull,
         Phase::Membership,
         Phase::Sweep,
@@ -54,7 +52,7 @@ mod tests {
         let last_ran = [
             (Phase::Gc, 900),
             (Phase::Prepull, 100),
-            (Phase::Removals, 500),
+            (Phase::Sweep, 500),
         ];
         let order = oldest_deferred_first(&last_ran);
         let never: Vec<Phase> = Phase::DEFERRABLE
@@ -64,7 +62,7 @@ mod tests {
         assert_eq!(order[..never.len()], never[..]);
         assert_eq!(
             order[never.len()..],
-            [Phase::Prepull, Phase::Removals, Phase::Gc]
+            [Phase::Prepull, Phase::Sweep, Phase::Gc]
         );
     }
 

@@ -40,9 +40,9 @@ use tokio::sync::{watch, Notify};
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
-use budget::{elapsed_ms, Phase};
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
+use budget::{elapsed_ms, Phase};
 
 mod budget;
 mod cleaning;
@@ -55,10 +55,7 @@ mod runner;
 const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
-const HEARTBEAT_EVERY_MS: u64 = 60_000;
 const STALLED_PASSES: usize = 3;
-const STALL_MS: u64 = 5_000;
-const SLOW_PASSES_MINUTES: u64 = 5;
 
 type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
 
@@ -75,7 +72,6 @@ pub struct Coordinator {
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
-    pending_removals: Mutex<Vec<String>>,
     over_budget: Mutex<OverBudget>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
     activity: AtomicU64,
@@ -306,7 +302,6 @@ impl Coordinator {
             recent_passes_ms: Mutex::default(),
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
-            pending_removals: Mutex::default(),
             over_budget: Mutex::default(),
             changed: Mutex::default(),
             activity: AtomicU64::new(0),
@@ -412,18 +407,14 @@ impl Coordinator {
     }
 
     pub(crate) fn degraded(&self) -> Option<String> {
-        let mut causes = Vec::new();
-        if let Some(p99) = lock(&self.writes).p99_when_measured(self.clock.now_ms()) {
-            if p99 > journal_health::SLOW_WRITE_MS {
-                causes.push(format!("journal p99 {p99:.0} ms"));
-            }
-        }
+        const STALL_MS: u64 = 5_000;
         let recent = lock(&self.recent_passes_ms);
-        if recent.len() == STALLED_PASSES && recent.iter().all(|ms| *ms > STALL_MS) {
-            causes.push(format!("{STALLED_PASSES} passes in a row over {} s", STALL_MS / 1_000));
-        }
-        (!causes.is_empty())
-            .then(|| format!("held: control plane degraded ({})", causes.join(", ")))
+        (recent.len() == STALLED_PASSES && recent.iter().all(|ms| *ms > STALL_MS)).then(|| {
+            format!(
+                "held: control plane degraded ({STALLED_PASSES} passes in a row over {} s)",
+                STALL_MS / 1_000
+            )
+        })
     }
 
     fn track_budget(&self, duration_ms: u64, slowest: Option<(Phase, u64)>) {
@@ -437,6 +428,7 @@ impl Coordinator {
     }
 
     fn slow_passes(&self) -> Option<String> {
+        const SLOW_PASSES_MINUTES: u64 = 5;
         let (since, slowest) = (*lock(&self.over_budget))?;
         let minutes = self.clock.now_ms().saturating_sub(since) / 60_000;
         if minutes < SLOW_PASSES_MINUTES {
@@ -460,6 +452,7 @@ impl Coordinator {
     }
 
     fn heartbeat(&self) {
+        const HEARTBEAT_EVERY_MS: u64 = 60_000;
         let now = self.clock.now_ms();
         {
             let mut last = lock(&self.last_heartbeat_ms);
@@ -540,6 +533,7 @@ impl Coordinator {
             .transpose()
             .map_err(internal)?;
         let write_started = std::time::Instant::now();
+        let synced = db.is_autocommit();
         db.execute(
             "UPDATE attempts SET state = ?2, reason = ?3, worker_id = COALESCE(?4, worker_id),
                  updated_ms = ?5, started_ms = COALESCE(started_ms, ?6),
@@ -558,7 +552,9 @@ impl Coordinator {
         )
         .map_err(internal)?;
         let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
-        lock(&self.writes).record(self.clock.now_ms(), write_ms);
+        if synced {
+            lock(&self.writes).record(self.clock.now_ms(), write_ms);
+        }
         self.journal_micros
             .fetch_add((write_ms * 1000.0) as u64, Ordering::Relaxed);
         if moves {
@@ -1628,10 +1624,8 @@ impl Coordinator {
                     tracing::warn!(error = %e, "retention pass failed");
                     Vec::new()
                 });
-                lock(&self.pending_removals).extend(expired);
-                Ok(())
+                self.remove_expired(expired, services).await
             }
-            Phase::Removals => self.remove_expired(services).await,
             Phase::Prepull => {
                 self.prepull(workers).await;
                 Ok(())
@@ -1658,9 +1652,9 @@ impl Coordinator {
 
     async fn remove_expired(
         &self,
+        expired: Vec<String>,
         services: &HashMap<String, ServiceObservation>,
     ) -> Result<(), DevqError> {
-        let expired = std::mem::take(&mut *lock(&self.pending_removals));
         for name in expired {
             if let Some(seen) = services.get(&name) {
                 if !self.journalled(seen)? {
@@ -3005,19 +2999,6 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_journal_degrades_the_control_plane_until_it_recovers_670() {
-        let (_dir, clock, _backend, coordinator) = open_pool();
-        assert_eq!(coordinator.degraded(), None);
-        for _ in 0..5 {
-            lock(&coordinator.writes).record(clock.now_ms(), 840.0);
-        }
-        let why = coordinator.degraded().unwrap();
-        assert!(why.contains("journal p99 840 ms"), "{why}");
-        clock.advance(120_000);
-        assert_eq!(coordinator.degraded(), None);
-    }
-
-    #[test]
     fn three_slow_passes_in_a_row_degrade_the_control_plane_670() {
         let (_dir, _clock, _backend, coordinator) = open_pool();
         coordinator.note_pass(5_100);
@@ -3042,28 +3023,21 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_places_nothing_while_degraded_and_says_so_670() {
-        let (_dir, clock, backend, coordinator) = open_pool();
+        let (_dir, _clock, backend, coordinator) = open_pool();
         let job = submit(&coordinator, "k");
-        for _ in 0..5 {
-            lock(&coordinator.writes).record(clock.now_ms(), 840.0);
+        for ms in [5_100, 7_000, 18_622] {
+            coordinator.note_pass(ms);
         }
-        coordinator.reconcile().await.unwrap();
-        coordinator.reconcile().await.unwrap();
+        let held = "held: control plane degraded (3 passes in a row over 5 s)";
         let status = coordinator.status(&alice(), job).unwrap();
-        assert_eq!(status.state, JobState::Queued);
-        assert!(backend.spec(&service_name("local", job, 1)).is_none());
-        let why = status.reason.unwrap_or_default();
-        assert!(why.contains("held: control plane degraded (journal p99 840 ms)"), "{why}");
-        let queue = coordinator.queue().await.unwrap();
-        assert!(queue
-            .held
-            .unwrap_or_default()
-            .contains("held: control plane degraded (journal p99 840 ms)"));
-        clock.advance(120_000);
+        assert!(status.reason.unwrap_or_default().contains(held));
+        assert_eq!(coordinator.queue().await.unwrap().held.as_deref(), Some(held));
         coordinator.reconcile().await.unwrap();
+        assert!(backend.spec(&service_name("local", job, 1)).is_none());
+        assert_eq!(coordinator.status(&alice(), job).unwrap().state, JobState::Queued);
+        assert!(coordinator.queue().await.unwrap().held.is_none());
         coordinator.reconcile().await.unwrap();
         assert!(backend.spec(&service_name("local", job, 1)).is_some());
-        assert!(coordinator.queue().await.unwrap().held.is_none());
     }
 
     #[tokio::test]
