@@ -3,6 +3,7 @@ benchmark_hosts = []
 containers_only_hosts = []
 pause_benchmark_hosts = true
 default_host_class = "server"
+local = ["docker *", "cargo bench*", "open *", "xdg-open *"]
 
 [coordinator]
 in_container = true
@@ -44,24 +45,22 @@ profile = "e2e"
 match = "playwright*"
 profile = "e2e"
 
-local = ["docker *", "cargo bench*", "open *", "xdg-open *"]
-
 [images.rust-amd64]
 arch = "amd64"
 build_on = "amd64"
-dockerfile = "docker/devq-rust.Dockerfile"
+dockerfile = "docker/devq-rust/Dockerfile"
 
 [images.rust-arm64]
 arch = "arm64"
 build_on = "arm64"
-dockerfile = "docker/devq-rust.Dockerfile"
+dockerfile = "docker/devq-rust/Dockerfile"
 
 [images.playwright-amd64]
 arch = "amd64"
 build_on = "amd64"
-dockerfile = "docker/devq-playwright.Dockerfile"
+dockerfile = "docker/devq-playwright/Dockerfile"
 
 [images.playwright-arm64]
 arch = "arm64"
 build_on = "arm64"
-dockerfile = "docker/devq-playwright.Dockerfile"
+dockerfile = "docker/devq-playwright/Dockerfile"
