@@ -236,6 +236,10 @@ pub trait Backend: Send + Sync {
     /// The task's output so far, at most `max_bytes`. Gone once the service is removed.
     async fn logs(&self, name: &str, max_bytes: u32) -> Result<Vec<LogChunk>, BackendError>;
 
+    async fn last_lines(&self, _name: &str, _lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+        Ok(Vec::new())
+    }
+
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
 
