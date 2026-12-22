@@ -1,0 +1,10 @@
+[hosts.example-nas]
+class = "nas"
+privileged_lab = false
+docker = "ssh nas docker"
+guard_cpus = 1
+guard_memory_gib = 4
+
+[hosts.example-big]
+class = "big"
+excluded = { reason = "off limits until the owner says otherwise", until = "2027-01-01" }

@@ -48,6 +48,8 @@ pub struct RunnerManifest {
     pub cwd: String,
     pub env: BTreeMap<String, String>,
     pub snapshot: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_snapshots: BTreeMap<String, String>,
     pub execution_timeout_seconds: u64,
     pub artifacts: Vec<ArtifactPattern>,
     pub max_log_bytes: u64,
@@ -103,6 +105,10 @@ pub struct FinalReport {
     /// only ever sees exit 137, and nothing when a child died and the command went on.
     #[serde(default)]
     pub oom_killed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_memory_bytes: Option<u64>,
+    #[serde(default)]
+    pub cpu_usec: Option<u64>,
     /// Why the command did not run to its end, in the runner's words.
     #[serde(default)]
     pub message: Option<String>,
