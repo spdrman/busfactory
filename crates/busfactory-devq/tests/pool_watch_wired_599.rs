@@ -115,6 +115,27 @@ async fn take_out(rig: &Rig, host: &str) {
 }
 
 #[tokio::test]
+async fn adding_a_control_node_to_the_roster_is_refused_by_role_and_by_hosting_the_coordinator() {
+    let operator = busfactory_devq::auth::Principal { name: "rom".into(), operator: true };
+    let add = busfactory_devq::roster::NodeChange { standing: busfactory_devq::roster::Standing::In, why: "test".into() };
+    let mut hosting = worker("HIGARA", Availability::Ready, &[]);
+    hosting.hosts_coordinator = true;
+    let rig = rig(&[], true, vec![hosting, worker("MARS", Availability::Ready, &[])]);
+    let refused = rig.coordinator.set_node(&operator, "HIGARA", &add).await.unwrap_err();
+    assert!(refused.message.contains("control node"), "{}", refused.message);
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
+    rig.coordinator.set_node(&operator, "MARS", &add).await.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = DevqConfig::parse("[nodes.NAS]\nrole = \"control\"\n").unwrap();
+    config.server.state_dir = dir.path().join("state");
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let by_role = Coordinator::open(config, None, backend, clock).unwrap();
+    assert!(by_role.set_node(&operator, "nas", &add).await.is_err());
+}
+
+#[tokio::test]
 async fn the_workers_answer_says_which_expected_nodes_are_out_and_why() {
     let rig = rig(&["HIGARA", "MARS"], false, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
     let answer = rig.coordinator.workers().await;

@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::restart::config_command;
+use busfactory_devq::client::HttpClient;
+use busfactory_devq::restart::{config_command, record_intent};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -66,4 +67,24 @@ fn the_config_is_read_from_inside_the_container_not_from_this_host() {
         config_command(Some(std::path::Path::new("/etc/devq.toml"))),
         ["exec", "devq-coordinator", "cat", "/etc/devq.toml"]
     );
+}
+
+#[test]
+fn a_reload_records_the_changed_and_restart_needed_keys_in_the_audit() {
+    let (_dir, path, coordinator) = rig("[limits]\nretention_days = 3\n");
+    let state = coordinator.config().server.state_dir.clone();
+    std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\nlisten = \"127.0.0.1:9999\"\n[limits]\nretention_days = 9\n")).unwrap();
+    coordinator.reload(Some(&path)).unwrap();
+    let entry = coordinator.audit_since(0).unwrap().into_iter().find(|e| e.kind == "config_reload").unwrap();
+    assert_eq!(entry.detail["changed"], serde_json::json!(["limits.retention_days"]));
+    assert_eq!(entry.detail["restart_needed"], serde_json::json!(["server.listen"]));
+}
+
+#[tokio::test]
+async fn an_audit_that_cannot_be_reached_does_not_stop_a_restart_it_only_warns() {
+    let mut config = DevqConfig::default();
+    config.client.url = "http://127.0.0.1:1".into();
+    let client = HttpClient::connect(&config).unwrap();
+    let warning = record_intent(&client, "new reserve").await.unwrap();
+    assert!(warning.contains("not recorded"), "{warning}");
 }

@@ -36,6 +36,15 @@ fn the_pool_name_is_not_reloadable() {
 }
 
 #[test]
+fn deleting_a_nodes_table_keeps_its_role_and_asks_for_a_restart() {
+    let with_role = format!("{BEFORE}[nodes.HIGARA]\nrole = \"control\"\n");
+    let before = parse(&with_role);
+    let reloaded = before.reloaded(parse(BEFORE));
+    assert_eq!(reloaded.config.nodes["HIGARA"].role, Some(busfactory_devq_core::config::Role::Control));
+    assert_eq!(reloaded.restart_needed, ["nodes.HIGARA.role"]);
+}
+
+#[test]
 fn an_unchanged_file_changes_nothing() {
     let before = parse(BEFORE);
     let reloaded = before.reloaded(parse(BEFORE));
