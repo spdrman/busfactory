@@ -548,6 +548,7 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    labels: Vec::new(),
                     load: None,
                     held_back: None,
                     guard: Some(guard_service),

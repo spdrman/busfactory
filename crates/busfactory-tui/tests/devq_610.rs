@@ -85,6 +85,7 @@ fn worker(
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        labels: Vec::new(),
         load: None,
     }
 }
