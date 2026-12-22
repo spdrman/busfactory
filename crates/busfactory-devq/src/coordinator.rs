@@ -74,6 +74,7 @@ pub struct Coordinator {
     db: Mutex<Connection>,
     writes: Mutex<journal_health::WriteTimes>,
     journal_micros: AtomicU64,
+    commits: Arc<AtomicU64>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
@@ -272,7 +273,7 @@ impl Coordinator {
                 &pool_locks.join(format!("{}.lock", config.pool.name)),
             )?);
         }
-        let db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
+        let mut db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
         store::clamp_logs(&db, blobs)?;
         let reader = store::open_reader(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
@@ -318,6 +319,13 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let commits = Arc::new(AtomicU64::new(0));
+        let counted = commits.clone();
+        db.commit_hook(Some(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            false
+        }))
+        .map_err(internal)?;
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
@@ -327,6 +335,7 @@ impl Coordinator {
             db: Mutex::new(db),
             writes: Mutex::default(),
             journal_micros: AtomicU64::new(0),
+            commits,
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
             pass_seq: AtomicU64::new(0),
@@ -1709,10 +1718,15 @@ impl Coordinator {
         self.config().server.blob_dir().join("staging")
     }
 
+    pub fn journal_commits(&self) -> u64 {
+        self.commits.load(Ordering::Relaxed)
+    }
+
     pub async fn reconcile(&self) -> Result<(), DevqError> {
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
+        let commits_before = self.journal_commits();
         let mut timings: Vec<(Phase, u64)> = Vec::new();
         let result = self.pass(started, &mut timings).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1720,6 +1734,7 @@ impl Coordinator {
         self.note_pass(duration_ms);
         self.track_budget(duration_ms, budget::slowest(&timings));
         let backend_calls = self.backend.calls().saturating_sub(calls);
+        let journal_commits = self.journal_commits().saturating_sub(commits_before);
         let journal_ms = self
             .journal_micros
             .load(Ordering::Relaxed)
@@ -1731,12 +1746,13 @@ impl Coordinator {
                 duration_ms,
                 backend_calls,
                 journal_ms,
+                journal_commits,
                 slowest_phase = ?slowest,
                 slowest_ms,
                 "reconcile pass was slow"
             );
         } else {
-            tracing::debug!(duration_ms, backend_calls, journal_ms, "reconcile pass");
+            tracing::debug!(duration_ms, backend_calls, journal_ms, journal_commits, "reconcile pass");
         }
         match self.degraded() {
             Some(why) if self.news("degraded", &why) => tracing::warn!("{why}"),
@@ -3312,11 +3328,22 @@ mod tests {
             scope.spawn(|| {
                 let status = coordinator.status(&who, job).is_ok();
                 let listed = coordinator.list(&who, &ListQuery::default()).is_ok();
-                sent.send((status, listed)).unwrap();
+                let waited = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(coordinator.wait_change(&who, job, 0))
+                    .is_ok();
+                let released = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(coordinator.release_cancel(&who, job))
+                    .is_ok();
+                sent.send((status, listed, waited, released)).unwrap();
             });
             let answered = received.recv_timeout(Duration::from_secs(2));
             drop(writing);
-            assert_eq!(answered.ok(), Some((true, true)));
+            assert_eq!(answered.ok(), Some((true, true, true, true)));
         });
     }
 
