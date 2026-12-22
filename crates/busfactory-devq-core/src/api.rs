@@ -31,6 +31,7 @@ use crate::worker::{Availability, Platform, WorkerInfo};
 pub const API_VERSION: &str = "v1";
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
+pub const MAX_WAIT_JOBS: usize = 64;
 pub const DEFAULT_LIST_LIMIT: u32 = 50;
 pub const MAX_LIST_LIMIT: u32 = 500;
 pub const MAX_LOG_PAGE_BYTES: u32 = 256 * 1024;
@@ -57,6 +58,8 @@ pub struct SubmitResponse {
     pub snapshot: Option<String>,
     /// The idempotency key had been used for this same request; nothing new was created.
     pub deduplicated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -90,6 +93,20 @@ pub struct WaitResponse {
     pub job: JobStatus,
     /// [`JobState::is_settled`]. `false` means the wait expired; the job goes on.
     pub terminal: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaitManyResponse {
+    pub jobs: Vec<WaitResponse>,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum JobEvent {
+    State { job: Box<JobStatus> },
+    Log { job: JobId, chunk: LogChunk },
+    End { job: JobId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

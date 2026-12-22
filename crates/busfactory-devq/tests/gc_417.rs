@@ -175,6 +175,7 @@ async fn secrets_go_with_their_service_and_nobody_elses_are_touched() {
             data: Some("tok".into()),
         }],
         caches: Vec::new(),
+        reserve_memory_bytes: None,
     };
     let others = [
         json!({"ID": "f1", "Spec": {"Name": "theirs", "Labels": {

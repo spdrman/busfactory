@@ -63,10 +63,13 @@ fn request() -> JobRequest {
         }],
         idempotency_key: "key-1".into(),
         snapshot: Some("a".repeat(64)),
+        extra_snapshots: Default::default(),
         profile: Some("unit-test".into()),
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        requires: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
@@ -90,11 +93,14 @@ fn status() -> JobStatus {
                 message: None,
                 oom: OomEvidence::None,
             }),
+            cpu_usec: None,
+            peak_memory_bytes: None,
         },
         request: request(),
         principal: "local".into(),
         created_at_ms: 1000,
         updated_at_ms: 3000,
+        hint: None,
         placement: None,
     }
 }
@@ -133,6 +139,7 @@ fn api_bodies() {
             state: JobState::Queued,
             snapshot: None,
             deduplicated: false,
+            hint: None,
         },
     );
     golden(
@@ -185,6 +192,11 @@ fn api_bodies() {
                 },
                 reserved: None,
                 observed_at_ms: 4000,
+                labels: Vec::new(),
+                guard: None,
+                held_back: None,
+                hosts_coordinator: false,
+                load: None,
             }],
             observed_at_ms: 4000,
             backend_healthy: false,
@@ -208,6 +220,7 @@ fn runner_protocol_and_snapshot() {
             cwd: ".".into(),
             env: request().env,
             snapshot: request().snapshot,
+            extra_snapshots: Default::default(),
             execution_timeout_seconds: 1800,
             artifacts: request().artifacts,
             max_log_bytes: 32 << 20,
@@ -231,6 +244,7 @@ fn runner_protocol_and_snapshot() {
             missing_artifacts: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,
+            cpu_usec: None,
             message: None,
             collection_error: None,
             cache: None,

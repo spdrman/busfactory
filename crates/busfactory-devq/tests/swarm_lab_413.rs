@@ -46,6 +46,7 @@ fn spec(script: &str, nano_cpus: u64, memory_bytes: u64) -> ServiceSpec {
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
         caches: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
