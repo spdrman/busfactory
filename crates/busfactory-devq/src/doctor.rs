@@ -46,7 +46,7 @@ struct Node {
 }
 
 #[derive(Serialize)]
-struct Report {
+pub struct Report {
     ok: bool,
     checks: Vec<Check>,
     nodes: Vec<Node>,
@@ -82,7 +82,7 @@ fn node(worker: WorkerInfo, mut why: Vec<String>) -> Node {
     }
 }
 
-async fn examine(config: &DevqConfig) -> Report {
+pub async fn examine(config: &DevqConfig) -> Report {
     let mut checks = Vec::new();
 
     // What a client of this pool sees.

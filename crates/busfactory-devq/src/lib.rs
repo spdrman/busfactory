@@ -7,7 +7,7 @@ pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod coordinator;
-mod doctor;
+pub mod doctor;
 pub mod serve;
 pub mod register;
 pub mod server;
