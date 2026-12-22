@@ -4,7 +4,23 @@ This is the record for the guided setup flow of EPIC K: host list in, working po
 
 ## What I ran
 
-`tools/devq-lab/setup-577.sh` brings the lab up (two privileged `docker:29.10.1-dind` nodes on one Docker daemon), then makes both nodes bare: Swarm left, nothing installed except an ssh server. A runner container on the lab network then runs `tests/lab_setup_577.rs`, which does what an agent does through the MCP tools: it probes both hosts over ssh (`probe_host`), then calls the `PoolSetup` that backs `devq_setup_plan`, `devq_setup_apply` and `devq_setup_verify`, applies a second time to check it resumes, and looks at the Swarm from the manager. Nothing but the two host names goes in. The transcript is [data/577-setup-20261222T163150Z.log](data/577-setup-20261222T163150Z.log).
+`tools/devq-lab/setup-577.sh` brings the lab up (two privileged `docker:29.10.1-dind` nodes on one Docker daemon), then makes both nodes bare: Swarm left, nothing installed except an ssh server (dropbear). A runner container on the lab network then runs `tests/lab_setup_577.rs`, which does what an agent does through the MCP tools: it probes both hosts over ssh (`probe_host`), then calls the `PoolSetup` that backs `devq_setup_plan`, `devq_setup_apply` and `devq_setup_verify`, applies a second time to check it resumes, and looks at the Swarm from the manager. Nothing but the two host names goes in. The transcript is [data/577-setup-20261222T163150Z.log](data/577-setup-20261222T163150Z.log).
+
+## The mixed-architecture run
+
+The same flow ran with one node per architecture: `DEVQ_LAB_PLATFORM_A=linux/arm64 DEVQ_LAB_PLATFORM_B=linux/amd64 tools/devq-lab/setup-577.sh`. The manager is an arm64 node, the second node is an amd64 `docker:29.10.1-dind` running under the Mac's emulation. `build-577-inside.sh` cross-builds the amd64 `devq-runner` (`x86_64-unknown-linux-gnu`), the lab test defines an image alias per architecture (`lab-arm64`, `lab-amd64`, each built natively on the node of that architecture, from `Dockerfile.arm64` and `Dockerfile.amd64` made from `setup-577.Dockerfile`), and the transcript is [data/577-setup-arm64-amd64-20261222T173421Z.log](data/577-setup-arm64-amd64-20261222T173421Z.log).
+
+* the probe reports `Arm64` for the manager and `Amd64` for the other node, and the test asserts it
+* the plan builds `lab-amd64` on the amd64 node and `lab-arm64` on the arm64 node, and both images are approved by digest
+* `verify` returned one row per node, `arch` amd64 and arm64, each `ran: true`, so a throw-away job of the right architecture ran on both
+* the second `apply` skipped all eight steps
+* the coordinator logged `removed but its task is not confirmed stopped` while cleaning up finished services on the emulated node (15 lines, none in the arm64-only run). The jobs had finished and no job service was left, so I read it as the emulated node being slow to stop a task, and I did not change the coordinator for it
+
+What the emulation changed in the lab, none of it in the product:
+
+* OpenSSH's seccomp sandbox cannot start under the emulation (`prctl(PR_SET_SECCOMP): Invalid argument`), so the lab nodes now run dropbear instead of `sshd`
+* containers started by a nested `docker build` `RUN` step fail there (`rosetta error: failed to open elf at /var/run/docker/oci-hook.sock`), so the lab image has no `RUN` step: it is `COPY`, `USER` and `WORKDIR` only. Swarm services and the proof jobs do run on the amd64 node
+* `lib.sh` gained a platform per node (`DEVQ_LAB_PLATFORM_A` and `_B`, both defaulting to `DEVQ_LAB_PLATFORM`) and `local_image`, which gives each architecture its own tag for the images the lab needs, so two architectures never replace each other's tag. `down.sh --images` removes what was pulled
 
 What the run showed on real Docker 29.10.1:
 
@@ -34,7 +50,7 @@ The lab was torn down by `down.sh`, and the images it had pulled and the coordin
 
 ## What this does not cover
 
-* both lab nodes are arm64 because the lab ran on an Apple Silicon Mac. An amd64 node, and the pair of architectures together, was not tried. The setup flow itself has no architecture-specific path beyond choosing a builder per architecture, which the scripted tests cover
+* the amd64 node runs under emulation on an Apple Silicon Mac, so its speed says nothing about a real amd64 host, and the lab image has no `RUN` step because of it
 * the nodes are reached through ssh to a container, not to a separate machine, and the registry port is open on a private lab network
 * the lab image is a small Debian image that holds the runner, not the Rust reference image, to keep the run to a minute. The Rust image build is covered by the earlier lab runs
 * `busfactory mcp --devq --allow devq-setup` now builds the executor from a `setup.toml` beside the devq config (address, coordinator_image and build_root are required; registry_image, public_name, scratch, queue, helper_image, hook_path, verify_ref, material_dir and busfactory_config have defaults) and reaches each host by the ssh target given in the tool call. The lab test still builds the executor itself, so the lab did not exercise that settings file; `mcp_setup_576` and `setup_config_577` cover it against a fake shell

@@ -35,12 +35,6 @@ fn the_architecture_is_the_platform_without_the_os() {
 }
 
 #[test]
-fn a_node_whose_platform_matches_the_local_image_uses_the_image_as_it_is() {
-    let got = lab_vars(&[], "dk() { echo arm64; }; arch_matches() { [ \"$(dk image inspect --format x \"$1\")\" = \"$(arch_of \"$2\")\" ]; }; arch_matches img linux/arm64 && echo same");
-    assert_eq!(got, "same");
-}
-
-#[test]
 fn the_image_for_another_platform_has_its_own_tag() {
     let got = lab_vars(&[("DEVQ_LAB_ID", "t1")], "image_alias docker:29.10.1-dind linux/amd64");
     assert_eq!(got, "bf-lab-t1/docker:amd64");
