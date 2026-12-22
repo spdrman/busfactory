@@ -71,11 +71,12 @@ fn setup_creates_the_guard_secret_and_both_configs_once_from_the_managers_own_fi
 
 #[test]
 fn an_image_comes_from_the_flag_then_the_nodes_architecture_then_the_single_image_667() {
-    let single = Some("registry:5000/devq-guard@sha256:cccc");
+    const SINGLE: &str = "registry:5000/devq-guard@sha256:cccc";
+    let single = Some(SINGLE);
     assert_eq!(choose_image(Some(ARM64), &images(), single, Some(Arch::Amd64)).unwrap(), ARM64);
     assert_eq!(choose_image(None, &images(), single, Some(Arch::Arm64)).unwrap(), ARM64);
     assert_eq!(choose_image(None, &images(), single, Some(Arch::Amd64)).unwrap(), AMD64);
-    assert_eq!(choose_image(None, &BTreeMap::new(), single, Some(Arch::Amd64)).unwrap(), single.unwrap());
+    assert_eq!(choose_image(None, &BTreeMap::new(), single, Some(Arch::Amd64)).unwrap(), SINGLE);
     let none = choose_image(None, &BTreeMap::new(), None, Some(Arch::Amd64)).unwrap_err();
     assert!(none.contains("--image") && none.contains("guard_images"), "{none}");
     let unknown = choose_image(None, &images(), None, None).unwrap_err();

@@ -51,7 +51,7 @@ const FIXES: &[(&str, &str)] = &[
     ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
     ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then busfactory --devq reload"),
-    ("no-load-report", "restart the guard service on that node with a guard image set so it reports load, and watch busfactory --devq workers for its load column"),
+    ("no-load-report", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
     ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),

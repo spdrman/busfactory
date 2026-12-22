@@ -31,6 +31,8 @@ pub struct SetupSettings {
     pub helper_image: String,
     #[serde(default)]
     pub guard_image: Option<String>,
+    #[serde(default)]
+    pub guard_images: std::collections::BTreeMap<String, String>,
     #[serde(default = "hook_path")]
     pub hook_path: String,
     #[serde(default)]
@@ -59,7 +61,14 @@ fn hook_path() -> String {
 
 impl SetupSettings {
     pub fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| e.message().to_owned())
+        let settings: Self = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+        for (arch, image) in &settings.guard_images {
+            arch.parse::<busfactory_devq_core::worker::Arch>().map_err(|e| format!("guard_images.{arch}: {e}"))?;
+            if !crate::guard::digest_pinned(image) {
+                return Err(format!("guard_images.{arch} must be pinned by digest (name@sha256:<64 hex>), the way a runner image is approved"));
+            }
+        }
+        Ok(settings)
     }
 }
 
@@ -146,6 +155,7 @@ impl ConfiguredSetup {
             node_label: self.devq.pool.node_label.clone(),
             helper_image: settings.helper_image.clone(),
             guard_image: settings.guard_image.clone(),
+            guard_images: settings.guard_images.clone(),
             hook_path: settings.hook_path.clone(),
             files: files(),
             client: client(),

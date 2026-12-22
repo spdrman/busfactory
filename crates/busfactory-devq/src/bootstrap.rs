@@ -10,7 +10,7 @@ use rcgen::{
 };
 use serde_json::json;
 
-const API_PORT: u16 = 8787;
+pub(crate) const API_PORT: u16 = 8787;
 const REGISTRY_PORT: u16 = 5000;
 
 pub struct Secret(pub String);
