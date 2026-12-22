@@ -134,6 +134,14 @@ fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -
     }
 }
 
+fn same_volume(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
+fn blob_on_journal(_same_volume: bool, _journal_slow: bool) -> Option<String> {
+    None
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
@@ -994,6 +1002,34 @@ mod tests {
             assert_eq!(c.id, id, "{name}");
             assert!(!c.fix.is_empty(), "{id}");
         }
+    }
+
+    #[test]
+    fn blobs_on_the_journals_volume_warn_only_when_the_journal_is_slow_671() {
+        let found = blob_on_journal(true, true).expect("a warning");
+        assert!(found.contains("blob_dir"), "{found}");
+        assert!(blob_on_journal(true, false).is_none());
+        assert!(blob_on_journal(false, true).is_none());
+        assert!(blob_on_journal(false, false).is_none());
+    }
+
+    #[test]
+    fn two_directories_on_one_volume_are_the_same_volume_671() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(same_volume(&a, &b));
+        assert!(!same_volume(&a, &dir.path().join("missing")));
+    }
+
+    #[test]
+    fn the_blob_on_journal_check_has_an_id_and_names_state_move_671() {
+        let c = check("blob on journal", Verdict::Warn, "x");
+        assert_eq!(c.id, "blob-on-journal");
+        assert!(c.fix.contains("state move --to"), "{}", c.fix);
+        assert!(fix_text("journal-slow").contains("state move --to"), "{}", fix_text("journal-slow"));
     }
 
     #[test]

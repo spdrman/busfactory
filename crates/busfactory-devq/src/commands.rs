@@ -568,6 +568,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::State(_)
         | Action::Config(_)
         | Action::Tune
         | Action::LabHost { .. }

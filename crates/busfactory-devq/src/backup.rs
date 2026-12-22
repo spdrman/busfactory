@@ -770,6 +770,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_backup_of_a_coordinator_with_a_blob_dir_restores_its_job_output_671() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("state");
+        let blobs = root.path().join("blobs");
+        let db = state(&live);
+        std::fs::create_dir_all(&blobs).unwrap();
+        for sub in ["snapshots", "artifacts"] {
+            std::fs::rename(live.join(sub), blobs.join(sub)).unwrap();
+        }
+        let chunk = busfactory_devq_core::report::LogChunk {
+            seq: 1,
+            stream: busfactory_devq_core::report::LogStream::Stdout,
+            data: "kept\n".into(),
+            at_ms: 1,
+        };
+        store::add_log(&db, &blobs, "att-1", &chunk).unwrap();
+        let target = root.path().join("copies").join(dir_name(30_000));
+        let manifest = take(&live, &blobs, &target, POOL, 30_000).unwrap();
+        assert!(manifest.files.contains_key("logs/att-1.jsonl"));
+        assert!(manifest.files.contains_key("snapshots/abc.tar.zst"));
+        assert!(!live.join("logs").exists());
+
+        let fresh = root.path().join("fresh");
+        restore(&target, &fresh).unwrap();
+        let restored = store::open(&fresh.join("journal.sqlite"), POOL).unwrap();
+        let (chunks, _, _) = store::logs(&restored, &fresh, "att-1", 0, usize::MAX).unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].data, "kept\n");
+        assert!(fresh.join("snapshots/abc.tar.zst").is_file());
+        assert!(fresh.join("artifacts/att-1").is_dir());
+    }
+
     fn quiet(_: &[String]) -> Result<String, String> {
         Ok(String::new())
     }
