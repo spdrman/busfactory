@@ -175,6 +175,7 @@ fn api_bodies() {
                 hostname: "dev-01".into(),
                 platform: Platform::default(),
                 eligible: true,
+                ineligible_reasons: Vec::new(),
                 availability: Availability::Ready,
                 total: ResourceRequest {
                     nano_cpus: 16_000_000_000,

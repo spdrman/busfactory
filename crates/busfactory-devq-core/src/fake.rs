@@ -152,6 +152,7 @@ impl FakeBackend {
             hostname: id.into(),
             platform: Platform::default(),
             eligible: true,
+            ineligible_reasons: Vec::new(),
             availability: Availability::Ready,
             total,
             reserved: None,

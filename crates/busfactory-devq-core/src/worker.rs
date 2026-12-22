@@ -34,6 +34,8 @@ pub struct WorkerInfo {
     pub platform: Platform,
     /// Carries the pool's opt-in node label.
     pub eligible: bool,
+    #[serde(default)]
+    pub ineligible_reasons: Vec<String>,
     pub availability: Availability,
     /// What Docker advertises for the node.
     pub total: ResourceRequest,

@@ -83,6 +83,7 @@ fn worker(
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
         eligible: true,
+        ineligible_reasons: Vec::new(),
         availability,
         total: res("8", "16GiB"),
         reserved,

@@ -61,6 +61,10 @@ pub struct JobOutcome {
 }
 
 impl JobOutcome {
+    pub fn summary(&self) -> String {
+        String::new()
+    }
+
     /// The process exit status a waiting client should end with.
     pub fn exit_code(&self) -> u8 {
         match self.outcome {
