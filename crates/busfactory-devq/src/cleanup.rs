@@ -59,7 +59,11 @@ pub trait NodeDocker: Send + Sync {
 }
 
 pub fn pool_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    references.into_iter().map(|r| repo_of(r).to_owned()).collect()
+    references
+        .into_iter()
+        .filter(|reference| reference.split_once('/').is_some_and(|(host, _)| host.contains(['.', ':']) || host == "localhost"))
+        .map(|reference| repo_of(reference).to_owned())
+        .collect()
 }
 
 pub fn repo_of(reference: &str) -> &str {
@@ -125,6 +129,9 @@ pub async fn sweep(node: &dyn NodeDocker, policy: &Policy, shortfall: u64, live:
     for container in node.stopped_containers().await? {
         if report.freed >= shortfall {
             break;
+        }
+        if container.service.as_ref().is_some_and(|service| live.contains(service)) {
+            continue;
         }
         match node.remove_container(&container.id).await {
             Ok(()) => {

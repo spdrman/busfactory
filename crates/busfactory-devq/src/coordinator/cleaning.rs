@@ -1,6 +1,7 @@
-use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
+use busfactory_devq_core::api::LastSweep;
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::AttemptId;
 
@@ -10,6 +11,7 @@ use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
 const TRIM_EVERY_MS: u64 = 3_600_000;
+const NODE_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
     if last.is_some_and(|at| now.saturating_sub(at) < every) {
@@ -39,7 +41,8 @@ impl Coordinator {
         let Some(janitor) = lock(&self.janitor).clone() else { return };
         let Some(hostname) = worker_id.and_then(|id| self.hostname_of(id)) else { return };
         let Some(node) = janitor.nodes.get(&hostname) else { return };
-        match after_task(node.as_ref(), service).await {
+        let done = tokio::time::timeout(NODE_CALL_TIMEOUT, after_task(node.as_ref(), service)).await;
+        match done.unwrap_or_else(|_| Err("the node did not answer in time".to_owned())) {
             Ok(freed) => {
                 if let Err(e) = store::set_freed(&lock(&self.db), &attempt.to_string(), freed.bytes) {
                     tracing::warn!(service, error = %e, "could not record the bytes freed");
@@ -71,7 +74,8 @@ impl Coordinator {
         let trim = due(&mut lock(&self.last_trim_ms), now, TRIM_EVERY_MS);
         for (hostname, node) in &janitor.nodes {
             if trim {
-                match trim_images(node.as_ref(), &janitor.policy).await {
+                let trimmed = tokio::time::timeout(NODE_CALL_TIMEOUT, trim_images(node.as_ref(), &janitor.policy)).await;
+                match trimmed.unwrap_or_else(|_| Err("the node did not answer in time".to_owned())) {
                     Ok(report) if !report.removed.is_empty() => {
                         tracing::info!(node = %hostname, freed = report.freed, removed = ?report.removed, "trimmed the image store");
                     }
@@ -83,11 +87,28 @@ impl Coordinator {
             if shortfall == 0 {
                 continue;
             }
-            match sweep(node.as_ref(), &janitor.policy, shortfall, &HashSet::new()).await {
+            let live = lock(&self.live_services).clone();
+            let swept = tokio::time::timeout(NODE_CALL_TIMEOUT, sweep(node.as_ref(), &janitor.policy, shortfall, &live)).await;
+            let swept = swept.unwrap_or_else(|_| Err("the node did not answer in time".to_owned()));
+            if let Ok(report) = &swept {
+                lock(&self.last_sweeps).insert(
+                    hostname.clone(),
+                    LastSweep {
+                        node: hostname.clone(),
+                        at_ms: now,
+                        shortfall_bytes: shortfall,
+                        freed_bytes: report.freed,
+                        removed: u32::try_from(report.removed.len()).unwrap_or(u32::MAX),
+                    },
+                );
+            }
+            match swept {
                 Ok(report) if report.removed.is_empty() && report.failed.is_empty() => {
                     tracing::warn!(node = %hostname, shortfall, "a node is below the free-space floor and the pool has nothing of its own to remove there");
                 }
-                Ok(report) => tracing::info!(node = %hostname, shortfall, freed = report.freed, removed = ?report.removed, failed = ?report.failed, "swept a node below the free-space floor"),
+                Ok(report) => {
+                    tracing::info!(node = %hostname, shortfall, freed = report.freed, removed = ?report.removed, failed = ?report.failed, "swept a node below the free-space floor");
+                }
                 Err(why) => tracing::warn!(node = %hostname, error = %why, "could not sweep a node below the free-space floor"),
             }
         }
