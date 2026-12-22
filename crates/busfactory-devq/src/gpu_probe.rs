@@ -30,10 +30,7 @@ impl CardQuery for DockerCards {
             return Ok(String::from_utf8_lossy(&done.stdout).into_owned());
         }
         let said = String::from_utf8_lossy(&done.stderr);
-        let first = said
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("no output");
+        let first = said.lines().find(|l| !l.trim().is_empty()).unwrap_or("no output");
         Err(format!("the card query failed: {}", first.trim()))
     }
 }

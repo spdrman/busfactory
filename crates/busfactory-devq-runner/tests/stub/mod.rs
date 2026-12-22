@@ -186,7 +186,9 @@ fn route(
                         .get(name)
                         .map(|(m, _)| serde_json::to_vec(m).unwrap()),
                 ),
-                Some((name, "archive")) => found(attempt.extras.get(name).map(|(_, a)| a.clone())),
+                Some((name, "archive")) => {
+                    found(attempt.extras.get(name).map(|(_, a)| a.clone()))
+                }
                 _ => (404, Vec::new()),
             }
         }

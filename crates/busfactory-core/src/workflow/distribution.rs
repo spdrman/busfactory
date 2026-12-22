@@ -264,8 +264,9 @@ pub fn place_sessions(rows: &mut [Value], plan: &Value, queue: Vec<Value>) {
             .and_then(|all| all.iter().find(|p| p["key"] == row["step"]))
             .is_some_and(|p| p["runtime"] == "attached")
     };
-    let (mut held, mut waiting): (Vec<Value>, Vec<Value>) =
-        queue.into_iter().partition(|q| q["state"] == "running");
+    let (mut held, mut waiting): (Vec<Value>, Vec<Value>) = queue
+        .into_iter()
+        .partition(|q| q["state"] == "running");
     waiting.retain(|q| q["state"] == "queued");
     for row in rows.iter_mut().filter(|r| r["status"] == "running") {
         if !attached(row) {
@@ -291,10 +292,7 @@ pub fn plan_with_roster(text: &str, stem: &str, roster: &[crate::AgentName]) -> 
     let agents = roster
         .iter()
         .filter_map(|n| {
-            let source = DefSource {
-                path: None,
-                scope: Scope::Builtin,
-            };
+            let source = DefSource { path: None, scope: Scope::Builtin };
             let (stand_in, _) =
                 def::parse(&format!("---\nname: {n}\ndescription: {n}\n---\n"), source).ok()?;
             Some((n.clone(), stand_in))

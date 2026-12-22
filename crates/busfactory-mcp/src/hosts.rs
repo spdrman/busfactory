@@ -54,9 +54,7 @@ pub struct SshShell {
 
 impl Default for SshShell {
     fn default() -> Self {
-        Self {
-            command_time: COMMAND_TIME,
-        }
+        Self { command_time: COMMAND_TIME }
     }
 }
 
@@ -64,12 +62,7 @@ const ANSWER_LIMIT: u64 = 1 << 20;
 const COMMAND_TIME: Duration = Duration::from_secs(25);
 const CONNECT_TIME: Duration = Duration::from_secs(3);
 
-fn run_blocking(
-    host: &HostSpec,
-    command: &str,
-    input: Option<&str>,
-    limit: Duration,
-) -> Result<String, String> {
+fn run_blocking(host: &HostSpec, command: &str, input: Option<&str>, limit: Duration) -> Result<String, String> {
     let mut process = match &host.ssh {
         Some(target) => {
             let mut p = Command::new("ssh");
@@ -136,7 +129,9 @@ fn run_blocking(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) if started.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();

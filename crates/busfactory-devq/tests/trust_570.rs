@@ -6,28 +6,19 @@ use busfactory_devq::trust::{plan, Node, Trust};
 use busfactory_devq_core::probe::{Daemon, HostShell, HostSpec, Runtime};
 
 const REGISTRY: &str = "higara:5000";
-const DIGEST: &str =
-    "higara:5000/devq-rust@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const DIGEST: &str = "higara:5000/devq-rust@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n";
 
 fn node(daemon: Daemon, runtime: Runtime) -> Node {
     Node {
-        host: HostSpec {
-            name: "mars".into(),
-            ssh: Some("rom@mars".into()),
-            address: None,
-        },
+        host: HostSpec { name: "mars".into(), ssh: Some("rom@mars".into()), address: None },
         daemon,
         runtime,
     }
 }
 
 fn trust() -> Trust {
-    Trust {
-        registry: REGISTRY.into(),
-        ca_pem: CA.into(),
-        verify_ref: DIGEST.into(),
-    }
+    Trust { registry: REGISTRY.into(), ca_pem: CA.into(), verify_ref: DIGEST.into() }
 }
 
 fn steps(daemon: Daemon, runtime: Runtime) -> Vec<Step> {
@@ -35,10 +26,7 @@ fn steps(daemon: Daemon, runtime: Runtime) -> Vec<Step> {
 }
 
 fn by_name<'a>(steps: &'a [Step], name: &str) -> &'a Step {
-    steps
-        .iter()
-        .find(|s| s.name == name)
-        .unwrap_or_else(|| panic!("no step {name}"))
+    steps.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no step {name}"))
 }
 
 #[test]
@@ -64,9 +52,7 @@ fn a_rootless_daemon_reads_the_config_directory_of_its_user_not_etc() {
 fn docker_desktop_reads_the_certs_d_of_the_docker_directory_in_the_home_of_the_user() {
     let s = steps(Daemon::Rootful, Runtime::DockerDesktop);
     let install = by_name(&s, "ca.crt");
-    assert!(install
-        .command
-        .contains("$HOME/.docker/certs.d/higara:5000"));
+    assert!(install.command.contains("$HOME/.docker/certs.d/higara:5000"));
     assert!(!install.command.contains("docker run"));
     assert!(install.command.contains("umask 022"));
 }
@@ -76,9 +62,7 @@ fn colima_gets_the_file_inside_its_vm() {
     let s = steps(Daemon::Rootful, Runtime::Colima);
     let install = by_name(&s, "ca.crt");
     assert!(install.command.starts_with("colima ssh -- sudo sh -c "));
-    assert!(install
-        .command
-        .contains("/etc/docker/certs.d/higara:5000/ca.crt"));
+    assert!(install.command.contains("/etc/docker/certs.d/higara:5000/ca.crt"));
 }
 
 #[test]
@@ -90,14 +74,9 @@ fn the_certificate_goes_on_stdin_and_the_last_step_pulls_the_pinned_digest() {
         (Daemon::Rootful, Runtime::Colima),
     ] {
         let s = steps(daemon, runtime);
-        assert!(s
-            .iter()
-            .all(|step| !step.command.contains("BEGIN CERTIFICATE")));
+        assert!(s.iter().all(|step| !step.command.contains("BEGIN CERTIFICATE")));
         assert_eq!(s.last().unwrap().name, "pull");
-        assert_eq!(
-            s.last().unwrap().command,
-            format!("docker pull -q {DIGEST}")
-        );
+        assert_eq!(s.last().unwrap().command, format!("docker pull -q {DIGEST}"));
     }
 }
 
@@ -112,10 +91,7 @@ fn a_tag_or_a_foreign_registry_cannot_be_the_verification() {
         let t = Trust { verify_ref: bad.into(), ..trust() };
         assert!(plan(&t, &node(Daemon::Rootful, Runtime::Native)).is_err(), "{bad}");
     }
-    let t = Trust {
-        registry: "higara:5000; x".into(),
-        ..trust()
-    };
+    let t = Trust { registry: "higara:5000; x".into(), ..trust() };
     assert!(plan(&t, &node(Daemon::Rootful, Runtime::Native)).is_err());
 }
 
@@ -140,18 +116,9 @@ impl HostShell for Daemons {
         self.run_with_input(host, command, "").await
     }
 
-    async fn run_with_input(
-        &self,
-        _host: &HostSpec,
-        command: &str,
-        _input: &str,
-    ) -> Result<String, String> {
+    async fn run_with_input(&self, _host: &HostSpec, command: &str, _input: &str) -> Result<String, String> {
         self.runs.lock().unwrap().push(command.to_owned());
-        Ok(if command.starts_with("docker info") {
-            self.answer.to_owned()
-        } else {
-            String::new()
-        })
+        Ok(if command.starts_with("docker info") { self.answer.to_owned() } else { String::new() })
     }
 
     async fn tcp_open(&self, _address: &str, _port: u16) -> bool {
@@ -162,22 +129,12 @@ impl HostShell for Daemons {
 #[tokio::test]
 async fn a_socket_that_belongs_to_the_other_daemon_stops_before_any_file_is_written() {
     let s = steps(Daemon::Rootful, Runtime::Native);
-    let shell = Daemons {
-        answer: "rootless\n",
-        runs: Mutex::default(),
-    };
-    let failure = apply(&shell, &node(Daemon::Rootful, Runtime::Native).host, &s)
-        .await
-        .unwrap_err();
+    let shell = Daemons { answer: "rootless\n", runs: Mutex::default() };
+    let failure = apply(&shell, &node(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap_err();
     assert_eq!(failure.step, "daemon");
     assert_eq!(shell.runs.lock().unwrap().len(), 1);
 
-    let right = Daemons {
-        answer: "",
-        runs: Mutex::default(),
-    };
-    let done = apply(&right, &node(Daemon::Rootful, Runtime::Native).host, &s)
-        .await
-        .unwrap();
+    let right = Daemons { answer: "", runs: Mutex::default() };
+    let done = apply(&right, &node(Daemon::Rootful, Runtime::Native).host, &s).await.unwrap();
     assert_eq!(done, ["daemon", "ca.crt", "pull"]);
 }

@@ -104,10 +104,7 @@ async fn a_retry_of_a_stuck_cancel_has_the_old_service_asked_to_go_first() {
     let pool = pool();
     let job = pool.stuck_cancel("a", true).await;
     let before = pool.backend.removals();
-    pool.coordinator
-        .release_cancel(&alice(), job)
-        .await
-        .unwrap();
+    pool.coordinator.release_cancel(&alice(), job).await.unwrap();
     assert!(pool.backend.removals() > before);
     let reply = pool.coordinator.retry(&alice(), job, true).unwrap();
     assert_eq!(reply.attempt_number, 2);
@@ -118,10 +115,7 @@ async fn the_old_service_is_gone_before_the_new_attempt_exists() {
     let pool = pool();
     let job = pool.stuck_cancel("a", false).await;
     pool.backend.unstick_removal(&pool.name(job));
-    pool.coordinator
-        .release_cancel(&alice(), job)
-        .await
-        .unwrap();
+    pool.coordinator.release_cancel(&alice(), job).await.unwrap();
     assert!(!pool.backend.has_service(&pool.name(job)));
     pool.coordinator.retry(&alice(), job, false).unwrap();
 }
@@ -131,11 +125,7 @@ async fn a_retry_is_refused_while_the_backend_cannot_be_asked() {
     let pool = pool();
     let job = pool.stuck_cancel("a", false).await;
     pool.backend.set_unavailable(true);
-    assert!(pool
-        .coordinator
-        .release_cancel(&alice(), job)
-        .await
-        .is_err());
+    assert!(pool.coordinator.release_cancel(&alice(), job).await.is_err());
     let refused = pool.coordinator.retry(&alice(), job, false).unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidState);
     assert_eq!(pool.state(job), JobState::CancelRequested);

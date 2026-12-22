@@ -1,6 +1,6 @@
 use busfactory_devq_core::lab_host::{
-    env_lines, exclusion_active, host_probe, parse_busy, parse_cpuset, parse_docker_info, Busy,
-    Choice, DockerInfo, Exclusion, Inventory,
+    env_lines, exclusion_active, host_probe, Exclusion, parse_busy, parse_cpuset, parse_docker_info, Busy, Choice, DockerInfo,
+    Inventory,
 };
 
 const GIB: u64 = 1 << 30;
@@ -34,10 +34,7 @@ guard_memory_gib = 8
 
 #[test]
 fn an_exclusion_holds_until_its_end_date() {
-    let open = |until: Option<&str>| Exclusion {
-        reason: "r".into(),
-        until: until.map(String::from),
-    };
+    let open = |until: Option<&str>| Exclusion { reason: "r".into(), until: until.map(String::from) };
     assert!(exclusion_active(&open(None), "2026-12-22"));
     assert!(exclusion_active(&open(Some("2026-12-23")), "2026-12-22"));
     assert!(!exclusion_active(&open(Some("2026-12-22")), "2026-12-22"));
@@ -54,16 +51,8 @@ fn cpusets_parse_ranges_and_lists() {
 
 #[test]
 fn docker_info_gives_arch_cpus_and_memory() {
-    let info =
-        parse_docker_info(r#"{"Architecture":"x86_64","NCPU":28,"MemTotal":67108864000}"#).unwrap();
-    assert_eq!(
-        info,
-        DockerInfo {
-            arch: "amd64".into(),
-            cpus: 28,
-            memory_bytes: 67_108_864_000
-        }
-    );
+    let info = parse_docker_info(r#"{"Architecture":"x86_64","NCPU":28,"MemTotal":67108864000}"#).unwrap();
+    assert_eq!(info, DockerInfo { arch: "amd64".into(), cpus: 28, memory_bytes: 67_108_864_000 });
     let arm = parse_docker_info(r#"{"Architecture":"aarch64","NCPU":12,"MemTotal":1}"#).unwrap();
     assert_eq!(arm.arch, "arm64");
     assert!(parse_docker_info("{}").is_err());
@@ -77,10 +66,7 @@ fn running_containers_say_what_they_pin_and_reserve() {
       {"HostConfig": {"CpusetCpus": "", "NanoCpus": 0, "Memory": 0}}
     ]"#;
     let busy = parse_busy(json).unwrap();
-    assert_eq!(
-        busy.pinned_cpus.iter().copied().collect::<Vec<_>>(),
-        [22, 23]
-    );
+    assert_eq!(busy.pinned_cpus.iter().copied().collect::<Vec<_>>(), [22, 23]);
     assert_eq!(busy.quota_cpus, 2.5);
     assert_eq!(busy.memory_bytes, 3 * GIB);
     assert_eq!(parse_busy("[]").unwrap(), Busy::default());
@@ -88,11 +74,7 @@ fn running_containers_say_what_they_pin_and_reserve() {
 
 #[test]
 fn free_cpus_leave_out_pins_quota_and_guards_from_the_bottom() {
-    let info = DockerInfo {
-        arch: "amd64".into(),
-        cpus: 12,
-        memory_bytes: 16 * GIB,
-    };
+    let info = DockerInfo { arch: "amd64".into(), cpus: 12, memory_bytes: 16 * GIB };
     let busy = Busy {
         pinned_cpus: [10, 11].into_iter().collect(),
         quota_cpus: 2.5,
@@ -106,16 +88,8 @@ fn free_cpus_leave_out_pins_quota_and_guards_from_the_bottom() {
 
 #[test]
 fn an_overbooked_host_has_nothing_free_and_no_underflow() {
-    let info = DockerInfo {
-        arch: "amd64".into(),
-        cpus: 2,
-        memory_bytes: GIB,
-    };
-    let busy = Busy {
-        pinned_cpus: [0].into_iter().collect(),
-        quota_cpus: 5.0,
-        memory_bytes: 9 * GIB,
-    };
+    let info = DockerInfo { arch: "amd64".into(), cpus: 2, memory_bytes: GIB };
+    let busy = Busy { pinned_cpus: [0].into_iter().collect(), quota_cpus: 5.0, memory_bytes: 9 * GIB };
     let probe = host_probe(&info, &busy, 1, 4 * GIB);
     assert!(probe.free_cpus.is_empty());
     assert_eq!(probe.free_memory_bytes, 0);
@@ -137,10 +111,7 @@ fn the_env_lines_hand_the_choice_to_up_sh() {
     assert!(!plain.contains("DEVQ_LAB_DOCKER"));
     assert!(!plain.contains("PRIVILEGED_OK"));
     let quoted = env_lines(
-        &Choice {
-            host: "a'b".into(),
-            ..choice
-        },
+        &Choice { host: "a'b".into(), ..choice },
         None,
         false,
     );

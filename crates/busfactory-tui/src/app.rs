@@ -90,10 +90,7 @@ pub struct Options {
     pub sessions: Option<crate::sessions::Setup>,
     /// The workflow tool and the token that ends the runs it starts without a lead (#531): the
     /// attached agent's start, status, cancel and resume go through it.
-    pub leadless: Option<(
-        std::sync::Arc<busfactory_core::tools::RunWorkflow>,
-        tokio_util::sync::CancellationToken,
-    )>,
+    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
     /// The pool behind the devq screen (#421). Without it the screen says it has no pool.
     pub devq: Option<crate::devq::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
@@ -640,9 +637,8 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     });
 
     let mut ui = Ui::new(opts.theme);
-    ui.attach =
-        busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1)
-            .with_traces(opts.recorded.clone());
+    ui.attach = busfactory_core::attach::Attachments::new(opts.remote_attach.0, opts.remote_attach.1)
+        .with_traces(opts.recorded.clone());
     if let Some(pool) = opts.attach_pool.take() {
         ui.attach.set_pool(pool);
     }
@@ -676,10 +672,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
     let mut mode = MouseMode::Off;
     let mut runs = opts.msgs.take();
     let baseline_file = crate::telemetry_screen::baseline_file();
-    if let Some(text) = baseline_file
-        .as_deref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-    {
+    if let Some(text) = baseline_file.as_deref().and_then(|p| std::fs::read_to_string(p).ok()) {
         ui.telemetry.t.set_baseline_text(&text);
     }
     ui.telemetry.tick(crate::telemetry_host::now_ms());

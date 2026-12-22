@@ -1,3 +1,4 @@
+
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -6,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use clap::Parser;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::cli::{Action, DevqCli, JobArgs};
 use busfactory_devq::commands::run_with;
@@ -21,14 +23,9 @@ use busfactory_devq_core::snapshot::SnapshotManifest;
 use busfactory_devq_core::{
     DevqError, ErrorCode, JobId, JobOutcome, JobState, JobStatus, OomEvidence, OutcomeKind,
 };
-use clap::Parser;
 use rig::{chunk, operator, request, rig, Rig};
 
-async fn settles_within<T>(
-    what: &str,
-    seconds: u64,
-    future: impl std::future::Future<Output = T>,
-) -> T {
+async fn settles_within<T>(what: &str, seconds: u64, future: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(seconds), future)
         .await
         .unwrap_or_else(|_| panic!("{what} did not return in {seconds}s"))
@@ -48,14 +45,10 @@ async fn j598_a_change_wait_returns_when_output_arrives_and_the_job_has_not_ende
     let a = rig.start(request("a", &[])).await;
     let coordinator = rig.coordinator.clone();
     let job = a.job;
-    let waiter =
-        tokio::spawn(async move { coordinator.wait_change(&operator(), job, 20_000).await });
+    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), job, 20_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.logs(&a, &[chunk(1, "hello\n")]).await;
-    let woke = settles_within("wait_change", 5, waiter)
-        .await
-        .unwrap()
-        .unwrap();
+    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
     assert!(!woke.terminal);
     assert_eq!(woke.job.state, JobState::Running);
 }
@@ -70,15 +63,11 @@ async fn j598_a_change_wait_returns_when_the_job_moves_on() {
         .job_id;
     assert_eq!(rig.state(job), JobState::Queued);
     let coordinator = rig.coordinator.clone();
-    let waiter =
-        tokio::spawn(async move { coordinator.wait_change(&operator(), job, 20_000).await });
+    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), job, 20_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.tick().await;
     rig.tick().await;
-    let woke = settles_within("wait_change", 5, waiter)
-        .await
-        .unwrap()
-        .unwrap();
+    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
     assert!(!woke.terminal);
     assert_ne!(woke.job.state, JobState::Queued);
 }
@@ -90,14 +79,10 @@ async fn j598_a_change_wait_ignores_what_happens_to_other_jobs() {
     let coordinator = rig.coordinator.clone();
     let job = a.job;
     let started = tokio::time::Instant::now();
-    let waiter =
-        tokio::spawn(async move { coordinator.wait_change(&operator(), job, 1_000).await });
+    let waiter = tokio::spawn(async move { coordinator.wait_change(&operator(), job, 1_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.logs(&b, &[chunk(1, "not yours\n")]).await;
-    let woke = settles_within("wait_change", 5, waiter)
-        .await
-        .unwrap()
-        .unwrap();
+    let woke = settles_within("wait_change", 5, waiter).await.unwrap().unwrap();
     assert!(!woke.terminal);
     assert!(
         started.elapsed() >= Duration::from_millis(900),
@@ -112,17 +97,11 @@ async fn j598_wait_any_returns_as_soon_as_one_job_settles_and_says_where_the_oth
     let (a, b) = two_running(&rig).await;
     let coordinator = rig.coordinator.clone();
     let jobs = [a.job, b.job];
-    let waiter = tokio::spawn(async move {
-        coordinator
-            .wait_many(&operator(), &jobs, false, 20_000)
-            .await
-    });
+    let waiter =
+        tokio::spawn(async move { coordinator.wait_many(&operator(), &jobs, false, 20_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.finish(&a, 0).await;
-    let woke = settles_within("wait_many", 5, waiter)
-        .await
-        .unwrap()
-        .unwrap();
+    let woke = settles_within("wait_many", 5, waiter).await.unwrap().unwrap();
     assert!(woke.done);
     assert_eq!(woke.jobs.len(), 2);
     assert!(woke.jobs[0].terminal);
@@ -137,20 +116,14 @@ async fn j598_wait_all_holds_until_the_last_one_settles() {
     let (a, b) = two_running(&rig).await;
     let coordinator = rig.coordinator.clone();
     let jobs = [a.job, b.job];
-    let waiter = tokio::spawn(async move {
-        coordinator
-            .wait_many(&operator(), &jobs, true, 20_000)
-            .await
-    });
+    let waiter =
+        tokio::spawn(async move { coordinator.wait_many(&operator(), &jobs, true, 20_000).await });
     tokio::time::sleep(Duration::from_millis(100)).await;
     rig.finish(&a, 0).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!waiter.is_finished(), "one of two is not all");
     rig.finish(&b, 1).await;
-    let woke = settles_within("wait_many", 5, waiter)
-        .await
-        .unwrap()
-        .unwrap();
+    let woke = settles_within("wait_many", 5, waiter).await.unwrap().unwrap();
     assert!(woke.done);
     assert!(woke.jobs.iter().all(|w| w.terminal));
 }
@@ -221,17 +194,11 @@ async fn j598_the_http_client_waits_on_many_jobs_and_on_a_change_with_one_reques
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     rig.logs(&b, &[chunk(1, "x\n")]).await;
-    let changed = settles_within("wait_change over http", 5, change)
-        .await
-        .unwrap()
-        .unwrap();
+    let changed = settles_within("wait_change over http", 5, change).await.unwrap().unwrap();
     assert!(!changed.terminal);
     assert!(!any.is_finished());
     rig.finish(&a, 0).await;
-    let one = settles_within("wait_many over http", 5, any)
-        .await
-        .unwrap()
-        .unwrap();
+    let one = settles_within("wait_many over http", 5, any).await.unwrap().unwrap();
     assert!(one.done);
     assert_eq!(one.jobs.len(), 2);
     let expired = client.wait_many(&[b.job], true, 150).await.unwrap();
@@ -302,11 +269,7 @@ impl DevqClient for Counting {
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         self.inner.cancel(job).await
     }
-    async fn retry(
-        &self,
-        job: JobId,
-        acknowledge_unknown: bool,
-    ) -> Result<RetryResponse, DevqError> {
+    async fn retry(&self, job: JobId, acknowledge_unknown: bool) -> Result<RetryResponse, DevqError> {
         self.inner.retry(job, acknowledge_unknown).await
     }
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
@@ -394,11 +357,7 @@ fn settle(fake: &FakeClient, job: JobId, exit_code: i32) {
     let ok = exit_code == 0;
     fake.set_state(
         job,
-        if ok {
-            JobState::Succeeded
-        } else {
-            JobState::Failed
-        },
+        if ok { JobState::Succeeded } else { JobState::Failed },
         None,
     )
     .unwrap();
@@ -498,7 +457,9 @@ fn j598_wait_takes_several_jobs_and_any_or_all_but_not_both() {
     let two = JobId::new().to_string();
     let (one, two) = (one.as_str(), two.as_str());
     let parse = |args: &[&str]| {
-        DevqCli::try_parse_from(["devq", "wait"].iter().chain(args.iter()).copied())
+        DevqCli::try_parse_from(
+            ["devq", "wait"].iter().chain(args.iter()).copied(),
+        )
     };
     assert!(parse(&["--any", one, two]).is_ok());
     assert!(parse(&["--all", one, two]).is_ok());

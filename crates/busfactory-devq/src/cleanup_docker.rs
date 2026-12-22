@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bollard::query_parameters::{
-    ListContainersOptionsBuilder, ListImagesOptionsBuilder, RemoveContainerOptionsBuilder,
-    RemoveImageOptionsBuilder, RemoveVolumeOptionsBuilder,
+    ListContainersOptionsBuilder, ListImagesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
+    RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 
@@ -17,19 +17,13 @@ pub struct DockerNode {
     pool: String,
 }
 
-pub fn connect(
-    hosts: &BTreeMap<String, String>,
-    pool: &str,
-) -> Result<BTreeMap<String, Arc<dyn NodeDocker>>, String> {
+pub fn connect(hosts: &BTreeMap<String, String>, pool: &str) -> Result<BTreeMap<String, Arc<dyn NodeDocker>>, String> {
     let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
     for (name, url) in hosts {
         let docker = Docker::connect_with_host(url).map_err(|e| format!("{name}: {e}"))?;
         nodes.insert(
             name.clone(),
-            Arc::new(DockerNode {
-                docker,
-                pool: pool.to_owned(),
-            }),
+            Arc::new(DockerNode { docker, pool: pool.to_owned() }),
         );
     }
     Ok(nodes)
@@ -40,13 +34,7 @@ fn text<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
 }
 
 fn is_gone(e: &bollard::errors::Error) -> bool {
-    matches!(
-        e,
-        bollard::errors::Error::DockerResponseServerError {
-            status_code: 404,
-            ..
-        }
-    )
+    matches!(e, bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
 }
 
 pub fn is_pool_service(pool: &str, service: Option<&str>) -> bool {
@@ -62,31 +50,16 @@ impl DockerNode {
         is_pool_service(&self.pool, service.map(String::as_str))
     }
 
-    async fn containers(
-        &self,
-        filters: HashMap<&str, Vec<&str>>,
-        sized: bool,
-    ) -> Result<Vec<bollard::models::ContainerSummary>, String> {
-        let options = ListContainersOptionsBuilder::new()
-            .all(true)
-            .size(sized)
-            .filters(&filters)
-            .build();
-        self.docker
-            .list_containers(Some(options))
-            .await
-            .map_err(text("list containers"))
+    async fn containers(&self, filters: HashMap<&str, Vec<&str>>, sized: bool) -> Result<Vec<bollard::models::ContainerSummary>, String> {
+        let options = ListContainersOptionsBuilder::new().all(true).size(sized).filters(&filters).build();
+        self.docker.list_containers(Some(options)).await.map_err(text("list containers"))
     }
 
     fn resource(&self, c: &bollard::models::ContainerSummary) -> Option<Resource> {
         let id = c.id.clone()?;
         let labels = c.labels.clone().unwrap_or_default();
         self.ours(labels.get(SERVICE_LABEL)).then(|| Resource {
-            name: c
-                .names
-                .as_ref()
-                .and_then(|n| n.first())
-                .map_or_else(|| id.clone(), |n| n.trim_start_matches('/').to_owned()),
+            name: c.names.as_ref().and_then(|n| n.first()).map_or_else(|| id.clone(), |n| n.trim_start_matches('/').to_owned()),
             bytes: u64::try_from(c.size_rw.unwrap_or(0)).unwrap_or(0),
             volume: false,
             service: labels.get(SERVICE_LABEL).cloned(),
@@ -106,9 +79,7 @@ impl NodeDocker for DockerNode {
         let mut used = HashSet::new();
         let mut last_used: HashMap<String, u64> = HashMap::new();
         for c in self.containers(HashMap::new(), false).await? {
-            let Some(image) = c.image_id.clone() else {
-                continue;
-            };
+            let Some(image) = c.image_id.clone() else { continue };
             let created = u64::try_from(c.created.unwrap_or(0)).unwrap_or(0);
             let seen = last_used.entry(image.clone()).or_default();
             *seen = (*seen).max(created);
@@ -132,11 +103,7 @@ impl NodeDocker for DockerNode {
 
     async fn remove_image(&self, id: &str) -> Result<(), String> {
         self.docker
-            .remove_image(
-                id,
-                Some(RemoveImageOptionsBuilder::new().force(false).build()),
-                None,
-            )
+            .remove_image(id, Some(RemoveImageOptionsBuilder::new().force(false).build()), None)
             .await
             .map(drop)
             .map_err(text("remove image"))
@@ -144,28 +111,11 @@ impl NodeDocker for DockerNode {
 
     async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
         let filters = HashMap::from([("status", vec!["exited", "dead"])]);
-        Ok(self
-            .containers(filters, true)
-            .await?
-            .iter()
-            .filter_map(|c| self.resource(c))
-            .collect())
+        Ok(self.containers(filters, true).await?.iter().filter_map(|c| self.resource(c)).collect())
     }
 
     async fn remove_container(&self, id: &str) -> Result<(), String> {
-        match self
-            .docker
-            .remove_container(
-                id,
-                Some(
-                    RemoveContainerOptionsBuilder::new()
-                        .v(true)
-                        .force(false)
-                        .build(),
-                ),
-            )
-            .await
-        {
+        match self.docker.remove_container(id, Some(RemoveContainerOptionsBuilder::new().v(true).force(false).build())).await {
             Ok(()) => Ok(()),
             Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove container: {e}")),
@@ -173,14 +123,7 @@ impl NodeDocker for DockerNode {
     }
 
     async fn remove_volume(&self, id: &str) -> Result<(), String> {
-        match self
-            .docker
-            .remove_volume(
-                id,
-                Some(RemoveVolumeOptionsBuilder::new().force(false).build()),
-            )
-            .await
-        {
+        match self.docker.remove_volume(id, Some(RemoveVolumeOptionsBuilder::new().force(false).build())).await {
             Ok(()) => Ok(()),
             Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove volume: {e}")),
@@ -190,21 +133,12 @@ impl NodeDocker for DockerNode {
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {
         let label = format!("{SERVICE_LABEL}={service}");
         let mut found = Vec::new();
-        for c in self
-            .containers(HashMap::from([("label", vec![label.as_str()])]), true)
-            .await?
-        {
+        for c in self.containers(HashMap::from([("label", vec![label.as_str()])]), true).await? {
             found.extend(self.resource(&c));
             for mount in c.mounts.unwrap_or_default() {
                 let name = mount.name.unwrap_or_default();
                 if is_anonymous_volume(&name) {
-                    found.push(Resource {
-                        id: name.clone(),
-                        name,
-                        bytes: 0,
-                        volume: true,
-                        service: None,
-                    });
+                    found.push(Resource { id: name.clone(), name, bytes: 0, volume: true, service: None });
                 }
             }
         }

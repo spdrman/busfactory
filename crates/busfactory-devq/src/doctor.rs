@@ -134,16 +134,9 @@ fn expected_check(expected: &[String], workers: &[WorkerInfo]) -> Option<Check> 
     }
     let out = busfactory_devq_core::pool_watch::degraded(expected, workers);
     Some(if out.is_empty() {
-        check(
-            "expected workers",
-            Verdict::Ok,
-            format!("all {} expected nodes are in the pool", expected.len()),
-        )
+        check("expected workers", Verdict::Ok, format!("all {} expected nodes are in the pool", expected.len()))
     } else {
-        let said: Vec<String> = out
-            .iter()
-            .map(|d| format!("{}: {}", d.hostname, d.why.join(", ")))
-            .collect();
+        let said: Vec<String> = out.iter().map(|d| format!("{}: {}", d.hostname, d.why.join(", "))).collect();
         check("expected workers", Verdict::Fail, said.join("; "))
     })
 }
@@ -157,13 +150,7 @@ fn services_check(services: &[PoolService]) -> Check {
     let shaky: Vec<String> = services
         .iter()
         .filter(|s| s.running > 0 && !s.failed.is_empty())
-        .map(|s| {
-            format!(
-                "{} has failed tasks behind it ({})",
-                s.name,
-                s.failed.join("; ")
-            )
-        })
+        .map(|s| format!("{} has failed tasks behind it ({})", s.name, s.failed.join("; ")))
         .collect();
     if !down.is_empty() {
         check("pool services", Verdict::Fail, down.join("; "))
@@ -268,11 +255,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-                    checks.extend(stuck(
-                        &jobs,
-                        now_ms,
-                        Duration::from_secs(600).as_millis() as u64,
-                    ));
+                    checks.extend(stuck(&jobs, now_ms, Duration::from_secs(600).as_millis() as u64));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
                 Err(_) => checks.push(check(
@@ -341,11 +324,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     };
     for worker in seen.iter().flat_map(|s| &s.workers) {
         for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
-            checks.push(check(
-                format!("gpu {}", worker.hostname),
-                Verdict::Warn,
-                why.clone(),
-            ));
+            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
         }
     }
     let mut takers = Vec::new();
@@ -376,9 +355,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         (None, None) => {}
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
-    for warning in
-        busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names)
-    {
+    for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
     if !nodes.is_empty() {
@@ -653,15 +630,10 @@ mod tests {
         let lost = worker(false, &["no node label devq.enabled=true"]);
         let mut named = lost.clone();
         named.hostname = "HIGARA".into();
-        let c =
-            expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
+        let c = expected_check(&["HIGARA".to_owned(), "MARS".to_owned()], &[named]).expect("a check");
         assert!(c.verdict == Verdict::Fail);
         assert!(c.detail.contains("HIGARA"), "{}", c.detail);
-        assert!(
-            c.detail.contains("no node label devq.enabled=true"),
-            "{}",
-            c.detail
-        );
+        assert!(c.detail.contains("no node label devq.enabled=true"), "{}", c.detail);
         assert!(c.detail.contains("MARS"), "{}", c.detail);
     }
 
@@ -698,16 +670,9 @@ mod tests {
 
     #[test]
     fn pool_services_that_run_are_ok_596() {
-        let c = services_check(&[
-            service("devq-registry", 1, &[]),
-            service("devq-guard", 1, &[]),
-        ]);
+        let c = services_check(&[service("devq-registry", 1, &[]), service("devq-guard", 1, &[])]);
         assert!(c.verdict == Verdict::Ok);
-        assert!(
-            c.detail.contains("devq-registry") && c.detail.contains("devq-guard"),
-            "{}",
-            c.detail
-        );
+        assert!(c.detail.contains("devq-registry") && c.detail.contains("devq-guard"), "{}", c.detail);
     }
 
     #[test]
@@ -717,11 +682,7 @@ mod tests {
             service("devq-guard", 1, &[]),
         ]);
         assert!(c.verdict == Verdict::Fail);
-        assert!(
-            c.detail.contains("devq-registry") && c.detail.contains("exited (2)"),
-            "{}",
-            c.detail
-        );
+        assert!(c.detail.contains("devq-registry") && c.detail.contains("exited (2)"), "{}", c.detail);
     }
 
     #[test]
@@ -732,6 +693,7 @@ mod tests {
     }
 
     use busfactory_devq_core::{AttemptId, AttemptStatus, JobId, JobRequest};
+
 
     fn job(state: JobState, updated_at_ms: u64) -> JobStatus {
         let request: JobRequest = serde_json::from_value(serde_json::json!({
@@ -778,23 +740,16 @@ mod tests {
         let waiting = job(JobState::PendingCapacity, now - 3_600_000);
         let running = job(JobState::Running, now - 3_600_000);
         let found = stuck(
-            &[
-                stuck_cancel.clone(),
-                stuck_starting.clone(),
-                fresh,
-                waiting,
-                running,
-            ],
+            &[stuck_cancel.clone(), stuck_starting.clone(), fresh, waiting, running],
             now,
             limit,
         );
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|c| c.verdict == Verdict::Warn));
         assert!(found[0].detail.contains(&stuck_cancel.id.to_string()));
-        assert!(found[0].detail.contains(&format!(
-            "busfactory --devq cancel --force {}",
-            stuck_cancel.id
-        )));
+        assert!(found[0]
+            .detail
+            .contains(&format!("busfactory --devq cancel --force {}", stuck_cancel.id)));
         assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
         assert!(found[1].detail.contains("starting"));
     }
@@ -802,10 +757,7 @@ mod tests {
     #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
-        let jobs = [
-            job(JobState::Starting, now - 1_000),
-            job(JobState::Succeeded, 0),
-        ];
+        let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
         assert!(stuck(&jobs, now, 600_000).is_empty());
     }
 }

@@ -389,11 +389,7 @@ impl PoolStatus {
                 self.oldest_pending_age_ms
                     .map_or_else(|| "none".to_string(), span)
             ),
-            timed(
-                "queue wait",
-                &self.queue_wait_ms_hour,
-                &self.queue_wait_ms_day,
-            ),
+            timed("queue wait", &self.queue_wait_ms_hour, &self.queue_wait_ms_day),
             timed("run time", &self.run_time_ms_hour, &self.run_time_ms_day),
             format!(
                 "cancelled before start (24h) {}",

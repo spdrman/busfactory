@@ -20,16 +20,8 @@ impl HostShell for Script {
         self.run_with_input(host, command, "").await
     }
 
-    async fn run_with_input(
-        &self,
-        host: &HostSpec,
-        command: &str,
-        input: &str,
-    ) -> Result<String, String> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((host.name.clone(), command.to_owned(), input.to_owned()));
+    async fn run_with_input(&self, host: &HostSpec, command: &str, input: &str) -> Result<String, String> {
+        self.calls.lock().unwrap().push((host.name.clone(), command.to_owned(), input.to_owned()));
         (self.answer)(&host.name, command, input)
     }
 
@@ -39,13 +31,8 @@ impl HostShell for Script {
 }
 
 impl Script {
-    fn new(
-        answer: impl Fn(&str, &str, &str) -> Result<String, String> + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            answer: Box::new(answer),
-            calls: Mutex::default(),
-        }
+    fn new(answer: impl Fn(&str, &str, &str) -> Result<String, String> + Send + Sync + 'static) -> Self {
+        Self { answer: Box::new(answer), calls: Mutex::default() }
     }
 
     fn log(&self) -> Vec<(String, String, String)> {
@@ -53,37 +40,21 @@ impl Script {
     }
 
     fn commands(&self) -> Vec<String> {
-        self.log()
-            .into_iter()
-            .map(|(h, c, _)| format!("{h}: {c}"))
-            .collect()
+        self.log().into_iter().map(|(h, c, _)| format!("{h}: {c}")).collect()
     }
 
     fn ran(&self, host: &str, needle: &str) -> bool {
-        self.log()
-            .iter()
-            .any(|(h, c, _)| h == host && c.contains(needle))
+        self.log().iter().any(|(h, c, _)| h == host && c.contains(needle))
     }
 }
 
 fn spec() -> JoinSpec {
     JoinSpec {
-        manager: HostSpec {
-            name: "higara".into(),
-            ssh: Some("rom@higara".into()),
-            address: None,
-        },
+        manager: HostSpec { name: "higara".into(), ssh: Some("rom@higara".into()), address: None },
         manager_address: "192.168.0.10".into(),
-        node: HostSpec {
-            name: "mars".into(),
-            ssh: Some("rom@mars".into()),
-            address: None,
-        },
+        node: HostSpec { name: "mars".into(), ssh: Some("rom@mars".into()), address: None },
         hostname: "mars".into(),
-        reserve: Reserve {
-            cpus: 1,
-            memory: "4GiB".into(),
-        },
+        reserve: Reserve { cpus: 1, memory: "4GiB".into() },
         label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
         wait_tries: 3,
@@ -122,27 +93,16 @@ fn world(w: World) -> Script {
                 "This node joined a swarm as a worker.\n".into()
             }
             ("higara", c) if c.starts_with("docker swarm join-token") => format!("{TOKEN}\n"),
-            ("higara", c) if c.starts_with("docker node ls") => if *joined.lock().unwrap() {
-                w.nodes_after_join
-            } else {
-                w.nodes
+            ("higara", c) if c.starts_with("docker node ls") => {
+                if *joined.lock().unwrap() { w.nodes_after_join } else { w.nodes }.into()
             }
-            .into(),
             ("higara", c) if c.starts_with("docker service ps") => {
                 let mut n = polls.lock().unwrap();
                 *n += 1;
-                if *n >= w.running_after {
-                    "Running 2 seconds ago\n".into()
-                } else {
-                    "Pending 1 second ago\n".into()
-                }
+                if *n >= w.running_after { "Running 2 seconds ago\n".into() } else { "Pending 1 second ago\n".into() }
             }
             ("higara", c) if c.contains("devq-proof-mars") && c.contains("service create") => {
-                if w.proof_ok {
-                    String::new()
-                } else {
-                    return Err("task failed".into());
-                }
+                if w.proof_ok { String::new() } else { return Err("task failed".into()) }
             }
             _ => String::new(),
         })
@@ -153,46 +113,18 @@ fn world(w: World) -> Script {
 async fn a_fresh_node_joins_gets_a_guard_proves_itself_and_only_then_is_labelled() {
     let shell = world(World::default());
     let done = join(&shell, &spec()).await.unwrap();
-    assert_eq!(
-        done,
-        [
-            "state",
-            "stale",
-            "token",
-            "join",
-            "guard",
-            "guard running",
-            "proof job",
-            "label"
-        ]
-    );
+    assert_eq!(done, ["state", "stale", "token", "join", "guard", "guard running", "proof job", "label"]);
     let commands = shell.commands();
-    let at = |needle: &str| {
-        commands
-            .iter()
-            .position(|c| c.contains(needle))
-            .unwrap_or_else(|| panic!("no {needle}"))
-    };
+    let at = |needle: &str| commands.iter().position(|c| c.contains(needle)).unwrap_or_else(|| panic!("no {needle}"));
     assert!(at("docker swarm join-token") < at("docker swarm join --token"));
     assert!(at("devq-guard-mars") < at("devq-proof-mars"));
     assert!(at("devq-proof-mars") < at("--label-add devq.enabled=true n7"));
-    assert_eq!(
-        commands.last().unwrap(),
-        "higara: docker node update --label-add devq.enabled=true n7"
-    );
-    assert!(commands
-        .iter()
-        .any(|c| c.starts_with("higara: docker service rm devq-proof-mars")));
-    let proof = commands
-        .iter()
-        .find(|c| c.contains("service create") && c.contains("devq-proof-mars"))
-        .unwrap();
+    assert_eq!(commands.last().unwrap(), "higara: docker node update --label-add devq.enabled=true n7");
+    assert!(commands.iter().any(|c| c.starts_with("higara: docker service rm devq-proof-mars")));
+    let proof = commands.iter().find(|c| c.contains("service create") && c.contains("devq-proof-mars")).unwrap();
     assert!(proof.contains("--mode replicated-job"), "{proof}");
     assert!(proof.contains("--detach=false"), "{proof}");
-    assert!(
-        proof.contains("--constraint node.hostname==mars"),
-        "{proof}"
-    );
+    assert!(proof.contains("--constraint node.hostname==mars"), "{proof}");
 }
 
 #[tokio::test]
@@ -212,33 +144,16 @@ async fn the_worker_token_reaches_the_node_on_stdin_and_nowhere_else() {
 
 #[tokio::test]
 async fn a_node_that_is_already_a_member_skips_the_token_and_the_join() {
-    let shell = world(World {
-        member: "active",
-        nodes: "m1 higara Ready\nn7 mars Ready\n",
-        ..World::default()
-    });
+    let shell = world(World { member: "active", nodes: "m1 higara Ready\nn7 mars Ready\n", ..World::default() });
     let done = join(&shell, &spec()).await.unwrap();
-    assert_eq!(
-        done,
-        [
-            "state",
-            "stale",
-            "guard",
-            "guard running",
-            "proof job",
-            "label"
-        ]
-    );
+    assert_eq!(done, ["state", "stale", "guard", "guard running", "proof job", "label"]);
     assert!(!shell.ran("higara", "join-token"));
     assert!(!shell.ran("mars", "docker swarm join"));
 }
 
 #[tokio::test]
 async fn a_swarm_state_that_is_neither_inactive_nor_active_stops_at_once() {
-    let shell = world(World {
-        member: "error",
-        ..World::default()
-    });
+    let shell = world(World { member: "error", ..World::default() });
     let failure = join(&shell, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "state");
     assert_eq!(shell.log().len(), 1);
@@ -257,23 +172,14 @@ async fn a_stale_down_node_of_the_same_name_is_removed_and_nothing_else_is() {
     assert!(!shell.ran("higara", "docker node rm x9"));
     assert!(!shell.ran("higara", "docker node rm r3"));
     let commands = shell.commands();
-    let rm = commands
-        .iter()
-        .position(|c| c.contains("docker node rm old1"))
-        .unwrap();
-    let join_at = commands
-        .iter()
-        .position(|c| c.contains("docker swarm join --token"))
-        .unwrap();
+    let rm = commands.iter().position(|c| c.contains("docker node rm old1")).unwrap();
+    let join_at = commands.iter().position(|c| c.contains("docker swarm join --token")).unwrap();
     assert!(rm < join_at);
 }
 
 #[tokio::test]
 async fn a_ready_node_of_that_name_that_does_not_know_it_is_a_member_is_not_guessed_at() {
-    let shell = world(World {
-        nodes: "n7 mars Ready\n",
-        ..World::default()
-    });
+    let shell = world(World { nodes: "n7 mars Ready\n", ..World::default() });
     let failure = join(&shell, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "stale");
     assert!(failure.why.contains("mars"));
@@ -282,16 +188,10 @@ async fn a_ready_node_of_that_name_that_does_not_know_it_is_a_member_is_not_gues
 
 #[tokio::test]
 async fn the_guard_is_waited_for_a_few_times_and_a_guard_that_never_runs_stops_before_the_label() {
-    let slow = world(World {
-        running_after: 3,
-        ..World::default()
-    });
+    let slow = world(World { running_after: 3, ..World::default() });
     join(&slow, &spec()).await.unwrap();
 
-    let never = world(World {
-        running_after: 99,
-        ..World::default()
-    });
+    let never = world(World { running_after: 99, ..World::default() });
     let failure = join(&never, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "guard running");
     assert!(!never.ran("higara", "devq-proof-mars"));
@@ -300,10 +200,7 @@ async fn the_guard_is_waited_for_a_few_times_and_a_guard_that_never_runs_stops_b
 
 #[tokio::test]
 async fn a_proof_job_that_fails_is_cleaned_up_and_leaves_the_node_unlabelled() {
-    let shell = world(World {
-        proof_ok: false,
-        ..World::default()
-    });
+    let shell = world(World { proof_ok: false, ..World::default() });
     let failure = join(&shell, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "proof job");
     assert!(failure.why.contains("task failed"));
@@ -313,35 +210,19 @@ async fn a_proof_job_that_fails_is_cleaned_up_and_leaves_the_node_unlabelled() {
 
 #[tokio::test]
 async fn the_guard_reserves_what_the_defaults_say_for_the_class_of_the_host() {
-    let defaults =
-        PoolDefaults::layered(SHIPPED, Some("[hosts.mars]\nclass = \"laptop\"\n"), None).unwrap();
+    let defaults = PoolDefaults::layered(SHIPPED, Some("[hosts.mars]\nclass = \"laptop\"\n"), None).unwrap();
     let mut s = spec();
     s.reserve = defaults.reserve_for("mars").clone();
     let shell = world(World::default());
     join(&shell, &s).await.unwrap();
-    let guard = shell
-        .commands()
-        .into_iter()
-        .find(|c| c.contains("service create") && c.contains("devq-guard-mars"))
-        .unwrap();
-    assert!(
-        guard.contains("--reserve-cpu 2 --reserve-memory 8GiB"),
-        "{guard}"
-    );
+    let guard = shell.commands().into_iter().find(|c| c.contains("service create") && c.contains("devq-guard-mars")).unwrap();
+    assert!(guard.contains("--reserve-cpu 2 --reserve-memory 8GiB"), "{guard}");
     assert!(guard.contains("--constraint node.hostname==mars"));
     assert!(guard.contains("--label devq.guard=true"));
     assert!(guard.contains("alpine:3.20 sleep infinity"));
 }
 
-const HOSTILE: [&str; 7] = [
-    "mars; touch /tmp/pwned",
-    "mars$(id)",
-    "mars`id`",
-    "-mars",
-    "mars x",
-    "mars'",
-    "",
-];
+const HOSTILE: [&str; 7] = ["mars; touch /tmp/pwned", "mars$(id)", "mars`id`", "-mars", "mars x", "mars'", ""];
 
 #[tokio::test]
 async fn a_value_that_could_become_shell_syntax_stops_the_join_before_any_command_runs() {
@@ -359,29 +240,19 @@ async fn a_value_that_could_become_shell_syntax_stops_the_join_before_any_comman
             }
             let failure = join(&shell, &s).await.unwrap_err();
             assert_eq!(failure.step, "input", "{field} {bad:?}");
-            assert!(
-                shell.log().is_empty(),
-                "{field} {bad:?}: {:?}",
-                shell.commands()
-            );
+            assert!(shell.log().is_empty(), "{field} {bad:?}: {:?}", shell.commands());
         }
     }
 }
 
 #[tokio::test]
 async fn a_node_id_from_the_swarm_listing_that_is_not_plain_is_never_put_into_a_command() {
-    let shell = world(World {
-        nodes: "x;touch_pwned mars Down\n",
-        ..World::default()
-    });
+    let shell = world(World { nodes: "x;touch_pwned mars Down\n", ..World::default() });
     let failure = join(&shell, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "stale");
     assert!(!shell.commands().iter().any(|c| c.contains("touch_pwned")));
 
-    let ready = world(World {
-        nodes_after_join: "m1 higara Ready\n$(id) mars Ready\n",
-        ..World::default()
-    });
+    let ready = world(World { nodes_after_join: "m1 higara Ready\n$(id) mars Ready\n", ..World::default() });
     let failure = join(&ready, &spec()).await.unwrap_err();
     assert_eq!(failure.step, "label");
     assert!(!ready.commands().iter().any(|c| c.contains("$(id)")));

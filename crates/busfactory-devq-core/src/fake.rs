@@ -92,18 +92,16 @@ impl State {
             let candidates: Vec<&WorkerInfo> = self
                 .workers
                 .iter()
-                .filter(|w| {
-                    w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus)
-                })
+                .filter(|w| w.availability == Availability::Ready && w.could_fit(&want, platform, &[], gpus))
                 .filter(|w| pinned.iter().all(|id| *id == w.id))
                 .collect();
             let chosen = candidates.iter().find(|w| {
                 let used = self.reserved(&w.id);
                 gpus + self.gpus_used(&w.id) <= w.gpus.total
                     && want.fits(&ResourceRequest {
-                        nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
-                        memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
-                    })
+                    nano_cpus: w.total.nano_cpus.saturating_sub(used.nano_cpus),
+                    memory_bytes: w.total.memory_bytes.saturating_sub(used.memory_bytes),
+                })
             });
             let (task, worker) = match chosen {
                 Some(w) => (TaskState::Running, Some(w.id.clone())),
@@ -444,9 +442,7 @@ impl Backend for FakeBackend {
         if state.container_removal_refused {
             return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
         }
-        state
-            .removed_containers
-            .push((worker.into(), container.into()));
+        state.removed_containers.push((worker.into(), container.into()));
         state.leftovers.retain(|l| l.container != container);
         Ok(())
     }

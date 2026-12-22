@@ -349,18 +349,9 @@ async fn one_snapshot_agrees_with_each_call_and_costs_three() {
     for spec in [&running, &failing, &stubborn] {
         backend.create(spec).await.unwrap();
     }
-    until(&backend, &running.name(), "running", |s| {
-        s.task == TaskState::Running
-    })
-    .await;
-    until(&backend, &stubborn.name(), "running", |s| {
-        s.task == TaskState::Running
-    })
-    .await;
-    until(&backend, &failing.name(), "finished", |s| {
-        s.task == TaskState::Failed
-    })
-    .await;
+    until(&backend, &running.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &stubborn.name(), "running", |s| s.task == TaskState::Running).await;
+    until(&backend, &failing.name(), "finished", |s| s.task == TaskState::Failed).await;
     backend.remove(&stubborn.name()).await.unwrap_err();
 
     let before = backend.calls();
@@ -398,10 +389,7 @@ async fn removing_a_stubborn_service_does_not_wait_inside_the_call() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
     backend.create(&spec).await.unwrap();
-    until(&backend, &spec.name(), "running", |s| {
-        s.task == TaskState::Running
-    })
-    .await;
+    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
     let started = Instant::now();
     let refused = backend.remove(&spec.name()).await.unwrap_err();
     let took = started.elapsed();
@@ -442,24 +430,13 @@ async fn a_removed_service_whose_container_still_runs_is_named_as_a_leftover() {
     let backend = backend("lab");
     let spec = small("trap '' TERM; while :; do sleep 1; done");
     backend.create(&spec).await.unwrap();
-    until(&backend, &spec.name(), "running", |s| {
-        s.task == TaskState::Running
-    })
-    .await;
+    until(&backend, &spec.name(), "running", |s| s.task == TaskState::Running).await;
     backend.remove(&spec.name()).await.unwrap_err();
     let left = backend.leftovers().await.unwrap();
     println!("{left:?}");
-    let ours = left
-        .iter()
-        .find(|l| l.service == spec.name())
-        .expect("it is listed");
+    let ours = left.iter().find(|l| l.service == spec.name()).expect("it is listed");
     assert!(ours.worker.starts_with("bf-lab-"), "{ours:?}");
     assert!(!ours.container.is_empty());
     removed(&backend, &spec.name()).await;
-    assert!(backend
-        .leftovers()
-        .await
-        .unwrap()
-        .iter()
-        .all(|l| l.service != spec.name()));
+    assert!(backend.leftovers().await.unwrap().iter().all(|l| l.service != spec.name()));
 }

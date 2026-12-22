@@ -20,14 +20,9 @@ fn run_and_submit_take_a_platform() {
                 Ok(Some(Action::Run { job, .. } | Action::Submit(job))) => job,
                 other => panic!("{action} --platform {arch}: {other:?}"),
             };
-            assert!(
-                format!("{job:?}").contains(&format!("platform: Some({shown})")),
-                "{job:?}"
-            );
+            assert!(format!("{job:?}").contains(&format!("platform: Some({shown})")), "{job:?}");
         }
-        assert!(
-            DevqCli::try_parse_from(["devq", action, "--platform", "riscv", "--", "true"]).is_err()
-        );
+        assert!(DevqCli::try_parse_from(["devq", action, "--platform", "riscv", "--", "true"]).is_err());
     }
 }
 

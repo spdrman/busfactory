@@ -113,8 +113,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
                 devq_off = Some(format!(
                     "the devq tools are off: {} (devq config: {})",
                     e.message,
-                    path.as_deref()
-                        .map_or("none found".into(), |p| p.display().to_string())
+                    path.as_deref().map_or("none found".into(), |p| p.display().to_string())
                 ));
                 None
             }
@@ -221,26 +220,15 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         }
     }
     if let Some(devq) = devq {
-        let shell: Arc<dyn busfactory_devq_core::probe::HostShell> =
-            Arc::new(busfactory_mcp::SshShell::default());
+        let shell: Arc<dyn busfactory_devq_core::probe::HostShell> = Arc::new(busfactory_mcp::SshShell::default());
         if want_setup {
             let path = devq_config::discover(g.config.as_deref()).ok_or_else(|| {
-                BusfactoryError::Usage(
-                    "--allow devq-setup needs a devq config file to write the client settings into"
-                        .into(),
-                )
+                BusfactoryError::Usage("--allow devq-setup needs a devq config file to write the client settings into".into())
             })?;
             let connect: busfactory_devq::setup_config::Connect =
-                Arc::new(
-                    |config| Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DevqClient>),
-                );
-            let setup = busfactory_devq::setup_config::ConfiguredSetup::from_files(
-                &path,
-                devq.config.clone(),
-                shell.clone(),
-                connect,
-            )
-            .map_err(BusfactoryError::Usage)?;
+                Arc::new(|config| Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DevqClient>));
+            let setup = busfactory_devq::setup_config::ConfiguredSetup::from_files(&path, devq.config.clone(), shell.clone(), connect)
+                .map_err(BusfactoryError::Usage)?;
             server = server.with_setup(Arc::new(setup));
         }
         server = server.with_devq(devq).with_host_shell(shell);

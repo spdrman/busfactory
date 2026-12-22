@@ -171,33 +171,16 @@ async fn only_an_operator_may_report_a_gpu_probe_with_the_load() {
     let body = br#"{"cpu_pct":1,"io_pct":1,"memory_pct":1,"load1_x100":10,"gpu":{"cards":[],"error":"driver gone"}}"#;
     let unhealthy = || async {
         pool.coordinator.reconcile().await.unwrap();
-        pool.coordinator.workers().await.workers[0]
-            .gpus
-            .unhealthy
-            .clone()
+        pool.coordinator.workers().await.workers[0].gpus.unhealthy.clone()
     };
     for who in ["alice", "bob"] {
-        let (status, _) = raw(
-            address,
-            "POST",
-            "/v1/workers/a/load",
-            Some(&token(who)),
-            body,
-        )
-        .await;
+        let (status, _) = raw(address, "POST", "/v1/workers/a/load", Some(&token(who)), body).await;
         assert_eq!(status, 403, "{who}");
     }
     let (status, _) = raw(address, "POST", "/v1/workers/a/load", None, body).await;
     assert_eq!(status, 401);
     assert_eq!(unhealthy().await, None);
-    let (status, _) = raw(
-        address,
-        "POST",
-        "/v1/workers/a/load",
-        Some(&token("op")),
-        body,
-    )
-    .await;
+    let (status, _) = raw(address, "POST", "/v1/workers/a/load", Some(&token("op")), body).await;
     assert_eq!(status, 200);
     assert_eq!(unhealthy().await.as_deref(), Some("driver gone"));
 }

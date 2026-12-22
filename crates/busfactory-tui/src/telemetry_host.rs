@@ -30,15 +30,8 @@ impl Runner for Shell {
             }
             Some(target) => {
                 let mut c = Command::new("ssh");
-                c.args([
-                    "-o",
-                    "BatchMode=yes",
-                    "-o",
-                    "ConnectTimeout=10",
-                    "--",
-                    target,
-                ])
-                .arg(script);
+                c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target])
+                    .arg(script);
                 c
             }
         };
@@ -356,13 +349,7 @@ pub fn parse_docker(host: &str, text: &str, now_ms: u64) -> Vec<Row> {
                 parse_created(f[3]).unwrap_or(now_ms),
                 used_images.contains(&f[1]),
             )),
-            ("V", 2) => Some(row(
-                f[1],
-                Kind::DockerVolume,
-                0,
-                now_ms,
-                mounted.contains(&f[1]),
-            )),
+            ("V", 2) => Some(row(f[1], Kind::DockerVolume, 0, now_ms, mounted.contains(&f[1]))),
             _ => None,
         })
         .collect()
@@ -432,11 +419,7 @@ fn process_sessions(runner: &dyn Runner, host: &Host) -> Vec<(String, String)> {
         } else if let Some(c) = l.strip_prefix('c') {
             cmd = c.to_owned();
         } else if let Some(n) = l.strip_prefix('n') {
-            let id = if cmd.is_empty() {
-                pid.clone()
-            } else {
-                format!("{cmd}:{pid}")
-            };
+            let id = if cmd.is_empty() { pid.clone() } else { format!("{cmd}:{pid}") };
             out.push((id, n.to_owned()));
         }
     }
@@ -444,16 +427,11 @@ fn process_sessions(runner: &dyn Runner, host: &Host) -> Vec<(String, String)> {
 }
 
 fn process_cwds(runner: &dyn Runner, host: &Host) -> Vec<String> {
-    process_sessions(runner, host)
-        .into_iter()
-        .map(|s| s.1)
-        .collect()
+    process_sessions(runner, host).into_iter().map(|s| s.1).collect()
 }
 
 fn docker_name_ok(name: &str) -> bool {
-    name.chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric())
+    name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_.-:/@".contains(c))
@@ -573,19 +551,13 @@ pub fn move_worktree(
     }
     let (_, newest, source_entries) = walk(Path::new(&row.path));
     if now_ms().saturating_sub(newest) < 24 * 3_600_000 {
-        return Err(format!(
-            "{}: touched in the last 24 hours, not idle",
-            row.path
-        ));
+        return Err(format!("{}: touched in the last 24 hours, not idle", row.path));
     }
     if process_cwds(runner, local)
         .iter()
         .any(|c| within(c, &row.path))
     {
-        return Err(format!(
-            "{}: a process has it as its working directory",
-            row.path
-        ));
+        return Err(format!("{}: a process has it as its working directory", row.path));
     }
     let git = |args: &str| {
         runner
@@ -624,10 +596,7 @@ pub fn move_worktree(
         ),
     )?;
     let copied: u64 = counted.trim().parse().map_err(|_| {
-        format!(
-            "could not read the entry count of the copy: {}",
-            counted.trim()
-        )
+        format!("could not read the entry count of the copy: {}", counted.trim())
     })?;
     if copied != source_entries {
         return Err(format!(

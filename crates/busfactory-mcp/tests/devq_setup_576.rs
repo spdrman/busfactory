@@ -42,18 +42,12 @@ struct Backend {
 #[async_trait]
 impl Setup for Backend {
     fn plan(&self, reports: &[HostReport]) -> Value {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("plan {}", reports.len()));
+        self.calls.lock().unwrap().push(format!("plan {}", reports.len()));
         json!({ "steps": [{ "id": "bootstrap:a" }], "hosts_seen": reports.len() })
     }
 
     async fn apply(&self, reports: &[HostReport]) -> Value {
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("apply {}", reports.len()));
+        self.calls.lock().unwrap().push(format!("apply {}", reports.len()));
         json!({ "done": ["bootstrap:a"] })
     }
 
@@ -78,12 +72,9 @@ fn server(devq_setup: bool, backend: Arc<Backend>) -> (Server, busfactory_testki
             stage: Box::new(move |_root| {
                 let pool = staging.clone();
                 Box::pin(async move {
-                    pool.stage(
-                        &SnapshotManifest::new(Vec::new()),
-                        std::path::Path::new("unused"),
-                    )
-                    .await
-                    .map(|s| s.digest)
+                    pool.stage(&SnapshotManifest::new(Vec::new()), std::path::Path::new("unused"))
+                        .await
+                        .map(|s| s.digest)
                 })
             }),
         })
@@ -124,15 +115,7 @@ fn a_client_cannot_switch_the_setup_capability_on_for_itself() {
 fn plan_is_read_only_apply_is_not_and_none_of_them_is_idempotent_by_accident() {
     let (server, _h) = server(true, Arc::default());
     let tools = server.tools();
-    let hint = |name: &str| {
-        tools
-            .iter()
-            .find(|t| t.name == name)
-            .unwrap()
-            .annotations
-            .clone()
-            .unwrap()
-    };
+    let hint = |name: &str| tools.iter().find(|t| t.name == name).unwrap().annotations.clone().unwrap();
     assert_eq!(hint("devq_setup_plan").read_only_hint, Some(true));
     assert_eq!(hint("devq_setup_verify").read_only_hint, Some(false));
     assert_eq!(hint("devq_setup_apply").read_only_hint, Some(false));
@@ -157,12 +140,7 @@ fn a_call_while_the_capability_is_off_changes_nothing() {
 fn plan_probes_the_listed_hosts_hands_the_reports_to_the_backend_and_applies_nothing() {
     let backend = Arc::new(Backend::default());
     let (server, _h) = server(true, backend.clone());
-    let r = call(
-        &server,
-        "devq_setup_plan",
-        json!({ "hosts": [{ "name": "a" }, { "name": "b", "ssh": "rom@b" }] }),
-    )
-    .unwrap();
+    let r = call(&server, "devq_setup_plan", json!({ "hosts": [{ "name": "a" }, { "name": "b", "ssh": "rom@b" }] })).unwrap();
     assert_ne!(r.is_error, Some(true), "{r:?}");
     assert_eq!(r.structured_content.unwrap()["hosts_seen"], 2);
     assert_eq!(*backend.calls.lock().unwrap(), ["plan 2"]);
@@ -172,16 +150,8 @@ fn plan_probes_the_listed_hosts_hands_the_reports_to_the_backend_and_applies_not
 fn apply_and_verify_reach_the_backend() {
     let backend = Arc::new(Backend::default());
     let (server, _h) = server(true, backend.clone());
-    let applied = call(
-        &server,
-        "devq_setup_apply",
-        json!({ "hosts": [{ "name": "a" }] }),
-    )
-    .unwrap();
-    assert_eq!(
-        applied.structured_content.unwrap()["done"][0],
-        "bootstrap:a"
-    );
+    let applied = call(&server, "devq_setup_apply", json!({ "hosts": [{ "name": "a" }] })).unwrap();
+    assert_eq!(applied.structured_content.unwrap()["done"][0], "bootstrap:a");
     let verified = call(&server, "devq_setup_verify", json!({})).unwrap();
     assert_eq!(verified.structured_content.unwrap()["rows"][0]["ran"], true);
     assert_eq!(*backend.calls.lock().unwrap(), ["apply 1", "verify"]);
@@ -191,12 +161,7 @@ fn apply_and_verify_reach_the_backend() {
 fn a_bad_host_list_is_refused_before_any_host_is_asked_or_anything_is_planned() {
     let backend = Arc::new(Backend::default());
     let (server, _h) = server(true, backend.clone());
-    for args in [
-        json!({}),
-        json!({ "hosts": [] }),
-        json!({ "hosts": [{ "name": "a", "ssh": "-oProxyCommand=x" }] }),
-        json!({ "hosts": [{ "name": "a" }], "extra": 1 }),
-    ] {
+    for args in [json!({}), json!({ "hosts": [] }), json!({ "hosts": [{ "name": "a", "ssh": "-oProxyCommand=x" }] }), json!({ "hosts": [{ "name": "a" }], "extra": 1 })] {
         let e = call(&server, "devq_setup_plan", args.clone()).expect_err(&args.to_string());
         assert_eq!(e.code.0, -32602);
     }

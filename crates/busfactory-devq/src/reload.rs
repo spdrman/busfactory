@@ -5,9 +5,8 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
-    WorkersResponse,
+    ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage, PoolStatus, QueueResponse, RetryResponse,
+    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};

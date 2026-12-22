@@ -1,6 +1,6 @@
 use busfactory_core::agent::discover::discover;
 use busfactory_core::workflow::compile::compile;
-use busfactory_core::workflow::distribution::{place_sessions, plan_with_roster};
+use busfactory_core::workflow::distribution::{plan_with_roster, place_sessions};
 use busfactory_core::workflow::durable::{watch, Input, Run};
 use busfactory_core::workflow::sched::Outcome;
 use busfactory_core::workflow::Workflow;
@@ -55,25 +55,12 @@ fn j544_a_rerun_step_says_how_often_it_started_and_since_when_it_is_in_its_state
         })
         .unwrap();
     }
-    let ok = Outcome::Completed {
-        artifact_valid: true,
-    };
-    let timeout = Outcome::Failed {
-        retryable: true,
-        reason: "timeout".into(),
-    };
+    let ok = Outcome::Completed { artifact_valid: true };
+    let timeout = Outcome::Failed { retryable: true, reason: "timeout".into() };
     run.apply(Input::Advance).unwrap();
-    run.apply(Input::Report {
-        step: "a".into(),
-        outcome: ok.clone(),
-    })
-    .unwrap();
+    run.apply(Input::Report { step: "a".into(), outcome: ok.clone() }).unwrap();
     run.apply(Input::Advance).unwrap();
-    run.apply(Input::Report {
-        step: "b".into(),
-        outcome: timeout,
-    })
-    .unwrap();
+    run.apply(Input::Report { step: "b".into(), outcome: timeout }).unwrap();
     run.apply(Input::Advance).unwrap();
     let before = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -83,9 +70,7 @@ fn j544_a_rerun_step_says_how_often_it_started_and_since_when_it_is_in_its_state
     let a = row(&view, "a");
     assert_eq!(a["attempts"], 2, "{view}");
     assert_eq!(row(&view, "b")["attempts"], 1, "{view}");
-    let since = a["since_ms"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("no since_ms: {view}"));
+    let since = a["since_ms"].as_u64().unwrap_or_else(|| panic!("no since_ms: {view}"));
     assert!(since > 0 && since <= before, "{view}");
 }
 

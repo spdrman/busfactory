@@ -17,17 +17,9 @@ pub struct Degraded {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeEvent {
-    Out {
-        hostname: String,
-        reasons: Vec<String>,
-    },
-    StillOut {
-        hostname: String,
-        reasons: Vec<String>,
-    },
-    Back {
-        hostname: String,
-    },
+    Out { hostname: String, reasons: Vec<String> },
+    StillOut { hostname: String, reasons: Vec<String> },
+    Back { hostname: String },
 }
 
 #[derive(Debug, Default)]
@@ -55,10 +47,7 @@ impl NodeWatch {
                 Some((true, _)) if worker.eligible => {}
                 None | Some((true, _)) => {
                     self.seen.insert(hostname.clone(), (false, now_ms));
-                    events.push(NodeEvent::Out {
-                        hostname,
-                        reasons: reasons_of(worker),
-                    });
+                    events.push(NodeEvent::Out { hostname, reasons: reasons_of(worker) });
                 }
                 Some((false, said)) if worker.eligible => {
                     let _ = said;
@@ -68,10 +57,7 @@ impl NodeWatch {
                 Some((false, said)) => {
                     if now_ms.saturating_sub(said) >= REPEAT_WARN_MS {
                         self.seen.insert(hostname.clone(), (false, now_ms));
-                        events.push(NodeEvent::StillOut {
-                            hostname,
-                            reasons: reasons_of(worker),
-                        });
+                        events.push(NodeEvent::StillOut { hostname, reasons: reasons_of(worker) });
                     }
                 }
             }
@@ -84,17 +70,11 @@ pub fn degraded(expected: &[String], workers: &[WorkerInfo]) -> Vec<Degraded> {
     expected
         .iter()
         .filter_map(|name| {
-            let found = workers
-                .iter()
-                .find(|w| w.hostname.eq_ignore_ascii_case(name));
+            let found = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(name));
             let why = match found {
                 None => vec!["not in the swarm".to_owned()],
                 Some(w) => {
-                    let mut why = if w.eligible {
-                        Vec::new()
-                    } else {
-                        reasons_of(w)
-                    };
+                    let mut why = if w.eligible { Vec::new() } else { reasons_of(w) };
                     match w.availability {
                         Availability::Ready => {}
                         Availability::Draining => why.push("drained or paused".into()),
@@ -104,10 +84,7 @@ pub fn degraded(expected: &[String], workers: &[WorkerInfo]) -> Vec<Degraded> {
                     why
                 }
             };
-            (!why.is_empty()).then(|| Degraded {
-                hostname: name.clone(),
-                why,
-            })
+            (!why.is_empty()).then(|| Degraded { hostname: name.clone(), why })
         })
         .collect()
 }
@@ -115,15 +92,9 @@ pub fn degraded(expected: &[String], workers: &[WorkerInfo]) -> Vec<Degraded> {
 pub fn labels_to_restore(expected: &[String], workers: &[WorkerInfo]) -> Vec<String> {
     workers
         .iter()
-        .filter(|w| {
-            expected
-                .iter()
-                .any(|name| w.hostname.eq_ignore_ascii_case(name))
-        })
+        .filter(|w| expected.iter().any(|name| w.hostname.eq_ignore_ascii_case(name)))
         .filter(|w| w.availability == Availability::Ready && !w.eligible)
-        .filter(|w| {
-            w.ineligible_reasons.len() == 1 && w.ineligible_reasons[0].starts_with(NO_LABEL)
-        })
+        .filter(|w| w.ineligible_reasons.len() == 1 && w.ineligible_reasons[0].starts_with(NO_LABEL))
         .map(|w| w.hostname.clone())
         .collect()
 }

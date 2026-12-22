@@ -24,17 +24,12 @@ impl Coordinator {
                 NodeEvent::StillOut { hostname, reasons } => {
                     tracing::warn!(node = %hostname, why = %reasons.join("; "), "a node is still out of the pool");
                 }
-                NodeEvent::Back { hostname } => {
-                    tracing::info!(node = %hostname, "a node is back in the pool")
-                }
+                NodeEvent::Back { hostname } => tracing::info!(node = %hostname, "a node is back in the pool"),
             }
         }
         let state_dir = &self.config.server.state_dir;
         for name in crate::nodes::removed(state_dir) {
-            if workers
-                .iter()
-                .any(|w| w.hostname.eq_ignore_ascii_case(&name) && w.eligible)
-            {
+            if workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(&name) && w.eligible) {
                 if let Err(e) = crate::nodes::set_removed(state_dir, &name, false) {
                     tracing::warn!(node = %name, error = %e, "could not forget a node taken out on purpose");
                 }
@@ -46,21 +41,14 @@ impl Coordinator {
         for hostname in labels_to_restore(&self.expected(), workers) {
             {
                 let mut tried = lock(&self.last_restore_ms);
-                if tried
-                    .get(&hostname)
-                    .is_some_and(|at| now.saturating_sub(*at) < RESTORE_EVERY_MS)
-                {
+                if tried.get(&hostname).is_some_and(|at| now.saturating_sub(*at) < RESTORE_EVERY_MS) {
                     continue;
                 }
                 tried.insert(hostname.clone(), now);
             }
             match self.backend.restore_node_label(&hostname).await {
-                Ok(()) => {
-                    tracing::warn!(node = %hostname, label = %self.config.pool.node_label, "put the node label back on an expected node that had lost it")
-                }
-                Err(e) => {
-                    tracing::warn!(node = %hostname, error = %e, "could not put the node label back")
-                }
+                Ok(()) => tracing::warn!(node = %hostname, label = %self.config.pool.node_label, "put the node label back on an expected node that had lost it"),
+                Err(e) => tracing::warn!(node = %hostname, error = %e, "could not put the node label back"),
             }
         }
     }

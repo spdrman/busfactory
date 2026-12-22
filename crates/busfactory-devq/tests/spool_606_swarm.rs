@@ -28,10 +28,7 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         image: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
         command: vec!["devq-runner".into()],
         env: Default::default(),
-        resources: ResourceRequest {
-            nano_cpus: 1_000_000_000,
-            memory_bytes: GIB,
-        },
+        resources: ResourceRequest { nano_cpus: 1_000_000_000, memory_bytes: GIB },
         pids_limit: 64,
         platform: Platform::default(),
         constraints: Vec::new(),

@@ -205,10 +205,7 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
     let status = pool.status(job);
     assert_eq!(status["state"], "queued");
     assert_eq!(kinds(node(&status, "arm")), ["platform"]);
-    assert_eq!(
-        node(&status, "arm")["blockers"][0]["wanted"]["arch"],
-        "amd64"
-    );
+    assert_eq!(node(&status, "arm")["blockers"][0]["wanted"]["arch"], "amd64");
     assert_eq!(node(&status, "arm")["blockers"][0]["node"]["arch"], "arm64");
     assert_eq!(kinds(node(&status, "outside")), ["not_eligible"]);
     assert_eq!(kinds(node(&status, "down")), ["not_ready"]);

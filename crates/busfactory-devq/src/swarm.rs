@@ -271,10 +271,7 @@ impl SwarmBackend {
         self
     }
 
-    pub fn with_node_engines(
-        mut self,
-        engines: impl IntoIterator<Item = (String, String)>,
-    ) -> Self {
+    pub fn with_node_engines(mut self, engines: impl IntoIterator<Item = (String, String)>) -> Self {
         self.engines = engines.into_iter().collect();
         self
     }
@@ -684,19 +681,11 @@ impl SwarmBackend {
 
     async fn change_labels(&self, hostname: &str, add: bool) -> Result<(), BackendError> {
         let docker = self.docker().await?;
-        let nodes = docker
-            .list_nodes(None)
-            .await
-            .map_err(unavailable("list nodes"))?;
+        let nodes = docker.list_nodes(None).await.map_err(unavailable("list nodes"))?;
         let node = nodes
             .into_iter()
             .find(|n| n.description.as_ref().and_then(|d| d.hostname.as_deref()) == Some(hostname))
-            .ok_or_else(|| {
-                BackendError::new(
-                    BackendErrorKind::Rejected,
-                    format!("no node named {hostname}"),
-                )
-            })?;
+            .ok_or_else(|| BackendError::new(BackendErrorKind::Rejected, format!("no node named {hostname}")))?;
         let id = node.id.unwrap_or_default();
         let version = node.version.and_then(|v| v.index).unwrap_or_default();
         let mut spec = node.spec.unwrap_or_default();
@@ -708,13 +697,8 @@ impl SwarmBackend {
             labels.remove(key);
         }
         spec.labels = Some(labels);
-        let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new()
-            .version(i64::try_from(version).unwrap_or_default())
-            .build();
-        docker
-            .update_node(&id, spec, options)
-            .await
-            .map_err(unavailable("update node"))
+        let options = bollard::query_parameters::UpdateNodeOptionsBuilder::new().version(i64::try_from(version).unwrap_or_default()).build();
+        docker.update_node(&id, spec, options).await.map_err(unavailable("update node"))
     }
 
     pub async fn drop_label(&self, hostname: &str) -> Result<(), BackendError> {
@@ -846,11 +830,7 @@ impl Backend for SwarmBackend {
             .collect();
         let guards: HashSet<String> = services
             .iter()
-            .filter(|s| {
-                labels_of(s)
-                    .and_then(|l| l.get("devq.guard"))
-                    .is_some_and(|v| v == "true")
-            })
+            .filter(|s| labels_of(s).and_then(|l| l.get("devq.guard")).is_some_and(|v| v == "true"))
             .filter_map(|s| s.id.clone())
             .collect();
         let workers = self
@@ -1194,8 +1174,7 @@ impl Backend for SwarmBackend {
                 format!("pool.node_engines has no address for {worker}"),
             ));
         };
-        let engine =
-            Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
+        let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
         let found = engine
             .inspect_container(container, None)
             .await

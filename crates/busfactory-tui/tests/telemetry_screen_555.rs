@@ -13,21 +13,11 @@ const HOUR: u64 = 3_600_000;
 const NOW: u64 = 100 * HOUR;
 
 fn press(c: char) -> KeyEvent {
-    KeyEvent {
-        code: KeyCode::Char(c),
-        ctrl: false,
-        alt: false,
-        shift: false,
-    }
+    KeyEvent { code: KeyCode::Char(c), ctrl: false, alt: false, shift: false }
 }
 
 fn code(code: KeyCode) -> KeyEvent {
-    KeyEvent {
-        code,
-        ctrl: false,
-        alt: false,
-        shift: false,
-    }
+    KeyEvent { code, ctrl: false, alt: false, shift: false }
 }
 
 fn row(host: &str, path: &str, kind: Kind, bytes: u64, age_h: u64) -> Row {
@@ -64,11 +54,7 @@ fn text(s: &TelemetryScreen) -> String {
     let mut buf = Buffer::empty(area);
     render(&mut buf, area, s);
     (0..area.height)
-        .map(|y| {
-            (0..area.width)
-                .map(|x| buf[(x, y)].symbol().to_owned())
-                .collect::<String>()
-        })
+        .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -78,12 +64,7 @@ fn space_toggles_retained_on_the_row_under_the_cursor_and_arrows_move() {
     let mut s = screen();
     assert!(s.key(code(KeyCode::Down)).is_none());
     assert!(s.key(press(' ')).is_none());
-    let retained: Vec<_> =
-        s.t.rows
-            .iter()
-            .filter(|r| r.retained)
-            .map(|r| r.path.as_str())
-            .collect();
+    let retained: Vec<_> = s.t.rows.iter().filter(|r| r.retained).map(|r| r.path.as_str()).collect();
     assert_eq!(retained, ["/w/wt"]);
     s.key(press(' '));
     assert!(s.t.rows.iter().all(|r| !r.retained));
@@ -104,10 +85,7 @@ fn the_dry_run_comes_first_and_nothing_is_deleted_without_a_confirm() {
     assert!(s.key(press('y')).is_none());
     assert!(s.key(press('d')).is_none());
     let plan = s.plan.clone().unwrap();
-    assert_eq!(
-        plan.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(),
-        ["/w/wt", "/w/junk"]
-    );
+    assert_eq!(plan.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["/w/wt", "/w/junk"]);
     let shown = text(&s);
     assert!(shown.contains("/w/wt") && shown.contains("/w/junk"));
     assert!(!shown.contains("/w/live\u{0}"));
@@ -123,12 +101,7 @@ fn y_after_the_dry_run_sends_the_plan_with_a_snapshot() {
     let mut s = screen();
     s.key(press(' '));
     s.key(press('d'));
-    let Some(Effect::Delete {
-        snapshot,
-        plan,
-        include_in_flight,
-    }) = s.key(press('y'))
-    else {
+    let Some(Effect::Delete { snapshot, plan, include_in_flight }) = s.key(press('y')) else {
         panic!("expected a delete");
     };
     assert!(!include_in_flight);
@@ -217,12 +190,7 @@ fn a_finished_pass_replaces_the_rows_and_reports_failures() {
     };
     let mut after = *snapshot;
     after.rows.retain(|r| r.path != "/w/wt");
-    after
-        .rows
-        .iter_mut()
-        .find(|r| r.path == "/w/junk")
-        .unwrap()
-        .error = Some("busy".into());
+    after.rows.iter_mut().find(|r| r.path == "/w/junk").unwrap().error = Some("busy".into());
     s.apply(Update::Deleted(Box::new(after)));
     assert!(!s.busy);
     assert!(s.plan.is_none());
@@ -233,27 +201,11 @@ fn a_finished_pass_replaces_the_rows_and_reports_failures() {
 #[test]
 fn a_moved_worktree_leaves_the_list_and_a_failed_move_keeps_its_error() {
     let mut s = screen();
-    s.apply(Update::Moved {
-        host: "mac".into(),
-        path: "/w/wt".into(),
-        result: Ok("/volume1/worktrees/wt".into()),
-    });
+    s.apply(Update::Moved { host: "mac".into(), path: "/w/wt".into(), result: Ok("/volume1/worktrees/wt".into()) });
     assert!(s.t.rows.iter().all(|r| r.path != "/w/wt"));
     assert_eq!(s.t.log.len(), 1);
-    s.apply(Update::Moved {
-        host: "nas".into(),
-        path: "/w/junk".into(),
-        result: Err("count".into()),
-    });
-    assert_eq!(
-        s.t.rows
-            .iter()
-            .find(|r| r.path == "/w/junk")
-            .unwrap()
-            .error
-            .as_deref(),
-        Some("count")
-    );
+    s.apply(Update::Moved { host: "nas".into(), path: "/w/junk".into(), result: Err("count".into()) });
+    assert_eq!(s.t.rows.iter().find(|r| r.path == "/w/junk").unwrap().error.as_deref(), Some("count"));
 }
 
 #[test]
@@ -287,11 +239,7 @@ async fn the_io_task_scans_and_deletes_only_what_the_plan_lists_in_temp_dirs() {
         fs::create_dir_all(ws.join(n)).unwrap();
         fs::write(ws.join(n).join("f"), "x").unwrap();
     }
-    let host = Host {
-        name: "mac".into(),
-        ssh: None,
-        roots: vec![ws.to_string_lossy().into_owned()],
-    };
+    let host = Host { name: "mac".into(), ssh: None, roots: vec![ws.to_string_lossy().into_owned()] };
     let mut link = spawn(vec![host], Arc::new(Quiet), Vec::new());
     link.send(Effect::Scan);
     let Update::Scanned(rows) = next(&mut link).await else {
@@ -301,21 +249,12 @@ async fn the_io_task_scans_and_deletes_only_what_the_plan_lists_in_temp_dirs() {
     let mut s = TelemetryScreen::default();
     s.tick(u64::MAX / 4);
     s.apply(Update::Scanned(rows));
-    let key = |name: &str| {
-        (
-            String::from("mac"),
-            ws.join(name).to_string_lossy().into_owned(),
-        )
-    };
+    let key = |name: &str| (String::from("mac"), ws.join(name).to_string_lossy().into_owned());
     s.t.set_retained(&[key("kept")], true);
     let mut plan = s.t.dry_run(u64::MAX / 4, true);
     plan.retain(|p| p.path != key("unlisted").1);
     assert_eq!(plan.len(), 1);
-    link.send(Effect::Delete {
-        snapshot: Box::new(s.t.clone()),
-        plan,
-        include_in_flight: true,
-    });
+    link.send(Effect::Delete { snapshot: Box::new(s.t.clone()), plan, include_in_flight: true });
     let Update::Deleted(after) = next(&mut link).await else {
         panic!("expected a pass");
     };
@@ -328,11 +267,7 @@ async fn the_io_task_scans_and_deletes_only_what_the_plan_lists_in_temp_dirs() {
 
 #[tokio::test]
 async fn a_scan_that_fails_is_reported_not_swallowed() {
-    let host = Host {
-        name: "mac".into(),
-        ssh: None,
-        roots: vec!["/definitely/not/here".into()],
-    };
+    let host = Host { name: "mac".into(), ssh: None, roots: vec!["/definitely/not/here".into()] };
     let mut link = spawn(vec![host], Arc::new(Quiet), Vec::new());
     link.send(Effect::Scan);
     assert!(matches!(next(&mut link).await, Update::Failed(_)));

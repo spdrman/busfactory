@@ -3,9 +3,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::nodes::remove_from_config;
-use busfactory_devq_core::backend::{
-    Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot,
-};
+use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -32,10 +30,7 @@ impl Backend for Scripted {
 
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
         let workers = self.workers.lock().unwrap().clone();
-        Ok(Snapshot {
-            workers,
-            services: self.inner.list_owned().await?,
-        })
+        Ok(Snapshot { workers, services: self.inner.list_owned().await? })
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -72,10 +67,7 @@ fn worker(host: &str, availability: Availability, reasons: &[&str]) -> WorkerInf
         eligible: reasons.is_empty(),
         ineligible_reasons: reasons.iter().map(|r| (*r).to_owned()).collect(),
         availability,
-        total: ResourceRequest {
-            nano_cpus: 4_000_000_000,
-            memory_bytes: 8 << 30,
-        },
+        total: ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 << 30 },
         reserved: None,
         observed_at_ms: 0,
         labels: Vec::new(),
@@ -99,33 +91,18 @@ struct Rig {
 fn rig(expected: &[&str], restore: bool, workers: Vec<WorkerInfo>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
-    let scripted = Arc::new(Scripted {
-        inner: Arc::new(FakeBackend::new(clock.clone())),
-        workers: Mutex::new(workers),
-        restored: Mutex::default(),
-    });
+    let scripted = Arc::new(Scripted { inner: Arc::new(FakeBackend::new(clock.clone())), workers: Mutex::new(workers), restored: Mutex::default() });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
     config.pool.restore_label = restore;
     let coordinator = Coordinator::open(config, None, scripted.clone(), clock).unwrap();
-    Rig {
-        _dir: dir,
-        scripted,
-        coordinator,
-    }
+    Rig { _dir: dir, scripted, coordinator }
 }
 
 #[tokio::test]
 async fn the_workers_answer_says_which_expected_nodes_are_out_and_why() {
-    let rig = rig(
-        &["HIGARA", "MARS"],
-        false,
-        vec![
-            worker("HIGARA", Availability::Ready, &[NO_LABEL]),
-            worker("MARS", Availability::Ready, &[]),
-        ],
-    );
+    let rig = rig(&["HIGARA", "MARS"], false, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
     let answer = rig.coordinator.workers().await;
     assert_eq!(answer.degraded.len(), 1);
     assert_eq!(answer.degraded[0].hostname, "HIGARA");
@@ -134,11 +111,7 @@ async fn the_workers_answer_says_which_expected_nodes_are_out_and_why() {
 
 #[tokio::test]
 async fn a_pool_with_every_expected_node_reports_nothing_degraded() {
-    let rig = rig(
-        &["MARS"],
-        false,
-        vec![worker("MARS", Availability::Ready, &[])],
-    );
+    let rig = rig(&["MARS"], false, vec![worker("MARS", Availability::Ready, &[])]);
     assert!(rig.coordinator.workers().await.degraded.is_empty());
 }
 
@@ -147,12 +120,7 @@ async fn with_restore_on_a_lost_label_is_put_back_and_only_for_that_node() {
     let rig = rig(
         &["HIGARA", "MARS", "NAS"],
         true,
-        vec![
-            worker("HIGARA", Availability::Ready, &[NO_LABEL]),
-            worker("MARS", Availability::Draining, &[NO_LABEL]),
-            worker("NAS", Availability::Ready, &[]),
-            worker("OTHER", Availability::Ready, &[NO_LABEL]),
-        ],
+        vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Draining, &[NO_LABEL]), worker("NAS", Availability::Ready, &[]), worker("OTHER", Availability::Ready, &[NO_LABEL])],
     );
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.scripted.restored.lock().unwrap(), ["HIGARA"]);
@@ -160,11 +128,7 @@ async fn with_restore_on_a_lost_label_is_put_back_and_only_for_that_node() {
 
 #[tokio::test]
 async fn with_restore_off_the_label_is_never_touched() {
-    let rig = rig(
-        &["HIGARA"],
-        false,
-        vec![worker("HIGARA", Availability::Ready, &[NO_LABEL])],
-    );
+    let rig = rig(&["HIGARA"], false, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL])]);
     rig.coordinator.reconcile().await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.scripted.restored.lock().unwrap().is_empty());
@@ -172,29 +136,14 @@ async fn with_restore_off_the_label_is_never_touched() {
 
 #[tokio::test]
 async fn a_node_taken_out_of_the_expected_list_is_not_restored() {
-    let rig = rig(
-        &["MARS"],
-        true,
-        vec![
-            worker("HIGARA", Availability::Ready, &[NO_LABEL]),
-            worker("MARS", Availability::Ready, &[]),
-        ],
-    );
+    let rig = rig(&["MARS"], true, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.scripted.restored.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded_even_with_the_old_config(
-) {
-    let rig = rig(
-        &["HIGARA", "MARS"],
-        true,
-        vec![
-            worker("HIGARA", Availability::Ready, &[NO_LABEL]),
-            worker("MARS", Availability::Ready, &[]),
-        ],
-    );
+async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded_even_with_the_old_config() {
+    let rig = rig(&["HIGARA", "MARS"], true, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
     busfactory_devq::nodes::set_removed(&rig._dir.path().join("state"), "HIGARA", true).unwrap();
     rig.coordinator.reconcile().await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
@@ -204,11 +153,7 @@ async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded
 
 #[tokio::test]
 async fn a_removed_node_that_gets_its_label_back_by_hand_is_expected_again() {
-    let rig = rig(
-        &["HIGARA"],
-        true,
-        vec![worker("HIGARA", Availability::Ready, &[])],
-    );
+    let rig = rig(&["HIGARA"], true, vec![worker("HIGARA", Availability::Ready, &[])]);
     let state = rig._dir.path().join("state");
     busfactory_devq::nodes::set_removed(&state, "HIGARA", true).unwrap();
     rig.coordinator.reconcile().await.unwrap();
@@ -222,10 +167,7 @@ fn node_remove_keeps_the_comments_of_the_config_file() {
     std::fs::write(&path, "# the pool\n[pool]\nexpected_workers = [\"HIGARA\", \"MARS\"] # both\n\n# limits\n[limits]\nretention_days = 3\n").unwrap();
     assert!(remove_from_config(&path, "MARS").unwrap());
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        text.contains("# the pool") && text.contains("# limits") && text.contains("# both"),
-        "{text}"
-    );
+    assert!(text.contains("# the pool") && text.contains("# limits") && text.contains("# both"), "{text}");
     assert!(!text.contains("MARS"));
 }
 

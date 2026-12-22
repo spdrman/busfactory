@@ -197,9 +197,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 outcome,
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
-                freed_bytes: r
-                    .get::<_, Option<i64>>(16)?
-                    .map(|b| u64::try_from(b).unwrap_or(0)),
+                freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
             },
             request,
             principal: r.get(1)?,
@@ -365,6 +363,54 @@ fn read_log_file(dir: &Path, attempt: &str) -> Vec<LogChunk> {
     kept
 }
 
+pub fn clamp_logs(db: &Connection, dir: &Path) -> Result<(), DevqError> {
+    let rows: Vec<(String, i64)> = db
+        .prepare("SELECT id, log_seq FROM attempts WHERE purged = 0 AND log_seq > 0")
+        .map_err(internal)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    for (attempt, seq) in rows {
+        let intact = repair_log_file(dir, &attempt);
+        if intact < u64::try_from(seq).unwrap_or(0) {
+            db.execute(
+                "UPDATE attempts SET log_seq = ?2 WHERE id = ?1",
+                params![attempt, int(intact)],
+            )
+            .map_err(internal)?;
+        }
+    }
+    Ok(())
+}
+
+fn repair_log_file(dir: &Path, attempt: &str) -> u64 {
+    let file = log_file(dir, attempt);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return 0;
+    };
+    let (mut end, mut last) = (0, 0);
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        let chunk = line
+            .strip_suffix(b"\n")
+            .and_then(|l| serde_json::from_slice::<LogChunk>(l).ok());
+        match chunk {
+            Some(c) if c.seq > last => {
+                last = c.seq;
+                end += line.len();
+            }
+            _ => break,
+        }
+    }
+    if end < bytes.len() {
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .and_then(|f| f.set_len(end as u64));
+    }
+    last
+}
+
 pub fn remove_log_file(dir: &Path, attempt: &str) -> std::io::Result<bool> {
     match std::fs::remove_file(log_file(dir, attempt)) {
         Ok(()) => Ok(true),
@@ -386,11 +432,7 @@ fn acknowledged_log(db: &Connection, attempt: &str) -> Result<u64, DevqError> {
     })
 }
 
-pub fn entered_ms(
-    db: &Connection,
-    attempt: &str,
-    state: JobState,
-) -> Result<Option<u64>, DevqError> {
+pub fn entered_ms(db: &Connection, attempt: &str, state: JobState) -> Result<Option<u64>, DevqError> {
     db.query_row(
         "SELECT MAX(at_ms) FROM events WHERE attempt_id = ?1 AND state = ?2",
         params![attempt, state.as_str()],
@@ -516,4 +558,54 @@ pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, De
         })
         .map_err(internal)?;
     rows.collect::<Result<_, _>>().map_err(internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_sequence_is_clamped_to_the_last_complete_line_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE attempts (id TEXT, log_seq INTEGER NOT NULL DEFAULT 0, purged INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO attempts (id, log_seq) VALUES ('a', 3), ('b', 2), ('c', 4);",
+        )
+        .unwrap();
+        let chunk = |seq| LogChunk {
+            seq,
+            stream: LogStream::Stdout,
+            data: format!("line {seq}\n"),
+            at_ms: 0,
+        };
+        let sync = |attempt: &str, upto: u64| {
+            let tx = Connection::open_in_memory().unwrap();
+            tx.execute_batch("CREATE TABLE attempts (id TEXT, log_seq INTEGER DEFAULT 0)")
+                .unwrap();
+            for seq in 1..=upto {
+                tx.execute("INSERT INTO attempts (id) VALUES (?1)", [attempt]).unwrap();
+                add_log(&tx, dir.path(), attempt, &chunk(seq)).unwrap();
+            }
+        };
+        sync("a", 3);
+        sync("b", 2);
+        let torn = dir.path().join("logs").join("a.jsonl");
+        let mut bytes = std::fs::read(&torn).unwrap();
+        bytes.truncate(bytes.len() - 4);
+        std::fs::write(&torn, bytes).unwrap();
+
+        clamp_logs(&db, dir.path()).unwrap();
+
+        let stored = |id: &str| -> i64 {
+            db.query_row("SELECT log_seq FROM attempts WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(stored("a"), 2);
+        assert_eq!(stored("b"), 2);
+        assert_eq!(stored("c"), 0);
+        let text = std::fs::read_to_string(&torn).unwrap();
+        assert!(text.ends_with('\n'));
+        assert_eq!(text.lines().count(), 2);
+    }
 }

@@ -49,26 +49,14 @@ fn a_clean_probe_needs_no_answer_and_every_decision_comes_from_the_defaults() {
     let plan = plan(&pool(), &defaults()).unwrap();
     assert_eq!(plan.manager, "higara");
     let got = ids(&plan.steps);
-    let at = |id: &str| {
-        got.iter()
-            .position(|s| *s == id)
-            .unwrap_or_else(|| panic!("no {id} in {got:?}"))
-    };
+    let at = |id: &str| got.iter().position(|s| *s == id).unwrap_or_else(|| panic!("no {id} in {got:?}"));
     assert_eq!(got.iter().filter(|s| s.starts_with("trust:")).count(), 3);
     assert_eq!(got.iter().filter(|s| s.starts_with("join:")).count(), 3);
     assert!(at("bootstrap:higara") < at("trust:higara"));
     assert!(at("trust:mercury") < at("join:higara"));
     assert!(at("join:mercury") < at("image:rust-arm64"));
-    for alias in [
-        "rust-amd64",
-        "rust-arm64",
-        "playwright-amd64",
-        "playwright-arm64",
-    ] {
-        assert!(
-            at(&format!("image:{alias}")) < at("hook:mercury"),
-            "{alias}"
-        );
+    for alias in ["rust-amd64", "rust-arm64", "playwright-amd64", "playwright-arm64"] {
+        assert!(at(&format!("image:{alias}")) < at("hook:mercury"), "{alias}");
     }
     assert!(at("hook:mercury") < at("connect:higara"));
     assert_eq!(got.last().copied(), Some("connect:higara"));
@@ -100,15 +88,9 @@ fn a_host_that_cannot_be_reached_or_runs_old_docker_becomes_a_question_and_nothi
 
 #[test]
 fn an_architecture_with_no_host_to_build_on_is_a_question_about_that_image() {
-    let hosts = vec![
-        report("higara", Arch::Amd64, SwarmRole::Manager),
-        report("mars", Arch::Amd64, SwarmRole::Inactive),
-    ];
+    let hosts = vec![report("higara", Arch::Amd64, SwarmRole::Manager), report("mars", Arch::Amd64, SwarmRole::Inactive)];
     let questions = plan(&hosts, &defaults()).unwrap_err();
-    assert!(
-        questions.iter().any(|q| q.problem.contains("arm64")),
-        "{questions:?}"
-    );
+    assert!(questions.iter().any(|q| q.problem.contains("arm64")), "{questions:?}");
 }
 
 #[test]
@@ -142,10 +124,7 @@ impl Executor for Runner {
 }
 
 fn runner(fail_on: Option<&str>) -> Runner {
-    Runner {
-        fail_on: Mutex::new(fail_on.map(str::to_owned)),
-        ran: Mutex::default(),
-    }
+    Runner { fail_on: Mutex::new(fail_on.map(str::to_owned)), ran: Mutex::default() }
 }
 
 #[tokio::test]
@@ -177,16 +156,8 @@ async fn a_failure_stops_at_that_step_and_a_retry_resumes_after_the_last_good_on
     let second = runner(None);
     let done = apply(&plan, &state, &second).await.unwrap();
     assert_eq!(done.skipped, before);
-    assert!(!second
-        .ran
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|id| before.contains(id)));
-    assert_eq!(
-        second.ran.lock().unwrap().first().map(String::as_str),
-        Some("join:mars")
-    );
+    assert!(!second.ran.lock().unwrap().iter().any(|id| before.contains(id)));
+    assert_eq!(second.ran.lock().unwrap().first().map(String::as_str), Some("join:mars"));
     assert_eq!(done.done.len(), plan.steps.len());
 }
 
@@ -194,9 +165,7 @@ async fn a_failure_stops_at_that_step_and_a_retry_resumes_after_the_last_good_on
 async fn a_plan_for_different_hosts_does_not_inherit_what_the_old_one_finished() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
-    apply(&plan(&pool(), &defaults()).unwrap(), &state, &runner(None))
-        .await
-        .unwrap();
+    apply(&plan(&pool(), &defaults()).unwrap(), &state, &runner(None)).await.unwrap();
 
     let mut hosts = pool();
     hosts.truncate(2);
@@ -213,9 +182,7 @@ async fn no_secret_reaches_the_failure_or_the_state_file() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("setup.json");
     let plan = plan(&pool(), &defaults()).unwrap();
-    let stopped = apply(&plan, &state, &runner(Some("join:mars")))
-        .await
-        .unwrap_err();
+    let stopped = apply(&plan, &state, &runner(Some("join:mars"))).await.unwrap_err();
     assert!(!stopped.why.contains(TOKEN), "{}", stopped.why);
     assert!(stopped.why.contains("join failed"));
     let saved = std::fs::read_to_string(&state).unwrap();

@@ -22,8 +22,8 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
-pub use crate::devq_detail::{Detail, JobView};
 use crate::devq_jobs::{self, Entry, Jobs};
+pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
@@ -698,19 +698,9 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                 .workers
                 .degraded
                 .iter()
-                .map(|n| {
-                    format!(
-                        "{} ({})",
-                        clean(&n.hostname, 40),
-                        clean(&n.why.join(", "), 80)
-                    )
-                })
+                .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
                 .collect();
-            body.line(
-                buf,
-                &format!("POOL DEGRADED: {}", said.join("; ")),
-                Style::new().fg(th.warn),
-            );
+            body.line(buf, &format!("POOL DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
         }
     }
     let Some(pool) = &d.pool else { return };
@@ -893,22 +883,21 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         70.. => (4, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
-    let columns =
-        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
-            let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
-            parts.push((8, text[1], styles[1]));
-            parts.push((state_w, text[2], styles[2]));
-            if age_w > 0 {
-                parts.push((age_w, text[3], styles[3]));
-            }
-            parts.push((worker_w, text[4], styles[4]));
-            if res_w > 0 {
-                parts.push((res_w, text[5], styles[5]));
-            }
-            // The command, and the reason where there is room, take the rest.
-            parts.push((0, text[6], styles[6]));
-            body.cells(buf, row, &parts);
-        };
+    let columns = |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+        let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
+        parts.push((8, text[1], styles[1]));
+        parts.push((state_w, text[2], styles[2]));
+        if age_w > 0 {
+            parts.push((age_w, text[3], styles[3]));
+        }
+        parts.push((worker_w, text[4], styles[4]));
+        if res_w > 0 {
+            parts.push((res_w, text[5], styles[5]));
+        }
+        // The command, and the reason where there is room, take the rest.
+        parts.push((0, text[6], styles[6]));
+        body.cells(buf, row, &parts);
+    };
     let row = body.next();
     columns(
         body,

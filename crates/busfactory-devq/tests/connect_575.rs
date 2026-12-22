@@ -24,14 +24,8 @@ fn the_client_section_names_the_url_the_token_file_and_the_ca_and_nothing_secret
     let out = client_config("", &setup()).unwrap();
     let parsed = DevqConfig::parse(&out).unwrap();
     assert_eq!(parsed.client.url, "https://higara:8787");
-    assert_eq!(
-        parsed.client.token_file,
-        Some(PathBuf::from("/home/rom/.config/devq/token"))
-    );
-    assert_eq!(
-        parsed.client.ca_file,
-        Some(PathBuf::from("/home/rom/.config/devq/ca.pem"))
-    );
+    assert_eq!(parsed.client.token_file, Some(PathBuf::from("/home/rom/.config/devq/token")));
+    assert_eq!(parsed.client.ca_file, Some(PathBuf::from("/home/rom/.config/devq/ca.pem")));
 }
 
 #[test]
@@ -48,12 +42,7 @@ fn routes(table: &toml::Table) -> Vec<(String, String)> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| {
-            (
-                r["match"].as_str().unwrap().to_owned(),
-                r["profile"].as_str().unwrap().to_owned(),
-            )
-        })
+        .map(|r| (r["match"].as_str().unwrap().to_owned(), r["profile"].as_str().unwrap().to_owned()))
         .collect()
 }
 
@@ -65,12 +54,7 @@ fn the_routes_are_cargo_test_cargo_build_and_playwright_and_docker_stays_local()
     assert!(got.contains(&("cargo test*".into(), "unit-test".into())));
     assert!(got.contains(&("cargo build*".into(), "build".into())));
     assert!(got.contains(&("npx playwright*".into(), "e2e".into())));
-    let local: Vec<&str> = table["tools"]["devq_local"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
+    let local: Vec<&str> = table["tools"]["devq_local"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert!(local.contains(&"docker *"));
     assert!(local.contains(&"cargo bench*"));
 }
@@ -101,32 +85,18 @@ struct Pool {
 
 impl Pool {
     fn new(workers: Vec<(&'static str, Arch)>) -> Self {
-        Self {
-            doctor_ok: true,
-            workers,
-            unreachable: Vec::new(),
-            probes: Mutex::default(),
-            rotation: Mutex::default(),
-        }
+        Self { doctor_ok: true, workers, unreachable: Vec::new(), probes: Mutex::default(), rotation: Mutex::default() }
     }
 }
 
 #[async_trait]
 impl Check for Pool {
     async fn doctor(&self) -> Result<(), String> {
-        if self.doctor_ok {
-            Ok(())
-        } else {
-            Err("registry: certificate not trusted".into())
-        }
+        if self.doctor_ok { Ok(()) } else { Err("registry: certificate not trusted".into()) }
     }
 
     async fn workers(&self) -> Result<Vec<(String, Arch)>, String> {
-        Ok(self
-            .workers
-            .iter()
-            .map(|(n, a)| ((*n).to_owned(), *a))
-            .collect())
+        Ok(self.workers.iter().map(|(n, a)| ((*n).to_owned(), *a)).collect())
     }
 
     async fn probe(&self, arch: Arch, key: &str) -> Result<String, String> {
@@ -147,55 +117,29 @@ impl Check for Pool {
 }
 
 fn files(dir: &std::path::Path) -> Files {
-    Files {
-        devq: dir.join("devq.toml"),
-        busfactory: dir.join("config.toml"),
-    }
+    Files { devq: dir.join("devq.toml"), busfactory: dir.join("config.toml") }
 }
 
 #[tokio::test]
 async fn a_pool_that_passes_gets_both_files_and_a_table_with_one_row_per_node() {
     let dir = tempfile::tempdir().unwrap();
     let f = files(dir.path());
-    let pool = Pool::new(vec![
-        ("higara", Arch::Amd64),
-        ("mars", Arch::Amd64),
-        ("mercury", Arch::Arm64),
-    ]);
+    let pool = Pool::new(vec![("higara", Arch::Amd64), ("mars", Arch::Amd64), ("mercury", Arch::Arm64)]);
     let rows = apply(&f, &defaults(), &setup(), &pool).await.unwrap();
     let mut seen: Vec<(String, Arch)> = rows.iter().map(|r| (r.node.clone(), r.arch)).collect();
     seen.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(
-        seen,
-        [
-            ("higara".into(), Arch::Amd64),
-            ("mars".into(), Arch::Amd64),
-            ("mercury".into(), Arch::Arm64)
-        ]
-    );
+    assert_eq!(seen, [("higara".into(), Arch::Amd64), ("mars".into(), Arch::Amd64), ("mercury".into(), Arch::Arm64)]);
     assert!(rows.iter().all(|r| r.ran));
-    assert!(std::fs::read_to_string(&f.devq)
-        .unwrap()
-        .contains("https://higara:8787"));
-    assert!(std::fs::read_to_string(&f.busfactory)
-        .unwrap()
-        .contains("cargo test*"));
+    assert!(std::fs::read_to_string(&f.devq).unwrap().contains("https://higara:8787"));
+    assert!(std::fs::read_to_string(&f.busfactory).unwrap().contains("cargo test*"));
 }
 
 #[tokio::test]
 async fn every_probe_job_has_its_own_idempotency_key() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Pool::new(vec![("higara", Arch::Amd64), ("mars", Arch::Amd64)]);
-    apply(&files(dir.path()), &defaults(), &setup(), &pool)
-        .await
-        .unwrap();
-    let keys: Vec<String> = pool
-        .probes
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(_, k)| k.clone())
-        .collect();
+    apply(&files(dir.path()), &defaults(), &setup(), &pool).await.unwrap();
+    let keys: Vec<String> = pool.probes.lock().unwrap().iter().map(|(_, k)| k.clone()).collect();
     let mut unique = keys.clone();
     unique.sort();
     unique.dedup();
@@ -214,14 +158,8 @@ async fn a_failing_doctor_rolls_the_routes_back_to_what_was_there_and_submits_no
     let failure = apply(&f, &defaults(), &setup(), &pool).await.unwrap_err();
     assert!(failure.why.contains("certificate not trusted"));
     assert!(failure.rolled_back);
-    assert_eq!(
-        std::fs::read_to_string(&f.busfactory).unwrap(),
-        "model = \"x\"\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&f.devq).unwrap(),
-        "[pool]\nname = \"mine\"\n"
-    );
+    assert_eq!(std::fs::read_to_string(&f.busfactory).unwrap(), "model = \"x\"\n");
+    assert_eq!(std::fs::read_to_string(&f.devq).unwrap(), "[pool]\nname = \"mine\"\n");
     assert!(pool.probes.lock().unwrap().is_empty());
 }
 
@@ -253,9 +191,7 @@ async fn a_node_that_no_probe_reaches_fails_the_check_names_it_and_rolls_back() 
 async fn a_pool_with_no_workers_fails_instead_of_passing_with_an_empty_table() {
     let dir = tempfile::tempdir().unwrap();
     let f = files(dir.path());
-    let failure = apply(&f, &defaults(), &setup(), &Pool::new(Vec::new()))
-        .await
-        .unwrap_err();
+    let failure = apply(&f, &defaults(), &setup(), &Pool::new(Vec::new())).await.unwrap_err();
     assert!(failure.why.contains("no workers"));
     assert!(!f.busfactory.exists());
 }

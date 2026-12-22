@@ -171,9 +171,11 @@ impl Coordinator {
         name: &str,
         suffix: &str,
     ) -> Result<PathBuf, DevqError> {
-        let digest = job.request.extra_snapshots.get(name).ok_or_else(|| {
-            DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot")
-        })?;
+        let digest = job
+            .request
+            .extra_snapshots
+            .get(name)
+            .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot"))?;
         Ok(self.snapshot_file(digest, suffix))
     }
 
@@ -229,11 +231,7 @@ impl Coordinator {
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {
-        self.config
-            .server
-            .blob_dir()
-            .join("artifacts")
-            .join(attempt)
+        self.config.server.blob_dir().join("artifacts").join(attempt)
     }
 
     /// How many bytes an attempt may still upload.

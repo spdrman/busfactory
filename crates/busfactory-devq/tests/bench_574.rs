@@ -36,14 +36,7 @@ impl HostShell for Swarm {
         }
         if command.starts_with("docker node update --availability pause") {
             node.availability = "pause".into();
-            node.owner = command
-                .split("devq.paused_by=")
-                .nth(1)
-                .unwrap()
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .to_owned();
+            node.owner = command.split("devq.paused_by=").nth(1).unwrap().split_whitespace().next().unwrap().to_owned();
         }
         if command.starts_with("docker node update --availability active") {
             node.availability = "active".into();
@@ -52,12 +45,7 @@ impl HostShell for Swarm {
         Ok(String::new())
     }
 
-    async fn run_with_input(
-        &self,
-        host: &HostSpec,
-        command: &str,
-        _input: &str,
-    ) -> Result<String, String> {
+    async fn run_with_input(&self, host: &HostSpec, command: &str, _input: &str) -> Result<String, String> {
         self.run(host, command).await
     }
 
@@ -81,11 +69,7 @@ fn swarm(availability: &str, owner: &str, drained_after: usize) -> Swarm {
 
 fn spec(job: &str) -> BenchSpec {
     BenchSpec {
-        manager: HostSpec {
-            name: "higara".into(),
-            ssh: Some("rom@higara".into()),
-            address: None,
-        },
+        manager: HostSpec { name: "higara".into(), ssh: Some("rom@higara".into()), address: None },
         hostname: "mars".into(),
         job: job.into(),
         wait_tries: 4,
@@ -94,14 +78,7 @@ fn spec(job: &str) -> BenchSpec {
 }
 
 fn updates(shell: &Swarm) -> Vec<String> {
-    shell
-        .log
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|c| c.starts_with("docker node update"))
-        .cloned()
-        .collect()
+    shell.log.lock().unwrap().iter().filter(|c| c.starts_with("docker node update")).cloned().collect()
 }
 
 #[tokio::test]
@@ -110,18 +87,12 @@ async fn pausing_stops_new_tasks_waits_for_the_pool_to_drain_and_resuming_puts_t
     let done = pause(&shell, &spec("bench-1")).await.unwrap();
     assert_eq!(done, ["inspect", "pause", "drained"]);
     assert_eq!(shell.node.lock().unwrap().availability, "pause");
-    assert_eq!(
-        updates(&shell),
-        ["docker node update --availability pause --label-add devq.paused_by=bench-1 n7"]
-    );
+    assert_eq!(updates(&shell), ["docker node update --availability pause --label-add devq.paused_by=bench-1 n7"]);
     assert!(shell.node.lock().unwrap().polls >= 3);
 
     resume(&shell, &spec("bench-1")).await.unwrap();
     assert_eq!(shell.node.lock().unwrap().availability, "active");
-    assert_eq!(
-        updates(&shell)[1],
-        "docker node update --availability active --label-rm devq.paused_by n7"
-    );
+    assert_eq!(updates(&shell)[1], "docker node update --availability active --label-rm devq.paused_by n7");
 }
 
 #[tokio::test]
@@ -182,9 +153,7 @@ async fn pausing_twice_for_the_same_job_is_allowed_and_resuming_twice_is_harmles
 #[tokio::test]
 async fn a_job_name_that_could_break_out_of_a_label_is_refused_before_anything_runs() {
     let shell = swarm("active", "", 1);
-    let failure = pause(&shell, &spec("x; docker swarm leave --force"))
-        .await
-        .unwrap_err();
+    let failure = pause(&shell, &spec("x; docker swarm leave --force")).await.unwrap_err();
     assert_eq!(failure.step, "job");
     assert!(shell.log.lock().unwrap().is_empty());
 }
@@ -225,10 +194,7 @@ fn run_hook(fake_ssh: &str, phase: &str) -> (i32, String) {
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .output()
         .unwrap();
-    (
-        out.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
+    (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 #[test]

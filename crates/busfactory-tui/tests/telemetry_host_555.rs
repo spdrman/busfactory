@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use busfactory_tui::telemetry::{Kind, Remover, Row};
 use busfactory_tui::telemetry_host::{
-    default_hosts, hosts_from_env, move_worktree, parse_docker, parse_remote_scan, quote, scan,
-    scan_local, Host, HostRemover, Runner, Shell,
+    default_hosts, Shell, hosts_from_env, move_worktree, parse_docker, parse_remote_scan, quote,
+    scan, scan_local, Host, HostRemover, Runner,
 };
 
 type Answer = Box<dyn Fn(&Host, &str) -> Result<String, String> + Send + Sync>;
@@ -17,46 +17,27 @@ struct Fake {
 
 impl Fake {
     fn new(answer: impl Fn(&Host, &str) -> Result<String, String> + Send + Sync + 'static) -> Self {
-        Self {
-            log: Mutex::new(Vec::new()),
-            answer: Box::new(answer),
-        }
+        Self { log: Mutex::new(Vec::new()), answer: Box::new(answer) }
     }
 
     fn scripts(&self) -> Vec<String> {
-        self.log
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(_, s)| s.clone())
-            .collect()
+        self.log.lock().unwrap().iter().map(|(_, s)| s.clone()).collect()
     }
 }
 
 impl Runner for Fake {
     fn run(&self, host: &Host, script: &str) -> Result<String, String> {
-        self.log
-            .lock()
-            .unwrap()
-            .push((host.ssh.clone(), script.to_owned()));
+        self.log.lock().unwrap().push((host.ssh.clone(), script.to_owned()));
         (self.answer)(host, script)
     }
 }
 
 fn local(root: &Path) -> Host {
-    Host {
-        name: "mac".into(),
-        ssh: None,
-        roots: vec![root.to_string_lossy().into_owned()],
-    }
+    Host { name: "mac".into(), ssh: None, roots: vec![root.to_string_lossy().into_owned()] }
 }
 
 fn nas() -> Host {
-    Host {
-        name: "nas".into(),
-        ssh: Some("rom@192.168.0.10".into()),
-        roots: vec!["~/workspace".into()],
-    }
+    Host { name: "nas".into(), ssh: Some("rom@192.168.0.10".into()), roots: vec!["~/workspace".into()] }
 }
 
 fn row(host: &str, path: &str, kind: Kind) -> Row {
@@ -213,10 +194,7 @@ fn a_remote_scan_mounts_one_directory_read_only_in_a_throw_away_container() {
 #[test]
 fn a_failing_remote_scan_says_why() {
     let fake = Fake::new(|_, _| Err("ssh: connection refused".into()));
-    assert_eq!(
-        scan(&nas(), &fake, 0, &[]).unwrap_err(),
-        "ssh: connection refused"
-    );
+    assert_eq!(scan(&nas(), &fake, 0, &[]).unwrap_err(), "ssh: connection refused");
 }
 
 #[test]
@@ -228,12 +206,8 @@ fn inside_workspace_a_local_removal_deletes_exactly_the_path() {
     fs::write(ws.join("keep"), "x").unwrap();
     let hosts = [local(&ws)];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    r.remove("mac", ws.join("a").to_str().unwrap(), Kind::Dir)
-        .unwrap();
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    r.remove("mac", ws.join("a").to_str().unwrap(), Kind::Dir).unwrap();
     assert!(!ws.join("a").exists());
     assert!(ws.join("keep").exists());
     assert!(fake.scripts().is_empty());
@@ -248,12 +222,8 @@ fn outside_workspace_a_local_removal_renames_to_superseded() {
     fs::create_dir_all(data.join("a.superseded")).unwrap();
     let hosts = [local(&data)];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    r.remove("mac", data.join("a").to_str().unwrap(), Kind::Dir)
-        .unwrap();
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    r.remove("mac", data.join("a").to_str().unwrap(), Kind::Dir).unwrap();
     assert!(!data.join("a").exists());
     assert!(data.join("a.superseded").exists());
     assert!(data.join("a.superseded.1/f").exists());
@@ -268,13 +238,8 @@ fn a_local_removal_refuses_paths_outside_the_roots_and_dotdot() {
     fs::create_dir_all(&outside).unwrap();
     let hosts = [local(&ws)];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    assert!(r
-        .remove("mac", outside.to_str().unwrap(), Kind::Dir)
-        .is_err());
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    assert!(r.remove("mac", outside.to_str().unwrap(), Kind::Dir).is_err());
     let sneaky = format!("{}/../outside", ws.display());
     assert!(r.remove("mac", &sneaky, Kind::Dir).is_err());
     assert!(r.remove("mac", ws.to_str().unwrap(), Kind::Dir).is_err());
@@ -294,12 +259,8 @@ fn a_symlink_is_removed_without_touching_its_target() {
     std::os::unix::fs::symlink(&target, ws.join("link")).unwrap();
     let hosts = [local(&ws)];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    r.remove("mac", ws.join("link").to_str().unwrap(), Kind::Dir)
-        .unwrap();
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    r.remove("mac", ws.join("link").to_str().unwrap(), Kind::Dir).unwrap();
     assert!(!ws.join("link").exists());
     assert!(target.join("precious").exists());
 }
@@ -308,12 +269,8 @@ fn a_symlink_is_removed_without_touching_its_target() {
 fn a_remote_removal_runs_in_one_container_with_one_mount() {
     let hosts = [nas()];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    r.remove("nas", "/home/rom/workspace/scratch/job 1", Kind::Dir)
-        .unwrap();
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    r.remove("nas", "/home/rom/workspace/scratch/job 1", Kind::Dir).unwrap();
     let scripts = fake.scripts();
     assert_eq!(scripts.len(), 1);
     let s = &scripts[0];
@@ -329,13 +286,8 @@ fn a_remote_removal_runs_in_one_container_with_one_mount() {
 fn a_remote_removal_refuses_dotdot_relative_and_the_root_itself() {
     let hosts = [nas()];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    assert!(r
-        .remove("nas", "/home/rom/workspace/../etc", Kind::Dir)
-        .is_err());
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    assert!(r.remove("nas", "/home/rom/workspace/../etc", Kind::Dir).is_err());
     assert!(r.remove("nas", "relative/x", Kind::Dir).is_err());
     assert!(r.remove("nas", "/", Kind::Dir).is_err());
     assert!(fake.scripts().is_empty());
@@ -345,10 +297,7 @@ fn a_remote_removal_refuses_dotdot_relative_and_the_root_itself() {
 fn docker_things_go_through_the_docker_cli_with_checked_names() {
     let hosts = [nas()];
     let fake = Fake::new(|_, _| Ok(String::new()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
     r.remove("nas", "cache", Kind::DockerVolume).unwrap();
     r.remove("nas", "alpine:latest", Kind::DockerImage).unwrap();
     r.remove("nas", "build-1", Kind::DockerContainer).unwrap();
@@ -365,14 +314,8 @@ fn docker_things_go_through_the_docker_cli_with_checked_names() {
 fn a_failed_remote_command_is_the_error_of_the_row() {
     let hosts = [nas()];
     let fake = Fake::new(|_, _| Err("volume in use".into()));
-    let mut r = HostRemover {
-        hosts: &hosts,
-        runner: &fake,
-    };
-    assert_eq!(
-        r.remove("nas", "cache", Kind::DockerVolume),
-        Err("volume in use".into())
-    );
+    let mut r = HostRemover { hosts: &hosts, runner: &fake };
+    assert_eq!(r.remove("nas", "cache", Kind::DockerVolume), Err("volume in use".into()));
 }
 
 fn age(path: &Path) {
@@ -425,35 +368,20 @@ fn an_idle_worktree_is_copied_verified_and_only_then_removed() {
     let (path, wt) = worktree(dir.path());
     let fake = mover("5");
     let mut calls = Calls(Vec::new());
-    let moved = move_worktree(
-        &row("mac", &path, Kind::Worktree),
-        &local(&dir.path().join("workspace")),
-        &nas(),
-        &fake,
-        &mut calls,
-    )
-    .unwrap();
+    let moved = move_worktree(&row("mac", &path, Kind::Worktree), &local(&dir.path().join("workspace")), &nas(), &fake, &mut calls).unwrap();
     assert_eq!(moved.dest, "/volume1/worktrees/pv-wt/zo-1");
     assert_eq!(moved.entries, 5);
     assert_eq!(calls.0, std::slice::from_ref(&path));
     let scripts = fake.scripts();
-    let transfer = scripts
-        .iter()
-        .position(|s| s.contains("tar -C") && s.contains("tar -x"))
-        .unwrap();
+    let transfer = scripts.iter().position(|s| s.contains("tar -C") && s.contains("tar -x")).unwrap();
     let verify = scripts.iter().position(|s| s.contains("find ")).unwrap();
-    let manifest = scripts
-        .iter()
-        .position(|s| s.contains(".manifest"))
-        .unwrap();
+    let manifest = scripts.iter().position(|s| s.contains(".manifest")).unwrap();
     assert!(transfer < verify && verify < manifest);
     let t = &scripts[transfer];
     assert!(t.contains("docker run --rm -i -v /volume1/worktrees:/dest"));
     assert_eq!(t.matches(" -v ").count(), 1);
     let m = &scripts[manifest];
-    assert!(
-        m.contains("feature/x") && m.contains("abc123") && m.contains("/repos/busfactory/.git")
-    );
+    assert!(m.contains("feature/x") && m.contains("abc123") && m.contains("/repos/busfactory/.git"));
     assert!(m.contains("dirty=3"));
     assert!(wt.exists());
 }
@@ -464,14 +392,7 @@ fn a_count_mismatch_keeps_the_local_worktree() {
     let (path, wt) = worktree(dir.path());
     let fake = mover("4");
     let mut calls = Calls(Vec::new());
-    let err = move_worktree(
-        &row("mac", &path, Kind::Worktree),
-        &local(&dir.path().join("workspace")),
-        &nas(),
-        &fake,
-        &mut calls,
-    )
-    .unwrap_err();
+    let err = move_worktree(&row("mac", &path, Kind::Worktree), &local(&dir.path().join("workspace")), &nas(), &fake, &mut calls).unwrap_err();
     assert!(err.contains("5") && err.contains("4"));
     assert!(calls.0.is_empty());
     assert!(wt.exists());
@@ -485,38 +406,17 @@ fn only_worktrees_under_workspace_can_move() {
     let elsewhere = dir.path().join("elsewhere/wt");
     fs::create_dir_all(&elsewhere).unwrap();
     let host = local(dir.path());
-    assert!(move_worktree(
-        &row("mac", elsewhere.to_str().unwrap(), Kind::Worktree),
-        &host,
-        &nas(),
-        &fake,
-        &mut calls
-    )
-    .is_err());
+    assert!(move_worktree(&row("mac", elsewhere.to_str().unwrap(), Kind::Worktree), &host, &nas(), &fake, &mut calls).is_err());
     let (path, _) = worktree(dir.path());
-    assert!(move_worktree(
-        &row("mac", &path, Kind::Dir),
-        &host,
-        &nas(),
-        &fake,
-        &mut calls
-    )
-    .is_err());
+    assert!(move_worktree(&row("mac", &path, Kind::Dir), &host, &nas(), &fake, &mut calls).is_err());
     assert!(fake.scripts().is_empty());
     assert!(calls.0.is_empty());
 }
 
 #[test]
 fn the_shell_runner_returns_stdout_and_turns_a_failure_into_its_stderr() {
-    let host = Host {
-        name: "mac".into(),
-        ssh: None,
-        roots: Vec::new(),
-    };
+    let host = Host { name: "mac".into(), ssh: None, roots: Vec::new() };
     assert_eq!(Shell.run(&host, "printf hi").unwrap(), "hi");
-    assert_eq!(
-        Shell.run(&host, "echo nope >&2; exit 3").unwrap_err(),
-        "nope"
-    );
+    assert_eq!(Shell.run(&host, "echo nope >&2; exit 3").unwrap_err(), "nope");
     assert_eq!(Shell.run(&host, "exit 4").unwrap_err(), "exit 4");
 }

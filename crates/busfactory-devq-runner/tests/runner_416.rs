@@ -664,10 +664,7 @@ fn j588_a_corrupt_extra_tree_stops_the_job_before_the_command_runs() {
     archive[middle] ^= 0xff;
     job.extra("APP_DIR", manifest, archive);
     let (code, report) = job.run();
-    assert_eq!(
-        (code, report.termination),
-        (205, Termination::SnapshotInvalid)
-    );
+    assert_eq!((code, report.termination), (205, Termination::SnapshotInvalid));
     assert_eq!(job.output(), "", "the command must not have run");
 }
 

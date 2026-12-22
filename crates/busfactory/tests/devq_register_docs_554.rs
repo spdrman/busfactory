@@ -37,8 +37,5 @@ fn doctor_devq_mentions_register() {
         .iter()
         .find(|c| c["check"] == "register")
         .unwrap_or_else(|| panic!("no register check: {report}"));
-    assert!(
-        check["detail"].as_str().unwrap().contains("--register"),
-        "{check}"
-    );
+    assert!(check["detail"].as_str().unwrap().contains("--register"), "{check}");
 }

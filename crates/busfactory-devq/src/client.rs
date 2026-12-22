@@ -1,3 +1,4 @@
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -150,21 +151,17 @@ impl HttpClient {
         let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, home.pointer()).await else {
             return Ok(home);
         };
-        let Some(moved) = pointer.url.filter(|moved| {
-            moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/')
-        }) else {
+        let Some(moved) = pointer
+            .url
+            .filter(|moved| moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/'))
+        else {
             return Ok(home);
         };
         let there = Self::to(config, &moved, "the published address", true)
             .ok()
             .filter(|_| config.client.ca_file.is_some() && moved.starts_with("https://"));
         match there {
-            Some(there)
-                if matches!(
-                    tokio::time::timeout(PROBE, there.workers()).await,
-                    Ok(Ok(_))
-                ) =>
-            {
+            Some(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
                 eprintln!(
                     "devq: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory --devq config set client.url {moved}",
                     home.base
@@ -244,12 +241,9 @@ impl HttpClient {
     ) -> Result<(), DevqError> {
         let body = serde_json::to_vec(&LoadReport { load: *load, gpu })
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
-        Self::send(
-            self.call(Method::POST, &["workers", node, "load"])
-                .body(body),
-        )
-        .await
-        .map(drop)
+        Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
+            .await
+            .map(drop)
     }
 
     /// `/v1/<segments>`, each segment encoded.
@@ -361,10 +355,7 @@ impl DevqClient for HttpClient {
         let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
         let request = self
             .call(Method::GET, &["jobs", &job.to_string(), "wait"])
-            .query(&[
-                ("timeout_ms", timeout_ms.to_string()),
-                ("until", "change".into()),
-            ])
+            .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
             .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
         Self::json(request).await
     }

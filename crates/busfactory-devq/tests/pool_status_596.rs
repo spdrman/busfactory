@@ -20,26 +20,17 @@ async fn the_pool_status_counts_the_queue_and_times_the_waits_596() {
 
     let status = pool.coordinator.pool_status().await;
     let states: Vec<_> = [a, _b, _c, d].iter().map(|j| pool.state(*j)).collect();
-    let held =
-        status.queue.get("running").unwrap_or(&0) + status.queue.get("starting").unwrap_or(&0);
+    let held = status.queue.get("running").unwrap_or(&0) + status.queue.get("starting").unwrap_or(&0);
     assert_eq!(held, 2, "{:?} {:?}", status.queue, states);
     assert_eq!(status.queue.get("queued"), Some(&1), "{:?}", status.queue);
     assert_eq!(status.oldest_pending_age_ms, Some(120_000));
     assert_eq!(
-        (
-            status.queue_wait_ms_hour.count,
-            status.queue_wait_ms_hour.p50,
-            status.queue_wait_ms_hour.p95
-        ),
+        (status.queue_wait_ms_hour.count, status.queue_wait_ms_hour.p50, status.queue_wait_ms_hour.p95),
         (3, 0, 300_000)
     );
     assert_eq!(status.queue_wait_ms_day, status.queue_wait_ms_hour);
     assert_eq!(
-        (
-            status.run_time_ms_hour.count,
-            status.run_time_ms_hour.p50,
-            status.run_time_ms_hour.p95
-        ),
+        (status.run_time_ms_hour.count, status.run_time_ms_hour.p50, status.run_time_ms_hour.p95),
         (1, 300_000, 300_000)
     );
     assert_eq!(status.cancelled_before_start_day, 0);
@@ -64,10 +55,7 @@ async fn waits_older_than_the_window_leave_the_hour_but_stay_in_the_day_596() {
     assert_eq!(status.run_time_ms_hour.count, 0);
     assert_eq!(status.run_time_ms_day.count, 1);
     pool.clock.advance(23 * 3600 * 1000);
-    assert_eq!(
-        pool.coordinator.pool_status().await.run_time_ms_day.count,
-        0
-    );
+    assert_eq!(pool.coordinator.pool_status().await.run_time_ms_day.count, 0);
 }
 
 #[tokio::test]
@@ -86,12 +74,7 @@ async fn the_status_shows_how_long_a_pass_took_596() {
     let pool = pool(&[("w1", size(4, 8))]);
     assert_eq!(pool.coordinator.pool_status().await.pass_duration_ms, None);
     pool.tick().await;
-    assert!(pool
-        .coordinator
-        .pool_status()
-        .await
-        .pass_duration_ms
-        .is_some());
+    assert!(pool.coordinator.pool_status().await.pass_duration_ms.is_some());
 }
 
 #[tokio::test]
@@ -143,10 +126,6 @@ async fn the_peak_memory_a_job_reached_is_set_against_what_it_reserved_596() {
     pool.coordinator.runner_report(&job, &report).unwrap();
     pool.backend.finish(&service_name("local", a, 1), 0);
     pool.tick().await;
-    let spread = pool
-        .coordinator
-        .pool_status()
-        .await
-        .memory_peak_percent_of_reserved_day;
+    let spread = pool.coordinator.pool_status().await.memory_peak_percent_of_reserved_day;
     assert_eq!((spread.count, spread.p50, spread.p95), (1, 50, 50));
 }

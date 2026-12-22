@@ -1,3 +1,4 @@
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -5,7 +6,8 @@ use std::time::Duration;
 
 use busfactory_devq_core::api::{
     ListQuery, LogPage, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
-    MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    MAX_LOG_PAGE_BYTES,
+    MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{
@@ -83,8 +85,7 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        let swarm =
-            crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
+        let swarm = crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
         runtime
             .block_on(swarm.drop_label(name))
             .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
@@ -98,16 +99,10 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
         Ok(listed) => {
             let said = format!(
                 "{name} is out of the pool: its label is gone{}",
-                if listed {
-                    " and it is no longer in pool.expected_workers"
-                } else {
-                    ""
-                }
+                if listed { " and it is no longer in pool.expected_workers" } else { "" }
             );
             if json {
-                say_json(
-                    &serde_json::json!({ "node": name, "label_removed": true, "dropped_from_expected": listed }),
-                );
+                say_json(&serde_json::json!({ "node": name, "label_removed": true, "dropped_from_expected": listed }));
             } else {
                 say(&said);
             }
@@ -371,9 +366,7 @@ async fn act(
                 describe(&status);
             }
         }
-        Action::Wait {
-            jobs, any, timeout, ..
-        } => {
+        Action::Wait { jobs, any, timeout, .. } => {
             let limit = timeout
                 .as_deref()
                 .map(parse_duration_seconds)
@@ -449,10 +442,7 @@ async fn act(
             }
         }
         Action::Node(_) => {
-            return Err(DevqError::new(
-                ErrorCode::NotImplemented,
-                "node commands run on the manager",
-            ))
+            return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
         }
         Action::Workers => {
             let reply = client.workers().await?;
@@ -693,10 +683,7 @@ fn blocker(b: &Blocker) -> String {
             format_bytes(*free_bytes)
         ),
         Blocker::Platform { wanted, node } => {
-            format!(
-                "platform ({:?} wanted, node is {:?})",
-                wanted.arch, node.arch
-            )
+            format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
         }
         Blocker::NotEligible => "not in this pool".to_string(),
         Blocker::NotReady { availability } => {
@@ -892,9 +879,9 @@ async fn send_all(
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
-        let (key, value) = pair
-            .split_once('=')
-            .ok_or_else(|| DevqError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE"))?;
+        let (key, value) = pair.split_once('=').ok_or_else(|| {
+            DevqError::new(ErrorCode::InvalidArgument, "--env takes KEY=VALUE")
+        })?;
         env.insert(key.to_string(), value.to_string());
     }
     let here = std::env::current_dir()

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_devq_core::client::DevqClient;
@@ -46,25 +46,14 @@ pub struct PoolExecutor {
 }
 
 fn plain_path<'a>(what: &str, path: &'a str) -> Result<&'a str, String> {
-    if path.is_empty()
-        || !path
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c))
-    {
-        return Err(format!(
-            "{what} {path:.60} may only hold letters, digits and _ . / -"
-        ));
+    if path.is_empty() || !path.chars().all(|c| c.is_ascii_alphanumeric() || "_./-".contains(c)) {
+        return Err(format!("{what} {path:.60} may only hold letters, digits and _ . / -"));
     }
     Ok(path)
 }
 
 fn said(failure: StepFailure) -> String {
-    format!(
-        "{} failed after {}: {}",
-        failure.step,
-        failure.done.join(", "),
-        failure.why
-    )
+    format!("{} failed after {}: {}", failure.step, failure.done.join(", "), failure.why)
 }
 
 impl PoolExecutor {
@@ -76,29 +65,19 @@ impl PoolExecutor {
     }
 
     fn remember(&self, secrets: impl IntoIterator<Item = String>) {
-        self.secrets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend(secrets);
+        self.secrets.lock().unwrap_or_else(|e| e.into_inner()).extend(secrets);
     }
 
     fn material(&self) -> Result<Material, String> {
-        Material::ensure(&self.material_dir, &self.public_name, &self.address)
-            .map_err(|e| e.message)
+        Material::ensure(&self.material_dir, &self.public_name, &self.address).map_err(|e| e.message)
     }
 
     async fn bootstrap(&self, manager: &HostSpec) -> Result<(), String> {
-        let state = self
-            .shell
-            .run(manager, "docker info --format '{{.Swarm.LocalNodeState}}'")
-            .await?;
+        let state = self.shell.run(manager, "docker info --format '{{.Swarm.LocalNodeState}}'").await?;
         if state.trim() == "inactive" {
             let address = plain_path("address", &self.address)?;
             self.shell
-                .run(
-                    manager,
-                    &format!("docker swarm init --advertise-addr {address}"),
-                )
+                .run(manager, &format!("docker swarm init --advertise-addr {address}"))
                 .await?;
         }
         let material = self.material()?;
@@ -115,43 +94,27 @@ impl PoolExecutor {
             },
             &material,
         );
-        bootstrap::apply(self.shell.as_ref(), manager, &plan)
-            .await
-            .map(drop)
-            .map_err(said)
+        bootstrap::apply(self.shell.as_ref(), manager, &plan).await.map(drop).map_err(said)
     }
 
     async fn trust(&self, spec: &HostSpec, report: &HostReport) -> Result<(), String> {
         let material = self.material()?;
         let (Some(daemon), Some(runtime)) = (report.daemon, report.runtime) else {
-            return Err(format!(
-                "{} did not say which daemon and runtime it runs",
-                spec.name
-            ));
+            return Err(format!("{} did not say which daemon and runtime it runs", spec.name));
         };
         let mut steps = trust::plan(
             &Trust {
                 registry: self.registry.clone(),
                 ca_pem: material.ca_cert,
-                verify_ref: self
-                    .verify_ref
-                    .clone()
-                    .unwrap_or_else(|| format!("{}/none@sha256:{}", self.registry, "0".repeat(64))),
+                verify_ref: self.verify_ref.clone().unwrap_or_else(|| format!("{}/none@sha256:{}", self.registry, "0".repeat(64))),
             },
-            &Node {
-                host: spec.clone(),
-                daemon,
-                runtime,
-            },
+            &Node { host: spec.clone(), daemon, runtime },
         )
         .map_err(|e| e.message)?;
         if self.verify_ref.is_none() {
             steps.retain(|s| s.name != "pull");
         }
-        bootstrap::apply(self.shell.as_ref(), spec, &steps)
-            .await
-            .map(drop)
-            .map_err(said)
+        bootstrap::apply(self.shell.as_ref(), spec, &steps).await.map(drop).map_err(said)
     }
 
     async fn join(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
@@ -174,25 +137,12 @@ impl PoolExecutor {
         .map_err(said)
     }
 
-    async fn image(
-        &self,
-        alias: &str,
-        builder: &HostSpec,
-        manager: &HostSpec,
-    ) -> Result<(), String> {
-        let image = self
-            .defaults
-            .images
-            .get(alias)
-            .ok_or_else(|| format!("no image alias {alias}"))?;
+    async fn image(&self, alias: &str, builder: &HostSpec, manager: &HostSpec) -> Result<(), String> {
+        let image = self.defaults.images.get(alias).ok_or_else(|| format!("no image alias {alias}"))?;
         let scratch = plain_path("scratch", &self.scratch)?;
         let built = build_and_push(
             self.shell.as_ref(),
-            &BuildRequest {
-                root: self.build_root.clone(),
-                registry: self.registry.clone(),
-                queue: self.queue.clone(),
-            },
+            &BuildRequest { root: self.build_root.clone(), registry: self.registry.clone(), queue: self.queue.clone() },
             &BuildTarget {
                 alias: alias.to_owned(),
                 arch: image.arch,
@@ -218,10 +168,7 @@ impl PoolExecutor {
         self.shell
             .run_with_input(manager, &format!("sh -c 'umask 077; cat > {file}'"), &next)
             .await?;
-        self.shell
-            .run(manager, "docker restart devq-coordinator")
-            .await
-            .map(drop)
+        self.shell.run(manager, "docker restart devq-coordinator").await.map(drop)
     }
 
     async fn hook(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
@@ -230,23 +177,15 @@ impl PoolExecutor {
         })?;
         let script = hook_script(reach, &node.name)?;
         let path = plain_path("hook path", &self.hook_path)?;
-        let command = format!(
-            "sh -c 'umask 077; mkdir -p \"$(dirname {path})\" && cat > {path} && chmod 700 {path}'"
-        );
-        self.shell
-            .run_with_input(node, &command, &script)
-            .await
-            .map(drop)
+        let command = format!("sh -c 'umask 077; mkdir -p \"$(dirname {path})\" && cat > {path} && chmod 700 {path}'");
+        self.shell.run_with_input(node, &command, &script).await.map(drop)
     }
 }
 
 #[async_trait]
 impl Executor for PoolExecutor {
     async fn execute(&self, step: &PlannedStep) -> Result<(), String> {
-        let (kind, name) = step
-            .id
-            .split_once(':')
-            .ok_or_else(|| format!("step {} has no kind", step.id))?;
+        let (kind, name) = step.id.split_once(':').ok_or_else(|| format!("step {} has no kind", step.id))?;
         let manager = &self.host(&step.host)?.0;
         match kind {
             "bootstrap" => self.bootstrap(manager).await,
@@ -267,24 +206,16 @@ impl Executor for PoolExecutor {
                 let (manager, _) = self.host(&self.manager_name()?)?;
                 self.hook(manager, &self.host(name)?.0.clone()).await
             }
-            "connect" => connect::apply(
-                &self.files,
-                &self.defaults,
-                &self.client,
-                self.check.as_ref(),
-            )
-            .await
-            .map(drop)
-            .map_err(|f| f.why),
+            "connect" => connect::apply(&self.files, &self.defaults, &self.client, self.check.as_ref())
+                .await
+                .map(drop)
+                .map_err(|f| f.why),
             other => Err(format!("do not know how to run a {other} step")),
         }
     }
 
     fn secrets(&self) -> Vec<String> {
-        self.secrets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.secrets.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -318,10 +249,7 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         cwd: ".".into(),
         image: alias.to_owned(),
-        resources: ResourceRequest {
-            nano_cpus,
-            memory_bytes: 128 << 20,
-        },
+        resources: ResourceRequest { nano_cpus, memory_bytes: 128 << 20 },
         platform: Platform { arch },
         queue_timeout_seconds: Some(300),
         execution_timeout_seconds: 120,
@@ -342,10 +270,7 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
     }
 }
 
-async fn settled(
-    client: &dyn DevqClient,
-    job: busfactory_devq_core::JobId,
-) -> Result<busfactory_devq_core::JobStatus, String> {
+async fn settled(client: &dyn DevqClient, job: busfactory_devq_core::JobId) -> Result<busfactory_devq_core::JobStatus, String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(360);
     loop {
         let waited = client.wait(job, 30_000).await.map_err(|e| e.message)?;
@@ -394,20 +319,10 @@ impl Check for ClientCheck {
             .into_iter()
             .find(|w| w.id == worker)
             .map(|w| w.hostname)
-            .ok_or_else(|| {
-                format!(
-                    "job {} ran on a worker the pool no longer lists",
-                    sent.job_id
-                )
-            })
+            .ok_or_else(|| format!("job {} ran on a worker the pool no longer lists", sent.job_id))
     }
 
-    async fn spread(
-        &self,
-        arch: Arch,
-        nodes: &[String],
-        key: &str,
-    ) -> (std::collections::BTreeSet<String>, String) {
+    async fn spread(&self, arch: Arch, nodes: &[String], key: &str) -> (std::collections::BTreeSet<String>, String) {
         let outcome: Result<std::collections::BTreeSet<String>, String> = async {
             let (_, client) = self.client()?;
             let (alias, _) = self
@@ -418,34 +333,17 @@ impl Check for ClientCheck {
             let listed = client.workers().await.map_err(|e| e.message)?.workers;
             let here: Vec<_> = listed
                 .iter()
-                .filter(|w| {
-                    w.eligible
-                        && w.availability == Availability::Ready
-                        && w.platform.arch == arch
-                        && nodes.contains(&w.hostname)
-                })
+                .filter(|w| w.eligible && w.availability == Availability::Ready && w.platform.arch == arch && nodes.contains(&w.hostname))
                 .collect();
-            let free = |w: &busfactory_devq_core::WorkerInfo| {
-                w.total
-                    .nano_cpus
-                    .saturating_sub(w.reserved.map_or(0, |r| r.nano_cpus))
-            };
-            let size = here
-                .iter()
-                .map(|w| free(w))
-                .min()
-                .unwrap_or(0)
-                .min(1_000_000_000);
+            let free = |w: &busfactory_devq_core::WorkerInfo| w.total.nano_cpus.saturating_sub(w.reserved.map_or(0, |r| r.nano_cpus));
+            let size = here.iter().map(|w| free(w)).min().unwrap_or(0).min(1_000_000_000);
             if size < 100_000_000 {
-                return Err(
-                    "a node has less than 0.1 CPU free, so no job fits beside the guard".into(),
-                );
+                return Err("a node has less than 0.1 CPU free, so no job fits beside the guard".into());
             }
             let slots: u64 = here.iter().map(|w| free(w) / size).sum();
             let mut sent = Vec::new();
             for i in 0..slots {
-                let request =
-                    throw_away(alias, arch, &format!("{key}-{i}"), &["sleep", "15"], size);
+                let request = throw_away(alias, arch, &format!("{key}-{i}"), &["sleep", "15"], size);
                 sent.push(client.submit(&request).await.map_err(|e| e.message)?.job_id);
             }
             let mut seen = std::collections::BTreeSet::new();

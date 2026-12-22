@@ -404,10 +404,7 @@ impl Scheduler {
     }
 
     pub fn attempts(&self, step: &str) -> u32 {
-        self.nodes
-            .iter()
-            .find(|n| n.key == step)
-            .map_or(0, |n| n.attempts)
+        self.nodes.iter().find(|n| n.key == step).map_or(0, |n| n.attempts)
     }
 
     pub fn status(&self, step: &str) -> Option<&Status> {
