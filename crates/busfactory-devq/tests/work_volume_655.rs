@@ -15,6 +15,7 @@ use docker_api::{node, service, task, Api, Shared};
 use serde_json::json;
 
 const GIB: u64 = 1 << 30;
+const ENGINE: &str = "[pool]\nnode_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
 struct Pool {
     _dir: tempfile::TempDir,
@@ -75,12 +76,38 @@ async fn handed_over(pool: &Pool) -> ServiceSpec {
 
 #[tokio::test]
 async fn a_runner_job_gets_its_own_work_volume_at_work() {
-    let pool = pool(Some("https://coordinator.local:8787"), "");
+    let pool = pool(Some("https://coordinator.local:8787"), ENGINE);
     let spec = handed_over(&pool).await;
     let work: Vec<_> = spec.caches.iter().filter(|m| m.target == "/work").collect();
     assert_eq!(work.len(), 1, "{:?}", spec.caches);
     assert_eq!(work[0].volume, format!("devq-work-{}", spec.attempt_id));
     assert_eq!(spec.env["DEVQ_WORK_DIR"], "/work");
+}
+
+#[tokio::test]
+async fn a_runner_pool_that_cannot_reach_the_node_engine_creates_no_work_volume() {
+    let pool = pool(Some("https://coordinator.local:8787"), "");
+    let spec = handed_over(&pool).await;
+    assert!(spec.caches.iter().all(|m| m.target != "/work"), "{:?}", spec.caches);
+    assert!(!spec.env.contains_key("DEVQ_WORK_DIR"));
+    assert!(!spec.env.contains_key("DEVQ_WORK_OWNED"));
+}
+
+#[tokio::test]
+async fn a_node_the_clean_up_can_reach_gets_a_work_volume_without_node_engines() {
+    use busfactory_devq::cleanup::{Janitor, Policy};
+    let pool = pool(Some("https://coordinator.local:8787"), "");
+    let nodes = busfactory_devq::cleanup_docker::connect(
+        &std::collections::BTreeMap::from([("w1".to_string(), "tcp://127.0.0.1:1".to_string())]),
+        "local",
+    )
+    .unwrap();
+    pool.coordinator.set_janitor(Janitor {
+        nodes,
+        policy: Policy { approved: Vec::new(), keep_last: 0, pool_repos: Vec::new() },
+    });
+    let spec = handed_over(&pool).await;
+    assert_eq!(spec.caches.iter().filter(|m| m.target == "/work").count(), 1);
 }
 
 #[tokio::test]
@@ -93,8 +120,8 @@ async fn a_pool_without_runners_gets_no_work_volume() {
 
 #[tokio::test]
 async fn the_node_the_job_lands_on_decides_how_the_work_volume_is_made() {
-    let nodes = "[nodes.w1]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n";
-    let pool = pool(Some("https://coordinator.local:8787"), nodes);
+    let nodes = format!("[nodes.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}");
+    let pool = pool(Some("https://coordinator.local:8787"), &nodes);
     let spec = handed_over(&pool).await;
     let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
     let options = serde_json::to_value(work).unwrap();
@@ -104,7 +131,8 @@ async fn the_node_the_job_lands_on_decides_how_the_work_volume_is_made() {
 
 #[tokio::test]
 async fn a_node_with_no_declaration_gets_a_plain_volume() {
-    let pool = pool(Some("https://coordinator.local:8787"), "[nodes.other]\ndisk = \"1GiB\"\n");
+    let nodes = format!("[nodes.other]\ndisk = \"1GiB\"\n{ENGINE}");
+    let pool = pool(Some("https://coordinator.local:8787"), &nodes);
     let spec = handed_over(&pool).await;
     let work = spec.caches.iter().find(|m| m.target == "/work").expect("a work volume");
     assert!(serde_json::to_value(work).unwrap()["options"].is_null());

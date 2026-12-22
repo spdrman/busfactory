@@ -42,6 +42,7 @@ fn job(env: &[(&str, &str)]) -> Job {
         max_log_bytes: 1 << 20,
         max_artifact_bytes: 1 << 20,
         report_retry_seconds: 1,
+        max_memory_stall_seconds: None,
     };
     stub.attempts.lock().unwrap().insert(
         id.clone(),
