@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
+    QueueResponse,
     CancelResponse, HealthResponse, ListPage, ListQuery, LogPage, RetryResponse, StageResponse,
     SubmitResponse, WaitResponse, WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
     MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
@@ -386,6 +387,10 @@ impl Coordinator {
             snapshot: request.snapshot.clone(),
             deduplicated: false,
         })
+    }
+
+    pub fn queue(&self) -> Result<QueueResponse, DevqError> {
+        Ok(QueueResponse::default())
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {

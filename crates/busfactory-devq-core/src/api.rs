@@ -135,6 +135,32 @@ pub struct ArtifactList {
     pub artifacts: Vec<ArtifactInfo>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfileQueue {
+    pub profile: String,
+    pub queued: u32,
+    pub oldest_wait_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QueueResponse {
+    pub queued: u32,
+    pub outstanding: u32,
+    pub accepted_limit: u32,
+    pub per_project_limit: u32,
+    pub queue_timeout_seconds: u64,
+    pub startable_within_timeout: u32,
+    pub profiles: Vec<ProfileQueue>,
+    pub head_reason: Option<String>,
+    pub observed_at_ms: u64,
+}
+
+impl QueueResponse {
+    pub fn warning(&self) -> Option<String> {
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WorkersResponse {
     pub workers: Vec<WorkerInfo>,
