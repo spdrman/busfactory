@@ -155,6 +155,34 @@ fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     })
 }
 
+fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> {
+    match queue.warning() {
+        Some(warning) => vec![check("queue", Verdict::Warn, warning)],
+        None => vec![check("queue", Verdict::Ok, format!("{} queued", queue.queued))],
+    }
+}
+
+fn unconfirmed_stops(_jobs: &[JobStatus], _now_ms: u64, _limit_ms: u64) -> Vec<Check> {
+    Vec::new()
+}
+
+fn docker_root_network(_mounts: &str, _root: &Path) -> Option<String> {
+    None
+}
+
+pub fn runbook_table() -> String {
+    String::new()
+}
+
+pub async fn record_fix(
+    _config: &DevqConfig,
+    _id: &str,
+    _fix: &str,
+    _detail: serde_json::Value,
+) -> Result<(), DevqError> {
+    Err(DevqError::new(ErrorCode::NotImplemented, "not built"))
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
@@ -1080,6 +1108,85 @@ mod tests {
         assert!(warning.detail.contains(&held.id.to_string()));
         assert!(!warning.detail.contains(&plain.id.to_string()));
         assert!(held_retries(&[plain]).is_none());
+    }
+
+    fn queue_with(slow: Option<&str>, held: Option<&str>) -> busfactory_devq_core::api::QueueResponse {
+        busfactory_devq_core::api::QueueResponse {
+            slow_passes: slow.map(str::to_string),
+            held: held.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn slow_reconcile_passes_are_their_own_check_with_the_budget_as_the_fix_674() {
+        let found = queue_checks(&queue_with(Some("reconcile passes have been over limits.pass_budget_ms (5000 ms)"), None));
+        let slow = found.iter().find(|c| c.id == "pass-over-budget").expect("pass-over-budget");
+        assert!(slow.verdict == Verdict::Warn);
+        assert!(slow.detail.contains("pass_budget_ms"), "{}", slow.detail);
+        assert!(slow.fix.contains("limits.pass_budget_ms"), "{}", slow.fix);
+        let queue = found.iter().find(|c| c.id == "queue").expect("queue");
+        assert!(queue.verdict == Verdict::Ok, "{}", queue.detail);
+    }
+
+    #[test]
+    fn a_held_queue_still_warns_under_its_own_id_and_a_quiet_one_has_no_pass_check_674() {
+        let held = queue_checks(&queue_with(None, Some("held back")));
+        assert!(held.iter().any(|c| c.id == "queue" && c.verdict == Verdict::Warn));
+        assert!(held.iter().all(|c| c.id != "pass-over-budget"));
+        let quiet = queue_checks(&queue_with(None, None));
+        assert!(quiet.iter().all(|c| c.id != "pass-over-budget"));
+    }
+
+    #[test]
+    fn a_stop_the_node_never_confirmed_is_its_own_check_and_not_a_stuck_job_674() {
+        let now = 10_000_000;
+        let mut unconfirmed = job(JobState::CancelRequested, now - 3_600_000);
+        unconfirmed.reason = Some("devq-x is removed but its stop not confirmed on the node: c1 is still running on mars".into());
+        let plain = job(JobState::CancelRequested, now - 3_600_000);
+        let found = unconfirmed_stops(&[unconfirmed.clone(), plain.clone()], now, 600_000);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "stop-unconfirmed");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert!(found[0].detail.contains(&unconfirmed.id.to_string()));
+        assert!(found[0].fix.contains("docker rm -f") && found[0].fix.contains("cancel --force"), "{}", found[0].fix);
+        let listed = stuck(&[unconfirmed, plain.clone()], now, 600_000);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].detail.contains(&plain.id.to_string()));
+        assert!(unconfirmed_stops(&[job(JobState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
+    }
+
+    #[test]
+    fn a_docker_root_on_a_network_mount_is_named_and_a_local_one_is_not_674() {
+        let mounts = "/dev/sda1 / ext4 rw 0 0\n/dev/disk/by-path/ip-10.0.0.5:3260-iscsi-iqn.x-lun-1 /var/lib/docker ext4 rw 0 0\n";
+        let found = docker_root_network(mounts, Path::new("/var/lib/docker")).expect("iscsi");
+        assert!(found.contains("/var/lib/docker") && found.contains("iscsi"), "{found}");
+        let nfs = "nas:/export /var/lib/docker nfs4 rw 0 0\n";
+        assert!(docker_root_network(nfs, Path::new("/var/lib/docker")).is_some());
+        let nested = "/dev/sda1 / ext4 rw 0 0\nnas:/export /var/lib nfs4 rw 0 0\n";
+        assert!(docker_root_network(nested, Path::new("/var/lib/docker")).is_some());
+        let local = "/dev/sda1 / ext4 rw 0 0\n/dev/nvme0n1p2 /var/lib/docker ext4 rw 0 0\nnas:/export /mnt/nas nfs4 rw 0 0\n";
+        assert!(docker_root_network(local, Path::new("/var/lib/docker")).is_none());
+    }
+
+    #[test]
+    fn the_issue_s_check_ids_all_have_a_symptom_and_a_fix_674() {
+        for id in [
+            "control-eligible", "label-drift", "roster-config-diff", "journal-slow", "blob-on-journal",
+            "no-load-report", "pass-over-budget", "restart-unexplained", "docker-root-network", "stop-unconfirmed",
+        ] {
+            assert!(!fix_text(id).is_empty(), "{id} has no fix text");
+            assert!(runbook_table().contains(&format!("`{id}`")), "{id} is not in the generated table");
+        }
+    }
+
+    #[test]
+    fn the_runbook_holds_the_generated_symptom_table_674() {
+        let runbook = include_str!("../../../docs/devq/RUNBOOK.md");
+        let begin = runbook.find("<!-- doctor-checks:begin -->").expect("begin marker");
+        let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
+        let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
+        assert_eq!(held, runbook_table().trim(), "regenerate the table in docs/devq/RUNBOOK.md");
     }
 
     #[test]
