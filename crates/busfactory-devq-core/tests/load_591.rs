@@ -22,10 +22,14 @@ fn node(guard: Option<ResourceRequest>, hosts_coordinator: bool) -> WorkerInfo {
         reserved: None,
         observed_at_ms: 0,
         labels: Vec::new(),
+        gpus: Default::default(),
         load: None,
         held_back: None,
         guard,
         hosts_coordinator,
+        host: None,
+        availability_reason: None,
+        disk: None,
         ineligible_reasons: Vec::new(),
     }
 }

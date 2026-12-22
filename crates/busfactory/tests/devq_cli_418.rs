@@ -263,6 +263,7 @@ impl Pool {
                     cpu_usec: None,
                     message: None,
                     collection_error: None,
+                    cache: None,
                 },
             )
             .unwrap();

@@ -50,7 +50,7 @@ pub struct Devq {
 }
 
 /// Name, whether it only reads, whether it stops work, and what it says it does.
-const TOOLS: [(&str, bool, bool, &str); 10] = [
+const TOOLS: [(&str, bool, bool, &str); 11] = [
     ("devq_submit", false, false, "Snapshot a workspace, uncommitted changes included, and queue a command on the devq pool. Give a profile, or cpu and memory. Returns at once with the job id; send the same idempotency_key to retry a submission safely."),
     ("devq_status", true, false, "One job: state, reason, attempt, worker, resource request, timestamps and outcome."),
     ("devq_list", true, false, "Jobs of the pool, newest first, a page at a time."),
@@ -59,6 +59,7 @@ const TOOLS: [(&str, bool, bool, &str); 10] = [
     ("devq_cancel", false, true, "Ask for a job to stop. It is cancel_requested until the stop is confirmed."),
     ("devq_retry", false, false, "A new attempt of a settled job. When the previous outcome is unknown the command may already have had effects, so acknowledge_unknown has to be true."),
     ("devq_workers", true, false, "The pool's workers: capacity, declared reservations (not measured use), availability and when they were seen."),
+    ("devq_queue", true, false, "The queue: how many jobs wait and run, the oldest wait per profile, why the head of the queue waits, the pool's limits, and a warning when more jobs wait than the pool can start before the queue timeout."),
     ("devq_artifacts", true, false, "The files a job saved: ids, names, sizes and sha256."),
     ("devq_fetch_artifact", false, false, "Save one artifact into a new file inside the workspace roots and check its sha256."),
 ];
@@ -72,12 +73,13 @@ fn input_schema(tool: &str) -> Value {
             json!({
                 "workspace": { "type": "string", "description": "Directory to snapshot, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
-                "profile": string, "cpu": string, "memory": string, "cwd": string, "image": string,
+                "profile": string, "cpu": string, "memory": string, "disk": string, "cwd": string, "image": string,
                 "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to what the image alias is built for." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
+                "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the job waits for a worker with that many free." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
             }),
@@ -106,6 +108,7 @@ fn input_schema(tool: &str) -> Value {
             json!({ "job_id": string, "acknowledge_unknown": boolean }),
             &["job_id"],
         ),
+        "devq_queue" => (json!({}), &[]),
         "devq_workers" => (
             json!({ "eligible_only": boolean, "arch": { "type": "string", "enum": ["amd64", "arm64"] } }),
             &[],
@@ -382,6 +385,7 @@ async fn answer(
                     "profile",
                     "cpu",
                     "memory",
+                    "disk",
                     "cwd",
                     "image",
                     "platform",
@@ -389,6 +393,7 @@ async fn answer(
                     "queue_timeout",
                     "priority",
                     "requires",
+                    "gpus",
                     "artifacts",
                     "required_artifacts",
                     "idempotency_key",
@@ -416,6 +421,7 @@ async fn answer(
                 profile: owned("profile")?,
                 cpu: owned("cpu")?,
                 memory: owned("memory")?,
+                disk: owned("disk")?,
                 image: owned("image")?,
                 platform: string(name, m, "platform")?
                     .map(|arch| arch.parse().map(|arch| Platform { arch }))
@@ -429,6 +435,13 @@ async fn answer(
                     .transpose()?
                     .unwrap_or_default(),
                 requires: strings(name, m, "requires")?,
+                gpus: match m.get("gpus") {
+                    None => 0,
+                    Some(v) => v
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
+                },
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,
                 project: owned("project")?,
@@ -512,6 +525,13 @@ async fn answer(
             });
             json!(all)
         }
+        "devq_queue" => {
+            arguments(name, args, &[], &[])?;
+            let queue = devq.client.queue().await?;
+            let mut answer = json!(queue);
+            answer["warning"] = json!(queue.warning());
+            answer
+        }
         "devq_artifacts" => {
             let m = arguments(name, args, &["job_id"], &[])?;
             let job = job_id(name, m)?;
@@ -537,6 +557,14 @@ impl Server {
         self
     }
 
+    pub fn with_host_shell(mut self, shell: Arc<dyn busfactory_devq_core::probe::HostShell>) -> Self {
+        self.host_shell = Some(shell);
+        self.shared
+            .hosts
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
     pub fn with_devq(mut self, devq: Devq) -> Self {
         self.devq = Some(devq);
         self.shared
@@ -555,6 +583,13 @@ impl Server {
         let Some(devq) = &self.devq else {
             return Err(bad(format!("unknown tool {name}")));
         };
+        if name == crate::hosts::PROBE_TOOL {
+            let Some(shell) = &self.host_shell else {
+                return Err(bad(format!("unknown tool {name}")));
+            };
+            let probed = crate::hosts::probe_hosts(shell, args).await?;
+            return Ok(self.data_result("what the probed hosts answered about themselves", probed));
+        }
         match answer(devq, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(
                 "what the devq pool answered about jobs, written in part by the jobs themselves",

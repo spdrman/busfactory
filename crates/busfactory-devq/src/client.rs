@@ -1,4 +1,3 @@
-//! [`DevqClient`] over the coordinator's HTTP API.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -6,25 +5,24 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
-    WorkersResponse, MAX_WAIT_MS,
+    ArtifactInfo, ArtifactList, CancelResponse, DiscoveryResponse, ImagesResponse, ListPage,
+    ListQuery, LogPage, PoolStatus, QueueResponse, RetryRequest, RetryResponse, StageResponse,
+    SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
 use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus, LoadReport,
+};
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
-/// Fetches one artifact to `into/<its name>` and returns that path. The name came from a job, so
-/// it has to stay under `into` without passing through a link, nothing already there is
-/// overwritten, and the file only appears once its size and digest are right.
 pub async fn download_artifact(
     client: &dyn DevqClient,
     job: JobId,
@@ -82,15 +80,12 @@ pub async fn download_artifact(
         if out.left != 0 || got != artifact.sha256 {
             return Err(refused("what arrived does not match its digest".into()));
         }
-        // A hard link, unlike a rename, refuses a target that appeared meanwhile.
         std::fs::hard_link(&temp, &target).map_err(io)
     });
-    // Ours, made above.
     let _ = std::fs::remove_file(&temp);
     checked.map(|()| target)
 }
 
-/// Writes at most `left` bytes and hashes them.
 struct Hashed {
     file: std::fs::File,
     hash: Sha256,
@@ -119,6 +114,18 @@ pub struct HttpClient {
     token: String,
 }
 
+pub const COORDINATOR_URL_ENV: &str = "DEVQ_COORDINATOR_URL";
+
+pub fn coordinator_url(config: &DevqConfig, env: Option<&str>) -> (String, &'static str) {
+    if config.chosen.is_some() {
+        return (config.client.url.clone(), "--coordinator");
+    }
+    match env.filter(|url| !url.is_empty()) {
+        Some(url) => (url.to_string(), COORDINATOR_URL_ENV),
+        None => (config.client.url.clone(), "config"),
+    }
+}
+
 fn invalid(message: String) -> DevqError {
     DevqError::new(ErrorCode::InvalidConfig, message)
 }
@@ -131,28 +138,80 @@ fn unreachable(e: reqwest::Error) -> DevqError {
 }
 
 impl HttpClient {
-    /// From the `[client]` table: the URL, the token's file and an optional CA of its own.
     pub fn connect(config: &DevqConfig) -> Result<Self, DevqError> {
+        let (url, source) =
+            coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
+        Self::to(config, &url, source, false)
+    }
+
+    pub async fn connect_following(config: &DevqConfig) -> Result<Self, DevqError> {
+        const PROBE: Duration = Duration::from_secs(5);
+        let home = Self::connect(config)?;
+        let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, home.pointer()).await else {
+            return Ok(home);
+        };
+        let Some(moved) = pointer
+            .url
+            .filter(|moved| moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/'))
+        else {
+            return Ok(home);
+        };
+        let there = Self::to(config, &moved, "the published address", true)
+            .ok()
+            .filter(|_| config.client.ca_file.is_some() && moved.starts_with("https://"));
+        match there {
+            Some(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
+                eprintln!(
+                    "devq: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory --devq config set client.url {moved}",
+                    home.base
+                );
+                Ok(there)
+            }
+            _ => {
+                eprintln!(
+                    "devq: the coordinator at {} says it moved to {moved}, but I only follow an https address with client.ca_file set and a certificate from it, so I am staying here",
+                    home.base
+                );
+                Ok(home)
+            }
+        }
+    }
+
+    fn to(
+        config: &DevqConfig,
+        url: &str,
+        source: &str,
+        only_the_configured_ca: bool,
+    ) -> Result<Self, DevqError> {
         let client = &config.client;
-        let base = Url::parse(&client.url)
-            .map_err(|e| invalid(format!("client.url {:?}: {e}", client.url)))?;
+        let base = Url::parse(url).map_err(|e| invalid(format!("{source} {url:?}: {e}")))?;
         let loopback = matches!(base.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
             return Err(invalid(format!(
-                "client.url {base} would send the token in the clear; use https"
+                "{source} {base} would send the token in the clear; use https"
             )));
         }
         let path = client.token_file.as_ref().ok_or_else(|| {
-            invalid("client.token_file is not set; it names the file holding your token".into())
+            invalid(format!(
+                "client.token_file is not set in {}; it names the file holding your token",
+                config.where_from()
+            ))
         })?;
         let token = std::fs::read_to_string(path)
-            .map_err(|e| invalid(format!("cannot read {}: {e}", path.display())))?
+            .map_err(|e| {
+                invalid(format!(
+                    "cannot read {} (client.token_file of {}): {e}",
+                    path.display(),
+                    config.where_from()
+                ))
+            })?
             .trim()
             .to_string();
         let mut http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());
         if let Some(ca) = &client.ca_file {
+            http = http.tls_built_in_root_certs(!only_the_configured_ca);
             let pem = std::fs::read(ca)
                 .map_err(|e| invalid(format!("cannot read {}: {e}", ca.display())))?;
             let ca_error = |e: reqwest::Error| invalid(format!("{}: {e}", ca.display()));
@@ -165,8 +224,21 @@ impl HttpClient {
         Ok(Self { http, base, token })
     }
 
-    pub async fn report_load(&self, node: &str, load: &NodeLoad) -> Result<(), DevqError> {
-        let body = serde_json::to_vec(load)
+    pub async fn pointer(&self) -> Result<DiscoveryResponse, DevqError> {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend([".well-known", "devq"]);
+        }
+        Self::json(self.http.get(url)).await
+    }
+
+    pub async fn report_load(
+        &self,
+        node: &str,
+        load: &NodeLoad,
+        gpu: Option<GpuProbe>,
+    ) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(&LoadReport { load: *load, gpu })
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
         Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
             .await
@@ -182,7 +254,6 @@ impl HttpClient {
         self.http.request(method, url).bearer_auth(&self.token)
     }
 
-    /// Sends, and turns a refusal back into the coordinator's [`DevqError`].
     async fn send(request: RequestBuilder) -> Result<Response, DevqError> {
         let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
@@ -315,6 +386,13 @@ impl DevqClient for HttpClient {
         Self::json(self.call(Method::POST, &["jobs", &job.to_string(), "cancel"])).await
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        let request = self
+            .call(Method::POST, &["jobs", &job.to_string(), "cancel"])
+            .query(&[("force", "true")]);
+        Self::json(request).await
+    }
+
     async fn retry(
         &self,
         job: JobId,
@@ -333,6 +411,14 @@ impl DevqClient for HttpClient {
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
         Self::json(self.call(Method::GET, &["workers"])).await
+    }
+
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        Self::json(self.call(Method::GET, &["queue"])).await
+    }
+
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        Self::json(self.call(Method::GET, &["images"])).await
     }
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {

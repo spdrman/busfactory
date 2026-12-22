@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::resources::ResourceRequest;
+use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -10,6 +10,15 @@ pub enum Arch {
     #[default]
     Amd64,
     Arm64,
+}
+
+impl Arch {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Arch::Amd64 => "amd64",
+            Arch::Arm64 => "arm64",
+        }
+    }
 }
 
 impl std::str::FromStr for Arch {
@@ -45,6 +54,14 @@ pub struct NodeLoad {
     pub io_pct: u32,
     pub memory_pct: u32,
     pub load1_x100: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoadReport {
+    #[serde(flatten)]
+    pub load: NodeLoad,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuProbe>,
 }
 
 impl NodeLoad {
@@ -85,6 +102,14 @@ pub struct WorkerInfo {
     pub observed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Gpus::is_none")]
+    pub gpus: Gpus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<NodeLoad>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +120,112 @@ pub struct WorkerInfo {
     pub hosts_coordinator: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiskInfo {
+    pub budget: Option<u64>,
+    pub reserved: u64,
+    pub free: Option<u64>,
+    pub total: Option<u64>,
+}
+
+impl DiskInfo {
+    pub fn below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
+        let (free, total) = (self.free?, self.total?);
+        let low = free < bytes || u128::from(free) * 100 < u128::from(total) * u128::from(percent);
+        low.then(|| {
+            format!(
+                "disk below the free-space floor: {} free of {} (floor {percent}% or {})",
+                format_bytes(free),
+                format_bytes(total),
+                format_bytes(bytes)
+            )
+        })
+    }
+}
+
+pub fn disk_from_labels(labels: &std::collections::HashMap<String, String>) -> Option<DiskInfo> {
+    let read = |key: &str| labels.get(key).and_then(|v| v.parse::<u64>().ok());
+    let (free, total) = (read("devq.disk_free"), read("devq.disk_total"));
+    (free.is_some() || total.is_some()).then(|| DiskInfo {
+        free,
+        total,
+        ..DiskInfo::default()
+    })
+}
+
+pub fn availability_reason(
+    spec: Option<&str>,
+    labels: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let default = match spec {
+        Some("drain") => "drained",
+        Some("pause") => "paused",
+        _ => return None,
+    };
+    Some(
+        labels
+            .get("devq.reason")
+            .map_or(default, String::as_str)
+            .to_string(),
+    )
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Gpus {
+    pub total: u32,
+    pub reserved: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unhealthy: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct GpuProbe {
+    pub cards: Vec<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+pub fn parse_cards(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.starts_with("GPU "))
+        .filter_map(|line| {
+            let rest = &line[line.find("(UUID: ")? + "(UUID: ".len()..];
+            Some(rest[..rest.find(')')?].to_string())
+        })
+        .collect()
+}
+
+impl GpuProbe {
+    pub fn from_query(output: Result<String, String>, expected: u32) -> Self {
+        match output {
+            Err(error) => Self {
+                cards: Vec::new(),
+                error: Some(error),
+            },
+            Ok(text) => {
+                let cards = parse_cards(&text);
+                let error = (cards.len() < expected as usize).then(|| {
+                    format!("the card query listed {} of {expected} cards", cards.len())
+                });
+                Self { cards, error }
+            }
+        }
+    }
+}
+
+impl Gpus {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 impl WorkerInfo {
+    pub fn display_name(&self) -> &str {
+        self.host.as_deref().unwrap_or(&self.hostname)
+    }
+
     pub fn bound(&self) -> Option<String> {
         let held = self.reserved?;
         let percent = |held: u64, total: u64| {
@@ -119,10 +249,12 @@ impl WorkerInfo {
         want: &ResourceRequest,
         platform: Platform,
         requires: &[String],
+        gpus: u32,
     ) -> bool {
         self.eligible
             && self.platform == platform
             && want.fits(&self.total)
+            && self.gpus.total >= gpus
             && self.missing(requires).next().is_none()
     }
 

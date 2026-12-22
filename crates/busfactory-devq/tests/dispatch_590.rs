@@ -88,6 +88,9 @@ impl Pool {
             platform: Default::default(),
             constraints: Vec::new(),
             secrets: Vec::new(),
+            gpus: 0,
+            caches: Vec::new(),
+            binds: Vec::new(),
             reserve_memory_bytes: None,
         };
         self.backend.create(&other).await.unwrap();

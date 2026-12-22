@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::nodes::remove_from_config;
-use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec};
+use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -26,6 +26,11 @@ impl Backend for Scripted {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         Ok(self.workers.lock().unwrap().clone())
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        let workers = self.workers.lock().unwrap().clone();
+        Ok(Snapshot { workers, services: self.inner.list_owned().await? })
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -66,6 +71,10 @@ fn worker(host: &str, availability: Availability, reasons: &[&str]) -> WorkerInf
         reserved: None,
         observed_at_ms: 0,
         labels: Vec::new(),
+        gpus: Default::default(),
+        host: None,
+        availability_reason: None,
+        disk: None,
         load: None,
         held_back: None,
         guard: None,

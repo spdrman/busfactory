@@ -287,7 +287,7 @@ impl Devq {
                 self.workers()
                     .iter()
                     .find(|w| &w.id == id)
-                    .map_or(id, |w| &w.hostname),
+                    .map_or(id, |w| w.display_name()),
                 40,
             ),
         }
@@ -755,7 +755,19 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     }
     let wide = body.left.width >= 90;
     for w in &all[first..first + room] {
-        let host = clean(&w.hostname, 200);
+        let host = clean(w.display_name(), 200);
+        let tail = [
+            w.host
+                .as_ref()
+                .map(|_| format!("[{}]", clean(&w.hostname, 40))),
+            w.availability_reason
+                .as_ref()
+                .map(|r| format!("({})", clean(r, 60))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
         let state = match (w.eligible, w.availability) {
             (false, _) => "ineligible",
             (true, Availability::Ready) => "ready",
@@ -805,7 +817,19 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                     (12, &cpu_bar, Style::new().fg(th.swarm)),
                     (11, &cpu, fg),
                     (12, &mem_bar, Style::new().fg(th.swarm)),
-                    (0, &format!("{mem} reserved{}", why_not(w)), fg),
+                    (
+                        0,
+                        &format!(
+                            "{}{}",
+                            if tail.is_empty() {
+                                format!("{mem} reserved")
+                            } else {
+                                format!("{mem} reserved {tail}")
+                            },
+                            why_not(w)
+                        ),
+                        fg,
+                    ),
                 ],
             );
         } else {

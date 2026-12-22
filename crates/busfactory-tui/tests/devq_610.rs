@@ -85,7 +85,11 @@ fn worker(
         guard: None,
         held_back: None,
         hosts_coordinator: false,
+        host: None,
+        availability_reason: None,
+        disk: None,
         labels: Vec::new(),
+        gpus: Default::default(),
         load: None,
     }
 }
@@ -145,6 +149,7 @@ fn pool(argv: &[&str]) -> Pool {
             gone: Vec::new(),
             pool_now: ResourceRequest::default(),
             pool_peak_24h: ResourceRequest::default(),
+            degraded: Vec::new(),
         },
         observed_at_ms: T0,
     }

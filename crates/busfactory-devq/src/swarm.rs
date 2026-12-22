@@ -5,6 +5,7 @@
 //! carrying this pool's labels are ever read or removed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -12,23 +13,25 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
-    self, Limit, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
-    ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
-    TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
-    TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
+    self, Limit, Mount, MountType, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState,
+    ResourceObject, Service, ServiceSpecMode, ServiceSpecModeReplicatedJob, Task, TaskSpec,
+    TaskSpecContainerSpec, TaskSpecContainerSpecFile, TaskSpecContainerSpecPrivileges,
+    TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
+    TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    LogsOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState, LABEL_MANAGED, LABEL_POOL,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
+    ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
+use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
@@ -46,8 +49,10 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    calls: AtomicU64,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
+    engines: HashMap<String, String>,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -167,6 +172,14 @@ fn observation(
         message,
         // The flag stays on the worker; the runner reads it there (#416).
         oom_killed: None,
+        gpus: task
+            .and_then(|t| t.assigned_generic_resources.as_ref())
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.named_resource_spec.as_ref())
+            .filter(|r| r.kind.as_deref() == Some(GPU_RESOURCE))
+            .filter_map(|r| r.value.clone())
+            .collect(),
     }
 }
 
@@ -175,6 +188,19 @@ fn latest(tasks: &[Task]) -> Option<&Task> {
     tasks
         .iter()
         .max_by_key(|t| t.version.as_ref().and_then(|v| v.index))
+}
+
+fn removed_view(name: &str, task: &Task, ready: &HashSet<String>) -> ServiceObservation {
+    let mut seen = observation(name, container_labels(task), Some(task), ready);
+    if !matches!(
+        seen.task,
+        TaskState::Pending(_) | TaskState::Starting | TaskState::Orphaned
+    ) {
+        seen.task = TaskState::Running;
+    }
+    seen.exit_code = None;
+    seen.message = Some("removed; waiting for the container to be gone".into());
+    seen
 }
 
 fn swarm_arch(arch: Arch) -> &'static str {
@@ -233,13 +259,20 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
+            engines: HashMap::new(),
         }
     }
 
     pub fn with_manager_takes_jobs(mut self, takes: bool) -> Self {
         self.manager_takes_jobs = takes;
+        self
+    }
+
+    pub fn with_node_engines(mut self, engines: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.engines = engines.into_iter().collect();
         self
     }
 
@@ -249,6 +282,7 @@ impl SwarmBackend {
     }
 
     async fn docker(&self) -> Result<&Docker, BackendError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         self.docker
             .get_or_try_init(|| async {
                 match &self.host {
@@ -429,14 +463,11 @@ impl SwarmBackend {
     /// Every node as [`Backend::workers`] reports it, with why the ineligible ones are not
     /// eligible, for `doctor` (#414).
     pub async fn nodes(&self) -> Result<Vec<(WorkerInfo, Vec<String>)>, BackendError> {
-        // Older engines cannot set a job's swap to zero.
-        const MIN_ENGINE_MAJOR: u32 = 29;
         let docker = self.docker().await?;
         let nodes = docker
             .list_nodes(None)
             .await
             .map_err(unavailable("list nodes"))?;
-        // A guard only holds reservations back as node headroom, so they come off the capacity.
         let filters = HashMap::from([("label", vec!["devq.guard=true"])]);
         let options = ListServicesOptionsBuilder::new().filters(&filters).build();
         let guards: HashSet<String> = docker
@@ -453,9 +484,20 @@ impl SwarmBackend {
             .swarm
             .and_then(|s| s.node_id);
         let tasks = self.tasks(None).await?;
+        Ok(self.describe(nodes, &guards, &tasks, local_node.as_ref()))
+    }
+
+    fn describe(
+        &self,
+        nodes: Vec<models::Node>,
+        guards: &HashSet<String>,
+        tasks: &[Task],
+        local_node: Option<&String>,
+    ) -> Vec<(WorkerInfo, Vec<String>)> {
+        const MIN_ENGINE_MAJOR: u32 = 29;
         let now = SystemClock.now_ms();
         let (key, value) = &self.node_label;
-        Ok(nodes
+        nodes
             .into_iter()
             .filter_map(|node| {
                 let id = node.id?;
@@ -488,6 +530,12 @@ impl SwarmBackend {
                     Some(NodeState::DOWN | NodeState::DISCONNECTED) => Availability::Down,
                     _ => Availability::Unknown,
                 };
+                let spec_availability = match spec.availability {
+                    Some(NodeSpecAvailabilityEnum::DRAIN) => Some("drain"),
+                    Some(NodeSpecAvailabilityEnum::PAUSE) => Some("pause"),
+                    _ => None,
+                };
+                let labels = spec.labels.clone().unwrap_or_default();
                 let mut guarded = ResourceRequest::default();
                 let mut reserved = ResourceRequest::default();
                 for task in tasks.iter().filter(|t| t.node_id.as_ref() == Some(&id)) {
@@ -504,8 +552,25 @@ impl SwarmBackend {
                     sum.memory_bytes = sum.memory_bytes.saturating_add(r.memory_bytes);
                 }
                 let has = description.resources.unwrap_or_default();
+                let advertised: i64 = has
+                    .generic_resources
+                    .iter()
+                    .flatten()
+                    .map(|r| {
+                        let counted = r
+                            .discrete_resource_spec
+                            .as_ref()
+                            .filter(|d| d.kind.as_deref() == Some(GPU_RESOURCE))
+                            .and_then(|d| d.value);
+                        let named = r
+                            .named_resource_spec
+                            .as_ref()
+                            .filter(|n| n.kind.as_deref() == Some(GPU_RESOURCE));
+                        counted.unwrap_or_else(|| i64::from(named.is_some()))
+                    })
+                    .sum();
                 let guard_service = guarded;
-                let is_local = local_node.as_ref() == Some(&id);
+                let is_local = local_node == Some(&id);
                 let guarded = held_back(guard_service, self.reserve, is_local);
                 let capacity = |total: Option<i64>, guard: u64| {
                     total
@@ -541,7 +606,14 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    host: labels.get("devq.host").cloned(),
+                    availability_reason: availability_reason(spec_availability, &labels),
+                    disk: disk_from_labels(&labels),
                     labels: Vec::new(),
+                    gpus: Gpus {
+                        total: u32::try_from(advertised).unwrap_or(0),
+                        ..Gpus::default()
+                    },
                     load: None,
                     held_back: None,
                     guard: Some(guard_service),
@@ -550,7 +622,7 @@ impl SwarmBackend {
                 };
                 Some((worker, why))
             })
-            .collect())
+            .collect()
     }
 
     pub async fn pool_services(&self) -> Result<Vec<PoolService>, BackendError> {
@@ -570,7 +642,7 @@ impl SwarmBackend {
                 let name = spec.name?;
                 let labels = spec.labels.unwrap_or_default();
                 let guard = labels.get("devq.guard").is_some_and(|v| v == "true");
-                if !guard && !(name.starts_with("devq-") && !self.ours(Some(&labels))) {
+                if !guard && (!name.starts_with("devq-") || self.ours(Some(&labels))) {
                     return None;
                 }
                 let own: Vec<&Task> = tasks
@@ -675,6 +747,76 @@ impl Backend for SwarmBackend {
         Ok(self.nodes().await?.into_iter().map(|(w, _)| w).collect())
     }
 
+    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+        let docker = self.docker().await?;
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let nodes = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?;
+        let services = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?;
+        let local_node = docker
+            .info()
+            .await
+            .map_err(unavailable("docker info"))?
+            .swarm
+            .and_then(|s| s.node_id);
+        let tasks = self.tasks(None).await?;
+        let ready: HashSet<String> = nodes
+            .iter()
+            .filter(|n| n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY))
+            .filter_map(|n| n.id.clone())
+            .collect();
+        let guards: HashSet<String> = services
+            .iter()
+            .filter(|s| labels_of(s).and_then(|l| l.get("devq.guard")).is_some_and(|v| v == "true"))
+            .filter_map(|s| s.id.clone())
+            .collect();
+        let workers = self
+            .describe(nodes, &guards, &tasks, local_node.as_ref())
+            .into_iter()
+            .map(|(w, _)| w)
+            .collect();
+        let mut live = HashSet::new();
+        let mut seen = Vec::new();
+        for service in services.iter().filter(|s| self.ours(labels_of(s))) {
+            let Some(name) = service.spec.as_ref().and_then(|s| s.name.as_deref()) else {
+                continue;
+            };
+            live.insert(name.to_string());
+            let own: Vec<Task> = tasks
+                .iter()
+                .filter(|t| t.service_id == service.id)
+                .cloned()
+                .collect();
+            seen.push(observation(name, labels_of(service), latest(&own), &ready));
+        }
+        let mut removed: BTreeMap<String, Vec<Task>> = BTreeMap::new();
+        for task in &tasks {
+            let labels = container_labels(task);
+            let name = labels.and_then(|l| l.get(LABEL_SERVICE));
+            if let Some(name) = name.filter(|n| self.ours(labels) && !live.contains(*n)) {
+                removed.entry(name.clone()).or_default().push(task.clone());
+            }
+        }
+        for (name, left) in removed {
+            if let Some(task) = latest(&left) {
+                seen.push(removed_view(&name, task, &ready));
+            }
+        }
+        Ok(Snapshot {
+            workers,
+            services: seen,
+        })
+    }
+
+    fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
+    }
+
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
         let name = spec.name();
         let rejected = |why: &str| BackendError::new(BackendErrorKind::Rejected, why);
@@ -716,6 +858,32 @@ impl Backend for SwarmBackend {
                     env: Some(spec.env.iter().map(|(k, v)| format!("{k}={v}")).collect()),
                     labels: Some(container_labels),
                     secrets: Some(secrets),
+                    mounts: Some(
+                        spec.binds
+                            .iter()
+                            .map(|(source, target)| Mount {
+                                typ: Some(MountType::BIND),
+                                source: Some(source.clone()),
+                                target: Some(target.clone()),
+                                ..Default::default()
+                            })
+                            .chain(spec.caches.iter().map(|cache| Mount {
+                                typ: Some(MountType::VOLUME),
+                                source: Some(cache.volume.clone()),
+                                target: Some(cache.target.clone()),
+                                read_only: Some(false),
+                                volume_options: Some(MountVolumeOptions {
+                                    labels: Some(HashMap::from([
+                                        (LABEL_MANAGED.to_string(), "true".to_string()),
+                                        (LABEL_POOL.to_string(), self.pool.clone()),
+                                        ("devq.cache".to_string(), "true".to_string()),
+                                    ])),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }))
+                            .collect(),
+                    ),
                     init: Some(true),
                     // A setuid program in the image gains nothing.
                     privileges: Some(TaskSpecContainerSpecPrivileges {
@@ -733,6 +901,17 @@ impl Backend for SwarmBackend {
                     reservations: Some(ResourceObject {
                         nano_cpus: Some(nano_cpus),
                         memory_bytes: Some(reserved_memory),
+                        generic_resources: (spec.gpus > 0).then(|| {
+                            vec![models::GenericResourcesInner {
+                                discrete_resource_spec: Some(
+                                    models::GenericResourcesInnerDiscreteResourceSpec {
+                                        kind: Some(GPU_RESOURCE.into()),
+                                        value: Some(i64::from(spec.gpus)),
+                                    },
+                                ),
+                                named_resource_spec: None,
+                            }]
+                        }),
                         ..Default::default()
                     }),
                     // Without this a job gets as much swap again as its memory limit.
@@ -782,22 +961,7 @@ impl Backend for SwarmBackend {
             let Some(task) = latest(&left) else {
                 return Ok(None);
             };
-            let mut seen = observation(
-                name,
-                container_labels(task),
-                Some(task),
-                &self.ready_nodes().await?,
-            );
-            // A task that was still being prepared never started, and must not read as running.
-            if !matches!(
-                seen.task,
-                TaskState::Pending(_) | TaskState::Starting | TaskState::Orphaned
-            ) {
-                seen.task = TaskState::Running;
-            }
-            seen.exit_code = None;
-            seen.message = Some("removed; waiting for the container to be gone".into());
-            return Ok(Some(seen));
+            return Ok(Some(removed_view(name, task, &self.ready_nodes().await?)));
         };
         let labels = labels_of(&service);
         if !self.ours(labels) {
@@ -893,6 +1057,157 @@ impl Backend for SwarmBackend {
 
     /// Succeeds only once the manager has no task record left, which is when the container is
     /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
+    async fn prepull(&self, image: &str, worker_id: &str) -> Result<Pull, BackendError> {
+        let digest = image.rsplit(':').next().unwrap_or_default();
+        let name = format!(
+            "devq-{}-pull-{}-{}",
+            self.pool,
+            digest.chars().take(12).collect::<String>(),
+            worker_id.chars().take(12).collect::<String>()
+        );
+        let docker = self.docker().await?;
+        let Some(service) = self.service(&name).await? else {
+            let labels = HashMap::from([
+                (LABEL_MANAGED.to_string(), "true".to_string()),
+                (LABEL_POOL.to_string(), self.pool.clone()),
+                ("devq.prepull".to_string(), "true".to_string()),
+            ]);
+            let spec = models::ServiceSpec {
+                name: Some(name.clone()),
+                labels: Some(labels.clone()),
+                mode: Some(ServiceSpecMode {
+                    replicated_job: Some(ServiceSpecModeReplicatedJob {
+                        max_concurrent: Some(1),
+                        total_completions: Some(1),
+                    }),
+                    ..Default::default()
+                }),
+                task_template: Some(TaskSpec {
+                    container_spec: Some(TaskSpecContainerSpec {
+                        image: Some(image.to_string()),
+                        command: Some(vec!["true".to_string()]),
+                        labels: Some(labels),
+                        ..Default::default()
+                    }),
+                    restart_policy: Some(TaskSpecRestartPolicy {
+                        condition: Some(TaskSpecRestartPolicyConditionEnum::NONE),
+                        ..Default::default()
+                    }),
+                    placement: Some(TaskSpecPlacement {
+                        constraints: Some(vec![format!("node.id=={worker_id}")]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            return match docker.create_service(spec, None).await {
+                Ok(_) => Ok(Pull::Pulling),
+                Err(e) if status_code(&e) == Some(409) => Ok(Pull::Pulling),
+                Err(e) => Err(failed(
+                    BackendErrorKind::Rejected,
+                    &format!("create {name}"),
+                    &e,
+                )),
+            };
+        };
+        if !self.ours(labels_of(&service)) {
+            return Err(BackendError::new(
+                BackendErrorKind::NotOwned,
+                format!("{name} is not this pool's service"),
+            ));
+        }
+        let tasks = self.tasks(service.id.as_deref()).await?;
+        let Some(task) = latest(&tasks) else {
+            return Ok(Pull::Pulling);
+        };
+        let err = task
+            .status
+            .as_ref()
+            .and_then(|s| s.err.clone())
+            .unwrap_or_default();
+        let refused = [
+            "no such image",
+            "pull",
+            "manifest",
+            "denied",
+            "unauthorized",
+        ]
+        .iter()
+        .any(|word| err.to_lowercase().contains(word));
+        let pull = match state_of(task) {
+            Some(models::TaskState::COMPLETE) => Pull::Pulled,
+            Some(models::TaskState::FAILED | models::TaskState::REJECTED) if refused => {
+                Pull::Failed(err)
+            }
+            Some(models::TaskState::FAILED | models::TaskState::REJECTED) => Pull::Pulled,
+            _ => return Ok(Pull::Pulling),
+        };
+        let _ = docker.delete_service(&name).await;
+        Ok(pull)
+    }
+
+    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+        let Some(host) = self.engines.get(worker) else {
+            return Err(BackendError::new(
+                BackendErrorKind::Rejected,
+                format!("pool.node_engines has no address for {worker}"),
+            ));
+        };
+        let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
+        let found = engine
+            .inspect_container(container, None)
+            .await
+            .map_err(unavailable("inspect the container"))?;
+        let labels = found.config.and_then(|c| c.labels);
+        if !self.ours(labels.as_ref()) {
+            return Err(BackendError::new(
+                BackendErrorKind::NotOwned,
+                format!("{container} is not this pool's container; it was left alone"),
+            ));
+        }
+        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+        engine
+            .remove_container(container, Some(options))
+            .await
+            .map_err(unavailable("remove the container"))
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        let docker = self.docker().await?;
+        let live: HashSet<String> = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?
+            .into_iter()
+            .filter_map(|s| s.id)
+            .collect();
+        let hostnames: HashMap<String, String> = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        Ok(self
+            .tasks(None)
+            .await?
+            .into_iter()
+            .filter(|t| self.ours(container_labels(t)) && on_a_node(t))
+            .filter(|t| !t.service_id.as_ref().is_some_and(|s| live.contains(s)))
+            .filter_map(|t| {
+                let service = container_labels(&t)?.get(LABEL_SERVICE)?.clone();
+                let node = t.node_id?;
+                let container = t.status?.container_status?.container_id?;
+                (!container.is_empty()).then(|| Leftover {
+                    service,
+                    worker: hostnames.get(&node).cloned().unwrap_or(node),
+                    container,
+                })
+            })
+            .collect())
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         if let Some(service) = self.service(name).await? {
             if !self.ours(labels_of(&service)) {
@@ -931,16 +1246,11 @@ impl Backend for SwarmBackend {
                 tracing::warn!(service = %name, error = %e, "could not delete its secrets yet");
             }
         }
-        // Short, because the coordinator asks again on its next pass.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        while !self.lingering(name).await?.is_empty() {
-            if tokio::time::Instant::now() >= deadline {
-                return Err(BackendError::new(
-                    BackendErrorKind::Ambiguous,
-                    format!("{name} is removed but its task is not confirmed stopped"),
-                ));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+        if !self.lingering(name).await?.is_empty() {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                format!("{name} is removed but its task is not confirmed stopped"),
+            ));
         }
         let ready = self.ready_nodes().await?;
         {

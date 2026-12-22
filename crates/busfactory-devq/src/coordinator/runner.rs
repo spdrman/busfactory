@@ -3,6 +3,7 @@
 //! an untrusted job: bounded while it arrives, digests recomputed, names checked.
 
 use std::collections::{BTreeMap, HashSet};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::api::{ArtifactInfo, ArtifactList};
@@ -74,6 +75,17 @@ impl Coordinator {
             target: "devq-token".into(),
             data: Some(self.job_token(attempt)),
         }];
+        if let Some(dir) = &self.config.server.spool_dir {
+            let own = dir.join(attempt.to_string());
+            if let Err(e) = std::fs::create_dir_all(&own).and_then(|()| {
+                std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o777))
+            }) {
+                tracing::warn!(error = %e, dir = %own.display(), "cannot make the job's spool directory");
+            }
+            spec.binds
+                .push((own.display().to_string(), "/spool".into()));
+            spec.env.insert("DEVQ_SPOOL_DIR".into(), "/spool".into());
+        }
         if let Some(ca) = &self.worker_ca {
             spec.secrets.push(SecretMount {
                 secret: format!("devq-ca-{attempt}"),
@@ -124,12 +136,13 @@ impl Coordinator {
 
     pub fn runner_manifest(&self, job: &JobStatus) -> Result<RunnerManifest, DevqError> {
         let request = &job.request;
+        let (_, cache_env) = self.cache_plan(job);
         Ok(RunnerManifest {
             job_id: job.id,
             attempt_id: job.attempt.id,
             argv: request.argv.clone(),
             cwd: request.cwd.clone(),
-            env: request.env.clone(),
+            env: request.env.clone().into_iter().chain(cache_env).collect(),
             snapshot: request.snapshot.clone(),
             extra_snapshots: request.extra_snapshots.clone(),
             execution_timeout_seconds: request.execution_timeout_seconds,

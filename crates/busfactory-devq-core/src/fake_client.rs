@@ -10,10 +10,10 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
-    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
-    DEFAULT_LIST_LIMIT, MAX_WAIT_JOBS,
-    MAX_LIST_LIMIT,
+    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    PoolStatus, QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse,
+    WaitResponse,
+    WorkersResponse, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_WAIT_JOBS,
 };
 use crate::client::DevqClient;
 use crate::clock::{Clock, FakeClock};
@@ -392,6 +392,10 @@ impl DevqClient for FakeClient {
         })
     }
 
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel(job).await
+    }
+
     async fn retry(
         &self,
         job: JobId,
@@ -420,6 +424,7 @@ impl DevqClient for FakeClient {
                 job_id: job,
                 attempt_id: attempt.id,
                 attempt_number: attempt.number,
+                previous_attempt_id: status.attempt.id,
                 previous_outcome_unknown: unknown,
             };
             j.status.attempt = attempt;
@@ -446,6 +451,36 @@ impl DevqClient for FakeClient {
         Ok(PoolStatus {
             observed_at_ms: self.clock.now_ms(),
             ..PoolStatus::default()
+        })
+    }
+
+    async fn queue(&self) -> Result<QueueResponse, DevqError> {
+        let state = self.up()?;
+        let queued: Vec<JobStatus> = state
+            .jobs
+            .values()
+            .map(|j| j.status.clone())
+            .filter(|s| s.state == JobState::Queued)
+            .collect();
+        let outstanding = state
+            .jobs
+            .values()
+            .filter(|j| j.status.state.is_outstanding())
+            .count();
+        Ok(QueueResponse::build(
+            &self.config,
+            &state.workers,
+            &queued,
+            None,
+            outstanding,
+            self.clock.now_ms(),
+        ))
+    }
+
+    async fn images(&self) -> Result<ImagesResponse, DevqError> {
+        drop(self.up()?);
+        Ok(ImagesResponse {
+            images: self.config.images.clone(),
         })
     }
 
