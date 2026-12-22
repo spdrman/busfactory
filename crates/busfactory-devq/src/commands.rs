@@ -124,38 +124,47 @@ fn show_audit(since: &str, config_path: Option<&Path>, json: bool) -> u8 {
     }
 }
 
-fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+    use busfactory_devq_core::backend::Backend;
+    use crate::roster::Standing;
     let path = discover(config_path);
     let done = DevqConfig::load(path.as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-        let swarm = crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
-        runtime
-            .block_on(swarm.drop_label(name))
-            .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
-        crate::nodes::set_removed(&config.server.state_dir, name, true)?;
-        let listed = match &path {
-            Some(file) => crate::nodes::remove_from_config(file, name)?,
-            None => false,
-        };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        if let Err(e) = crate::nodes::record_removal(&config, name, listed, now) {
-            eprintln!("devq: the removal could not be recorded in the audit: {}", plain(&e.message));
+        std::fs::create_dir_all(&config.server.state_dir)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot create {}: {e}", config.server.state_dir.display())))?;
+        let db = crate::store::open(&config.server.state_dir.join("journal.sqlite"), &config.pool.name)?;
+        crate::roster::set(&db, now, name, standing, why, &crate::audit::current_actor())?;
+        let swarm = crate::swarm::SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
+        let labelled = match standing {
+            Standing::In => runtime.block_on(swarm.restore_node_label(name)),
+            Standing::Out | Standing::Maintenance => runtime.block_on(swarm.drop_label(name)),
+        };
+        labelled.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        match (&path, standing) {
+            (Some(file), Standing::Out) => crate::nodes::remove_from_config(file, name),
+            _ => Ok(false),
         }
-        Ok(listed)
     });
     match done {
         Ok(listed) => {
-            let said = format!(
-                "{name} is out of the pool: its label is gone{}",
-                if listed { " and it is no longer in pool.expected_workers" } else { "" }
-            );
+            let said = match standing {
+                Standing::In => format!("{name} is in the pool: its label is on and the roster says in"),
+                Standing::Maintenance => format!(
+                    "{name} is in maintenance: its label is off and the roster keeps it; busfactory --devq node add {name} brings it back"
+                ),
+                Standing::Out => format!(
+                    "{name} is out of the pool: its label is gone{}",
+                    if listed { " and it is no longer in pool.expected_workers" } else { "" }
+                ),
+            };
             if json {
-                say_json(&serde_json::json!({ "node": name, "label_removed": true, "dropped_from_expected": listed }));
+                say_json(&serde_json::json!({ "node": name, "standing": standing, "why": why, "dropped_from_expected": listed }));
             } else {
                 say(&said);
             }
@@ -167,8 +176,15 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
 
 /// Runs one of the client actions; `cli::run` keeps `serve`.
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    if let Action::Node(crate::cli::NodeAction::Remove { name, .. }) = &action {
-        return remove_node(name, config, json);
+    if let Action::Node(node) = &action {
+        use crate::cli::NodeAction;
+        use crate::roster::Standing;
+        let (name, standing, why) = match node {
+            NodeAction::Add { name, why } => (name, Standing::In, why),
+            NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
+            NodeAction::Remove { name, why } => (name, Standing::Out, why),
+        };
+        return change_node(name, standing, why, config, json);
     }
     if let Action::Audit { since } = &action {
         return show_audit(since, config, json);

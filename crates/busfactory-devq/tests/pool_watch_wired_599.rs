@@ -96,8 +96,14 @@ fn rig(expected: &[&str], restore: bool, workers: Vec<WorkerInfo>) -> Rig {
     config.server.state_dir = dir.path().join("state");
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
     config.pool.restore_label = restore;
+    config.pool.label_drift_grace_seconds = 0;
     let coordinator = Coordinator::open(config, None, scripted.clone(), clock).unwrap();
     Rig { _dir: dir, scripted, coordinator }
+}
+
+fn take_out(rig: &Rig, host: &str) {
+    let db = busfactory_devq::store::open(&rig._dir.path().join("state").join("journal.sqlite"), &DevqConfig::default().pool.name).unwrap();
+    busfactory_devq::roster::set(&db, 1_000_000, host, busfactory_devq::roster::Standing::Out, "test", "rom").unwrap();
 }
 
 #[tokio::test]
@@ -144,7 +150,7 @@ async fn a_node_taken_out_of_the_expected_list_is_not_restored() {
 #[tokio::test]
 async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded_even_with_the_old_config() {
     let rig = rig(&["HIGARA", "MARS"], true, vec![worker("HIGARA", Availability::Ready, &[NO_LABEL]), worker("MARS", Availability::Ready, &[])]);
-    busfactory_devq::nodes::set_removed(&rig._dir.path().join("state"), "HIGARA", true).unwrap();
+    take_out(&rig, "HIGARA");
     rig.coordinator.reconcile().await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
     assert!(rig.scripted.restored.lock().unwrap().is_empty());
@@ -152,12 +158,13 @@ async fn a_node_removed_on_purpose_stays_unrestored_and_is_not_reported_degraded
 }
 
 #[tokio::test]
-async fn a_removed_node_that_gets_its_label_back_by_hand_is_expected_again() {
+async fn a_removed_node_that_gets_its_label_back_by_hand_stays_out_in_the_roster() {
     let rig = rig(&["HIGARA"], true, vec![worker("HIGARA", Availability::Ready, &[])]);
-    let state = rig._dir.path().join("state");
-    busfactory_devq::nodes::set_removed(&state, "HIGARA", true).unwrap();
+    take_out(&rig, "HIGARA");
     rig.coordinator.reconcile().await.unwrap();
-    assert!(busfactory_devq::nodes::removed(&state).is_empty());
+    let members = busfactory_devq::roster::all(&busfactory_devq::store::open_reader(&rig._dir.path().join("state").join("journal.sqlite")).unwrap()).unwrap();
+    assert_eq!(members[0].standing, busfactory_devq::roster::Standing::Out);
+    assert!(rig.scripted.restored.lock().unwrap().is_empty());
 }
 
 #[test]

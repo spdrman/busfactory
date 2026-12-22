@@ -158,6 +158,7 @@ fn open(state: &std::path::Path, expected: &[&str], workers: Vec<WorkerInfo>) ->
     config.server.state_dir = state.to_path_buf();
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
     config.pool.restore_label = true;
+    config.pool.label_drift_grace_seconds = 0;
     Coordinator::open(config, None, backend, clock).unwrap()
 }
 
@@ -218,14 +219,15 @@ fn a_node_remove_by_hand_is_in_the_audit_with_who_ran_it() {
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
     std::fs::create_dir_all(&config.server.state_dir).unwrap();
-    busfactory_devq::nodes::record_removal(&config, "MARS", true, 42_000).unwrap();
+    let db = store::open(&config.server.state_dir.join("journal.sqlite"), &config.pool.name).unwrap();
+    busfactory_devq::roster::set(&db, 42_000, "MARS", busfactory_devq::roster::Standing::Out, "retired", "rom").unwrap();
     let all = entries(&config.server.state_dir);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].kind, "node_remove");
     assert_eq!(all[0].subject, "MARS");
     assert_eq!(all[0].at_ms, 42_000);
-    assert!(!all[0].actor.is_empty());
-    assert_eq!(all[0].detail["dropped_from_expected"], true);
+    assert_eq!(all[0].actor, "rom");
+    assert_eq!(all[0].detail["why"], "retired");
 }
 
 #[test]

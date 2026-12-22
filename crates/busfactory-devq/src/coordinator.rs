@@ -42,6 +42,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
 
@@ -98,6 +99,7 @@ pub struct Coordinator {
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
+    drift_since: Mutex<HashMap<String, u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -266,6 +268,9 @@ impl Coordinator {
         if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name, &host) {
             tracing::warn!(error = %e, "could not record the start in the audit");
         }
+        if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
+            tracing::warn!(error = %e, "could not seed the node roster");
+        }
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -324,6 +329,7 @@ impl Coordinator {
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
+            drift_since: Mutex::default(),
             _locks: locks,
         }))
     }
