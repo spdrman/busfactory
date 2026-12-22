@@ -73,6 +73,7 @@ pub struct Coordinator {
     pass_seq: AtomicU64,
     phase_ran: Mutex<HashMap<Phase, u64>>,
     pending_removals: Mutex<Vec<String>>,
+    over_budget: Mutex<Option<(u64, Option<(Phase, u64)>)>>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
     activity: AtomicU64,
     live: Mutex<HashMap<JobId, u64>>,
@@ -303,6 +304,7 @@ impl Coordinator {
             pass_seq: AtomicU64::new(0),
             phase_ran: Mutex::default(),
             pending_removals: Mutex::default(),
+            over_budget: Mutex::default(),
             changed: Mutex::default(),
             activity: AtomicU64::new(0),
             live: Mutex::default(),
@@ -420,6 +422,8 @@ impl Coordinator {
         (!causes.is_empty())
             .then(|| format!("held: control plane degraded ({})", causes.join(", ")))
     }
+
+    pub(crate) fn track_budget(&self, _duration_ms: u64, _slowest: Option<(Phase, u64)>) {}
 
     pub(crate) fn note_pass(&self, duration_ms: u64) {
         let mut recent = lock(&self.recent_passes_ms);
@@ -712,6 +716,7 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
+        response.slow_passes = None;
         Ok(response)
     }
 
@@ -3032,5 +3037,24 @@ mod tests {
         coordinator.reconcile().await.unwrap();
         assert!(backend.spec(&service_name("local", job, 1)).is_some());
         assert!(coordinator.queue().await.unwrap().held.is_none());
+    }
+
+    #[tokio::test]
+    async fn passes_over_budget_for_five_minutes_are_reported_with_the_slowest_phase_670() {
+        let (_dir, clock, _backend, coordinator) = open_pool();
+        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
+        clock.advance(299_000);
+        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
+        clock.advance(2_000);
+        coordinator.track_budget(3_100, Some((Phase::Prepull, 1_900)));
+        let queue = coordinator.queue().await.unwrap();
+        let slow = queue.slow_passes.clone().unwrap();
+        assert!(slow.contains("prepull"), "{slow}");
+        assert!(slow.contains("5 minutes"), "{slow}");
+        assert_eq!(queue.warning(), Some(slow));
+        coordinator.track_budget(300, None);
+        assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
     }
 }
