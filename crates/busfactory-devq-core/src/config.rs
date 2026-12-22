@@ -50,6 +50,7 @@ pub struct Node {
     pub labels: Vec<String>,
     pub disk: Option<String>,
     pub gpus: u32,
+    pub work_volume: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -2463,6 +2463,18 @@ impl Coordinator {
         busfactory_devq_core::cache::plan(&self.config.pool.name, &job.principal, &caches)
     }
 
+    async fn work_volume_options(&self, node: &str) -> Option<BTreeMap<String, String>> {
+        let workers = self.backend.workers().await.ok()?;
+        let hostname = workers
+            .iter()
+            .find(|w| w.id == node)
+            .map_or(node, |w| w.hostname.as_str());
+        let declared = [hostname, node]
+            .into_iter()
+            .find_map(|name| self.config.nodes.get(name));
+        declared.and_then(|declared| declared.work_volume.clone())
+    }
+
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let refuse = |message: String, code: ErrorCode| {
@@ -2503,6 +2515,17 @@ impl Coordinator {
         };
         if let Some(url) = &self.config.server.worker_url {
             self.for_runner(&mut spec, url);
+            let options = match node {
+                Some(id) => self.work_volume_options(id).await,
+                None => None,
+            };
+            spec.caches.push(CacheMount {
+                volume: format!("devq-work-{attempt}"),
+                target: "/work".into(),
+                options,
+            });
+            spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
+            spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
         }
         match self.backend.create(&spec).await {
             Ok(()) => self.confirm(attempt),
