@@ -33,6 +33,7 @@ struct State {
     leftovers: Vec<Leftover>,
     removed_containers: Vec<(String, String)>,
     container_removal_refused: bool,
+    removals_fail: bool,
 }
 
 struct Service {
@@ -51,8 +52,8 @@ impl State {
             .filter(|s| s.worker.as_deref() == Some(worker))
             .filter(|s| matches!(s.task, TaskState::Starting | TaskState::Running))
             .fold(ResourceRequest::default(), |sum, s| ResourceRequest {
-                nano_cpus: sum.nano_cpus + s.spec.resources.nano_cpus,
-                memory_bytes: sum.memory_bytes + s.spec.resources.memory_bytes,
+                nano_cpus: sum.nano_cpus + s.spec.reservation().nano_cpus,
+                memory_bytes: sum.memory_bytes + s.spec.reservation().memory_bytes,
             })
     }
 
@@ -66,7 +67,7 @@ impl State {
         for name in pending {
             let (want, platform) = {
                 let s = &self.services[&name].spec;
-                (s.resources, s.platform)
+                (s.reservation(), s.platform)
             };
             let pinned: Vec<&str> = self.services[&name]
                 .spec
@@ -158,11 +159,30 @@ impl FakeBackend {
             hostname: id.into(),
             platform: Platform::default(),
             eligible: true,
+            ineligible_reasons: Vec::new(),
             availability: Availability::Ready,
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            guard: None,
+            held_back: None,
+            hosts_coordinator: false,
+            load: None,
         });
+        state.place();
+    }
+
+    pub fn remove_worker(&self, id: &str) {
+        self.lock().workers.retain(|w| w.id != id);
+    }
+
+    pub fn set_removals_fail(&self, fail: bool) {
+        self.lock().removals_fail = fail;
+    }
+
+    pub fn add_worker_info(&self, worker: WorkerInfo) {
+        let mut state = self.lock();
+        state.workers.push(worker);
         state.place();
     }
 
@@ -367,6 +387,12 @@ impl Backend for FakeBackend {
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         let mut state = self.up()?;
         state.removals += 1;
+        if state.removals_fail {
+            return Err(BackendError::new(
+                BackendErrorKind::Unavailable,
+                "fake removal is stuck",
+            ));
+        }
         if state.stuck.iter().any(|n| n == name) {
             return Err(BackendError::new(
                 BackendErrorKind::Ambiguous,
