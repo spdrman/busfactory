@@ -32,6 +32,8 @@ fn profile_using(alias: &str) -> Profile {
         memory: "1GiB".into(),
         execution_timeout_seconds: 60,
         image: Some(alias.into()),
+        reserve_memory: None,
+        requires: Vec::new(),
     }
 }
 
