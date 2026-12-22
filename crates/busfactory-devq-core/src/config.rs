@@ -33,6 +33,7 @@ pub struct DevqConfig {
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
     pub coordinators: BTreeMap<String, Client>,
+    pub nodes: BTreeMap<String, NodeBudget>,
     #[serde(skip)]
     pub source: Option<PathBuf>,
 }
@@ -132,6 +133,9 @@ pub struct Limits {
     pub retention_days: u32,
     /// How long one artifact upload from a runner may take, start to end.
     pub artifact_upload_timeout_seconds: u64,
+    pub max_disk: Option<String>,
+    pub disk_floor_percent: u8,
+    pub disk_floor_bytes: String,
 }
 
 impl Default for Limits {
@@ -147,8 +151,17 @@ impl Default for Limits {
             max_concurrent_staging: 4,
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,
+            max_disk: None,
+            disk_floor_percent: 10,
+            disk_floor_bytes: "20GiB".into(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeBudget {
+    pub disk: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,6 +173,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub disk: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -194,6 +209,7 @@ pub struct JobSpec {
     pub profile: Option<String>,
     pub cpu: Option<String>,
     pub memory: Option<String>,
+    pub disk: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
     pub platform: Platform,
@@ -436,6 +452,7 @@ impl DevqConfig {
                 memory: memory.into(),
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                disk: None,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -493,6 +510,7 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            disk_bytes: None,
         };
         request.check()?;
         Ok(request)

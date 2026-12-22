@@ -28,7 +28,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::worker::availability_reason;
+use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
 use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
@@ -499,6 +499,7 @@ impl SwarmBackend {
                     observed_at_ms: now,
                     host: labels.get("devq.host").cloned(),
                     availability_reason: availability_reason(spec_availability, &labels),
+                    disk: disk_from_labels(&labels),
                     id,
                 };
                 Some((worker, why))

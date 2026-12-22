@@ -196,6 +196,7 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         observed_at_ms: 0,
         host: None,
         availability_reason: None,
+        disk: None,
     }
 }
 

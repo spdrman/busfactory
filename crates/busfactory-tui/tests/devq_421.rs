@@ -89,6 +89,7 @@ fn worker(
         observed_at_ms: T0,
         host: None,
         availability_reason: None,
+        disk: None,
     }
 }
 

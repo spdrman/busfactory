@@ -67,6 +67,7 @@ fn request() -> JobRequest {
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        disk_bytes: None,
     }
 }
 
@@ -184,6 +185,7 @@ fn api_bodies() {
                 observed_at_ms: 4000,
                 host: None,
                 availability_reason: None,
+                disk: None,
             }],
             observed_at_ms: 4000,
             backend_healthy: false,

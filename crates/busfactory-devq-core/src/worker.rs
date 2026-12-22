@@ -44,6 +44,26 @@ pub struct WorkerInfo {
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskInfo>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiskInfo {
+    pub budget: Option<u64>,
+    pub reserved: u64,
+    pub free: Option<u64>,
+    pub total: Option<u64>,
+}
+
+impl DiskInfo {
+    pub fn below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
+        None
+    }
+}
+
+pub fn disk_from_labels(labels: &std::collections::HashMap<String, String>) -> Option<DiskInfo> {
+    None
 }
 
 pub fn availability_reason(

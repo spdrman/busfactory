@@ -158,8 +158,20 @@ impl FakeBackend {
             observed_at_ms: self.clock.now_ms(),
             host: None,
             availability_reason: None,
+            disk: None,
         });
         state.place();
+    }
+
+    pub fn set_disk(&self, id: &str, free: u64, total: u64) {
+        let mut state = self.lock();
+        for w in state.workers.iter_mut().filter(|w| w.id == id) {
+            w.disk = Some(crate::worker::DiskInfo {
+                free: Some(free),
+                total: Some(total),
+                ..Default::default()
+            });
+        }
     }
 
     pub fn set_unavailable(&self, unavailable: bool) {
