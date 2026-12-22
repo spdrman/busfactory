@@ -1,4 +1,3 @@
-//! [`DevqClient`] over the coordinator's HTTP API.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,9 +20,6 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
-/// Fetches one artifact to `into/<its name>` and returns that path. The name came from a job, so
-/// it has to stay under `into` without passing through a link, nothing already there is
-/// overwritten, and the file only appears once its size and digest are right.
 pub async fn download_artifact(
     client: &dyn DevqClient,
     job: JobId,
@@ -81,15 +77,12 @@ pub async fn download_artifact(
         if out.left != 0 || got != artifact.sha256 {
             return Err(refused("what arrived does not match its digest".into()));
         }
-        // A hard link, unlike a rename, refuses a target that appeared meanwhile.
         std::fs::hard_link(&temp, &target).map_err(io)
     });
-    // Ours, made above.
     let _ = std::fs::remove_file(&temp);
     checked.map(|()| target)
 }
 
-/// Writes at most `left` bytes and hashes them.
 struct Hashed {
     file: std::fs::File,
     hash: Sha256,
@@ -139,7 +132,6 @@ fn unreachable(e: reqwest::Error) -> DevqError {
 }
 
 impl HttpClient {
-    /// From the `[client]` table: the URL, the token's file and an optional CA of its own.
     pub fn connect(config: &DevqConfig) -> Result<Self, DevqError> {
         let (url, source) =
             coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
@@ -147,7 +139,34 @@ impl HttpClient {
     }
 
     pub async fn connect_following(config: &DevqConfig) -> Result<Self, DevqError> {
-        Self::connect(config)
+        const PROBE: Duration = Duration::from_secs(5);
+        let home = Self::connect(config)?;
+        let Ok(Ok(pointer)) = tokio::time::timeout(PROBE, home.pointer()).await else {
+            return Ok(home);
+        };
+        let Some(moved) = pointer
+            .url
+            .filter(|moved| moved.trim_end_matches('/') != home.base.as_str().trim_end_matches('/'))
+        else {
+            return Ok(home);
+        };
+        let there = Self::to(config, &moved, "the published address", true);
+        match there {
+            Ok(there) if matches!(tokio::time::timeout(PROBE, there.workers()).await, Ok(Ok(_))) => {
+                eprintln!(
+                    "devq: the coordinator at {} says it moved to {moved}, so I am using that; to keep it, run: busfactory --devq config set client.url {moved}",
+                    home.base
+                );
+                Ok(there)
+            }
+            _ => {
+                eprintln!(
+                    "devq: the coordinator at {} says it moved to {moved}, but that address did not answer with a certificate from your CA and a token that works, so I am staying here",
+                    home.base
+                );
+                Ok(home)
+            }
+        }
     }
 
     fn to(
@@ -196,7 +215,6 @@ impl HttpClient {
         Self::json(self.http.get(url)).await
     }
 
-    /// `/v1/<segments>`, each segment encoded.
     fn call(&self, method: Method, segments: &[&str]) -> RequestBuilder {
         let mut url = self.base.clone();
         if let Ok(mut path) = url.path_segments_mut() {
@@ -205,7 +223,6 @@ impl HttpClient {
         self.http.request(method, url).bearer_auth(&self.token)
     }
 
-    /// Sends, and turns a refusal back into the coordinator's [`DevqError`].
     async fn send(request: RequestBuilder) -> Result<Response, DevqError> {
         let response = request.send().await.map_err(unreachable)?;
         let status = response.status();

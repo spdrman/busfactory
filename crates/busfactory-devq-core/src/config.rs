@@ -282,6 +282,36 @@ impl DevqConfig {
         Ok(config)
     }
 
+    pub fn with_client_setting(text: &str, key: &str, value: &str) -> Result<String, DevqError> {
+        let field = key
+            .strip_prefix("client.")
+            .filter(|field| ["url", "token_file", "ca_file"].contains(field))
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{key:?} is not a setting this command writes; use client.url, client.token_file or client.ca_file"
+                ))
+            })?;
+        let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+        if field == "url"
+            && !value.starts_with("https://")
+            && !loopback.iter().any(|l| value.starts_with(l))
+        {
+            return Err(invalid(format!(
+                "client.url {value:?} must be https, so your token is not sent in the clear"
+            )));
+        }
+        let mut table: toml::Table = toml::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        table
+            .entry("client")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("client is not a table".into()))?
+            .insert(field.into(), toml::Value::String(value.into()));
+        let written = toml::to_string(&table).map_err(|e| invalid(e.to_string()))?;
+        Self::parse(&written)?;
+        Ok(written)
+    }
+
     /// Reads the file, or the defaults when there is none.
     pub fn load(path: Option<&Path>) -> Result<Self, DevqError> {
         let Some(path) = path else {

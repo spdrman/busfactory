@@ -7,7 +7,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::outcome::exit;
+use busfactory_devq_core::{DevqError, ErrorCode};
 use busfactory_devq_core::{JobId, JobState, Priority};
 use clap::{Args, Parser, Subcommand};
 
@@ -198,6 +200,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> DevqCli {
     DevqCli::parse_from(std::iter::once(OsString::from("busfactory --devq")).chain(args))
 }
 
+fn invalid_write(path: &Path, e: std::io::Error) -> DevqError {
+    DevqError::new(
+        ErrorCode::InvalidConfig,
+        format!("cannot write {}: {e}", path.display()),
+    )
+}
+
 /// Says that `what` has no body in this build.
 pub fn not_built(what: &str) -> u8 {
     eprintln!("devq: {what} is not built yet");
@@ -215,7 +224,33 @@ pub fn run(cli: DevqCli) -> u8 {
                 exit::VALIDATION
             }
         },
-        Some(Action::Config(_)) => not_built("config set"),
+        Some(Action::Config(ConfigAction::Set { key, value })) => {
+            let path = busfactory_devq_core::config::discover(cli.config.as_deref())
+                .or_else(|| {
+                    let home = std::env::var_os("XDG_CONFIG_HOME")
+                        .map(PathBuf::from)
+                        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+                    Some(home.join("devq").join("config.toml"))
+                })
+                .unwrap_or_else(|| PathBuf::from("config.toml"));
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let written = DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
+                }
+                std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
+            });
+            match written {
+                Ok(()) => {
+                    println!("{key} is set in {}", path.display());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("devq: {}", e.message);
+                    exit::VALIDATION
+                }
+            }
+        }
         Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
     }
 }
