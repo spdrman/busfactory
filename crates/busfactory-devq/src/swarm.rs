@@ -19,12 +19,12 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    LogsOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState, LABEL_MANAGED, LABEL_POOL,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, ServiceObservation,
+    ServiceSpec, TaskState, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
@@ -48,6 +48,7 @@ pub struct SwarmBackend {
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
+    engines: HashMap<String, String>,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -235,11 +236,17 @@ impl SwarmBackend {
             doubtful: Mutex::default(),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
+            engines: HashMap::new(),
         }
     }
 
     pub fn with_manager_takes_jobs(mut self, takes: bool) -> Self {
         self.manager_takes_jobs = takes;
+        self
+    }
+
+    pub fn with_node_engines(mut self, engines: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.engines = engines.into_iter().collect();
         self
     }
 
@@ -863,6 +870,67 @@ impl Backend for SwarmBackend {
 
     /// Succeeds only once the manager has no task record left, which is when the container is
     /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
+    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+        let Some(host) = self.engines.get(worker) else {
+            return Err(BackendError::new(
+                BackendErrorKind::Rejected,
+                format!("pool.node_engines has no address for {worker}"),
+            ));
+        };
+        let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
+        let found = engine
+            .inspect_container(container, None)
+            .await
+            .map_err(unavailable("inspect the container"))?;
+        let labels = found.config.and_then(|c| c.labels);
+        if !self.ours(labels.as_ref()) {
+            return Err(BackendError::new(
+                BackendErrorKind::NotOwned,
+                format!("{container} is not this pool's container; it was left alone"),
+            ));
+        }
+        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+        engine
+            .remove_container(container, Some(options))
+            .await
+            .map_err(unavailable("remove the container"))
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        let docker = self.docker().await?;
+        let live: HashSet<String> = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?
+            .into_iter()
+            .filter_map(|s| s.id)
+            .collect();
+        let hostnames: HashMap<String, String> = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        Ok(self
+            .tasks(None)
+            .await?
+            .into_iter()
+            .filter(|t| self.ours(container_labels(t)) && on_a_node(t))
+            .filter(|t| !t.service_id.as_ref().is_some_and(|s| live.contains(s)))
+            .filter_map(|t| {
+                let service = container_labels(&t)?.get(LABEL_SERVICE)?.clone();
+                let node = t.node_id?;
+                let container = t.status?.container_status?.container_id?;
+                (!container.is_empty()).then(|| Leftover {
+                    service,
+                    worker: hostnames.get(&node).cloned().unwrap_or(node),
+                    container,
+                })
+            })
+            .collect())
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         if let Some(service) = self.service(name).await? {
             if !self.ours(labels_of(&service)) {

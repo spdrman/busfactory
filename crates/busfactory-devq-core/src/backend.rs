@@ -159,6 +159,13 @@ pub struct ServiceObservation {
     pub oom_killed: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub service: String,
+    pub worker: String,
+    pub container: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendErrorKind {
     /// The manager cannot be reached. Nothing may be placed, nothing is concluded.
@@ -209,4 +216,15 @@ pub trait Backend: Send + Sync {
 
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_container(&self, _worker: &str, _container: &str) -> Result<(), BackendError> {
+        Err(BackendError::new(
+            BackendErrorKind::Rejected,
+            "this backend cannot reach a node's engine",
+        ))
+    }
 }

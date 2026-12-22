@@ -839,6 +839,61 @@ impl Coordinator {
         Ok(CancelResponse { job_id: job, state })
     }
 
+    pub async fn cancel_force(
+        &self,
+        who: &Principal,
+        job: JobId,
+    ) -> Result<CancelResponse, DevqError> {
+        let record = owned(&lock(&self.db), who, job)?;
+        let status = record.job;
+        if status.state.is_terminal() || status.state == JobState::Queued {
+            return self.cancel(who, job);
+        }
+        let attempt = status.attempt.id;
+        {
+            let db = lock(&self.db);
+            self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
+        }
+        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
+        let stopped = self
+            .stop(&name, attempt, JobState::Cancelled, "cancelled on request", outcome)
+            .await;
+        if let Err(e) = stopped {
+            tracing::warn!(job = %job, error = %e, "settling a forced cancel the backend could not confirm");
+            for left in self.backend.leftovers().await.unwrap_or_default() {
+                if left.service != name {
+                    continue;
+                }
+                match self.backend.remove_container(&left.worker, &left.container).await {
+                    Ok(()) => tracing::info!(job = %job, worker = %left.worker, "removed the leftover container"),
+                    Err(e) => tracing::warn!(job = %job, worker = %left.worker, error = %e, "could not remove the leftover container"),
+                }
+            }
+            self.settle_cancel(&lock(&self.db), &status, &name)?;
+        }
+        self.wake.notify_one();
+        let state = owned(&lock(&self.db), who, job)?.job.state;
+        Ok(CancelResponse { job_id: job, state })
+    }
+
+    pub async fn release_cancel(&self, who: &Principal, job: JobId) -> Result<(), DevqError> {
+        let status = owned(&lock(&self.db), who, job)?.job;
+        if status.state != JobState::CancelRequested {
+            return Ok(());
+        }
+        self.backend.health().await.map_err(backend_error)?;
+        let name = service_name(&self.config.pool.name, job, status.attempt.number);
+        let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
+        let stopped = self
+            .stop(&name, status.attempt.id, JobState::Cancelled, "cancelled on request", outcome)
+            .await;
+        if stopped.is_err() {
+            self.settle_cancel(&lock(&self.db), &status, &name)?;
+        }
+        Ok(())
+    }
+
     pub fn retry(
         &self,
         who: &Principal,
@@ -898,6 +953,7 @@ impl Coordinator {
             job_id: job,
             attempt_id: attempt,
             attempt_number: number,
+            previous_attempt_id: status.attempt.id,
             previous_outcome_unknown: unknown,
         })
     }
@@ -1236,39 +1292,47 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
-    fn settle_cancel(&self, job: &JobStatus) -> Result<(), DevqError> {
+    fn settle_cancel(
+        &self,
+        db: &Connection,
+        job: &JobStatus,
+        name: &str,
+    ) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let ran = job.attempt.started_at_ms.is_some();
+        let check = job
+            .attempt
+            .worker_id
+            .as_deref()
+            .map(|worker| format!("; check worker {worker} for a leftover container of {name}"))
+            .unwrap_or_default();
         let (state, outcome, reason) = if ran {
+            let message = format!("the stop was not confirmed and the command had started{check}");
             (
                 JobState::OutcomeUnknown,
-                ended(
-                    OutcomeKind::Unknown,
-                    Some(ErrorCode::OutcomeUnknown),
-                    "the stop was not confirmed and the command had started",
-                ),
-                "cancelled, but the stop was not confirmed and the command had started",
+                ended(OutcomeKind::Unknown, Some(ErrorCode::OutcomeUnknown), &message),
+                message,
             )
         } else {
+            let message =
+                format!("cancelled; the stop was not confirmed and the command never started{check}");
             (
                 JobState::Cancelled,
-                ended(
-                    OutcomeKind::Cancelled,
-                    None,
-                    "cancelled; the stop was not confirmed and the command never started",
-                ),
-                "cancelled; the stop was not confirmed and the command never started",
+                ended(OutcomeKind::Cancelled, None, &message),
+                message,
             )
         };
-        let db = lock(&self.db);
         let change = Change {
-            reason: Some(reason),
+            reason: Some(&reason),
             outcome: Some(outcome),
             ..Change::default()
         };
-        self.advance(&db, attempt, state, change)?;
-        db.execute("UPDATE attempts SET gone = 1 WHERE id = ?1", [attempt.to_string()])
-            .map_err(internal)?;
+        self.advance(db, attempt, state, change)?;
+        db.execute(
+            "UPDATE attempts SET gone = 1 WHERE id = ?1",
+            [attempt.to_string()],
+        )
+        .map_err(internal)?;
         Ok(())
     }
 
@@ -1352,7 +1416,7 @@ impl Coordinator {
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
-            return self.settle_cancel(job);
+            return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
         // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.

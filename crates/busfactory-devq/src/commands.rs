@@ -381,8 +381,12 @@ async fn act(
                 waited = wait_many(client, &jobs, !any, limit) => waited.map(waited_out),
             };
         }
-        Action::Cancel { job } => {
-            let reply = client.cancel(job).await?;
+        Action::Cancel { job, force } => {
+            let reply = if force {
+                client.force_cancel(job).await?
+            } else {
+                client.cancel(job).await?
+            };
             if json {
                 say_json(&reply);
             } else {
