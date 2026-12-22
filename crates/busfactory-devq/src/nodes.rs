@@ -18,8 +18,15 @@ pub fn remove_from_config(config: &Path, name: &str) -> Result<bool, DevqError> 
 }
 
 pub fn record_removal(config: &DevqConfig, name: &str, dropped_from_expected: bool, now_ms: u64) -> Result<(), DevqError> {
-    let _ = (config, name, dropped_from_expected, now_ms);
-    unimplemented!()
+    let db = crate::store::open(&config.server.state_dir.join("journal.sqlite"), &config.pool.name)?;
+    crate::audit::record(
+        &db,
+        now_ms,
+        &crate::audit::current_actor(),
+        "node_remove",
+        name,
+        serde_json::json!({ "label_removed": true, "dropped_from_expected": dropped_from_expected }),
+    )
 }
 
 fn removed_file(state_dir: &Path) -> PathBuf {

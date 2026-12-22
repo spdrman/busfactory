@@ -79,13 +79,49 @@ pub async fn run_with(
 }
 
 pub fn audit_floor_ms(since: &str, now_ms: u64) -> Result<u64, DevqError> {
-    let _ = (since, now_ms);
-    unimplemented!()
+    let seconds = busfactory_devq_core::config::parse_duration_seconds(since)?;
+    Ok(now_ms.saturating_sub(seconds.saturating_mul(1000)))
 }
 
 pub fn audit_line(entry: &crate::audit::Entry) -> String {
-    let _ = entry;
-    unimplemented!()
+    format!(
+        "{}  {}  {}  {}  {}",
+        crate::audit::utc(entry.at_ms),
+        plain(&entry.actor),
+        plain(&entry.kind),
+        plain(&entry.subject),
+        plain(&entry.detail.to_string())
+    )
+}
+
+fn show_audit(since: &str, config_path: Option<&Path>, json: bool) -> u8 {
+    let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let journal = config.server.state_dir.join("journal.sqlite");
+        if !journal.is_file() {
+            return Err(DevqError::new(
+                ErrorCode::InvalidConfig,
+                format!("no journal at {}: run audit on the coordinator's host", journal.display()),
+            ));
+        }
+        let db = crate::store::open_reader(&journal)?;
+        crate::audit::since(&db, audit_floor_ms(since, now)?)
+    });
+    match done {
+        Ok(entries) => {
+            if json {
+                say_json(&entries);
+            } else {
+                for entry in &entries {
+                    say(&audit_line(entry));
+                }
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
 }
 
 fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
@@ -100,10 +136,17 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
             .block_on(swarm.drop_label(name))
             .map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
         crate::nodes::set_removed(&config.server.state_dir, name, true)?;
-        match &path {
-            Some(file) => crate::nodes::remove_from_config(file, name),
-            None => Ok(false),
+        let listed = match &path {
+            Some(file) => crate::nodes::remove_from_config(file, name)?,
+            None => false,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        if let Err(e) = crate::nodes::record_removal(&config, name, listed, now) {
+            eprintln!("devq: the removal could not be recorded in the audit: {}", plain(&e.message));
         }
+        Ok(listed)
     });
     match done {
         Ok(listed) => {
@@ -126,6 +169,9 @@ fn remove_node(name: &str, config_path: Option<&Path>, json: bool) -> u8 {
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
     if let Action::Node(crate::cli::NodeAction::Remove { name }) = &action {
         return remove_node(name, config, json);
+    }
+    if let Action::Audit { since } = &action {
+        return show_audit(since, config, json);
     }
     let outcome = DevqConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {

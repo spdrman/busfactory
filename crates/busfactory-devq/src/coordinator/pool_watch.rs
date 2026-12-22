@@ -20,11 +20,15 @@ impl Coordinator {
             match event {
                 NodeEvent::Out { hostname, reasons } => {
                     tracing::warn!(node = %hostname, why = %reasons.join("; "), "a node left the pool");
+                    self.audit("coordinator", "node_out", &hostname, serde_json::json!({ "why": reasons }));
                 }
                 NodeEvent::StillOut { hostname, reasons } => {
                     tracing::warn!(node = %hostname, why = %reasons.join("; "), "a node is still out of the pool");
                 }
-                NodeEvent::Back { hostname } => tracing::info!(node = %hostname, "a node is back in the pool"),
+                NodeEvent::Back { hostname } => {
+                    tracing::info!(node = %hostname, "a node is back in the pool");
+                    self.audit("coordinator", "node_back", &hostname, serde_json::json!({}));
+                }
             }
         }
         let state_dir = &self.config.server.state_dir;
@@ -47,7 +51,10 @@ impl Coordinator {
                 tried.insert(hostname.clone(), now);
             }
             match self.backend.restore_node_label(&hostname).await {
-                Ok(()) => tracing::warn!(node = %hostname, label = %self.config.pool.node_label, "put the node label back on an expected node that had lost it"),
+                Ok(()) => {
+                    tracing::warn!(node = %hostname, label = %self.config.pool.node_label, "put the node label back on an expected node that had lost it");
+                    self.audit("coordinator", "label_restore", &hostname, serde_json::json!({ "label": self.config.pool.node_label }));
+                }
                 Err(e) => tracing::warn!(node = %hostname, error = %e, "could not put the node label back"),
             }
         }

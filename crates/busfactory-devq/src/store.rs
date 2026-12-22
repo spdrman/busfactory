@@ -83,6 +83,16 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
+", "
+    CREATE TABLE audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at_ms INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        detail TEXT NOT NULL
+    );
+    CREATE INDEX audit_at ON audit (at_ms);
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.

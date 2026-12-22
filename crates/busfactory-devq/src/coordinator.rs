@@ -37,6 +37,8 @@ use busfactory_devq_core::{
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
 
+use sha2::Digest;
+use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
@@ -253,6 +255,17 @@ impl Coordinator {
         {
             let _ = std::fs::remove_file(left.path());
         }
+        let config_hash = sha2::Sha256::digest(serde_json::to_string(&config).unwrap_or_default())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let host = std::env::var("HOSTNAME")
+            .ok()
+            .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_owned()))
+            .unwrap_or_else(|| "unknown".into());
+        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name, &host) {
+            tracing::warn!(error = %e, "could not record the start in the audit");
+        }
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -316,8 +329,15 @@ impl Coordinator {
     }
 
     pub fn record_stop(&self, signal: &str) {
-        let _ = signal;
-        unimplemented!()
+        if let Err(e) = audit::record_stop(&lock(&self.db), self.clock.now_ms(), signal) {
+            tracing::warn!(error = %e, "could not record the stop in the audit");
+        }
+    }
+
+    pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
+        if let Err(e) = audit::record(&lock(&self.db), self.clock.now_ms(), actor, kind, subject, detail) {
+            tracing::warn!(error = %e, kind, "could not record in the audit");
+        }
     }
 
     pub fn config(&self) -> &DevqConfig {
@@ -1036,6 +1056,7 @@ impl Coordinator {
             return self.cancel(who, job);
         }
         let attempt = status.attempt.id;
+        self.audit(&who.name, "cancel_force", &job.to_string(), serde_json::json!({ "state": status.state.as_str() }));
         {
             let db = lock(&self.db);
             self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
@@ -1134,6 +1155,16 @@ impl Coordinator {
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
+        if let Err(e) = audit::record(
+            &db,
+            self.clock.now_ms(),
+            &who.name,
+            "retry",
+            &job.to_string(),
+            serde_json::json!({ "attempt": number, "acknowledged_unknown": unknown }),
+        ) {
+            tracing::warn!(error = %e, "could not record the retry in the audit");
+        }
         drop(db);
         self.touch(job);
         self.wake.notify_one();
