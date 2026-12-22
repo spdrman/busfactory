@@ -64,6 +64,13 @@ fn status_code(e: &Error) -> Option<u16> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub service: String,
+    pub worker: String,
+    pub container: String,
+}
+
 fn labels_of(service: &Service) -> Option<&HashMap<String, String>> {
     service.spec.as_ref()?.labels.as_ref()
 }
@@ -266,6 +273,10 @@ impl SwarmBackend {
                     == Some(name)
         });
         Ok(tasks)
+    }
+
+    pub async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(Vec::new())
     }
 
     async fn ready_nodes(&self) -> Result<HashSet<String>, BackendError> {
