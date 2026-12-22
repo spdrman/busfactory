@@ -55,3 +55,14 @@ fn fix_of_a_check_that_is_fine_or_unknown_changes_nothing_674() {
     let (out, _) = doctor(&["--fix", "no-such-check"]);
     assert_ne!(out.status.code(), Some(0));
 }
+
+#[test]
+fn fix_with_json_prints_a_json_result_674() {
+    let (out, _) = doctor(&["--fix", "coordinator"]);
+    let result: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
+    assert_eq!(result["id"], "coordinator");
+    assert_eq!(result["applied"], false);
+    assert!(result["fix"].as_str().is_some_and(|f| f.contains("busfactory --devq")), "{result}");
+    assert_ne!(out.status.code(), Some(0));
+}

@@ -883,6 +883,28 @@ mod tests {
     }
 
     #[test]
+    fn checks_carry_the_final_ids_named_in_the_issue_674() {
+        let cases = [
+            ("journal disk", "journal-slow"),
+            ("guard without label", "label-drift"),
+            ("load report", "no-load-report"),
+            ("control node", "control-eligible"),
+            ("last start", "restart-unexplained"),
+            ("roster", "roster-config-diff"),
+        ];
+        for (name, id) in cases {
+            let c = check(name, Verdict::Warn, "x");
+            assert_eq!(c.id, id, "{name}");
+            assert!(!c.fix.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_manager_guard_fix_does_not_tell_people_to_let_the_manager_take_jobs_674() {
+        assert!(!fix_text("manager-guard").contains("manager_takes_jobs"));
+    }
+
+    #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
         let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
