@@ -8,7 +8,7 @@ use busfactory_core::text::strip_ansi;
 use busfactory_core::{KeyCode, KeyEvent};
 use busfactory_devq_core::api::ArtifactInfo;
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::resources::{format_bytes, format_cpu};
+use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory};
 use busfactory_devq_core::{AttemptId, DevqError, JobId, JobState, JobStatus};
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
@@ -341,7 +341,7 @@ fn facts(buf: &mut Buffer, body: &mut Lines, s: &JobStatus, worker: &str, now: u
         &format!(
             "{} cpu {}  image {}  project {}",
             format_cpu(r.resources.nano_cpus),
-            format_bytes(r.resources.memory_bytes),
+            format_memory(r.resources.memory_bytes),
             clean(&r.image, 40),
             clean(r.project.as_deref().unwrap_or("-"), 40),
         ),
