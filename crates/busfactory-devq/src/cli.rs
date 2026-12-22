@@ -159,6 +159,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// A label the worker must carry (repeatable)
+    #[arg(long = "require", value_name = "LABEL")]
+    pub requires: Vec<String>,
     /// Save files matching this glob (repeatable)
     #[arg(long = "artifact", value_name = "GLOB")]
     pub artifacts: Vec<String>,

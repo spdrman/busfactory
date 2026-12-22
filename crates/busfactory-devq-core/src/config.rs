@@ -3,7 +3,7 @@
 //! Precedence: command line flags, then the file `DEVQ_CONFIG` names, then the file in the user's
 //! config directory, then the built-in defaults. A flag overrides the one value it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,13 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub nodes: BTreeMap<String, Node>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -199,6 +206,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -246,6 +255,7 @@ pub struct JobSpec {
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
+    pub requires: Vec<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -433,7 +443,28 @@ impl DevqConfig {
                 )));
             }
         }
+        let declared: BTreeSet<&str> = self
+            .nodes
+            .values()
+            .flat_map(|n| n.labels.iter().map(String::as_str))
+            .collect();
+        for (name, node) in &self.nodes {
+            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+        }
         for (name, profile) in &self.profiles {
+            if let Some(label) = profile
+                .requires
+                .iter()
+                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                )));
+            }
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
@@ -485,6 +516,7 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                requires: Vec::new(),
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -607,6 +639,13 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            requires: spec
+                .requires
+                .into_iter()
+                .chain(profile.iter().flat_map(|p| p.requires.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

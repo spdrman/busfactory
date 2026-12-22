@@ -762,6 +762,10 @@ impl Coordinator {
         }
     }
 
+    async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        Ok(self.with_loads(self.backend.workers().await?))
+    }
+
     pub async fn pool_status(&self) -> PoolStatus {
         let reply = self.workers().await;
         let now = self.clock.now_ms();
@@ -792,6 +796,12 @@ impl Coordinator {
                 .load
                 .as_ref()
                 .and_then(|load| self.config.pool.holds_back(load));
+            let declared = self
+                .config
+                .nodes
+                .get(&worker.hostname)
+                .or_else(|| self.config.nodes.get(&worker.id));
+            worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
         }
         workers
     }
@@ -801,9 +811,8 @@ impl Coordinator {
         let last_pass = seen.iter().map(|w| w.observed_at_ms).max();
         let (workers, backend_error, now) = match last_pass {
             Some(at) => (seen, lock(&self.backend_error).clone(), at),
-            None => match self.backend.workers().await {
+            None => match self.pool_workers().await {
                 Ok(workers) => {
-                    let workers = self.with_loads(workers);
                     *lock(&self.seen_workers) = workers.clone();
                     if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
                         tracing::warn!(error = %e, "could not journal the nodes");
@@ -930,7 +939,7 @@ impl Coordinator {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
         }
-        let workers = self.with_loads(self.backend.workers().await.map_err(backend_error)?);
+        let workers = self.pool_workers().await.map_err(backend_error)?;
         *lock(&self.seen_workers) = workers.clone();
         self.watch_membership().await;
         let outstanding: Vec<JobState> = JobState::ALL
@@ -1543,6 +1552,8 @@ impl Coordinator {
     async fn dispatch(&self, workers: &[WorkerInfo]) -> Result<(), DevqError> {
         struct Node {
             id: String,
+            name: String,
+            labels: Vec<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -1622,6 +1633,8 @@ impl Coordinator {
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
                     id: w.id.clone(),
+                    name: w.hostname.clone(),
+                    labels: w.labels.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -1645,11 +1658,14 @@ impl Coordinator {
             }
             let want = job.request.reservation();
             let platform = job.request.platform;
+            let requires = &job.request.requires;
+            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| carries(n))
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| {
                     n.barrier
@@ -1665,7 +1681,7 @@ impl Coordinator {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform || !want.fits(&n.total) {
+                            if n.platform != platform || !carries(n) || !want.fits(&n.total) {
                                 return None;
                             }
                             let mut held = n.held.clone();
@@ -1689,6 +1705,16 @@ impl Coordinator {
                 waiting += 1;
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a worker");
+                for n in nodes.iter().filter(|n| n.platform == platform) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
@@ -1874,8 +1900,21 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
-    if eligible.any(|w| w.could_fit(&request.reservation(), request.platform)) {
+    let eligible: Vec<&WorkerInfo> = eligible.collect();
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires))
+    {
         return None;
+    }
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.reservation(), request.platform, &[]))
+    {
+        return Some(format!(
+            "no eligible worker carries every label the job requires: {}",
+            request.requires.join(", ")
+        ));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",
