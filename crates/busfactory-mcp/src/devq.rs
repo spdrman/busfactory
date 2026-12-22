@@ -80,6 +80,7 @@ fn input_schema(tool: &str) -> Value {
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
                 "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the job waits for a worker with that many free." },
+                "retries": { "type": "integer", "minimum": 0, "maximum": 5, "default": 0, "description": "How many times the pool may run the job again by itself when the pool, not the command, ended it. The pool refuses more than its limit." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
             }),
@@ -394,6 +395,7 @@ async fn answer(
                     "priority",
                     "requires",
                     "gpus",
+                    "retries",
                     "artifacts",
                     "required_artifacts",
                     "idempotency_key",
@@ -441,6 +443,14 @@ async fn answer(
                         .as_u64()
                         .and_then(|n| u32::try_from(n).ok())
                         .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
+                },
+                retries: match m.get("retries") {
+                    None => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or_else(|| bad(format!("{name}: retries must be a whole number")))?,
+                    ),
                 },
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,

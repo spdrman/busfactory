@@ -83,6 +83,10 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN freed_bytes INTEGER;
+", "
+    ALTER TABLE attempts ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
+    ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.

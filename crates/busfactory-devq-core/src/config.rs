@@ -263,6 +263,8 @@ pub struct Limits {
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
     pub disk_floor_bytes: String,
+    pub max_auto_retries: u32,
+    pub max_auto_retries_per_hour: u32,
 }
 
 impl Default for Limits {
@@ -286,6 +288,8 @@ impl Default for Limits {
             max_disk: None,
             disk_floor_percent: 10,
             disk_floor_bytes: "20GiB".into(),
+            max_auto_retries: 2,
+            max_auto_retries_per_hour: 20,
         }
     }
 }
@@ -309,6 +313,8 @@ pub struct Profile {
     pub requires: Vec<String>,
     #[serde(default)]
     pub gpus: u32,
+    #[serde(default)]
+    pub retries: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -376,6 +382,8 @@ pub struct JobSpec {
     pub priority: Priority,
     pub requires: Vec<String>,
     pub gpus: u32,
+    pub retries: Option<u32>,
+    pub retry_on_timeout: bool,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -666,6 +674,9 @@ impl DevqConfig {
                 "limits: timeouts and max_concurrent_staging must be at least 1".into(),
             ));
         }
+        if self.limits.max_auto_retries > 5 {
+            return Err(invalid("limits.max_auto_retries cannot be above 5".into()));
+        }
         if self.limits.report_retry_seconds == 0
             || self.limits.report_grace_seconds < self.limits.report_retry_seconds
         {
@@ -778,6 +789,7 @@ impl DevqConfig {
                 caches: Vec::new(),
                 requires: Vec::new(),
                 gpus: 0,
+                retries: 0,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -915,6 +927,10 @@ impl DevqConfig {
                 .into_iter()
                 .collect(),
             gpus: spec.gpus.max(profile.as_ref().map_or(0, |p| p.gpus)),
+            retries: spec
+                .retries
+                .unwrap_or_else(|| profile.as_ref().map_or(0, |p| p.retries)),
+            retry_on_timeout: spec.retry_on_timeout,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -979,6 +995,15 @@ impl DevqConfig {
             ));
         }
         request.resources.check_cap(&self.cap()?)?;
+        if request.retries > self.limits.max_auto_retries {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "retries {} is over this pool's limit of {} (limits.max_auto_retries)",
+                    request.retries, self.limits.max_auto_retries
+                ),
+            ));
+        }
         if let (Some(disk), Some(max)) = (request.disk_bytes, &self.limits.max_disk) {
             let max = parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
             if disk > max {

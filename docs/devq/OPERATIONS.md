@@ -29,7 +29,7 @@ On a machine that also does other work, treat all of this as best effort. Swarm 
 | cancel while the worker is unreachable | stays `cancel_requested`: the container may well still be running | wait for the worker |
 | a finished service that won't go | tried again each pass; other jobs carry on | look at the manager's log |
 
-devq never runs anything twice by itself. A retry is always somebody asking, and an unknown outcome has to be acknowledged.
+devq never runs a command twice unless the job asked for retries (`--retries N`, at most `limits.max_auto_retries`, default 2, never above 5), and never after an unknown outcome. Only `infrastructure_failed` is retried by itself, and `timed_out` only with `--retry-on timed_out`; `failed` and `cancelled` never are. Each retry waits 30 s, 60 s, 120 s (with jitter), prefers another node, and the pool retries at most `limits.max_auto_retries_per_hour` times an hour (default 20), holding the rest as `queued` with the reason in `status`. A manual `retry` does not count against the automatic budget, and a job stops at 50 attempts.
 
 ## Security boundary
 

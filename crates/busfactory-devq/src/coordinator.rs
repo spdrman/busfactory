@@ -53,6 +53,8 @@ mod runner;
 const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
+const AUTO_RETRY_BASE_MS: i64 = 30_000;
+const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
 
 
@@ -486,8 +488,89 @@ impl Coordinator {
                 r.get(0)
             })
             .map_err(internal)?;
+        if moves && matches!(next, JobState::InfrastructureFailed | JobState::TimedOut) {
+            self.retry_automatically(db, &id, next)?;
+        }
         self.touch(job.parse::<JobId>()?);
         Ok(moves)
+    }
+
+    fn retry_automatically(
+        &self,
+        db: &Connection,
+        attempt: &str,
+        ended: JobState,
+    ) -> Result<(), DevqError> {
+        let (job, number, worker, request): (String, u32, Option<String>, String) = db
+            .query_row(
+                "SELECT a.job_id, a.number, a.worker_id, j.request
+                 FROM attempts a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?1",
+                [attempt],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(internal)?;
+        let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+        if ended == JobState::TimedOut && !request.retry_on_timeout {
+            return Ok(());
+        }
+        let limits = &self.config.limits;
+        let budget = request.retries.min(limits.max_auto_retries);
+        let used: u32 = db
+            .query_row(
+                "SELECT COUNT(*) FROM attempts WHERE job_id = ?1 AND auto = 1",
+                [&job],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if used >= budget || number >= MAX_ATTEMPTS {
+            return Ok(());
+        }
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
+            if !snapshot_known(db, digest)? {
+                return Ok(());
+            }
+        }
+        let now = int(self.clock.now_ms());
+        let delay = AUTO_RETRY_BASE_MS << used.min(10);
+        let jitter = attempt.bytes().map(i64::from).sum::<i64>() % (delay / 5);
+        let mut not_before = now + delay + jitter;
+        let mut reason = format!(
+            "attempt {} of {}, an automatic retry after {}",
+            number + 1,
+            budget + 1,
+            ended.as_str()
+        );
+        let mut recent: Vec<i64> = db
+            .prepare("SELECT created_ms FROM attempts WHERE auto = 1 AND created_ms > ?1 ORDER BY created_ms")
+            .map_err(internal)?
+            .query_map([now - AUTO_RETRY_WINDOW_MS], |r| r.get(0))
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?;
+        let per_hour = limits.max_auto_retries_per_hour as usize;
+        if recent.len() >= per_hour {
+            recent.reverse();
+            let frees = recent
+                .get(per_hour.saturating_sub(1))
+                .map_or(now, |oldest| oldest + AUTO_RETRY_WINDOW_MS);
+            not_before = not_before.max(frees);
+            reason.push_str(&format!(
+                "; held back by the pool's limit of {per_hour} automatic retries an hour (limits.max_auto_retries_per_hour)"
+            ));
+        }
+        let next = self.insert_attempt(db, job.parse()?, number + 1)?;
+        db.execute(
+            "UPDATE attempts SET auto = 1, not_before_ms = ?2, avoid_worker = ?3, reason = ?4 WHERE id = ?1",
+            params![next.to_string(), not_before, worker, reason],
+        )
+        .map_err(internal)?;
+        db.execute(
+            "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+            [&job, &next.to_string()],
+        )
+        .map_err(internal)?;
+        self.wake.notify_one();
+        Ok(())
     }
 
     fn insert_attempt(
@@ -2324,6 +2407,16 @@ impl Coordinator {
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
+            let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
+                .query_row(
+                    "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
+                    [job.attempt.id.to_string()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(internal)?;
+            if not_before.is_some_and(|until| until > int(now)) {
+                continue;
+            }
             if let Some(message) = never_fits(workers, &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
@@ -2354,7 +2447,11 @@ impl Coordinator {
                 })
                 .min_by_key(|(_, n)| {
                     let left = minus(n.free, want);
-                    (left.nano_cpus, left.memory_bytes)
+                    (
+                        avoid.as_deref() == Some(n.id.as_str()),
+                        left.nano_cpus,
+                        left.memory_bytes,
+                    )
                 })
                 .map(|(i, _)| i);
             let Some(i) = chosen else {
