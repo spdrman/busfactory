@@ -11,6 +11,7 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 * `status` on a queued job says where it is, e.g. `number 3 in the queue, waiting for room on a worker`. `pending_capacity` should only show for a moment, when Swarm and devq disagree about a node. `unschedulable` means no eligible node could ever hold it.
 * A worker carries labels from the pool config (`[nodes.<hostname>] labels = ["gpu", "fast-disk"]`, keyed by the node's hostname or id), and a job asks for them with `--require gpu` (repeatable), `requires = ["gpu"]` in a profile, or `requires` in `devq_submit`. It only goes to a worker that has every label, and it's `unschedulable` when no eligible worker does. While it waits, `status` says which worker lacks which label (`; plain lacks gpu`). Labels are lower case names, and a profile that requires one no node declares fails when the config loads.
 * A job that hasn't started within `limits.queue_timeout_seconds` (4 hours) ends `timed_out`.
+* A cancel whose stop the manager still hasn't confirmed after `limits.cancel_confirm_seconds` (2 minutes) settles on its own: `cancelled` if the command never started, `outcome_unknown` if it had. The attempt is then no longer followed, and the log says so once.
 * devq never reruns a job by itself, and never runs one on the client.
 
 ## Limits

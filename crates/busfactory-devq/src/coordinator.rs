@@ -57,6 +57,7 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    warned: Mutex<HashMap<String, String>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     reader: Mutex<Connection>,
     /// What job tokens are made from; see [`runner`].
@@ -246,6 +247,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            warned: Mutex::default(),
             loads: Mutex::default(),
             reader: Mutex::new(reader),
             expiring: Default::default(),
@@ -911,16 +913,7 @@ impl Coordinator {
     }
 
     async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
-        let mut workers = self.with_loads(self.backend.workers().await?);
-        for w in &mut workers {
-            let declared = self
-                .config
-                .nodes
-                .get(&w.hostname)
-                .or_else(|| self.config.nodes.get(&w.id));
-            w.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
-        }
-        Ok(workers)
+        Ok(self.with_loads(self.backend.workers().await?))
     }
 
     pub async fn pool_status(&self) -> PoolStatus {
@@ -937,7 +930,6 @@ impl Coordinator {
         status
     }
 
-    /// What the backend says now, else the last list it gave, marked unhealthy.
     pub fn report_load(&self, node: &str, load: NodeLoad) {
         lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
     }
@@ -954,22 +946,32 @@ impl Coordinator {
                 .load
                 .as_ref()
                 .and_then(|load| self.config.pool.holds_back(load));
+            let declared = self
+                .config
+                .nodes
+                .get(&worker.hostname)
+                .or_else(|| self.config.nodes.get(&worker.id));
+            worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
         }
         workers
     }
 
     pub async fn workers(&self) -> WorkersResponse {
-        let (workers, backend_error) = match self.pool_workers().await {
-            Ok(workers) => {
-                *lock(&self.seen_workers) = workers.clone();
-                if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
-                    tracing::warn!(error = %e, "could not journal the nodes");
+        let seen = lock(&self.seen_workers).clone();
+        let last_pass = seen.iter().map(|w| w.observed_at_ms).max();
+        let (workers, backend_error, now) = match last_pass {
+            Some(at) => (seen, lock(&self.backend_error).clone(), at),
+            None => match self.pool_workers().await {
+                Ok(workers) => {
+                    *lock(&self.seen_workers) = workers.clone();
+                    if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
+                        tracing::warn!(error = %e, "could not journal the nodes");
+                    }
+                    (workers, None, self.clock.now_ms())
                 }
-                (workers, None)
-            }
-            Err(e) => (lock(&self.seen_workers).clone(), Some(e.message)),
+                Err(e) => (seen, Some(e.message), self.clock.now_ms()),
+            },
         };
-        let now = self.clock.now_ms();
         let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
         WorkersResponse {
             workers,
@@ -980,6 +982,14 @@ impl Coordinator {
             pool_now,
             pool_peak_24h,
         }
+    }
+
+    fn news(&self, key: &str, text: &str) -> bool {
+        lock(&self.warned).insert(key.to_string(), text.to_string()).as_deref() != Some(text)
+    }
+
+    fn settled(&self, key: &str) {
+        lock(&self.warned).remove(key);
     }
 
     /// Checks an uploaded snapshot against its digest, the limits and every file's hash, then
@@ -1052,7 +1062,10 @@ impl Coordinator {
             }
             *last = Some(now);
         }
-        self.workers().await;
+        let workers = lock(&self.seen_workers).clone();
+        if let Err(e) = self.observe_nodes(&workers, now) {
+            tracing::warn!(error = %e, "could not journal the nodes");
+        }
     }
 
     async fn pass(&self) -> Result<(), DevqError> {
@@ -1076,9 +1089,8 @@ impl Coordinator {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
         }
-        if let Ok(workers) = self.backend.workers().await {
-            *lock(&self.seen_workers) = workers;
-        }
+        let workers = self.pool_workers().await.map_err(backend_error)?;
+        *lock(&self.seen_workers) = workers.clone();
         self.watch_membership().await;
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
@@ -1086,8 +1098,13 @@ impl Coordinator {
             .collect();
         let records = store::in_states(&lock(&self.db), &outstanding)?;
         for record in records {
-            if let Err(e) = self.follow(&record).await {
-                tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+            let key = record.job.id.to_string();
+            match self.follow(&record, &workers).await {
+                Ok(()) => self.settled(&key),
+                Err(e) if self.news(&key, &e.message) => {
+                    tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                }
+                Err(_) => {}
             }
         }
         for name in expired {
@@ -1098,14 +1115,19 @@ impl Coordinator {
                 }
             }
             // Its secrets, if an earlier removal left any.
-            if let Err(e) = self.backend.remove(&name).await {
-                self.removal_failures.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
+            match self.backend.remove(&name).await {
+                Ok(()) => self.settled(&name),
+                Err(e) => {
+                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
+                    if self.news(&name, &e.message) {
+                        tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
+                    }
+                }
             }
         }
         self.sweep().await?;
         self.watch_output().await;
-        self.dispatch().await
+        self.dispatch(&workers).await
     }
 
     fn queue_expired(&self, job: &JobStatus) -> bool {
@@ -1214,6 +1236,42 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
+    fn settle_cancel(&self, job: &JobStatus) -> Result<(), DevqError> {
+        let attempt = job.attempt.id;
+        let ran = job.attempt.started_at_ms.is_some();
+        let (state, outcome, reason) = if ran {
+            (
+                JobState::OutcomeUnknown,
+                ended(
+                    OutcomeKind::Unknown,
+                    Some(ErrorCode::OutcomeUnknown),
+                    "the stop was not confirmed and the command had started",
+                ),
+                "cancelled, but the stop was not confirmed and the command had started",
+            )
+        } else {
+            (
+                JobState::Cancelled,
+                ended(
+                    OutcomeKind::Cancelled,
+                    None,
+                    "cancelled; the stop was not confirmed and the command never started",
+                ),
+                "cancelled; the stop was not confirmed and the command never started",
+            )
+        };
+        let db = lock(&self.db);
+        let change = Change {
+            reason: Some(reason),
+            outcome: Some(outcome),
+            ..Change::default()
+        };
+        self.advance(&db, attempt, state, change)?;
+        db.execute("UPDATE attempts SET gone = 1 WHERE id = ?1", [attempt.to_string()])
+            .map_err(internal)?;
+        Ok(())
+    }
+
     /// Stops a service that never started in time, such as one whose image pull hangs. The attempt
     /// is remembered until the stop is confirmed, which can take several passes.
     async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
@@ -1231,7 +1289,7 @@ impl Coordinator {
     }
 
     /// Brings one outstanding attempt up to date with the backend.
-    async fn follow(&self, record: &Record) -> Result<(), DevqError> {
+    async fn follow(&self, record: &Record, workers: &[WorkerInfo]) -> Result<(), DevqError> {
         let job = &record.job;
         let attempt = job.attempt.id;
         let name = service_name(&self.config.pool.name, job.id, job.attempt.number);
@@ -1272,7 +1330,7 @@ impl Coordinator {
         // A command that ended before the stop arrived keeps its result.
         if state == JobState::CancelRequested && !finished && !command_ended {
             let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
-            return self
+            let stopped = self
                 .stop(
                     &name,
                     attempt,
@@ -1281,6 +1339,20 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
+            let Err(e) = stopped else {
+                return Ok(());
+            };
+            let asked = store::entered_ms(
+                &lock(&self.db),
+                &attempt.to_string(),
+                JobState::CancelRequested,
+            )?;
+            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                return Err(e);
+            }
+            tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
+            return self.settle_cancel(job);
         }
 
         // Asked to stop and not confirmed: whatever the record reads now is the removal's doing.
@@ -1357,8 +1429,7 @@ impl Coordinator {
                 return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                let workers = self.pool_workers().await.map_err(backend_error)?;
-                if let Some(message) = never_fits(&workers, &job.request) {
+                if let Some(message) = never_fits(workers, &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
                         Some(ErrorCode::Unschedulable),
@@ -1505,16 +1576,21 @@ impl Coordinator {
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                if let Err(e) = self.backend.remove(&seen.name).await {
-                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
-                    tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                match self.backend.remove(&seen.name).await {
+                    Ok(()) => self.settled(&seen.name),
+                    Err(e) => {
+                        self.removal_failures.fetch_add(1, Ordering::Relaxed);
+                        if self.news(&seen.name, &e.message) {
+                            tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                        }
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    async fn dispatch(&self) -> Result<(), DevqError> {
+    async fn dispatch(&self, workers: &[WorkerInfo]) -> Result<(), DevqError> {
         struct Node {
             id: String,
             name: String,
@@ -1547,8 +1623,6 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let workers = self.pool_workers().await.map_err(backend_error)?;
-        *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
         let grace = self.runner_grace_seconds();
@@ -1609,7 +1683,7 @@ impl Coordinator {
         let mut outstanding = placed.len();
         let mut waiting = 0;
         for Record { job, .. } in queued {
-            if let Some(message) = never_fits(&workers, &job.request) {
+            if let Some(message) = never_fits(workers, &job.request) {
                 let outcome = ended(
                     OutcomeKind::Unschedulable,
                     Some(ErrorCode::Unschedulable),

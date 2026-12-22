@@ -163,6 +163,7 @@ pub struct Limits {
     pub max_log_per_job: String,
     pub max_artifacts_per_job: String,
     pub queue_timeout_seconds: u64,
+    pub cancel_confirm_seconds: u64,
     pub max_execution_timeout_seconds: u64,
     pub max_concurrent_staging: u32,
     pub retention_days: u32,
@@ -179,6 +180,7 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
+            cancel_confirm_seconds: 120,
             max_execution_timeout_seconds: 86_400,
             max_concurrent_staging: 4,
             retention_days: 7,
@@ -414,6 +416,7 @@ impl DevqConfig {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
         if self.limits.queue_timeout_seconds == 0
+            || self.limits.cancel_confirm_seconds == 0
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0

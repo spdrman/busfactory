@@ -27,6 +27,9 @@ struct State {
     unavailable: bool,
     next_create: Option<BackendErrorKind>,
     creates: usize,
+    stuck: Vec<String>,
+    removals: usize,
+    stalled: bool,
     removals_fail: bool,
 }
 
@@ -185,6 +188,32 @@ impl FakeBackend {
         self.lock().unavailable = unavailable;
     }
 
+    pub fn set_stalled(&self, stalled: bool) {
+        self.lock().stalled = stalled;
+    }
+
+    pub fn stick_removal(&self, name: &str) {
+        self.lock().stuck.push(name.to_string());
+    }
+
+    pub fn unstick_removal(&self, name: &str) {
+        self.lock().stuck.retain(|n| n != name);
+    }
+
+    pub fn removals(&self) -> usize {
+        self.lock().removals
+    }
+
+    pub fn has_service(&self, name: &str) -> bool {
+        self.lock().services.contains_key(name)
+    }
+
+    async fn stall(&self) {
+        if self.lock().stalled {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// The next `create` returns this error. With `Ambiguous` the service is created anyway,
     /// which is the lost-response case.
     pub fn fail_next_create(&self, kind: BackendErrorKind) {
@@ -246,6 +275,7 @@ impl Backend for FakeBackend {
     }
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        self.stall().await;
         let state = self.up()?;
         let now = self.clock.now_ms();
         Ok(state
@@ -324,10 +354,17 @@ impl Backend for FakeBackend {
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         let mut state = self.up()?;
+        state.removals += 1;
         if state.removals_fail {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
                 "fake removal is stuck",
+            ));
+        }
+        if state.stuck.iter().any(|n| n == name) {
+            return Err(BackendError::new(
+                BackendErrorKind::Ambiguous,
+                format!("{name} is removed but its task is not confirmed stopped"),
             ));
         }
         state.services.remove(name);
