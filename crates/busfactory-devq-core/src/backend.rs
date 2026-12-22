@@ -214,8 +214,6 @@ pub trait Backend: Send + Sync {
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
 
-    /// Gets the pinned image onto the worker ahead of the first job that needs it. The first call
-    /// starts it and every later one says how it is going, until `Pulled` or `Failed`.
     async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
         Ok(Pull::Pulled)
     }
