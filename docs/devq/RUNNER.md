@@ -97,7 +97,8 @@ and a 10G `SCCACHE_CACHE_SIZE`. A name the pool doesn't know is a config error.
 The coordinator names each volume after the pool, the principal and the cache, so one person's jobs never
 read what another's wrote, and Swarm makes each volume on the node the job lands on. Volumes carry the
 `devq.managed`, `devq.pool` and `devq.cache` labels for the disk budget and cleanup work. When `sccache` is on, the
-report's `cache` object gives `hits` and `misses` from `sccache --show-stats`, taken before the
+report's `cache` object gives `hits` and `misses` plus `compile_ms`, `cache_read_ms` and `cache_write_ms` (time
+spent compiling the misses, reading hits and writing entries) from `sccache --show-stats`, taken before the
 command's process group is cleaned up.
 
 ## Limits for now

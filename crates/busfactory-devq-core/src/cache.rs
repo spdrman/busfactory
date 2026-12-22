@@ -16,10 +16,13 @@ pub struct CacheMount {
     pub target: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CacheReport {
     pub hits: u64,
     pub misses: u64,
+    pub compile_ms: u64,
+    pub cache_read_ms: u64,
+    pub cache_write_ms: u64,
 }
 
 impl CacheReport {
@@ -90,8 +93,18 @@ pub fn parse_sccache_stats(json: &str) -> Option<CacheReport> {
         let counts = stats.get(key)?.get("counts")?.as_object()?;
         Some(counts.values().filter_map(serde_json::Value::as_u64).sum())
     };
+    let millis = |key: &str| -> u64 {
+        let Some(duration) = stats.get(key) else {
+            return 0;
+        };
+        let part = |name: &str| duration.get(name).and_then(serde_json::Value::as_u64);
+        part("secs").unwrap_or(0) * 1000 + part("nanos").unwrap_or(0) / 1_000_000
+    };
     Some(CacheReport {
         hits: total("cache_hits")?,
         misses: total("cache_misses")?,
+        compile_ms: millis("compiler_write_duration"),
+        cache_read_ms: millis("cache_read_hit_duration"),
+        cache_write_ms: millis("cache_write_duration"),
     })
 }

@@ -156,7 +156,11 @@ fn a_stats_blob_without_durations_reports_zero_time_not_nothing() {
     let json = r#"{"cache_hits":{"counts":{"Rust":1}},"cache_misses":{"counts":{}}}"#;
     let report = parse_sccache_stats(json).unwrap();
     assert_eq!(
-        (report.compile_ms, report.cache_read_ms, report.cache_write_ms),
+        (
+            report.compile_ms,
+            report.cache_read_ms,
+            report.cache_write_ms
+        ),
         (0, 0, 0)
     );
 }
