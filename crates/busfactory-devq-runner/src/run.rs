@@ -313,7 +313,9 @@ pub async fn attempt() -> Result<u8, String> {
             mid_line,
         )
         .await;
-    let _ = std::fs::remove_dir_all(&dir);
+    if std::env::var_os("DEVQ_WORK_OWNED").is_none() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     if let Err(error) = delivered {
         let spooled = std::env::var_os("DEVQ_SPOOL_DIR").map(|spool_dir| {
             crate::spool::write(
@@ -464,6 +466,7 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
     command
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
+        .env("CARGO_TARGET_DIR", dir.join("target"))
         .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
         .envs(
             manifest

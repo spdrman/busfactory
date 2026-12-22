@@ -289,19 +289,19 @@ fn the_priority_is_written_only_when_it_is_not_normal() {
 #[tokio::test]
 async fn a_job_is_pinned_to_the_worker_devq_picked_for_it() {
     let pool = pool(&[("roomy", size(8, 16)), ("snug", size(2, 8))]);
-    let job = pool.submit("a", 2);
+    let job = pool.submit("a", 1);
     pool.tick().await;
     let spec = pool.backend.spec(&service_name("local", job, 1)).unwrap();
     assert!(
-        spec.constraints.contains(&"node.id==snug".to_string()),
-        "best fit, and Swarm may not move it: {:?}",
+        spec.constraints.contains(&"node.id==roomy".to_string()),
+        "most room left, and Swarm may not move it: {:?}",
         spec.constraints
     );
     assert!(spec
         .constraints
         .contains(&"node.labels.devq.enabled==true".to_string()));
     let status = pool.coordinator.status(&alice(), job).unwrap();
-    assert_eq!(status.attempt.worker_id.as_deref(), Some("snug"));
+    assert_eq!(status.attempt.worker_id.as_deref(), Some("roomy"));
 }
 
 #[tokio::test]

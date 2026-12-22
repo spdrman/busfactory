@@ -73,6 +73,8 @@ fn request() -> JobRequest {
         disk_bytes: None,
         requires: Vec::new(),
         gpus: 0,
+        retries: 0,
+        retry_on_timeout: false,
         reserve_memory_bytes: None,
     }
 }
@@ -91,6 +93,7 @@ fn status() -> JobStatus {
             started_at_ms: Some(2000),
             finished_at_ms: Some(3000),
             freed_bytes: None,
+            leftover_note: None,
             outcome: Some(JobOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
