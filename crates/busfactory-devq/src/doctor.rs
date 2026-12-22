@@ -128,8 +128,18 @@ fn from_coordinator(workers: Vec<WorkerInfo>) -> (Vec<Node>, Vec<Platform>) {
     (nodes, takers)
 }
 
-fn gpu_checks(_workers: &[WorkerInfo]) -> Vec<Check> {
-    Vec::new()
+fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            worker
+                .gpus
+                .problem
+                .iter()
+                .chain(&worker.gpus.unhealthy)
+                .map(|why| check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()))
+        })
+        .collect()
 }
 
 fn expected_check(expected: &[String], workers: &[WorkerInfo]) -> Option<Check> {

@@ -64,6 +64,9 @@ token_file = "/var/lib/devq/client.token"
 
 [images.rust]
 reference = "registry.example:5000/devq-rust@sha256:<digest>"
+
+[images.gpu]
+reference = "registry.example:5000/devq-gpu@sha256:<digest>"
 ```
 
 On first start the coordinator makes `tokens.json` and `client.token` in the state directory, readable by its account only. That token is an operator: it sees every job.

@@ -44,8 +44,36 @@ A failed query, or fewer cards than expected, marks the node's cards unhealthy. 
 
 Jobs already running on the node are not touched.
 
+## The GPU image
+
+`devq-rust` has `nvidia-smi` when the runtime injects it, but nothing in it asks for the graphics side of the driver, and it has no Vulkan loader. `docker/devq-gpu/Dockerfile` adds that on top of the `devq-rust` image already on the hosts (`BASE` has no default, so nothing new is pulled): `libvulkan1`, `mesa-vulkan-drivers` (lavapipe, the software adapter, as a fallback) and `vulkan-tools`, plus `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics` so the toolkit mounts the Nvidia Vulkan driver next to the card. It still runs as uid 10001 with the runner as its command.
+
+Build it in a throw-away container on a host (from the repo root, naming the base by the reference you already approved) and push it to the registry like `devq-rust`:
+
+```
+docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=<registry>/devq-rust:1 -t <registry>/devq-gpu:1 .
+```
+
+Pin the digest in the pool config, with a profile that asks for a card:
+
+```toml
+[images.gpu]
+reference = "<registry>/devq-gpu@sha256:<digest>"
+
+[profiles.gpu]
+cpu = "2"
+memory = "3GiB"
+execution_timeout_seconds = 3600
+image = "gpu"
+gpus = 1
+```
+
+`busfactory --devq run --profile gpu -- list-adapters.sh --card` prints `nvidia-smi -L` and `vulkaninfo --summary`, and fails unless a Vulkan adapter named NVIDIA is there (without `--card` it only prints, so a job on a node with no card still shows lavapipe). A wgpu adapter comes from the same Vulkan loader and drivers, so a card in that list is the one wgpu picks.
+
+The probe uses the same image, which has `nvidia-smi`: `--gpu-image <registry>/devq-gpu@sha256:<digest>`. It must be on the node already.
+
 ## What is proven
 
-The parsing of the card list, the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
+The parsing of the card list, the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card. The doctor warning for a failed or short card is covered by its own test, and so is the operator-only endpoint (the test fails when the endpoint ignores the card report). The GPU image files are checked by tests for what they contain; I haven't built the image or run it on a card yet.
 
 The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.

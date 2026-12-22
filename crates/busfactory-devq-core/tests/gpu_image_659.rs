@@ -44,5 +44,5 @@ fn the_gpu_doc_shows_the_gpu_alias_and_the_probe_example_that_uses_it() {
     assert!(doc.contains("[profiles.gpu]"));
     assert!(doc.contains("gpus = 1"));
     assert!(doc.contains("docker/devq-gpu/Dockerfile"));
-    assert!(doc.contains("--gpu-image <gpu image>") || doc.contains("--gpu-image 192.168.0.10:5000/devq-gpu"));
+    assert!(doc.contains("--gpu-image <registry>/devq-gpu@sha256:"));
 }
