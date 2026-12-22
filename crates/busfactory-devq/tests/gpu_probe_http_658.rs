@@ -33,8 +33,10 @@ async fn an_operator_probe_that_fails_marks_the_node_unhealthy_over_http_and_the
     rig.tick().await;
     let why = "the card query failed: Driver/library version mismatch";
     rig.client().report_load("w1", &CALM, Some(failing(why))).await.unwrap();
+    rig.tick().await;
     assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy.as_deref(), Some(why));
     rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
+    rig.tick().await;
     assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
 }
 
@@ -44,6 +46,7 @@ async fn too_few_cards_over_http_is_unhealthy_with_the_counts() {
     rig.backend.set_gpus("w1", 2);
     rig.tick().await;
     rig.client().report_load("w1", &CALM, Some(healthy(&["GPU-4f2a"]))).await.unwrap();
+    rig.tick().await;
     let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("1 of 2"), "{said}");
 }
@@ -61,5 +64,6 @@ async fn a_runner_token_cannot_report_a_gpu_probe() {
     .unwrap();
     let status = rig.send(reqwest::Method::POST, url, &a.token, body).await;
     assert!(status.is_client_error(), "{status}");
+    rig.tick().await;
     assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
 }
