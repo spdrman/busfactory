@@ -16,7 +16,6 @@
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
 //! | `GET /v1/images` | | [`ImagesResponse`] |
-//! | `GET /.well-known/devq` | | [`DiscoveryResponse`], no token needed |
 
 use std::collections::BTreeMap;
 

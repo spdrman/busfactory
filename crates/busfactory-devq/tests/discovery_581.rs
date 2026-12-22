@@ -132,6 +132,7 @@ async fn doctor_is_quiet_when_the_pointer_matches() {
 use busfactory_devq::cli;
 use busfactory_devq::client::HttpClient;
 use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::ErrorCode;
 
 fn port_of(rig: &Rig) -> u16 {
     rig.url.rsplit(':').next().unwrap().parse().unwrap()
@@ -142,13 +143,39 @@ fn token_of(rig: &Rig) -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn a_client_follows_the_published_address_to_where_the_coordinator_moved() {
+async fn a_client_never_follows_a_plain_http_address_even_with_a_ca() {
+    let pems = tempfile::tempdir().unwrap();
+    let (cert, _) = certified(pems.path(), "ca");
     let new = rig_with(|_, _| {}).await;
     let old = rig_with(|config, _| config.server.public_url = Some(new.url.clone())).await;
     let mut config = client_config(&old);
     config.client.token_file = Some(token_of(&new));
+    config.client.ca_file = Some(cert);
     let client = HttpClient::connect_following(&config).await.unwrap();
-    assert_eq!(client.workers().await.unwrap().workers.len(), 1);
+    assert_eq!(
+        client.workers().await.unwrap_err().code,
+        ErrorCode::Unauthenticated
+    );
+}
+
+#[tokio::test]
+async fn a_client_without_a_ca_file_never_follows() {
+    let pems = tempfile::tempdir().unwrap();
+    let (cert, key) = certified(pems.path(), "moved");
+    let new = rig_with(|config, _| {
+        config.server.tls_cert = Some(cert.clone());
+        config.server.tls_key = Some(key.clone());
+    })
+    .await;
+    let moved = format!("https://localhost:{}", port_of(&new));
+    let old = rig_with(|config, _| config.server.public_url = Some(moved.clone())).await;
+    let mut config = client_config(&old);
+    config.client.token_file = Some(token_of(&new));
+    let client = HttpClient::connect_following(&config).await.unwrap();
+    assert_eq!(
+        client.workers().await.unwrap_err().code,
+        ErrorCode::Unauthenticated
+    );
 }
 
 #[tokio::test]
