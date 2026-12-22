@@ -259,6 +259,7 @@ impl Pool {
                     artifacts,
                     missing_artifacts: Vec::new(),
                     oom_killed: false,
+                    peak_memory_bytes: None,
                     message: None,
                     collection_error: None,
                     cache: None,
