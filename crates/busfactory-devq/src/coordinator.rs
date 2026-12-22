@@ -118,7 +118,15 @@ fn p95(peaks: &[u64]) -> u64 {
     sorted[(sorted.len() * 95).div_ceil(100).max(1) - 1]
 }
 
-fn hint_from(peaks: &[u64], request: &JobRequest) -> Option<String> {
+fn hint_from(peaks: &[u64], starved: &[u32], request: &JobRequest) -> Option<String> {
+    if let Some(worst) = starved.iter().max() {
+        return Some(format!(
+            "{} of the last {} runs of jobs like this were starved of memory (up to {worst}% stalled), the request reserves {}, ask for more",
+            starved.len(),
+            starved.len() + peaks.len(),
+            format_bytes(request.reservation().memory_bytes)
+        ));
+    }
     (peaks.len() >= HINT_AFTER).then(|| {
         format!(
             "jobs like this peaked at {} over the last {} runs, the request reserves {}",
@@ -545,11 +553,11 @@ impl Coordinator {
                 hint: None,
             });
         }
-        let peaks = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
+        let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
         let derived = self.derived_reserve(request, &peaks);
         let request = derived.as_ref().unwrap_or(request);
         self.config.admit(request)?;
-        let hint = hint_from(&peaks, request);
+        let hint = hint_from(&peaks, &starved, request);
         let tx = db.transaction().map_err(internal)?;
         for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
             if !snapshot_known(&tx, digest)? {
@@ -671,9 +679,9 @@ impl Coordinator {
         let db = lock(&self.reader);
         let mut status = owned(&db, who, job)?.job;
         if !status.state.is_terminal() {
-            let peaks =
+            let (peaks, starved) =
                 store::recent_peaks(&db, &status.principal, &status.request, SAMPLE_WINDOW)?;
-            status.hint = hint_from(&peaks, &status.request);
+            status.hint = hint_from(&peaks, &starved, &status.request);
         }
         if matches!(
             status.state,

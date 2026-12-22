@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use busfactory_devq_core::api::ArtifactInfo;
-use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream};
+use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_devq_core::{
     AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
 };
@@ -387,12 +387,14 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
     .transpose()
 }
 
+const STARVED_PERCENT: u32 = 50;
+
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
     like: &JobRequest,
     limit: usize,
-) -> Result<Vec<u64>, DevqError> {
+) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
     let words = |r: &JobRequest| r.argv.iter().take(2).cloned().collect::<Vec<_>>();
     let mut statement = db
         .prepare(
@@ -406,7 +408,7 @@ pub fn recent_peaks(
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .map_err(internal)?;
-    let mut peaks = Vec::new();
+    let (mut peaks, mut starved) = (Vec::new(), Vec::new());
     for row in rows {
         let (request, report) = row.map_err(internal)?;
         let (Ok(request), Ok(report)) = (
@@ -418,14 +420,19 @@ pub fn recent_peaks(
         let same = request.profile == like.profile
             && request.image == like.image
             && words(&request) == words(like);
-        if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
+        let stalled = report.memory_stall_percent.unwrap_or(0);
+        let was_starved =
+            report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
+        if same && was_starved {
+            starved.push(stalled);
+        } else if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
             peaks.push(peak);
-            if peaks.len() == limit {
-                break;
-            }
+        }
+        if peaks.len() + starved.len() == limit {
+            break;
         }
     }
-    Ok(peaks)
+    Ok((peaks, starved))
 }
 
 pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, DevqError> {

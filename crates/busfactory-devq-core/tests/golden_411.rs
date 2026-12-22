@@ -99,8 +99,6 @@ fn status() -> JobStatus {
                 oom: OomEvidence::None,
             }),
             cpu_usec: None,
-            memory_stall_percent: None,
-            refault_bytes: None,
             peak_memory_bytes: None,
         },
         request: request(),

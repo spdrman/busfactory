@@ -39,6 +39,9 @@ const INHERITED: [&str; 7] = [
 const GRACE: Duration = Duration::from_secs(5);
 const DRAIN: Duration = Duration::from_secs(2);
 const BATCH: usize = 32;
+const PAGE_BYTES: u64 = 4096;
+const STALL_WINDOW: Duration = Duration::from_secs(300);
+const STALL_WARN_PERCENT: u64 = 50;
 
 pub async fn attempt() -> Result<u8, String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
@@ -114,6 +117,9 @@ pub async fn attempt() -> Result<u8, String> {
         Some(Ok(())) => {
             let oom_before = oom_kills();
             let cpu_before = cpu_usec();
+            let stall_before = memory_stall_usec();
+            let refaults_before = refault_pages();
+            let command_began = Instant::now();
             match spawn(&manifest, &dir, &source) {
                 Err(message) => {
                     report.termination = Termination::SpawnFailed;
@@ -133,6 +139,7 @@ pub async fn attempt() -> Result<u8, String> {
                     if let Some(line) = assigned_gpus(std::env::vars()) {
                         let _ = send.try_send((LogStream::Stderr, line));
                     }
+                    let warnings = send.clone();
                     drop(send);
                     let spool = Arc::new(Mutex::new(Spool::create(&dir.join("spool"))?));
                     let news = Arc::new(Notify::new());
@@ -201,8 +208,18 @@ pub async fn attempt() -> Result<u8, String> {
                         tokio::spawn(ship(coordinator.clone(), spool, news, finish_line));
 
                     let deadline = Duration::from_secs(manifest.execution_timeout_seconds);
+                    let mut starved_message = None;
                     let (stopped, status) = tokio::select! {
                         status = child.wait() => (None, status),
+                        message = starvation(
+                            manifest.max_memory_stall_seconds,
+                            stall_before.unwrap_or(0),
+                            refaults_before.unwrap_or(0),
+                            warnings,
+                        ) => {
+                            starved_message = Some(message);
+                            (Some(Termination::MemoryStarved), stop(&mut child, group).await)
+                        }
                         _ = tokio::time::sleep(deadline) => {
                             (Some(Termination::TimedOut), stop(&mut child, group).await)
                         }
@@ -221,6 +238,9 @@ pub async fn attempt() -> Result<u8, String> {
                     }
                     let status = status.map_err(|e| format!("lost the command: {e}"))?;
                     ended(&mut report, stopped, status);
+                    if starved_message.is_some() {
+                        report.message = starved_message;
+                    }
                     let end = tokio::time::Instant::now() + DRAIN;
                     for mut reader in readers {
                         if tokio::time::timeout_at(end, &mut reader).await.is_err() {
@@ -251,6 +271,16 @@ pub async fn attempt() -> Result<u8, String> {
                     }
                 }
             }
+            let elapsed_usec = u64::try_from(command_began.elapsed().as_micros())
+                .unwrap_or(u64::MAX)
+                .max(1);
+            report.memory_stall_percent = memory_stall_usec().zip(stall_before).map(|(after, before)| {
+                u32::try_from((after.saturating_sub(before) * 100 / elapsed_usec).min(100))
+                    .unwrap_or(100)
+            });
+            report.refault_bytes = refault_pages()
+                .zip(refaults_before)
+                .map(|(after, before)| after.saturating_sub(before) * PAGE_BYTES);
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
             report.cpu_usec = cpu_usec()
@@ -752,6 +782,88 @@ fn peak_memory() -> Option<u64> {
     let path =
         std::env::var_os("DEVQ_MEMORY_PEAK").unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn memory_stall_usec() -> Option<u64> {
+    let path = std::env::var_os("DEVQ_MEMORY_PRESSURE")
+        .unwrap_or_else(|| "/sys/fs/cgroup/memory.pressure".into());
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("full "))?
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("total="))?
+        .parse()
+        .ok()
+}
+
+fn refault_pages() -> Option<u64> {
+    let path =
+        std::env::var_os("DEVQ_MEMORY_STAT").unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
+    std::fs::read_to_string(path)
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("workingset_refault_file "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
+async fn starvation(
+    limit_seconds: Option<u64>,
+    stall_base: u64,
+    refault_base: u64,
+    warnings: mpsc::Sender<(LogStream, String)>,
+) -> String {
+    let poll = Duration::from_millis(
+        std::env::var("DEVQ_MEMORY_POLL_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30_000),
+    );
+    let mut window: std::collections::VecDeque<(Instant, u64, u64)> =
+        std::collections::VecDeque::from([(Instant::now(), stall_base, refault_base)]);
+    let mut warned = false;
+    loop {
+        tokio::time::sleep(poll).await;
+        let (Some(stall), refaults) = (memory_stall_usec(), refault_pages().unwrap_or(refault_base))
+        else {
+            continue;
+        };
+        let now = Instant::now();
+        window.push_back((now, stall, refaults));
+        while window.len() > 2 && now.duration_since(window[1].0) >= STALL_WINDOW {
+            window.pop_front();
+        }
+        let (since, stall_then, refaults_then) = window[0];
+        let span_usec = u64::try_from(now.duration_since(since).as_micros())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let percent = stall.saturating_sub(stall_then) * 100 / span_usec;
+        if !warned && percent >= STALL_WARN_PERCENT {
+            warned = true;
+            let line = format!(
+                "devq: memory-starved: {}% of the last {} min stalled, {} re-read, ask for more memory\n",
+                percent.min(100),
+                (span_usec / 60_000_000).max(1),
+                format_gib(refaults.saturating_sub(refaults_then) * PAGE_BYTES),
+            );
+            let _ = warnings.send((LogStream::Stderr, line)).await;
+        }
+        let stalled_seconds = stall.saturating_sub(stall_base) / 1_000_000;
+        if let Some(limit) = limit_seconds {
+            if stalled_seconds >= limit {
+                return format!(
+                    "stopped for memory starvation: stalled on memory for {stalled_seconds}s, {} re-read, ask for more memory",
+                    format_gib(refaults.saturating_sub(refault_base) * PAGE_BYTES),
+                );
+            }
+        }
+    }
+}
+
+fn format_gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
 }
 
 fn cpu_usec() -> Option<u64> {
