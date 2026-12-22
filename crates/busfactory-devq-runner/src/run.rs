@@ -132,6 +132,60 @@ pub async fn attempt() -> Result<u8, String> {
                         spool.clone(),
                         news.clone(),
                     ));
+                    async fn ship(
+                        coordinator: Coordinator,
+                        spool: Arc<Mutex<Spool>>,
+                        news: Arc<Notify>,
+                        mut finished: watch::Receiver<Option<Instant>>,
+                    ) {
+                        let (mut acked, mut failures) = (0u64, 0u32);
+                        loop {
+                            let (batch, last) = {
+                                let spool = locked(&spool);
+                                (spool.read(acked, BATCH), spool.last())
+                            };
+                            let deadline = *finished.borrow();
+                            let Some(newest) = batch.last().map(|c| c.seq) else {
+                                if deadline.is_some() {
+                                    return;
+                                }
+                                tokio::select! {
+                                    () = news.notified() => {}
+                                    _ = finished.changed() => {}
+                                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                                }
+                                continue;
+                            };
+                            match coordinator.post_logs(&batch).await {
+                                Ok(reply) => {
+                                    let stored = reply.map_or(newest, |seq| seq.min(last));
+                                    if stored > acked {
+                                        (acked, failures) = (stored, 0);
+                                        continue;
+                                    }
+                                    if reply.is_some() {
+                                        acked = stored;
+                                    }
+                                }
+                                Err(Failure::Fatal(message)) => {
+                                    eprintln!("devq-runner: logs stop here for the coordinator: {message}");
+                                    return;
+                                }
+                                Err(Failure::Retry(_)) => {}
+                            }
+                            let wait = backoff(failures);
+                            failures += 1;
+                            let deadline = *finished.borrow();
+                            if deadline.is_some_and(|d| Instant::now() + wait >= d) {
+                                return;
+                            }
+                            tokio::select! {
+                                () = tokio::time::sleep(wait) => {}
+                                _ = finished.changed() => {}
+                            }
+                        }
+                    }
+
                     let shipping =
                         tokio::spawn(ship(coordinator.clone(), spool, news, finish_line));
 
@@ -581,60 +635,6 @@ async fn forward(
     }
     let last = locked(&spool).last();
     (last, truncated, mid_line)
-}
-
-async fn ship(
-    coordinator: Coordinator,
-    spool: Arc<Mutex<Spool>>,
-    news: Arc<Notify>,
-    mut finished: watch::Receiver<Option<Instant>>,
-) {
-    let (mut acked, mut failures) = (0u64, 0u32);
-    loop {
-        let (batch, last) = {
-            let spool = locked(&spool);
-            (spool.read(acked, BATCH), spool.last())
-        };
-        let deadline = *finished.borrow();
-        let Some(newest) = batch.last().map(|c| c.seq) else {
-            if deadline.is_some() {
-                return;
-            }
-            tokio::select! {
-                () = news.notified() => {}
-                _ = finished.changed() => {}
-                () = tokio::time::sleep(Duration::from_secs(1)) => {}
-            }
-            continue;
-        };
-        match coordinator.post_logs(&batch).await {
-            Ok(reply) => {
-                let stored = reply.map_or(newest, |seq| seq.min(last));
-                if stored > acked {
-                    (acked, failures) = (stored, 0);
-                    continue;
-                }
-                if reply.is_some() {
-                    acked = stored;
-                }
-            }
-            Err(Failure::Fatal(message)) => {
-                eprintln!("devq-runner: logs stop here for the coordinator: {message}");
-                return;
-            }
-            Err(Failure::Retry(_)) => {}
-        }
-        let wait = backoff(failures);
-        failures += 1;
-        let deadline = *finished.borrow();
-        if deadline.is_some_and(|d| Instant::now() + wait >= d) {
-            return;
-        }
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            _ = finished.changed() => {}
-        }
-    }
 }
 
 fn oom_kills() -> u64 {
