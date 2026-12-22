@@ -25,8 +25,16 @@ fn job(script: &str, limit: Option<u64>) -> Job {
     let stub = stub::serve("127.0.0.1:0", None);
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
-    std::fs::write(dir.path().join("memory.pressure"), format!("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n{PRESSURE}0\n")).unwrap();
-    std::fs::write(dir.path().join("memory.stat"), "anon 0\nworkingset_refault_file 0\n").unwrap();
+    std::fs::write(
+        dir.path().join("memory.pressure"),
+        format!("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n{PRESSURE}0\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("memory.stat"),
+        "anon 0\nworkingset_refault_file 0\n",
+    )
+    .unwrap();
     let attempt_id = AttemptId::new();
     let id = attempt_id.to_string();
     let manifest = RunnerManifest {
@@ -35,8 +43,14 @@ fn job(script: &str, limit: Option<u64>) -> Job {
         argv: vec!["sh".into(), "-c".into(), script.into()],
         cwd: ".".into(),
         env: BTreeMap::from([
-            ("PRESSURE".into(), dir.path().join("memory.pressure").display().to_string()),
-            ("STAT".into(), dir.path().join("memory.stat").display().to_string()),
+            (
+                "PRESSURE".into(),
+                dir.path().join("memory.pressure").display().to_string(),
+            ),
+            (
+                "STAT".into(),
+                dir.path().join("memory.stat").display().to_string(),
+            ),
         ]),
         snapshot: None,
         extra_snapshots: BTreeMap::new(),
@@ -69,7 +83,10 @@ fn run(job: &Job) -> (i32, FinalReport, f64) {
         .env("DEVQ_MEMORY_EVENTS", job.dir.path().join("memory.events"))
         .env("DEVQ_MEMORY_PEAK", job.dir.path().join("memory.peak"))
         .env("DEVQ_CPU_STAT", job.dir.path().join("cpu.stat"))
-        .env("DEVQ_MEMORY_PRESSURE", job.dir.path().join("memory.pressure"))
+        .env(
+            "DEVQ_MEMORY_PRESSURE",
+            job.dir.path().join("memory.pressure"),
+        )
         .env("DEVQ_MEMORY_STAT", job.dir.path().join("memory.stat"))
         .env("DEVQ_MEMORY_POLL_MS", "100")
         .stdout(Stdio::piped())

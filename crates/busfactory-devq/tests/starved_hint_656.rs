@@ -76,6 +76,13 @@ async fn a_heavy_stall_that_still_finished_does_not_count_as_a_normal_sample() {
         rig.report(&a, &report).await;
         rig.finish(&a, 0).await;
     }
-    let hint = rig.coordinator.submit(&operator(), &wanted("4")).unwrap().hint;
-    assert!(hint.as_deref().is_none_or(|h| !h.contains("peaked at")), "{hint:?}");
+    let hint = rig
+        .coordinator
+        .submit(&operator(), &wanted("4"))
+        .unwrap()
+        .hint;
+    assert!(
+        hint.as_deref().is_none_or(|h| !h.contains("peaked at")),
+        "{hint:?}"
+    );
 }

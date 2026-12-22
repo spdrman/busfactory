@@ -274,10 +274,13 @@ pub async fn attempt() -> Result<u8, String> {
             let elapsed_usec = u64::try_from(command_began.elapsed().as_micros())
                 .unwrap_or(u64::MAX)
                 .max(1);
-            report.memory_stall_percent = memory_stall_usec().zip(stall_before).map(|(after, before)| {
-                u32::try_from((after.saturating_sub(before) * 100 / elapsed_usec).min(100))
-                    .unwrap_or(100)
-            });
+            report.memory_stall_percent =
+                memory_stall_usec()
+                    .zip(stall_before)
+                    .map(|(after, before)| {
+                        u32::try_from((after.saturating_sub(before) * 100 / elapsed_usec).min(100))
+                            .unwrap_or(100)
+                    });
             report.refault_bytes = refault_pages()
                 .zip(refaults_before)
                 .map(|(after, before)| after.saturating_sub(before) * PAGE_BYTES);
@@ -826,7 +829,8 @@ async fn starvation(
     let mut warned = false;
     loop {
         tokio::time::sleep(poll).await;
-        let (Some(stall), refaults) = (memory_stall_usec(), refault_pages().unwrap_or(refault_base))
+        let (Some(stall), refaults) =
+            (memory_stall_usec(), refault_pages().unwrap_or(refault_base))
         else {
             continue;
         };
