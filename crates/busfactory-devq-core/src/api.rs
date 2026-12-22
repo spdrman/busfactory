@@ -78,6 +78,8 @@ pub struct ListPage {
     pub jobs: Vec<JobStatus>,
     pub next_cursor: Option<JobId>,
     pub observed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WorkerInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
