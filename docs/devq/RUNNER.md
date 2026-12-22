@@ -45,6 +45,25 @@ An image the registry can't serve never starts a runner, so there is no report. 
 lab, so only the queue timeout ends such a job (see [SWARM.md](SWARM.md)). No report means no success, whatever the container says. `oom_killed` in the report comes
 from the container's cgroup, so it also covers a child that was killed while the command carried on.
 
+## When the coordinator is away
+
+The runner writes the command's output to a spool file in its work directory as it arrives, and a
+separate task sends it. Every reply to `POST /logs` carries `{"stored_seq": N}`, the highest chunk the
+coordinator has stored without a hole, and the runner sends again from `N + 1`. A coordinator that
+sends no body counts as having everything. The command is never held up by a coordinator that does not answer.
+
+Requests that fail with no connection, a 5xx, a 429 or a 408 are tried again with a backoff that grows from 0.2 s
+to 30 s, and the runner stays alive holding its reservation for `limits.report_retry_seconds` (30 minutes)
+after the command ends. Before it posts the report it prints it as its last stdout line, `devq-report <hmac> <json>`,
+signed with the attempt's token. If the coordinator was away for longer, it reads that line from the service's
+last log lines before removing the service, and fills gaps in the stored output from the engine's copy when
+that starts with exactly what is stored. With neither, the attempt is `outcome_unknown`, and a report that still
+arrives within `limits.report_grace_seconds` (6 hours) settles it.
+
+Every runner and client request carries `devq-protocol: N`. The coordinator serves N and N-1 (2 and 1; no header
+means 1), answers anything else with 426, and puts its own N in every reply. A stopping coordinator answers 503 with
+`Retry-After` for five seconds before it exits, and `wait` and `logs --follow` keep reconnecting until the job settles.
+
 ## What the container may do
 
 The reference image (`docker/devq-rust/Dockerfile`) runs as uid 10001 with no capabilities. The

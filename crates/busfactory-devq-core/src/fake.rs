@@ -478,6 +478,16 @@ impl Backend for FakeBackend {
             .collect())
     }
 
+    async fn last_lines(&self, name: &str, lines: u32) -> Result<Vec<LogChunk>, BackendError> {
+        let state = self.up()?;
+        let logs = state
+            .services
+            .get(name)
+            .map(|s| s.logs.as_slice())
+            .unwrap_or_default();
+        Ok(logs[logs.len().saturating_sub(lines as usize)..].to_vec())
+    }
+
     fn calls(&self) -> u64 {
         self.api_calls()
     }

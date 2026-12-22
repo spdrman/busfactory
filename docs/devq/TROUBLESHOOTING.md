@@ -20,7 +20,7 @@ busfactory --devq status <job> --json
 | `pending_capacity` for long | nodes are full | `busfactory --devq workers`, cancel what shouldn't be there |
 | stays `starting` or queued, never ends | the registry can't be reached, see below | fix the registry, or cancel |
 | `infrastructure_failed` right away | image missing or rejected | check the digest exists and every node trusts the registry |
-| `runner_report_missing` | image without `devq-runner`, or workers can't reach `server.worker_url` | check both from a node |
+| `outcome_unknown` with `runner_report_missing` | image without `devq-runner`, workers can't reach `server.worker_url`, or the coordinator was away longer than `limits.report_retry_seconds` | check both from a node; the report may still arrive within `limits.report_grace_seconds` |
 | `outcome_unknown` | worker lost or unreachable | find out what it did, then `retry --acknowledge-unknown` |
 | exit 137, `oom` | over the memory limit | use a bigger profile |
 | required artifact missing | the pattern is anchored at the job's directory, and a bare directory matches nothing | write `dist/**` |
