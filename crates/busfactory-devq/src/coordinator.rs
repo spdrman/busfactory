@@ -898,12 +898,6 @@ impl Coordinator {
         tx.commit().map_err(internal)
     }
 
-    fn start_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
-        let since = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::Starting)?;
-        let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
-        Ok(since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
-    }
-
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         lock(&self.restarting).insert(attempt);
@@ -935,12 +929,6 @@ impl Coordinator {
         self.touched();
         self.wake.notify_one();
         Ok(())
-    }
-
-    fn cancel_overdue(&self, attempt: AttemptId) -> Result<bool, DevqError> {
-        let asked = store::entered_ms(&lock(&self.db), &attempt.to_string(), JobState::CancelRequested)?;
-        let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
-        Ok(asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit))
     }
 
     fn settle_cancel(
@@ -1054,13 +1042,20 @@ impl Coordinator {
                     outcome,
                 )
                 .await;
-            return match stopped {
-                Err(e) if self.cancel_overdue(attempt)? => {
-                    tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
-                    self.settle_cancel(&lock(&self.db), job, &name)
-                }
-                other => other,
+            let Err(e) = stopped else {
+                return Ok(());
             };
+            let asked = store::entered_ms(
+                &lock(&self.db),
+                &attempt.to_string(),
+                JobState::CancelRequested,
+            )?;
+            let limit = self.config.limits.cancel_confirm_seconds.saturating_mul(1000);
+            if !asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                return Err(e);
+            }
+            tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
+            return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
         if lock(&self.restarting).contains(&attempt) && !finished {
@@ -1143,9 +1138,16 @@ impl Coordinator {
             if state == JobState::Starting
                 && report.is_none()
                 && seen.task.job_state() == JobState::Starting
-                && self.start_overdue(attempt)?
             {
-                return self.restart_unstarted(job, &name).await;
+                let since = store::entered_ms(
+                    &lock(&self.db),
+                    &attempt.to_string(),
+                    JobState::Starting,
+                )?;
+                let limit = self.config.limits.start_timeout_seconds.saturating_mul(1000);
+                if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                    return self.restart_unstarted(job, &name).await;
+                }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
                 if let Some(message) = never_fits(workers, &job.request) {
