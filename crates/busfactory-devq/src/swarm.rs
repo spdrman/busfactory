@@ -23,7 +23,7 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
+    Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation, ServiceSpec,
     TaskState, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
@@ -792,6 +792,96 @@ impl Backend for SwarmBackend {
 
     /// Succeeds only once the manager has no task record left, which is when the container is
     /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
+    async fn prepull(&self, image: &str, worker_id: &str) -> Result<Pull, BackendError> {
+        let digest = image.rsplit(':').next().unwrap_or_default();
+        let name = format!(
+            "devq-{}-pull-{}-{}",
+            self.pool,
+            digest.chars().take(12).collect::<String>(),
+            worker_id.chars().take(12).collect::<String>()
+        );
+        let docker = self.docker().await?;
+        let Some(service) = self.service(&name).await? else {
+            let labels = HashMap::from([
+                (LABEL_MANAGED.to_string(), "true".to_string()),
+                (LABEL_POOL.to_string(), self.pool.clone()),
+                ("devq.prepull".to_string(), "true".to_string()),
+            ]);
+            let spec = models::ServiceSpec {
+                name: Some(name.clone()),
+                labels: Some(labels.clone()),
+                mode: Some(ServiceSpecMode {
+                    replicated_job: Some(ServiceSpecModeReplicatedJob {
+                        max_concurrent: Some(1),
+                        total_completions: Some(1),
+                    }),
+                    ..Default::default()
+                }),
+                task_template: Some(TaskSpec {
+                    container_spec: Some(TaskSpecContainerSpec {
+                        image: Some(image.to_string()),
+                        command: Some(vec!["true".to_string()]),
+                        labels: Some(labels),
+                        ..Default::default()
+                    }),
+                    restart_policy: Some(TaskSpecRestartPolicy {
+                        condition: Some(TaskSpecRestartPolicyConditionEnum::NONE),
+                        ..Default::default()
+                    }),
+                    placement: Some(TaskSpecPlacement {
+                        constraints: Some(vec![format!("node.id=={worker_id}")]),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            return match docker.create_service(spec, None).await {
+                Ok(_) => Ok(Pull::Pulling),
+                Err(e) if status_code(&e) == Some(409) => Ok(Pull::Pulling),
+                Err(e) => Err(failed(
+                    BackendErrorKind::Rejected,
+                    &format!("create {name}"),
+                    &e,
+                )),
+            };
+        };
+        if !self.ours(labels_of(&service)) {
+            return Err(BackendError::new(
+                BackendErrorKind::NotOwned,
+                format!("{name} is not this pool's service"),
+            ));
+        }
+        let tasks = self.tasks(service.id.as_deref()).await?;
+        let Some(task) = latest(&tasks) else {
+            return Ok(Pull::Pulling);
+        };
+        let err = task
+            .status
+            .as_ref()
+            .and_then(|s| s.err.clone())
+            .unwrap_or_default();
+        let refused = [
+            "no such image",
+            "pull",
+            "manifest",
+            "denied",
+            "unauthorized",
+        ]
+        .iter()
+        .any(|word| err.to_lowercase().contains(word));
+        let pull = match state_of(task) {
+            Some(models::TaskState::COMPLETE) => Pull::Pulled,
+            Some(models::TaskState::FAILED | models::TaskState::REJECTED) if refused => {
+                Pull::Failed(err)
+            }
+            Some(models::TaskState::FAILED | models::TaskState::REJECTED) => Pull::Pulled,
+            _ => return Ok(Pull::Pulling),
+        };
+        let _ = docker.delete_service(&name).await;
+        Ok(pull)
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         if let Some(service) = self.service(name).await? {
             if !self.ours(labels_of(&service)) {

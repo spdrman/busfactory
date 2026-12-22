@@ -70,11 +70,18 @@ impl Pool {
 
 #[tokio::test]
 async fn every_approved_image_ends_up_on_every_ready_node() {
-    let pool = pool(&["w1", "w2"], &[("rust", Arch::Amd64), ("node", Arch::Amd64)]);
+    let pool = pool(
+        &["w1", "w2"],
+        &[("rust", Arch::Amd64), ("node", Arch::Amd64)],
+    );
     pool.ticks(6).await;
     for image in ["rust", "node"] {
         for worker in ["w1", "w2"] {
-            assert_eq!(pool.pulled(image, worker), Some(Pull::Pulled), "{image} on {worker}");
+            assert_eq!(
+                pool.pulled(image, worker),
+                Some(Pull::Pulled),
+                "{image} on {worker}"
+            );
         }
     }
 }
@@ -117,5 +124,8 @@ async fn a_failed_pull_is_not_retried_and_does_not_stop_jobs() {
     };
     let job = pool.coordinator.submit(&alice, &request).unwrap().job_id;
     pool.ticks(2).await;
-    assert_eq!(pool.coordinator.status(&alice, job).unwrap().state, JobState::Running);
+    assert_eq!(
+        pool.coordinator.status(&alice, job).unwrap().state,
+        JobState::Running
+    );
 }
