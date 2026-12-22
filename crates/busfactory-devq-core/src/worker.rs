@@ -260,8 +260,17 @@ impl WorkerInfo {
         requires: &[String],
         gpus: u32,
     ) -> bool {
-        self.eligible
-            && self.platform == platform
+        self.eligible && self.could_hold(want, platform, requires, gpus)
+    }
+
+    pub fn could_hold(
+        &self,
+        want: &ResourceRequest,
+        platform: Platform,
+        requires: &[String],
+        gpus: u32,
+    ) -> bool {
+        self.platform == platform
             && want.fits(&self.total)
             && self.gpus.total >= gpus
             && self.missing(requires).next().is_none()

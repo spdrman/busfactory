@@ -70,6 +70,8 @@ pub struct Pool {
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
     pub max_memory_pressure: u32,
+    pub placement_io_weight: f64,
+    pub placement_cpu_weight: f64,
 }
 
 impl Pool {
@@ -102,6 +104,8 @@ impl Default for Pool {
             max_cpu_pressure: 80,
             max_io_pressure: 30,
             max_memory_pressure: 30,
+            placement_io_weight: 1.0,
+            placement_cpu_weight: 0.5,
         }
     }
 }
