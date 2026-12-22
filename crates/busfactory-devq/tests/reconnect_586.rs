@@ -1,0 +1,98 @@
+use std::time::Duration;
+
+use busfactory_devq::cli::Action;
+use busfactory_devq::commands::run_with;
+use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::fake_client::FakeClient;
+use busfactory_devq_core::report::LogStream;
+use busfactory_devq_core::{JobOutcome, JobRequest, JobState, OomEvidence, OutcomeKind};
+
+fn request() -> JobRequest {
+    serde_json::from_value(serde_json::json!({
+        "argv": ["true"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": 1u64 << 30},
+        "execution_timeout_seconds": 60,
+        "idempotency_key": "k",
+    }))
+    .unwrap()
+}
+
+async fn settle(client: &FakeClient, job: busfactory_devq_core::JobId) {
+    client.set_state(job, JobState::Collecting, None).unwrap();
+    client
+        .set_outcome(
+            job,
+            JobOutcome {
+                outcome: OutcomeKind::Succeeded,
+                command_exit_code: Some(0),
+                error_code: None,
+                message: None,
+                oom: OomEvidence::None,
+            },
+        )
+        .unwrap();
+    client.set_state(job, JobState::Succeeded, None).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_survives_a_coordinator_that_is_away_for_five_minutes() {
+    let client = FakeClient::default();
+    let job = client.submit(&request()).await.unwrap().job_id;
+    for state in [JobState::Submitted, JobState::Running] {
+        client.set_state(job, state, None).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let away = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        client.set_unavailable(true);
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        client.set_unavailable(false);
+        settle(&client, job).await;
+    };
+    let (code, ()) = tokio::join!(
+        run_with(
+            Action::Wait { job, timeout: None },
+            &DevqConfig::default(),
+            &client,
+            false,
+            dir.path()
+        ),
+        away
+    );
+    assert_eq!(code, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_follow_survives_a_coordinator_that_is_away_for_five_minutes() {
+    let client = FakeClient::default();
+    let job = client.submit(&request()).await.unwrap().job_id;
+    for state in [JobState::Submitted, JobState::Running] {
+        client.set_state(job, state, None).unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let away = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        client.set_unavailable(true);
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        client.set_unavailable(false);
+        client.push_log(job, LogStream::Stdout, "late\n").unwrap();
+        settle(&client, job).await;
+    };
+    let (code, ()) = tokio::join!(
+        run_with(
+            Action::Logs {
+                job,
+                follow: true,
+                cursor: 0,
+            },
+            &DevqConfig::default(),
+            &client,
+            false,
+            dir.path()
+        ),
+        away
+    );
+    assert_eq!(code, 0);
+}

@@ -31,6 +31,7 @@ pub struct Rig {
     pub coordinator: Arc<Coordinator>,
     pub url: String,
     pub http: reqwest::Client,
+    pub stop: Arc<tokio::sync::Notify>,
 }
 
 /// One attempt as its runner knows it.
@@ -75,13 +76,16 @@ pub async fn rig_with(change: impl FnOnce(&mut DevqConfig, &Path)) -> Rig {
     change(&mut config, dir.path());
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     let tokens = Tokens::load_or_create(&coordinator.config().server.state_dir).unwrap();
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone();
     tokio::spawn(server::serve(
         coordinator.clone(),
         tokens,
         listener,
-        std::future::pending(),
+        async move { stopped.notified().await },
     ));
     Rig {
+        stop,
         dir,
         clock,
         backend,

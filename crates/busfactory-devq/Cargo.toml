@@ -49,6 +49,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 
 [dev-dependencies]
 busfactory-core.workspace = true
+hmac = "0.12"
 rcgen = "0.13"
 rustix = { version = "1", default-features = false, features = ["std", "stdio"] }
 tempfile = "3"
