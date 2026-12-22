@@ -42,6 +42,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
 
@@ -98,6 +99,7 @@ pub struct Coordinator {
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
     last_restore_ms: Mutex<HashMap<String, u64>>,
+    drift_since: Mutex<HashMap<String, u64>>,
     host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
@@ -263,6 +265,9 @@ impl Coordinator {
         if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name) {
             tracing::warn!(error = %e, "could not record the start in the audit");
         }
+        if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
+            tracing::warn!(error = %e, "could not seed the node roster");
+        }
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -321,6 +326,7 @@ impl Coordinator {
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
             last_restore_ms: Mutex::default(),
+            drift_since: Mutex::default(),
             host_named: std::sync::atomic::AtomicBool::new(false),
             _locks: locks,
         }))
@@ -353,6 +359,26 @@ impl Coordinator {
             ));
         }
         audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
+    }
+
+    pub fn roster(&self) -> Result<Vec<roster::Member>, DevqError> {
+        roster::all(&lock(&self.reader))
+    }
+
+    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+        if !who.operator {
+            return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token changes a node"));
+        }
+        let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+        if !plain {
+            return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
+        }
+        roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+        let applied = match change.standing {
+            roster::Standing::In => self.backend.restore_node_label(name).await,
+            roster::Standing::Out | roster::Standing::Maintenance => self.backend.drop_node_label(name).await,
+        };
+        applied.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {

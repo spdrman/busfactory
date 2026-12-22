@@ -89,6 +89,7 @@ fn open(state: &std::path::Path, expected: &[&str], workers: Vec<WorkerInfo>) ->
     config.server.state_dir = state.to_path_buf();
     config.pool.expected_workers = expected.iter().map(|s| (*s).to_owned()).collect();
     config.pool.restore_label = true;
+    config.pool.label_drift_grace_seconds = 0;
     Coordinator::open(config, None, backend, clock).unwrap()
 }
 
