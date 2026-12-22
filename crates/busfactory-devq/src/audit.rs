@@ -1,10 +1,10 @@
 use busfactory_devq_core::DevqError;
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::store::{int, internal};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Entry {
     pub at_ms: u64,
     pub actor: String,
@@ -72,7 +72,6 @@ pub fn record_start(
     version: &str,
     config_hash: &str,
     pool: &str,
-    host: &str,
 ) -> Result<Entry, DevqError> {
     let started_before: bool = db
         .query_row("SELECT EXISTS (SELECT 1 FROM audit WHERE kind = 'start')", [], |r| r.get(0))
@@ -91,7 +90,7 @@ pub fn record_start(
             "version": version,
             "config_hash": config_hash,
             "pool": pool,
-            "host": host,
+            "host": serde_json::Value::Null,
             "previous_stop": previous_stop,
             "last_heartbeat_ms": meta(db, "heartbeat_ms").and_then(|v| v.parse::<u64>().ok()),
         }),
@@ -99,6 +98,23 @@ pub fn record_start(
     set_meta(db, "clean_stop", "0")?;
     record(db, now_ms, &started.actor, &started.kind, &started.subject, started.detail.clone())?;
     Ok(started)
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Posted {
+    pub kind: String,
+    pub subject: String,
+    pub detail: serde_json::Value,
+}
+
+pub fn set_start_host(db: &Connection, host: &str) -> Result<(), DevqError> {
+    let _ = (db, host);
+    unimplemented!()
+}
+
+pub fn record_intent(db: &Connection, now_ms: u64, actor: &str, reason: &str) -> Result<(), DevqError> {
+    let _ = (db, now_ms, actor, reason);
+    unimplemented!()
 }
 
 pub fn record_stop(db: &Connection, now_ms: u64, signal: &str) -> Result<(), DevqError> {
@@ -153,4 +169,121 @@ pub fn current_actor() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
         .unwrap_or_else(|_| "unknown".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store;
+    use serde_json::json;
+
+    fn journal() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = store::open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        (dir, db)
+    }
+
+    fn kinds(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|e| e.kind.as_str()).collect()
+    }
+
+    #[test]
+    fn an_audit_entry_keeps_who_what_which_and_its_detail() {
+        let (_dir, db) = journal();
+        record(&db, 5_000, "rom", "node_remove", "HIGARA", json!({"label_removed": true})).unwrap();
+        assert_eq!(
+            since(&db, 0).unwrap(),
+            [Entry { at_ms: 5_000, actor: "rom".into(), kind: "node_remove".into(), subject: "HIGARA".into(), detail: json!({"label_removed": true}) }]
+        );
+    }
+
+    #[test]
+    fn since_returns_only_newer_entries_oldest_first() {
+        let (_dir, db) = journal();
+        record(&db, 3_000, "a", "third", "s", json!({})).unwrap();
+        record(&db, 1_000, "a", "first", "s", json!({})).unwrap();
+        record(&db, 2_000, "a", "second", "s", json!({})).unwrap();
+        assert_eq!(kinds(&since(&db, 0).unwrap()), ["first", "second", "third"]);
+        assert_eq!(kinds(&since(&db, 2_000).unwrap()), ["second", "third"]);
+        assert!(since(&db, 9_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_start_records_version_config_hash_pool_and_how_the_last_run_ended_and_the_host_is_named_later() {
+        let (_dir, db) = journal();
+        let first = record_start(&db, 1_000, "0.9.1", "abc123", "devq").unwrap();
+        assert_eq!((first.kind.as_str(), first.actor.as_str()), ("start", "coordinator"));
+        assert_eq!(first.detail["version"], "0.9.1");
+        assert_eq!(first.detail["config_hash"], "abc123");
+        assert_eq!(first.detail["pool"], "devq");
+        assert_eq!(first.detail["previous_stop"], "none");
+        assert!(first.detail["host"].is_null());
+        set_start_host(&db, "HIGARA").unwrap();
+        assert_eq!(since(&db, 0).unwrap()[0].detail["host"], "HIGARA");
+    }
+
+    #[test]
+    fn a_start_after_a_recorded_stop_says_the_last_run_stopped_cleanly_and_with_which_signal() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        record_stop(&db, 2_000, "SIGTERM").unwrap();
+        let again = record_start(&db, 3_000, "v", "h", "p").unwrap();
+        assert_eq!(again.detail["previous_stop"], "clean");
+        let all = since(&db, 0).unwrap();
+        assert_eq!(kinds(&all), ["start", "stop", "start"]);
+        assert_eq!(all[1].detail["signal"], "SIGTERM");
+    }
+
+    #[test]
+    fn a_start_with_no_stop_before_it_is_marked_unclean_and_doctor_warns_about_it() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        assert_eq!(last_start_warning(&db).unwrap(), None);
+        let again = record_start(&db, 9_000, "v", "h", "p").unwrap();
+        assert_eq!(again.detail["previous_stop"], "unclean");
+        let warning = last_start_warning(&db).unwrap().expect("a warning");
+        assert!(warning.contains("no known cause"), "{warning}");
+    }
+
+    #[test]
+    fn a_clean_restart_nobody_gave_a_reason_for_is_warned_about() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        record_stop(&db, 2_000, "SIGTERM").unwrap();
+        let again = record_start(&db, 3_000, "v", "h", "p").unwrap();
+        assert!(again.detail["intent"].is_null());
+        let warning = last_start_warning(&db).unwrap().expect("a warning");
+        assert!(warning.contains("no recorded intent"), "{warning}");
+    }
+
+    #[test]
+    fn a_restart_with_a_recorded_intent_carries_it_and_is_not_warned_about() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        record_intent(&db, 1_500, "rom", "image step").unwrap();
+        record_stop(&db, 2_000, "SIGTERM").unwrap();
+        let again = record_start(&db, 3_000, "v", "h", "p").unwrap();
+        assert_eq!(again.detail["intent"]["reason"], "image step");
+        assert_eq!(again.detail["intent"]["actor"], "rom");
+        assert_eq!(last_start_warning(&db).unwrap(), None);
+    }
+
+    #[test]
+    fn an_intent_is_used_by_one_start_only() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        record_intent(&db, 1_500, "rom", "image step").unwrap();
+        record_stop(&db, 2_000, "SIGTERM").unwrap();
+        record_start(&db, 3_000, "v", "h", "p").unwrap();
+        record_stop(&db, 4_000, "SIGTERM").unwrap();
+        let third = record_start(&db, 5_000, "v", "h", "p").unwrap();
+        assert!(third.detail["intent"].is_null());
+    }
+
+    #[test]
+    fn the_first_start_of_a_journal_needs_no_intent() {
+        let (_dir, db) = journal();
+        record_start(&db, 1_000, "v", "h", "p").unwrap();
+        assert_eq!(last_start_warning(&db).unwrap(), None);
+    }
 }

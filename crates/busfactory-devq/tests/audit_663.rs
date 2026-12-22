@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use busfactory_devq::audit::{self, Entry};
+use busfactory_devq::audit::{Entry, Posted};
+use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
-use busfactory_devq::store;
 use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
@@ -14,81 +14,12 @@ use serde_json::json;
 
 const NO_LABEL: &str = "no node label devq.enabled=true";
 
-fn journal() -> (tempfile::TempDir, rusqlite::Connection) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = store::open(&dir.path().join("journal.sqlite"), "p").unwrap();
-    (dir, db)
-}
-
 fn kinds(entries: &[Entry]) -> Vec<&str> {
     entries.iter().map(|e| e.kind.as_str()).collect()
 }
 
-#[test]
-fn an_audit_entry_keeps_who_what_which_and_its_detail() {
-    let (_dir, db) = journal();
-    audit::record(&db, 5_000, "rom", "node_remove", "HIGARA", json!({"label_removed": true})).unwrap();
-    let all = audit::since(&db, 0).unwrap();
-    assert_eq!(
-        all,
-        [Entry { at_ms: 5_000, actor: "rom".into(), kind: "node_remove".into(), subject: "HIGARA".into(), detail: json!({"label_removed": true}) }]
-    );
-}
-
-#[test]
-fn since_returns_only_newer_entries_oldest_first() {
-    let (_dir, db) = journal();
-    audit::record(&db, 3_000, "a", "third", "s", json!({})).unwrap();
-    audit::record(&db, 1_000, "a", "first", "s", json!({})).unwrap();
-    audit::record(&db, 2_000, "a", "second", "s", json!({})).unwrap();
-    assert_eq!(kinds(&audit::since(&db, 0).unwrap()), ["first", "second", "third"]);
-    assert_eq!(kinds(&audit::since(&db, 2_000).unwrap()), ["second", "third"]);
-    assert!(audit::since(&db, 9_000).unwrap().is_empty());
-}
-
-#[test]
-fn a_start_records_version_config_hash_pool_host_and_how_the_last_run_ended() {
-    let (_dir, db) = journal();
-    let first = audit::record_start(&db, 1_000, "0.9.1", "abc123", "devq", "HIGARA").unwrap();
-    assert_eq!(first.kind, "start");
-    assert_eq!(first.actor, "coordinator");
-    assert_eq!(first.detail["version"], "0.9.1");
-    assert_eq!(first.detail["config_hash"], "abc123");
-    assert_eq!(first.detail["pool"], "devq");
-    assert_eq!(first.detail["host"], "HIGARA");
-    assert_eq!(first.detail["previous_stop"], "none");
-}
-
-#[test]
-fn a_start_after_a_recorded_stop_says_the_last_run_stopped_cleanly_and_with_which_signal() {
-    let (_dir, db) = journal();
-    audit::record_start(&db, 1_000, "v", "h", "p", "n").unwrap();
-    audit::record_stop(&db, 2_000, "SIGTERM").unwrap();
-    let again = audit::record_start(&db, 3_000, "v", "h", "p", "n").unwrap();
-    assert_eq!(again.detail["previous_stop"], "clean");
-    let all = audit::since(&db, 0).unwrap();
-    assert_eq!(kinds(&all), ["start", "stop", "start"]);
-    assert_eq!(all[1].detail["signal"], "SIGTERM");
-}
-
-#[test]
-fn a_start_with_no_stop_before_it_is_marked_unclean_and_doctor_warns_about_it() {
-    let (_dir, db) = journal();
-    audit::record_start(&db, 1_000, "v", "h", "p", "n").unwrap();
-    assert_eq!(audit::last_start_warning(&db).unwrap(), None);
-    let again = audit::record_start(&db, 9_000, "v", "h", "p", "n").unwrap();
-    assert_eq!(again.detail["previous_stop"], "unclean");
-    let warning = audit::last_start_warning(&db).unwrap().expect("a warning");
-    assert!(warning.contains("no known cause"), "{warning}");
-}
-
-#[test]
-fn a_clean_start_gives_doctor_nothing_to_warn_about() {
-    let (_dir, db) = journal();
-    audit::record_start(&db, 1_000, "v", "h", "p", "n").unwrap();
-    audit::record_stop(&db, 2_000, "SIGINT").unwrap();
-    audit::record_start(&db, 3_000, "v", "h", "p", "n").unwrap();
-    assert_eq!(audit::last_start_warning(&db).unwrap(), None);
+fn operator() -> Principal {
+    Principal { name: "rom".into(), operator: true }
 }
 
 struct Scripted {
@@ -147,7 +78,7 @@ fn worker(host: &str, reasons: &[&str]) -> WorkerInfo {
         load: None,
         held_back: None,
         guard: None,
-        hosts_coordinator: false,
+        hosts_coordinator: host == "HIGARA",
     }
 }
 
@@ -161,8 +92,8 @@ fn open(state: &std::path::Path, expected: &[&str], workers: Vec<WorkerInfo>) ->
     Coordinator::open(config, None, backend, clock).unwrap()
 }
 
-fn entries(state: &std::path::Path) -> Vec<Entry> {
-    audit::since(&store::open_reader(&state.join("journal.sqlite")).unwrap(), 0).unwrap()
+fn entries(coordinator: &Coordinator) -> Vec<Entry> {
+    coordinator.audit_since(0).unwrap()
 }
 
 #[tokio::test]
@@ -173,21 +104,28 @@ async fn opening_the_coordinator_records_a_start_and_a_stop_is_recorded_with_its
     first.record_stop("SIGTERM");
     drop(first);
     let second = open(&state, &[], Vec::new());
-    let all = entries(&state);
+    let all = entries(&second);
     assert_eq!(kinds(&all), ["start", "stop", "start"]);
     assert_eq!(all[1].detail["signal"], "SIGTERM");
     assert_eq!(all[2].detail["previous_stop"], "clean");
     assert_eq!(all[2].detail["pool"], DevqConfig::default().pool.name);
-    drop(second);
+}
+
+#[tokio::test]
+async fn the_start_names_the_node_the_coordinator_runs_on_not_the_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let coordinator = open(&dir.path().join("state"), &[], vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    assert!(entries(&coordinator)[0].detail["host"].is_null());
+    coordinator.reconcile().await.unwrap();
+    assert_eq!(entries(&coordinator)[0].detail["host"], "HIGARA");
 }
 
 #[tokio::test]
 async fn a_label_the_coordinator_puts_back_is_in_the_audit_with_the_node_and_the_label() {
     let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().join("state");
-    let coordinator = open(&state, &["HIGARA"], vec![worker("HIGARA", &[NO_LABEL])]);
+    let coordinator = open(&dir.path().join("state"), &["HIGARA"], vec![worker("HIGARA", &[NO_LABEL])]);
     coordinator.reconcile().await.unwrap();
-    let restored: Vec<Entry> = entries(&state).into_iter().filter(|e| e.kind == "label_restore").collect();
+    let restored: Vec<Entry> = entries(&coordinator).into_iter().filter(|e| e.kind == "label_restore").collect();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].actor, "coordinator");
     assert_eq!(restored[0].subject, "HIGARA");
@@ -197,35 +135,56 @@ async fn a_label_the_coordinator_puts_back_is_in_the_audit_with_the_node_and_the
 #[tokio::test]
 async fn a_node_leaving_and_coming_back_are_both_in_the_audit() {
     let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().join("state");
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(Scripted { inner: Arc::new(FakeBackend::new(clock.clone())), workers: Mutex::new(vec![worker("MARS", &[])]) });
     let mut config = DevqConfig::default();
-    config.server.state_dir = state.clone();
+    config.server.state_dir = dir.path().join("state");
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     coordinator.reconcile().await.unwrap();
     *backend.workers.lock().unwrap() = vec![worker("MARS", &[NO_LABEL])];
     coordinator.reconcile().await.unwrap();
     *backend.workers.lock().unwrap() = vec![worker("MARS", &[])];
     coordinator.reconcile().await.unwrap();
-    let moves: Vec<String> = entries(&state).into_iter().filter(|e| e.kind.starts_with("node_")).map(|e| format!("{} {}", e.kind, e.subject)).collect();
+    let moves: Vec<String> = entries(&coordinator).into_iter().filter(|e| e.kind.starts_with("node_")).map(|e| format!("{} {}", e.kind, e.subject)).collect();
     assert_eq!(moves, ["node_out MARS", "node_back MARS"]);
 }
 
 #[test]
-fn a_node_remove_by_hand_is_in_the_audit_with_who_ran_it() {
+fn an_operator_can_post_a_node_change_and_it_is_recorded_under_their_name() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = DevqConfig::default();
-    config.server.state_dir = dir.path().join("state");
-    std::fs::create_dir_all(&config.server.state_dir).unwrap();
-    busfactory_devq::nodes::record_removal(&config, "MARS", true, 42_000).unwrap();
-    let all = entries(&config.server.state_dir);
-    assert_eq!(all.len(), 1);
-    assert_eq!(all[0].kind, "node_remove");
-    assert_eq!(all[0].subject, "MARS");
-    assert_eq!(all[0].at_ms, 42_000);
-    assert!(!all[0].actor.is_empty());
-    assert_eq!(all[0].detail["dropped_from_expected"], true);
+    let coordinator = open(&dir.path().join("state"), &[], Vec::new());
+    let posted = Posted { kind: "node_remove".into(), subject: "MARS".into(), detail: json!({"dropped_from_expected": true}) };
+    coordinator.post_audit(&operator(), &posted).unwrap();
+    let all = entries(&coordinator);
+    let last = all.last().unwrap();
+    assert_eq!((last.kind.as_str(), last.subject.as_str(), last.actor.as_str()), ("node_remove", "MARS", "rom"));
+    assert_eq!(last.detail["dropped_from_expected"], true);
+}
+
+#[test]
+fn only_an_operator_can_post_and_only_node_changes_and_restart_intents() {
+    let dir = tempfile::tempdir().unwrap();
+    let coordinator = open(&dir.path().join("state"), &[], Vec::new());
+    let posted = |kind: &str| Posted { kind: kind.into(), subject: "x".into(), detail: json!({}) };
+    let guest = Principal { name: "alice".into(), operator: false };
+    assert!(coordinator.post_audit(&guest, &posted("node_remove")).is_err());
+    assert!(coordinator.post_audit(&operator(), &posted("start")).is_err());
+    assert!(coordinator.post_audit(&operator(), &posted("restart_intent")).is_ok());
+    assert!(coordinator.post_audit(&operator(), &posted("node_maintain")).is_ok());
+}
+
+#[test]
+fn a_restart_intent_posted_before_a_stop_is_carried_by_the_next_start_and_doctor_stays_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let first = open(&state, &[], Vec::new());
+    first.post_audit(&operator(), &Posted { kind: "restart_intent".into(), subject: "coordinator".into(), detail: json!({"reason": "image step"}) }).unwrap();
+    first.record_stop("SIGTERM");
+    drop(first);
+    let second = open(&state, &[], Vec::new());
+    let start = entries(&second).into_iter().filter(|e| e.kind == "start").last().unwrap();
+    assert_eq!(start.detail["intent"]["reason"], "image step");
+    assert_eq!(start.detail["intent"]["actor"], "rom");
 }
 
 #[test]

@@ -246,6 +246,16 @@ impl HttpClient {
             .map(drop)
     }
 
+    pub async fn audit(&self, from_ms: u64) -> Result<Vec<crate::audit::Entry>, DevqError> {
+        let _ = from_ms;
+        unimplemented!()
+    }
+
+    pub async fn post_audit(&self, posted: &crate::audit::Posted) -> Result<(), DevqError> {
+        let _ = posted;
+        unimplemented!()
+    }
+
     /// `/v1/<segments>`, each segment encoded.
     fn call(&self, method: Method, segments: &[&str]) -> RequestBuilder {
         let mut url = self.base.clone();

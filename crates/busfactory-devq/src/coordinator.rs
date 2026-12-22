@@ -259,11 +259,7 @@ impl Coordinator {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        let host = std::env::var("HOSTNAME")
-            .ok()
-            .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_owned()))
-            .unwrap_or_else(|| "unknown".into());
-        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name, &host) {
+        if let Err(e) = audit::record_start(&db, clock.now_ms(), env!("CARGO_PKG_VERSION"), &config_hash, &config.pool.name) {
             tracing::warn!(error = %e, "could not record the start in the audit");
         }
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
@@ -332,6 +328,16 @@ impl Coordinator {
         if let Err(e) = audit::record_stop(&lock(&self.db), self.clock.now_ms(), signal) {
             tracing::warn!(error = %e, "could not record the stop in the audit");
         }
+    }
+
+    pub fn audit_since(&self, from_ms: u64) -> Result<Vec<audit::Entry>, DevqError> {
+        let _ = from_ms;
+        unimplemented!()
+    }
+
+    pub fn post_audit(&self, who: &Principal, posted: &audit::Posted) -> Result<(), DevqError> {
+        let _ = (who, posted);
+        unimplemented!()
     }
 
     pub(crate) fn audit(&self, actor: &str, kind: &str, subject: &str, detail: serde_json::Value) {
