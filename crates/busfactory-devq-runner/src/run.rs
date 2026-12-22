@@ -536,8 +536,8 @@ fn oom_kills() -> u64 {
 }
 
 fn peak_memory() -> Option<u64> {
-    let path = std::env::var_os("DEVQ_MEMORY_PEAK")
-        .unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
+    let path =
+        std::env::var_os("DEVQ_MEMORY_PEAK").unwrap_or_else(|| "/sys/fs/cgroup/memory.peak".into());
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 

@@ -82,7 +82,8 @@ impl Coordinator {
             }) {
                 tracing::warn!(error = %e, dir = %own.display(), "cannot make the job's spool directory");
             }
-            spec.binds.push((own.display().to_string(), "/spool".into()));
+            spec.binds
+                .push((own.display().to_string(), "/spool".into()));
             spec.env.insert("DEVQ_SPOOL_DIR".into(), "/spool".into());
         }
         if let Some(ca) = &self.worker_ca {
