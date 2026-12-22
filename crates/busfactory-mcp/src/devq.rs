@@ -77,6 +77,7 @@ fn input_schema(tool: &str) -> Value {
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
+                "requires": strings,
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
             }),
@@ -387,6 +388,7 @@ async fn answer(
                     "timeout",
                     "queue_timeout",
                     "priority",
+                    "requires",
                     "artifacts",
                     "required_artifacts",
                     "idempotency_key",
@@ -426,6 +428,7 @@ async fn answer(
                     .map(str::parse)
                     .transpose()?
                     .unwrap_or_default(),
+                requires: strings(name, m, "requires")?,
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,
                 project: owned("project")?,
