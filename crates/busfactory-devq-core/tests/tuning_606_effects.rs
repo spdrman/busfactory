@@ -14,7 +14,7 @@ fn run_of(profile: &str, run: f64, timeout: u64) -> AttemptTimes {
 
 fn knobs(grace: u64, timeout: u64) -> Knobs {
     Knobs {
-        report_grace_s: grace,
+        report_wait_s: grace,
         start_timeout_s: 600,
         queue_timeout_s: 14_400,
         execution_timeouts_s: vec![("rust".into(), timeout)],
@@ -43,7 +43,7 @@ fn a_grace_change_says_how_many_outages_outlasted_it() {
     let t = tune(&attempts, &[100.0, 700.0, 7200.0], &knobs(600, 1800));
     assert!(
         t.effects.contains(
-            &"report_grace: 2 of 3 outages lasted past the current 600 s, 0 past the recommended 9000 s"
+            &"report_wait: 2 of 3 outages lasted past the current 600 s, 0 past the recommended 9000 s"
                 .to_string()
         ),
         "{:?}",

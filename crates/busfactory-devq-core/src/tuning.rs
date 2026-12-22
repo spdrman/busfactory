@@ -20,7 +20,7 @@ pub struct Spread {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Knobs {
-    pub report_grace_s: u64,
+    pub report_wait_s: u64,
     pub start_timeout_s: u64,
     pub queue_timeout_s: u64,
     pub execution_timeouts_s: Vec<(String, u64)>,
@@ -127,8 +127,8 @@ pub fn tune(attempts: &[AttemptTimes], outages_s: &[f64], knobs: &Knobs) -> Tuni
     let longest = outages_s.iter().copied().fold(0.0, f64::max);
     let grace = ((longest * 1.25).ceil() as u64).max(MIN_GRACE_S);
     judge_knob(
-        "report_grace",
-        knobs.report_grace_s,
+        "report_wait",
+        knobs.report_wait_s,
         grace,
         format!("longest outage {longest:.0} s plus a quarter"),
         (outages_s, "outages"),

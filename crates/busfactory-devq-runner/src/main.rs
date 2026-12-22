@@ -45,6 +45,9 @@ async fn hand_in(args: &[String]) -> Result<u8, String> {
             match delivered {
                 Ok(()) => {
                     let _ = std::fs::remove_file(&path);
+                    if let Some(job) = path.parent().filter(|job| *job != dir) {
+                        let _ = std::fs::remove_dir(job);
+                    }
                 }
                 Err(e) => eprintln!("devq-runner: {} not delivered yet: {e}", path.display()),
             }

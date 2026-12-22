@@ -462,6 +462,10 @@ pub fn health(settings: &Backup, now_ms: u64) -> Vec<String> {
     overdue(now_ms, st.last_backup_ms, every, st.last_passing_drill_ms)
 }
 
+pub fn sh_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
 pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
     let step = |what: &str, argv: Vec<String>| Step {
         what: what.to_string(),
@@ -469,6 +473,14 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
         write: None,
     };
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<String>>();
+    let remote = |host: &str, command: &[&str]| {
+        vec![
+            "ssh".to_string(),
+            "--".to_string(),
+            host.to_string(),
+            command.iter().map(|w| sh_quote(w)).collect::<Vec<_>>().join(" "),
+        ]
+    };
     let dir = backup.display().to_string();
     let mut steps = vec![step(
         "verify the latest backup restores",
@@ -477,7 +489,7 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
     if let Some(old) = &plan.old_host {
         steps.push(step(
             "stop the old coordinator",
-            words(&["ssh", old, "sudo", "systemctl", "stop", &plan.unit]),
+            remote(old, &["sudo", "systemctl", "stop", &plan.unit]),
         ));
     }
     steps.push(step(
@@ -485,42 +497,29 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
         words(&[
             "rsync",
             "-a",
+            "-s",
+            "--",
             &format!("{dir}/"),
             &format!("{}:{}/", plan.target_host, plan.restore_dir),
         ]),
     ));
     steps.push(step(
         "restore it into the state directory",
-        words(&[
-            "ssh",
+        remote(
             &plan.target_host,
-            "busfactory",
-            "--devq",
-            "backup-restore",
-            &plan.restore_dir,
-            &plan.state_dir,
-        ]),
+            &["busfactory", "--devq", "backup-restore", &plan.restore_dir, &plan.state_dir],
+        ),
     ));
     steps.push(step(
         "start the coordinator on the target",
-        words(&[
-            "ssh",
-            &plan.target_host,
-            "sudo",
-            "systemctl",
-            "start",
-            &plan.unit,
-        ]),
+        remote(&plan.target_host, &["sudo", "systemctl", "start", &plan.unit]),
     ));
     if let Some(file) = &plan.pointer_file {
-        steps.push(step(
-            "publish the new coordinator address",
-            words(&[
-                "sh",
-                "-c",
-                &format!("printf '%s\\n' '{}' > '{file}'", plan.new_url),
-            ]),
-        ));
+        steps.push(Step {
+            what: "publish the new coordinator address".to_string(),
+            argv: Vec::new(),
+            write: Some((file.clone(), format!("{}\n", plan.new_url))),
+        });
     }
     steps
 }
@@ -531,15 +530,14 @@ pub fn run_steps(
 ) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     for step in steps {
-        run(&step.argv).map_err(|e| format!("{}: {e}", step.what))?;
+        match &step.write {
+            Some((file, text)) => std::fs::write(file, text).map_err(|e| e.to_string()),
+            None => run(&step.argv).map(drop),
+        }
+        .map_err(|e| format!("{}: {e}", step.what))?;
         done.push(format!("{}: ok", step.what));
     }
     Ok(done)
-}
-
-pub fn sh_quote(word: &str) -> String {
-    let _ = word;
-    todo!()
 }
 
 pub fn command(argv: &[String]) -> Result<String, String> {

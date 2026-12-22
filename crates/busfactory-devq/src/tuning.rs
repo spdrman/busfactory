@@ -128,7 +128,7 @@ pub fn knobs(config: &DevqConfig, attempts: &[AttemptTimes]) -> Knobs {
         }
     }
     Knobs {
-        report_grace_s: config.server.report_grace_seconds.unwrap_or(600),
+        report_wait_s: config.server.report_wait_seconds.unwrap_or(600),
         start_timeout_s: PROPOSED_START_TIMEOUT_S,
         queue_timeout_s: config.limits.queue_timeout_seconds,
         execution_timeouts_s: timeouts,
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn knobs_read_the_config_and_the_profiles_seen() {
         let mut config = DevqConfig::default();
-        config.server.report_grace_seconds = Some(21_600);
+        config.server.report_wait_seconds = Some(21_600);
         let attempts = [AttemptTimes {
             profile: "rust".into(),
             queue_wait_s: 1.0,
@@ -390,12 +390,12 @@ mod tests {
             timed_out: false,
         }];
         let k = knobs(&config, &attempts);
-        assert_eq!(k.report_grace_s, 21_600);
+        assert_eq!(k.report_wait_s, 21_600);
         assert_eq!(k.start_timeout_s, PROPOSED_START_TIMEOUT_S);
         assert_eq!(k.queue_timeout_s, config.limits.queue_timeout_seconds);
         assert_eq!(k.execution_timeouts_s.len(), 1);
         assert_eq!(k.execution_timeouts_s[0].0, "rust");
-        assert_eq!(knobs(&DevqConfig::default(), &[]).report_grace_s, 600);
+        assert_eq!(knobs(&DevqConfig::default(), &[]).report_wait_s, 600);
     }
 
     #[test]
@@ -448,7 +448,7 @@ mod tests {
         let t = tune(&found, &[], &knobs(&DevqConfig::default(), &found));
         let text = render(7, &t);
         assert!(text.starts_with("last 7 days: 1 attempts"), "{text}");
-        assert!(text.contains("report_grace"));
+        assert!(text.contains("report_wait"));
         assert!(text.contains("execution_timeout rust"));
         assert!(text.contains("p50"));
     }

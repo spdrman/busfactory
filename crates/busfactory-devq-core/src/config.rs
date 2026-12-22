@@ -71,7 +71,7 @@ pub struct Server {
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
     pub backup: Option<Backup>,
-    pub report_grace_seconds: Option<u64>,
+    pub report_wait_seconds: Option<u64>,
     pub spool_dir: Option<PathBuf>,
     pub journal_volume: Option<PathBuf>,
 }
@@ -96,9 +96,9 @@ fn backup_keep() -> usize {
 }
 
 impl Server {
-    pub fn report_grace(&self) -> u64 {
+    pub fn report_wait(&self) -> u64 {
         match self.worker_url {
-            Some(_) => self.report_grace_seconds.unwrap_or(600),
+            Some(_) => self.report_wait_seconds.unwrap_or(600),
             None => 0,
         }
     }
@@ -114,7 +114,7 @@ impl Default for Server {
             worker_url: None,
             worker_ca: None,
             backup: None,
-            report_grace_seconds: None,
+            report_wait_seconds: None,
             spool_dir: None,
             journal_volume: None,
         }
@@ -226,7 +226,7 @@ pub struct JobSpec {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
-    pub platform: Platform,
+    pub platform: Option<Platform>,
     pub execution_timeout_seconds: Option<u64>,
     pub queue_timeout_seconds: Option<u64>,
     pub env: BTreeMap<String, String>,
@@ -476,15 +476,20 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let image = spec
+            .image
+            .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
+            .unwrap_or_else(|| DEFAULT_IMAGE.into());
+        let platform = spec
+            .platform
+            .or_else(|| self.images.get(&image).map(|i| i.platform))
+            .unwrap_or_default();
         let request = JobRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
-            image: spec
-                .image
-                .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
-                .unwrap_or_else(|| DEFAULT_IMAGE.into()),
+            image,
             resources: ResourceRequest::parse(&cpu, &memory)?,
-            platform: spec.platform,
+            platform,
             queue_timeout_seconds: spec.queue_timeout_seconds,
             execution_timeout_seconds: spec
                 .execution_timeout_seconds
