@@ -116,9 +116,9 @@ pub enum Action {
     },
     /// Workers, their capacity and their reservations
     Workers,
-    #[command(about = "Make the running coordinator re-read its config file (run on the manager)")]
+    #[command(about = "Make the running coordinator re-read its config file (run on the manager; --config is a path inside the container, default /devq/config.toml)")]
     Reload,
-    #[command(about = "Restart the coordinator and record why (run on the manager)")]
+    #[command(about = "Restart the coordinator and record why (run on the manager; --config is a path inside the container, default /devq/config.toml)")]
     Restart {
         #[arg(long, value_name = "WHY")]
         reason: String,

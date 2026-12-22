@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::outcome::exit;
 use serde::{Deserialize, Serialize};
 
@@ -38,9 +38,32 @@ pub fn start_record(state_dir: &Path, now_ms: u64) -> String {
     said
 }
 
+const CONTAINER_CONFIG: &str = "/devq/config.toml";
+
+pub fn config_command(path: Option<&Path>) -> Vec<String> {
+    let path = path.map_or_else(|| CONTAINER_CONFIG.to_owned(), |p| p.display().to_string());
+    ["exec", CONTAINER, "cat", &path].map(str::to_owned).to_vec()
+}
+
+pub fn intent_command(state_dir: &Path) -> Vec<String> {
+    let file = state_dir.join(INTENT_FILE).display().to_string();
+    ["exec", "-i", CONTAINER, "sh", "-c", "umask 077; cat > \"$1\"", "sh", &file].map(str::to_owned).to_vec()
+}
+
+fn container_config(path: Option<&Path>) -> Result<DevqConfig, String> {
+    let out = std::process::Command::new("docker")
+        .args(config_command(path))
+        .output()
+        .map_err(|e| format!("cannot run docker: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("could not read the config in {CONTAINER}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    DevqConfig::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|e| e.message)
+}
+
 pub fn reload(config: Option<&Path>) -> u8 {
-    if let Err(e) = DevqConfig::load(discover(config).as_deref()) {
-        eprintln!("devq: {}", e.message);
+    if let Err(e) = container_config(config) {
+        eprintln!("devq: {e}");
         return exit::VALIDATION;
     }
     match std::process::Command::new("docker").args(["kill", "--signal=HUP", CONTAINER]).status() {
@@ -60,10 +83,10 @@ pub fn reload(config: Option<&Path>) -> u8 {
 }
 
 pub fn restart(config: Option<&Path>, reason: &str) -> u8 {
-    let loaded = match DevqConfig::load(discover(config).as_deref()) {
+    let loaded = match container_config(config) {
         Ok(loaded) => loaded,
         Err(e) => {
-            eprintln!("devq: {}", e.message);
+            eprintln!("devq: {e}");
             return exit::VALIDATION;
         }
     };
@@ -75,9 +98,9 @@ pub fn restart(config: Option<&Path>, reason: &str) -> u8 {
         reason: reason.to_owned(),
         at_ms: now_ms,
     };
-    let state_dir = loaded.server.state_dir.display().to_string();
+    let state_dir = loaded.server.state_dir;
     let written = std::process::Command::new("docker")
-        .args(["exec", "-i", CONTAINER, "sh", "-c", &format!("umask 077; cat > '{state_dir}/{INTENT_FILE}'")])
+        .args(intent_command(&state_dir))
         .stdin(std::process::Stdio::piped())
         .spawn()
         .and_then(|mut child| {
@@ -85,7 +108,7 @@ pub fn restart(config: Option<&Path>, reason: &str) -> u8 {
             child.wait()
         });
     if !written.is_ok_and(|status| status.success()) {
-        eprintln!("devq: could not leave the reason in {state_dir} of {CONTAINER}, so I did not restart it");
+        eprintln!("devq: could not leave the reason in {} of {CONTAINER}, so I did not restart it", state_dir.display());
         return exit::TRANSPORT;
     }
     match std::process::Command::new("docker").args(["restart", CONTAINER]).status() {
