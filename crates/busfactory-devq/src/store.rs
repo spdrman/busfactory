@@ -100,14 +100,17 @@ const MIGRATIONS: &[&str] = &["
         why TEXT NOT NULL,
         actor TEXT NOT NULL,
         at_ms INTEGER NOT NULL
-    );", "
+    );
+", "
+    ALTER TABLE attempts ADD COLUMN leftover_note TEXT;
+", "
     ALTER TABLE attempts ADD COLUMN log_seq INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
 const SELECT_JOB: &str = "SELECT j.id, j.principal, j.request, j.created_ms,
     a.id, a.number, a.state, a.reason, a.worker_id, a.created_ms, a.updated_ms,
-    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes
+    a.started_ms, a.finished_ms, a.outcome, a.confirmed, a.report, a.freed_bytes, a.leftover_note
     FROM jobs j JOIN attempts a ON a.id = j.attempt_id";
 
 /// A job and whether the backend has been seen to hold its current attempt.
@@ -217,6 +220,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
+                leftover_note: r.get(17)?,
             },
             request,
             principal: r.get(1)?,
@@ -508,6 +512,20 @@ pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqE
     )
     .map(drop)
     .map_err(internal)
+}
+
+pub fn set_leftover(db: &Connection, attempt: &str, note: Option<&str>) -> Result<(), DevqError> {
+    db.execute("UPDATE attempts SET leftover_note = ?2 WHERE id = ?1", params![attempt, note])
+        .map(drop)
+        .map_err(internal)
+}
+
+pub fn leftover_notes(db: &Connection) -> Result<Vec<(String, String)>, DevqError> {
+    let mut statement = db
+        .prepare("SELECT id, leftover_note FROM attempts WHERE leftover_note IS NOT NULL")
+        .map_err(internal)?;
+    let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    rows.collect::<Result<_, _>>().map_err(internal)
 }
 
 pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, DevqError> {
