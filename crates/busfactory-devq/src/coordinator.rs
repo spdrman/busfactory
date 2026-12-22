@@ -333,7 +333,7 @@ impl Coordinator {
         }
         self.config.admit(request)?;
         let tx = db.transaction().map_err(internal)?;
-        if let Some(digest) = &request.snapshot {
+        for digest in request.snapshot.iter().chain(request.extra_snapshots.values()) {
             if !snapshot_known(&tx, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotInvalid,
@@ -555,7 +555,12 @@ impl Coordinator {
                 format!("the outcome of job {job} is unknown and the command may already have run; acknowledge that to retry"),
             ));
         }
-        if let Some(digest) = &status.request.snapshot {
+        let digests = status
+            .request
+            .snapshot
+            .iter()
+            .chain(status.request.extra_snapshots.values());
+        for digest in digests {
             if !snapshot_known(&db, digest)? {
                 return Err(DevqError::new(
                     ErrorCode::SnapshotExpired,

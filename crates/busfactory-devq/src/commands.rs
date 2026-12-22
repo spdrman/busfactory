@@ -13,6 +13,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
+use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::{
@@ -400,7 +401,7 @@ fn workspace(
             .ok_or_else(|| {
                 DevqError::new(
                     ErrorCode::InvalidArgument,
-                    format!("--workspace {} is not a directory", path.display()),
+                    format!("{} is not a directory", path.display()),
                 )
             })?,
         None => match &current {
@@ -528,6 +529,32 @@ async fn send(
             )
         })?;
     let root = workspace(config, &here, job.workspace.as_deref())?;
+    if job.extra_workspaces.len() > MAX_EXTRA_SNAPSHOTS {
+        return Err(DevqError::new(
+            ErrorCode::InvalidArgument,
+            format!("at most {MAX_EXTRA_SNAPSHOTS} --extra-workspace"),
+        ));
+    }
+    let mut extras: Vec<(String, PathBuf)> = Vec::new();
+    for pair in &job.extra_workspaces {
+        let (name, dir) = pair
+            .split_once('=')
+            .filter(|(name, dir)| is_env_name(name) && !dir.is_empty())
+            .ok_or_else(|| {
+                DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    "--extra-workspace takes NAME=DIR, where NAME is a variable name (letters, digits and _, not starting with DEVQ_)",
+                )
+            })?;
+        if env.contains_key(name) || extras.iter().any(|(taken, _)| taken == name) {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("{name} is set more than once"),
+            ));
+        }
+        let tree = workspace(config, &here, Some(Path::new(dir)))?;
+        extras.extend(tree.map(|tree| (name.to_string(), tree)));
+    }
     let shown = root.as_deref().unwrap_or(&here).display().to_string();
     // Standing in a subdirectory of what is sent, the command starts there too.
     let under = root
@@ -565,6 +592,10 @@ async fn send(
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
         ),
+    }
+    for (name, tree) in extras {
+        let digest = stage_workspace(client, config, tree).await?;
+        request.extra_snapshots.insert(name, digest);
     }
     let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {

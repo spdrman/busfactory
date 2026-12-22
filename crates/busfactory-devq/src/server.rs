@@ -360,6 +360,12 @@ impl Api {
             (&Method::GET, ["snapshot", "archive"]) => {
                 stream(&c.runner_snapshot(&job, "tar.zst")?).await
             }
+            (&Method::GET, ["snapshot", "extra", name, "manifest"]) => {
+                stream(&c.runner_extra_snapshot(&job, name, "json")?).await
+            }
+            (&Method::GET, ["snapshot", "extra", name, "archive"]) => {
+                stream(&c.runner_extra_snapshot(&job, name, "tar.zst")?).await
+            }
             (&Method::POST, ["logs"]) => {
                 let chunks: Vec<LogChunk> =
                     read_json(request.into_body(), MAX_RUNNER_JSON_BYTES).await?;
