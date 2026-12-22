@@ -79,6 +79,7 @@ async fn a_probe_reports_its_nodes_load_over_http() {
     let rig = rig().await;
     rig.tick().await;
     rig.client().report_load("w1", &BUSY, None).await.unwrap();
+    rig.tick().await;
     let workers = rig.coordinator.workers().await.workers;
     assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
 }
@@ -126,6 +127,7 @@ async fn a_probe_reads_proc_and_reports_once() {
     let code = probe(&rig.client(), "w1", proc.path(), 10, true, None)
         .await
         .unwrap();
+    rig.tick().await;
     assert_eq!(code, 0);
     let workers = rig.coordinator.workers().await.workers;
     assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
