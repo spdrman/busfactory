@@ -356,7 +356,7 @@ async fn act(
                     );
                     if carded {
                         let mut gpus = format!("{}/{}", w.gpus.reserved, w.gpus.total);
-                        if let Some(problem) = &w.gpus.problem {
+                        if let Some(problem) = w.gpus.unhealthy.as_ref().or(w.gpus.problem.as_ref()) {
                             gpus.push_str(&format!(" ({})", plain(problem)));
                         }
                         tail.push_str(&format!("  {gpus}"));

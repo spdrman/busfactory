@@ -30,6 +30,22 @@ Do this on the worker, as root. It changes the host, so drain the node first (`d
 
 Remove the `node-generic-resources`, `default-runtime` and `runtimes` lines you added, restart Docker, and drop `gpus` from the node's config. Jobs that ask for cards go back to `unschedulable`.
 
-## What devq does not check yet
+## The health probe
 
-Swarm advertises what the config file says, whether or not the driver still works. If a kernel update breaks the driver, the card still shows as advertised and a GPU job fails when its container starts (the task is rejected and the job ends `infrastructure_failed`). Until a probe exists, run the `nvidia-smi -L` check after every kernel or driver update, and drain the node if it fails.
+Swarm advertises what `daemon.json` says, whether or not the driver still works, so devq asks the card directly. On each GPU worker, run the probe next to the guard service, with an operator token:
+
+```
+busfactory --devq gpu-probe --node <swarm node id> --image <image with nvidia-smi> --expect 1
+```
+
+Every 60 seconds (`--interval`) it runs `docker run --rm --pull never --gpus all <image> nvidia-smi -L` in a throw-away container, counts the cards it lists, and posts the answer to the coordinator (`--once` reports a single time and exits 1 when it failed). The image has to be on the node already, because the probe never pulls.
+
+A failed query, or fewer cards than expected, marks the node's cards unhealthy. The coordinator then places no GPU job there: the job stays `queued` and `status` says `; mars gpu probe failed: <why>`, CPU jobs are not affected, `busfactory --devq workers` shows the reason in the GPUS column and `doctor` prints it as a warning. The next passing report clears it. A report older than 3 minutes is ignored, so a probe that has died is the same as no probe: the node is trusted again, and one that was never probed is trusted too.
+
+Jobs already running on the node are not touched.
+
+## What is proven
+
+The parsing of the card list, the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
+
+The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.

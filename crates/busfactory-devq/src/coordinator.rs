@@ -37,6 +37,7 @@ mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+const GPU_REPORT_TTL_MS: u64 = 180_000;
 
 pub struct Coordinator {
     config: DevqConfig,
@@ -52,6 +53,7 @@ pub struct Coordinator {
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
+    gpu_reports: Mutex<HashMap<String, (GpuProbe, u64)>>,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
@@ -194,6 +196,7 @@ impl Coordinator {
             tick: tokio::sync::Mutex::new(()),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
+            gpu_reports: Mutex::default(),
             expiring: Default::default(),
             _locks: locks,
         }))
@@ -602,6 +605,8 @@ impl Coordinator {
     async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, DevqError> {
         let mut workers = self.backend.workers().await.map_err(backend_error)?;
         let held = self.gpus_held()?;
+        let now = self.clock.now_ms();
+        let reports = lock(&self.gpu_reports).clone();
         for w in &mut workers {
             let declared = self
                 .config
@@ -611,22 +616,34 @@ impl Coordinator {
             w.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
             let wanted = declared.map_or(0, |n| n.gpus);
             let advertised = w.gpus.total;
+            let total = if wanted == 0 {
+                advertised
+            } else {
+                advertised.min(wanted)
+            };
             w.gpus = Gpus {
-                total: if wanted == 0 {
-                    advertised
-                } else {
-                    advertised.min(wanted)
-                },
+                total,
                 reserved: held.get(&w.id).copied().unwrap_or(0),
                 problem: (advertised < wanted)
                     .then(|| format!("declared {wanted}, Swarm advertises {advertised}")),
-                unhealthy: None,
+                unhealthy: reports
+                    .get(&w.id)
+                    .filter(|(_, at)| now.saturating_sub(*at) <= GPU_REPORT_TTL_MS)
+                    .and_then(|(probe, _)| {
+                        probe.error.clone().or_else(|| {
+                            (probe.cards.len() < total as usize).then(|| {
+                                format!("the probe saw {} of {total} cards", probe.cards.len())
+                            })
+                        })
+                    }),
             };
         }
         Ok(workers)
     }
 
-    pub fn report_gpu(&self, _node: &str, _probe: GpuProbe) {}
+    pub fn report_gpu(&self, node: &str, probe: GpuProbe) {
+        lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
+    }
 
     fn gpus_held(&self) -> Result<HashMap<String, u32>, DevqError> {
         let db = lock(&self.db);
@@ -1176,6 +1193,7 @@ impl Coordinator {
             labels: Vec<String>,
             gpus: u32,
             gpus_free: u32,
+            gpu_fault: Option<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -1244,9 +1262,14 @@ impl Coordinator {
                     name: w.hostname.clone(),
                     labels: w.labels.clone(),
                     gpus: w.gpus.total,
-                    gpus_free: w.gpus.total.saturating_sub(
-                        here.iter().map(|job| job.request.gpus).sum::<u32>(),
-                    ),
+                    gpus_free: if w.gpus.unhealthy.is_some() {
+                        0
+                    } else {
+                        w.gpus.total.saturating_sub(
+                            here.iter().map(|job| job.request.gpus).sum::<u32>(),
+                        )
+                    },
+                    gpu_fault: w.gpus.unhealthy.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -1331,7 +1354,9 @@ impl Coordinator {
                     if !missing.is_empty() {
                         reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
                     }
-                    if gpus > n.gpus_free && n.gpus > 0 {
+                    if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
+                        reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
+                    } else if gpus > n.gpus_free && n.gpus > 0 {
                         reason.push_str(&format!(
                             "; {} has {} of {} GPUs free",
                             n.name, n.gpus_free, n.gpus

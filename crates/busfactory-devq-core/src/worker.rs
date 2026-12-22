@@ -63,13 +63,31 @@ pub struct GpuProbe {
     pub error: Option<String>,
 }
 
-pub fn parse_cards(_text: &str) -> Vec<String> {
-    Vec::new()
+pub fn parse_cards(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| line.starts_with("GPU "))
+        .filter_map(|line| {
+            let rest = &line[line.find("(UUID: ")? + "(UUID: ".len()..];
+            Some(rest[..rest.find(')')?].to_string())
+        })
+        .collect()
 }
 
 impl GpuProbe {
-    pub fn from_query(_output: Result<String, String>, _expected: u32) -> Self {
-        Self::default()
+    pub fn from_query(output: Result<String, String>, expected: u32) -> Self {
+        match output {
+            Err(error) => Self {
+                cards: Vec::new(),
+                error: Some(error),
+            },
+            Ok(text) => {
+                let cards = parse_cards(&text);
+                let error = (cards.len() < expected as usize).then(|| {
+                    format!("the card query listed {} of {expected} cards", cards.len())
+                });
+                Self { cards, error }
+            }
+        }
     }
 }
 

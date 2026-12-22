@@ -137,6 +137,11 @@ async fn examine(config: &DevqConfig) -> Report {
         Ok(_) => Some(timed(swarm.nodes()).await),
         Err(_) => None,
     };
+    for worker in seen.iter().flat_map(|s| &s.workers) {
+        for why in worker.gpus.problem.iter().chain(&worker.gpus.unhealthy) {
+            checks.push(check(format!("gpu {}", worker.hostname), Verdict::Warn, why.clone()));
+        }
+    }
     let mut takers = Vec::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
