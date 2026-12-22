@@ -11,7 +11,7 @@ A dedicated worker is a machine, or a VM with fixed CPU and memory, whose only l
 * A job gets no swap, a PID limit and `no-new-privileges`.
 * What a job asks for that no eligible node could ever hold ends `unschedulable` instead of waiting.
 
-That is a bound on declared reservations. Nothing looks at live load, and CPU is a quota, not a set of cores. Disk and network aren't reserved at all.
+That is a bound on declared reservations. Live load is only looked at where a node runs `busfactory --devq probe --node <swarm node id>` (in its guard service): the coordinator then stops placing new jobs on a node above `pool.max_io_pressure` (30), `max_cpu_pressure` (80) or `max_memory_pressure` (30), and `workers` says why. `server.reserve` takes a fixed slice off the coordinator's own node, and `pool.manager_takes_jobs = false` keeps jobs off it. CPU is a quota, not a set of cores. Disk and network aren't reserved at all.
 
 ## Shared hosts
 
