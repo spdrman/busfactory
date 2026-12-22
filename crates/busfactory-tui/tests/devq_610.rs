@@ -118,13 +118,13 @@ fn long_command() -> Vec<&'static str> {
     all
 }
 
-fn pool() -> Pool {
+fn pool(argv: &[&str]) -> Pool {
     let reason = format!("no report from the runner: task: non-zero exit (205) and then some more words to pad it out until it is long {REASON_TAIL}");
     Pool {
         jobs: vec![job(
             1,
             JobState::InfrastructureFailed,
-            &long_command(),
+            argv,
             Some("w1"),
             Some(&reason),
         )],
@@ -140,8 +140,12 @@ fn pool() -> Pool {
 }
 
 fn shown(size: (u16, u16)) -> Rig {
+    shown_with(size, &long_command())
+}
+
+fn shown_with(size: (u16, u16), argv: &[&str]) -> Rig {
     let mut r = open(size, Theme::recording());
-    show(&mut r, pool());
+    show(&mut r, pool(argv));
     r
 }
 
@@ -190,7 +194,7 @@ fn a_cut_worker_name_shows_in_full_on_hover_610() {
 fn a_cell_that_fits_stays_quiet_610() {
     let mut r = shown((80, 24));
     let before = r.text();
-    let text = rest_on(&mut r, "infrastructure_failed");
+    let text = rest_on(&mut r, "00000001");
     assert_eq!(text, before, "a whole cell grew a pop-up");
     let text = rest_on(&mut r, "jobs  sort");
     assert!(text.contains("jobs  sort"));
@@ -210,21 +214,27 @@ fn the_pop_up_goes_when_the_pointer_leaves_610() {
 fn the_tip_key_shows_and_hides_the_selected_commands_text_610() {
     let mut r = shown((80, 24));
     assert!(!r.text().contains(COMMAND_TAIL));
-    key(&mut r.ui.devq, K::Char('t'));
+    key(&mut r.ui.devq, KeyCode::Char('t'));
     r.settle();
     assert!(r.text().contains(COMMAND_TAIL), "{}", r.text());
-    key(&mut r.ui.devq, K::Char('t'));
+    key(&mut r.ui.devq, KeyCode::Char('t'));
     r.settle();
     assert!(!r.text().contains(COMMAND_TAIL), "{}", r.text());
 }
 
 #[test]
 fn a_tall_pop_up_scrolls_with_the_wheel_610() {
-    let mut r = shown((44, 8));
-    let text = rest_on(&mut r, "cargo");
+    let mut words = vec!["cargo"; 1];
+    words.extend(std::iter::repeat_n("filler-argument-word", 110));
+    words.push(COMMAND_TAIL);
+    let mut r = shown_with((60, 24), &words);
+    let (x, y) = r.find("00000001").expect("the job id is on screen");
+    r.hover(x + 33, y);
+    r.advance(500);
+    let text = r.text();
     assert!(text.contains("wheel to scroll"), "{text}");
-    assert!(!text.contains(COMMAND_TAIL));
-    for _ in 0..10 {
+    assert!(!text.contains(COMMAND_TAIL), "{text}");
+    for _ in 0..40 {
         r.mouse(MouseEventKind::ScrollDown, 0, 0);
     }
     assert!(r.text().contains(COMMAND_TAIL), "{}", r.text());
