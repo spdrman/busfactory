@@ -98,8 +98,8 @@ pub struct HostEntry {
 }
 
 impl PoolDefaults {
-    pub fn pauses_during_benchmark(&self, _host: &str) -> bool {
-        false
+    pub fn pauses_during_benchmark(&self, host: &str) -> bool {
+        self.pause_benchmark_hosts && self.benchmark_hosts.iter().any(|h| h == host)
     }
 
     pub fn layered(
