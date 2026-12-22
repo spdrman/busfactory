@@ -261,7 +261,7 @@ async fn twenty_concurrent_requests_queue_and_complete_within_reservations() {
 
     let mut history = History::default();
     for _round in 0..40 {
-        pool.tick(1).await;
+        pool.tick(2).await;
         history.sample(client.as_ref()).await.unwrap();
         if history.latest().all(|j| j.state.is_settled()) {
             break;

@@ -11,7 +11,7 @@ use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, RunnerManif
 use busfactory_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
 use busfactory_devq_core::{
     Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DevqError, ErrorCode, JobId,
-    JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform,
+    JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform, Priority,
     ResourceRequest, WorkerInfo,
 };
 use serde::de::DeserializeOwned;
@@ -66,6 +66,7 @@ fn request() -> JobRequest {
         profile: Some("unit-test".into()),
         project: Some("demo".into()),
         agent: None,
+        priority: Priority::Normal,
     }
 }
 

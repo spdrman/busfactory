@@ -16,6 +16,49 @@ pub const MAX_ENV_VARS: usize = 64;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
 
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Priority {
+    fn is_normal(&self) -> bool {
+        *self == Self::Normal
+    }
+}
+
+impl std::str::FromStr for Priority {
+    type Err = DevqError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "low" => Ok(Self::Low),
+            "normal" => Ok(Self::Normal),
+            "high" => Ok(Self::High),
+            _ => Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("priority {s:?} is not one of low, normal, high"),
+            )),
+        }
+    }
+}
+
 /// Files to bring back, as a glob relative to the job's working directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +105,8 @@ pub struct JobRequest {
     pub project: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Priority::is_normal")]
+    pub priority: Priority,
 }
 
 fn dot() -> String {

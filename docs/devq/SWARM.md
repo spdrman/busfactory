@@ -19,6 +19,8 @@
 | task on a node that is not `ready` | `outcome_unknown` |
 | `shutdown`, `orphaned` | `outcome_unknown` |
 
+devq picks the node itself. A job stays `queued` until devq's count (the node's capacity minus what Swarm reports reserved and what devq has already put there) has room, and the service is created with `node.id==<id>` next to the node label. Swarm's reservation is still the safety net, so nothing lands on a full node even when devq's count is off.
+
 A stop is `service rm`, confirmed only once the manager has no task record left. Until then the job stays `cancel_requested`. If the task's worker is not ready when the removal is asked for, the stop stays unconfirmed until the worker answers. That last memory is in the process: after a coordinator restart the task record is the only evidence left. In the lab the record stayed for as long as the worker was paused.
 
 A job that hasn't started by its queue timeout is removed and ends `timed_out` with `queue_timeout`, once the removal is confirmed. That is what ends an image pull from a registry that drops packets, which the engine never gives up on by itself (ten minutes in the lab). The default timeout is long (`limits.queue_timeout_seconds`, 4 hours), so set `--queue-timeout` when that matters.

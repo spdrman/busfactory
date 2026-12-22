@@ -23,8 +23,8 @@ use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
-    AttemptId, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState, JobStatus,
-    OomEvidence, OutcomeKind, WorkerInfo,
+    AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
+    JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
 };
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
@@ -911,7 +911,9 @@ impl Coordinator {
                     );
                     self.finish(attempt, JobState::TimedOut, message, outcome)
                 }
-                JobState::Submitted if !record.confirmed => self.create(job).await,
+                JobState::Submitted if !record.confirmed => {
+                    self.create(job, job.attempt.worker_id.as_deref()).await
+                }
                 // No service and no task left, and devq does not run it again, so it stops
                 // holding a slot. The outcome stays unknown.
                 JobState::OutcomeUnknown => lock(&self.db)
@@ -938,12 +940,7 @@ impl Coordinator {
 
         if !finished {
             let started = job.attempt.started_at_ms;
-            // A runner times its command out itself and then still has artifacts to send, so
-            // the coordinator only steps in well after.
-            let grace = match self.config.server.worker_url {
-                Some(_) => 600,
-                None => 0,
-            };
+            let grace = self.runner_grace_seconds();
             let ran_out = started.is_some_and(|at| {
                 self.clock.now_ms().saturating_sub(at)
                     >= job
@@ -1126,9 +1123,24 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Submits queued jobs in submission order while there is room under the service ceiling.
     async fn dispatch(&self) -> Result<(), DevqError> {
-        let (queued, mut outstanding) = {
+        struct Node {
+            id: String,
+            platform: Platform,
+            total: ResourceRequest,
+            free: ResourceRequest,
+            held: Vec<(ResourceRequest, u64)>,
+            barrier: Option<(u64, ResourceRequest)>,
+        }
+        let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
+            nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
+            memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
+        };
+        let minus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
+            nano_cpus: a.nano_cpus.saturating_sub(b.nano_cpus),
+            memory_bytes: a.memory_bytes.saturating_sub(b.memory_bytes),
+        };
+        let (mut queued, placed) = {
             let db = lock(&self.db);
             let outstanding: Vec<JobState> = JobState::ALL
                 .into_iter()
@@ -1136,7 +1148,7 @@ impl Coordinator {
                 .collect();
             (
                 store::in_states(&db, &[JobState::Queued])?,
-                store::in_states(&db, &outstanding)?.len(),
+                store::in_states(&db, &outstanding)?,
             )
         };
         if queued.is_empty() {
@@ -1144,6 +1156,52 @@ impl Coordinator {
         }
         let workers = self.backend.workers().await.map_err(backend_error)?;
         *lock(&self.seen_workers) = workers.clone();
+        queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+        let now = self.clock.now_ms();
+        let grace = self.runner_grace_seconds();
+        let ends = |job: &JobStatus| {
+            let limit = job.request.execution_timeout_seconds.saturating_add(grace);
+            job.attempt
+                .started_at_ms
+                .unwrap_or(now)
+                .saturating_add(limit.saturating_mul(1000))
+        };
+        let mut nodes: Vec<Node> = workers
+            .iter()
+            .filter(|w| w.eligible && w.availability == Availability::Ready)
+            .map(|w| {
+                let here: Vec<&JobStatus> = placed
+                    .iter()
+                    .map(|r| &r.job)
+                    .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
+                    .collect();
+                let held: Vec<(ResourceRequest, u64)> = here
+                    .iter()
+                    .map(|job| (job.request.resources, ends(job)))
+                    .collect();
+                let journalled = held
+                    .iter()
+                    .fold(ResourceRequest::default(), |sum, (r, _)| plus(sum, *r));
+                let seen_by_swarm = here
+                    .iter()
+                    .filter(|job| matches!(job.state, JobState::Starting | JobState::Running))
+                    .fold(ResourceRequest::default(), |sum, job| {
+                        plus(sum, job.request.resources)
+                    });
+                let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
+                Node {
+                    id: w.id.clone(),
+                    platform: w.platform,
+                    total: w.total,
+                    free: minus(minus(w.total, journalled), outside),
+                    held,
+                    barrier: None,
+                }
+            })
+            .collect();
+        let ceiling = self.config.pool.max_outstanding_services as usize;
+        let mut outstanding = placed.len();
+        let mut waiting = 0;
         for Record { job, .. } in queued {
             if let Some(message) = never_fits(&workers, &job.request) {
                 let outcome = ended(
@@ -1154,32 +1212,94 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
-            if outstanding >= self.config.pool.max_outstanding_services as usize {
+            let want = job.request.resources;
+            let platform = job.request.platform;
+            let ends_at = ends(&job);
+            let chosen = nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| want.fits(&n.free))
+                .filter(|(_, n)| {
+                    n.barrier
+                        .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
+                })
+                .min_by_key(|(_, n)| {
+                    let left = minus(n.free, want);
+                    (left.nano_cpus, left.memory_bytes)
+                })
+                .map(|(i, _)| i);
+            let Some(i) = chosen else {
+                if waiting == 0 {
+                    let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
+                        .iter()
+                        .map(|n| {
+                            if n.platform != platform || !want.fits(&n.total) {
+                                return None;
+                            }
+                            let mut held = n.held.clone();
+                            held.sort_by_key(|(_, end)| *end);
+                            let mut free = n.free;
+                            held.into_iter().find_map(|(r, end)| {
+                                free = plus(free, r);
+                                want.fits(&free).then(|| (end, minus(free, want)))
+                            })
+                        })
+                        .collect();
+                    let soonest = shadows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, s)| s.map(|s| (i, s)))
+                        .min_by_key(|(_, (end, _))| *end);
+                    if let Some((i, barrier)) = soonest {
+                        nodes[i].barrier = Some(barrier);
+                    }
+                }
+                waiting += 1;
+                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
+                let change = Change {
+                    reason: Some(&reason),
+                    ..Change::default()
+                };
+                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                continue;
+            };
+            let node = &mut nodes[i];
+            let change = Change {
+                worker: Some(&node.id),
+                ..Change::default()
+            };
+            if !self.advance(&lock(&self.db), job.attempt.id, JobState::Submitted, change)? {
                 continue;
             }
-            // The intent, on disk, before the side effect. A cancel that got here first wins.
-            if !self.advance(
-                &lock(&self.db),
-                job.attempt.id,
-                JobState::Submitted,
-                Change::default(),
-            )? {
-                continue;
+            node.free = minus(node.free, want);
+            if let Some((shadow, spare)) = &mut node.barrier {
+                if ends_at > *shadow {
+                    *spare = minus(*spare, want);
+                }
             }
+            node.held.push((want, ends_at));
             outstanding += 1;
-            self.create(&job).await?;
+            let id = node.id.clone();
+            self.create(&job, Some(&id)).await?;
         }
         Ok(())
     }
 
-    async fn create(&self, job: &JobStatus) -> Result<(), DevqError> {
+    fn runner_grace_seconds(&self) -> u64 {
+        match self.config.server.worker_url {
+            Some(_) => 600,
+            None => 0,
+        }
+    }
+
+    async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let refuse = |message: String, code: ErrorCode| {
             let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
             self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
         };
         let request = &job.request;
-        // The pool's rules may have changed since the job was accepted.
         let image = match self.config.admit(request) {
             Ok(image) => image.reference.clone(),
             Err(e) => return refuse(e.message, e.code),
@@ -1190,6 +1310,8 @@ impl Coordinator {
             .node_label
             .split_once('=')
             .unwrap_or_default();
+        let mut constraints = vec![format!("node.labels.{key}=={value}")];
+        constraints.extend(node.map(|id| format!("node.id=={id}")));
         let mut spec = ServiceSpec {
             pool: self.config.pool.name.clone(),
             job_id: job.id,
@@ -1201,7 +1323,7 @@ impl Coordinator {
             resources: request.resources,
             pids_limit: request.pids_limit,
             platform: request.platform,
-            constraints: vec![format!("node.labels.{key}=={value}")],
+            constraints,
             secrets: Vec::new(),
         };
         if let Some(url) = &self.config.server.worker_url {
@@ -1213,7 +1335,6 @@ impl Coordinator {
                 BackendErrorKind::Rejected | BackendErrorKind::NotOwned => {
                     refuse(e.message, ErrorCode::BackendError)
                 }
-                // It may exist: the next pass looks it up by name before doing anything else.
                 BackendErrorKind::AlreadyExists
                 | BackendErrorKind::Ambiguous
                 | BackendErrorKind::Unavailable => {

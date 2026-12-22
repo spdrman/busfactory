@@ -14,7 +14,7 @@ async fn a_manager_outage_places_nothing_and_concludes_nothing() {
     let mut history = History::default();
     let (done, dropped, waiting) = (pool.submit("a"), pool.submit("b"), pool.submit("c"));
     pool.tick(2).await;
-    assert_eq!(pool.state(waiting), JobState::PendingCapacity);
+    assert_eq!(pool.state(waiting), JobState::Queued);
     pool.look(&mut history).await;
 
     pool.chaos.set_down(true);
@@ -30,7 +30,7 @@ async fn a_manager_outage_places_nothing_and_concludes_nothing() {
     assert_eq!(pool.state(done), JobState::Running);
     assert_eq!(pool.state(dropped), JobState::CancelRequested);
     assert_eq!(pool.state(late), JobState::Queued);
-    assert_eq!(pool.fake.creates(), 3);
+    assert_eq!(pool.fake.creates(), 2);
 
     pool.chaos.set_down(false);
     pool.tick(3).await;
@@ -102,7 +102,7 @@ async fn a_cancelled_pending_job_never_runs() {
     let waiting = pool.submit("c");
     let name = pool.name(waiting);
     pool.tick(2).await;
-    assert_eq!(pool.state(waiting), JobState::PendingCapacity);
+    assert_eq!(pool.state(waiting), JobState::Queued);
     pool.coordinator.cancel(&operator(), waiting).unwrap();
     pool.tick(2).await;
     assert_eq!(pool.state(waiting), JobState::Cancelled);
@@ -111,7 +111,7 @@ async fn a_cancelled_pending_job_never_runs() {
     }
     pool.tick(3).await;
     assert!(pool.fake.inspect(&name).await.unwrap().is_none());
-    assert_eq!(pool.chaos.creates_of(&name), 1);
+    assert_eq!(pool.chaos.creates_of(&name), 0);
     assert_eq!(pool.state(waiting), JobState::Cancelled);
 }
 
