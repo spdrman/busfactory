@@ -24,8 +24,6 @@ use crate::cli::{Action, ArtifactsAction, JobArgs};
 use crate::client::{download_artifact, HttpClient};
 use crate::register;
 
-/// How long a wait or a follow keeps asking an unreachable coordinator, which covers a restart,
-/// and how long an upload waits for a free slot.
 const RECONNECT: Duration = Duration::from_secs(60);
 /// The exit status of a Ctrl-C, as shells count it.
 const INTERRUPTED: u8 = 130;
@@ -87,7 +85,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
+            act(
+                action,
+                &config,
+                &client,
+                json,
+                &busfactory_control::default_runtime_dir(),
+            )
+            .await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -623,27 +628,25 @@ async fn follow(
     forever: bool,
     to: To,
 ) -> Result<(u64, bool), DevqError> {
-    let mut lost: Option<tokio::time::Instant> = None;
+    let mut lost = false;
+    let mut reached = false;
     let mut state: Option<JobState> = None;
     let mut cut = false;
     loop {
         let page = match client.logs(job, cursor, MAX_LOG_PAGE_BYTES).await {
             Ok(page) => page,
-            // Only a follow that had got through waits for the coordinator to come back.
-            Err(e) if forever && cursor > 0 && e.code == ErrorCode::CoordinatorUnavailable => {
-                let since = *lost.get_or_insert_with(|| {
+            Err(e) if forever && reached && e.code == ErrorCode::CoordinatorUnavailable => {
+                if !lost {
+                    lost = true;
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
-                    tokio::time::Instant::now()
-                });
-                if since.elapsed() >= RECONNECT {
-                    return Err(e);
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
             Err(e) => return Err(e),
         };
-        lost = None;
+        lost = false;
+        reached = true;
         let quiet = page.chunks.is_empty();
         if !quiet || (to == To::Pages && (page.eof || !forever)) {
             print(&page, to);
@@ -760,9 +763,8 @@ async fn wait(
     limit: Option<Duration>,
 ) -> Result<WaitResponse, DevqError> {
     let started = tokio::time::Instant::now();
-    // Asked once without retrying, so a wrong URL or job id fails at once.
     client.status(job).await?;
-    let mut lost: Option<tokio::time::Instant> = None;
+    let mut lost = false;
     loop {
         let left = limit.map(|l| l.saturating_sub(started.elapsed()));
         let slice = left.map_or(MAX_WAIT_MS, |l| {
@@ -772,7 +774,7 @@ async fn wait(
         match client.wait(job, slice).await {
             Ok(reply) if reply.terminal => return Ok(reply),
             Ok(reply) => {
-                lost = None;
+                lost = false;
                 if left.is_some_and(|l| l.is_zero()) {
                     return Ok(reply);
                 }
@@ -782,11 +784,11 @@ async fn wait(
                 }
             }
             Err(e) if e.code == ErrorCode::CoordinatorUnavailable => {
-                let since = *lost.get_or_insert_with(|| {
+                if !lost {
+                    lost = true;
                     eprintln!("devq: lost the coordinator, trying again: {}", e.message);
-                    asked
-                });
-                if since.elapsed() >= RECONNECT || left.is_some_and(|l| l.is_zero()) {
+                }
+                if left.is_some_and(|l| l.is_zero()) {
                     return Err(e);
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;

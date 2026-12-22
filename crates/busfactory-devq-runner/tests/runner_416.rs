@@ -46,6 +46,7 @@ impl Job {
             artifacts: Vec::new(),
             max_log_bytes: 1 << 20,
             max_artifact_bytes: 1 << 20,
+            report_retry_seconds: 1800,
         };
         stub.attempts.lock().unwrap().insert(
             id.clone(),
@@ -431,6 +432,7 @@ fn a_busy_coordinator_is_asked_again_for_an_artifact_424() {
 #[test]
 fn a_report_that_cannot_be_delivered_is_not_a_zero_exit() {
     let job = Job::new(&["true"], false);
+    job.edit(|m| m.report_retry_seconds = 2);
     job.stub
         .attempts
         .lock()

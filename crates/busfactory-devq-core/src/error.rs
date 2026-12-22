@@ -28,6 +28,7 @@ pub enum ErrorCode {
     SnapshotExpired,
     CoordinatorUnavailable,
     ManagerUnavailable,
+    UnsupportedProtocol,
     BackendError,
     ImagePullFailed,
     Unschedulable,

@@ -127,6 +127,8 @@ pub struct Limits {
     pub retention_days: u32,
     /// How long one artifact upload from a runner may take, start to end.
     pub artifact_upload_timeout_seconds: u64,
+    pub report_retry_seconds: u64,
+    pub report_grace_seconds: u64,
 }
 
 impl Default for Limits {
@@ -142,6 +144,8 @@ impl Default for Limits {
             max_concurrent_staging: 4,
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,
+            report_retry_seconds: 1800,
+            report_grace_seconds: 21_600,
         }
     }
 }
@@ -337,6 +341,14 @@ impl DevqConfig {
         {
             return Err(invalid(
                 "limits: timeouts and max_concurrent_staging must be at least 1".into(),
+            ));
+        }
+        if self.limits.report_retry_seconds == 0
+            || self.limits.report_grace_seconds < self.limits.report_retry_seconds
+        {
+            return Err(invalid(
+                "limits.report_retry_seconds must be at least 1 and no more than limits.report_grace_seconds"
+                    .into(),
             ));
         }
         for (name, image) in &self.images {

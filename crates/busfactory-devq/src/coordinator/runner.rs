@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use busfactory_devq_core::api::{ArtifactInfo, ArtifactList};
 use busfactory_devq_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
 use busfactory_devq_core::report::{
-    artifact_matcher, FinalReport, LogChunk, RunnerManifest, ATTEMPT_ENV, MAX_ARTIFACT_FILES,
-    RUNNER_PATH, URL_ENV,
+    artifact_matcher, verify_report_line, FinalReport, LogAck, LogChunk, RunnerManifest,
+    ATTEMPT_ENV, MAX_ARTIFACT_FILES, RUNNER_PATH, URL_ENV,
 };
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::resources::parse_bytes;
@@ -22,7 +22,7 @@ use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use super::{ended, lock, owned, Coordinator};
+use super::{backend_error, ended, lock, owned, Coordinator};
 use crate::auth::Principal;
 use crate::store::{self, int, internal};
 
@@ -113,7 +113,10 @@ impl Coordinator {
         let job = store::job(&db, job.parse::<JobId>()?)?
             .ok_or_else(refused)?
             .job;
-        if job.attempt.id != attempt || job.state.is_terminal() {
+        let past_grace = job.state == JobState::OutcomeUnknown
+            && self.clock.now_ms().saturating_sub(job.updated_at_ms)
+                >= self.config.limits.report_grace_seconds.saturating_mul(1000);
+        if job.attempt.id != attempt || job.state.is_terminal() || past_grace {
             return Err(DevqError::new(
                 ErrorCode::InvalidState,
                 "that attempt is over",
@@ -135,6 +138,7 @@ impl Coordinator {
             artifacts: request.artifacts.clone(),
             max_log_bytes: parse_bytes(&self.config.limits.max_log_per_job)?,
             max_artifact_bytes: parse_bytes(&self.config.limits.max_artifacts_per_job)?,
+            report_retry_seconds: self.config.limits.report_retry_seconds,
         })
     }
 
@@ -153,9 +157,7 @@ impl Coordinator {
             .join(format!("{digest}.{suffix}")))
     }
 
-    /// Keeps chunks in order, once each, up to the pool's limit. Past the limit they are dropped and
-    /// the log is marked truncated; a batch that would leave a hole is refused.
-    pub fn runner_logs(&self, job: &JobStatus, chunks: &[LogChunk]) -> Result<(), DevqError> {
+    pub fn runner_logs(&self, job: &JobStatus, chunks: &[LogChunk]) -> Result<LogAck, DevqError> {
         let limit = parse_bytes(&self.config.limits.max_log_per_job)?;
         // Chunks have a cost of their own, so a flood of tiny ones is bounded as well.
         let most = (limit / 64).max(1024);
@@ -180,10 +182,7 @@ impl Coordinator {
                 break;
             }
             if chunk.seq != last + 1 {
-                return Err(DevqError::new(
-                    ErrorCode::InvalidState,
-                    format!("log chunk {} does not follow {last}", chunk.seq),
-                ));
+                break;
             }
             store::add_log(&tx, &id, chunk)?;
             (last, used) = (chunk.seq, bytes);
@@ -196,7 +195,36 @@ impl Coordinator {
         tx.commit().map_err(internal)?;
         drop(db);
         self.touched();
-        Ok(())
+        let dropped = chunks.last().map_or(0, |c| c.seq);
+        Ok(LogAck {
+            stored_seq: if truncated { last.max(dropped) } else { last },
+        })
+    }
+
+    pub(super) async fn recover_report(
+        &self,
+        job: &JobStatus,
+        name: &str,
+        engine_sees_it: bool,
+    ) -> Result<(), DevqError> {
+        if store::report(&lock(&self.db), &job.attempt.id.to_string())?.is_some() {
+            return Ok(());
+        }
+        let lines = match self.backend.last_lines(name, 64).await {
+            Ok(lines) => lines,
+            Err(e) if engine_sees_it => return Err(backend_error(e)),
+            Err(_) => return Ok(()),
+        };
+        let token = self.job_token(job.attempt.id);
+        let signed = lines
+            .iter()
+            .rev()
+            .flat_map(|c| c.data.lines().rev())
+            .find_map(|line| verify_report_line(&token, line));
+        match signed {
+            Some(report) => self.runner_report(job, &report),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn artifact_dir(&self, attempt: &str) -> PathBuf {
@@ -306,7 +334,7 @@ impl Coordinator {
         // Output the runner numbered and we never got is a gap a reader must hear about.
         let missed = store::last_log(&tx, &id)? < report.last_log_seq;
         tx.execute(
-            "UPDATE attempts SET report = ?2, logs_truncated = logs_truncated OR ?3 WHERE id = ?1",
+            "UPDATE attempts SET report = ?2, logs_truncated = logs_truncated OR ?3, gone = 0 WHERE id = ?1",
             params![
                 id,
                 serde_json::to_string(&report).map_err(internal)?,
@@ -333,9 +361,9 @@ impl Coordinator {
         let engine_code = seen.and_then(|s| s.exit_code);
         let Some(mut report) = store::report(db, &id)? else {
             let mut outcome = ended(
-                OutcomeKind::InfrastructureFailed,
+                OutcomeKind::Unknown,
                 Some(ErrorCode::RunnerReportMissing),
-                "the container ended and its runner sent no report",
+                "the container ended and its runner sent no report, so the command's result is unknown",
             );
             if let Some(message) = seen.and_then(|s| s.message.as_deref()) {
                 outcome.message = Some(format!("no report from the runner: {message}"));
@@ -345,7 +373,7 @@ impl Coordinator {
             } else if engine_code == Some(137) {
                 outcome.oom = OomEvidence::Suspected;
             }
-            return Ok((JobState::InfrastructureFailed, outcome));
+            return Ok((JobState::OutcomeUnknown, outcome));
         };
         // The runner's word on what is missing is not enough: a required pattern also has to match
         // something that arrived.

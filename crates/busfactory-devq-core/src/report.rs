@@ -16,8 +16,10 @@
 
 use std::collections::BTreeMap;
 
+use hmac::{Hmac, Mac};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 
 use crate::api::ArtifactInfo;
 use crate::error::{DevqError, ErrorCode};
@@ -39,6 +41,10 @@ pub const RUNNER_API: &str = "/v1/runner/attempts";
 pub const MAX_ARTIFACT_FILES: usize = 1000;
 /// Where the runner binary sits in a worker image.
 pub const RUNNER_PATH: &str = "/usr/local/bin/devq-runner";
+pub const PROTOCOL_HEADER: &str = "devq-protocol";
+pub const PROTOCOL_VERSION: u32 = 2;
+pub const REPORT_LINE_PREFIX: &str = "devq-report ";
+pub const DEFAULT_REPORT_RETRY_SECONDS: u64 = 1800;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RunnerManifest {
@@ -52,6 +58,52 @@ pub struct RunnerManifest {
     pub artifacts: Vec<ArtifactPattern>,
     pub max_log_bytes: u64,
     pub max_artifact_bytes: u64,
+    #[serde(default = "default_report_retry_seconds")]
+    pub report_retry_seconds: u64,
+}
+
+fn default_report_retry_seconds() -> u64 {
+    DEFAULT_REPORT_RETRY_SECONDS
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LogAck {
+    pub stored_seq: u64,
+}
+
+fn sign(token: &str, json: &str) -> Hmac<Sha256> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes())
+        .unwrap_or_else(|_| unreachable!("HMAC takes a key of any length"));
+    mac.update(json.as_bytes());
+    mac
+}
+
+pub fn report_line(token: &str, report: &FinalReport) -> String {
+    let json = serde_json::to_string(report).unwrap_or_default();
+    let tag: String = sign(token, &json)
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{REPORT_LINE_PREFIX}{tag} {json}")
+}
+
+pub fn verify_report_line(token: &str, line: &str) -> Option<FinalReport> {
+    let (tag, json) = line
+        .trim_end()
+        .strip_prefix(REPORT_LINE_PREFIX)?
+        .split_once(' ')?;
+    let tag: Option<Vec<u8>> = (tag.len() % 2 == 0 && tag.is_ascii())
+        .then(|| {
+            (0..tag.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&tag[i..i + 2], 16).ok())
+                .collect()
+        })
+        .flatten();
+    sign(token, json).verify_slice(&tag?).ok()?;
+    serde_json::from_str(json).ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -1,21 +1,73 @@
-//! The runner's end of the protocol in [`busfactory_devq_core::report`]. The token never leaves over
-//! plain HTTP (loopback aside), is never followed through a redirect and is never printed.
-
+use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-use busfactory_devq_core::report::{CA_SECRET_PATH, RUNNER_API, TOKEN_SECRET_PATH};
-use reqwest::{Certificate, Method, Response, Url};
+use busfactory_devq_core::report::{
+    report_line, FinalReport, LogAck, LogChunk, CA_SECRET_PATH, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    RUNNER_API, TOKEN_SECRET_PATH,
+};
+use reqwest::{Certificate, Method, Response, StatusCode, Url};
 use tokio::io::AsyncWriteExt;
+use tokio::time::Instant;
 use tokio_util::io::ReaderStream;
 
-const TRIES: u32 = 4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const BACKOFF_CAP: Duration = Duration::from_secs(30);
+
+pub enum Failure {
+    Retry(String),
+    Fatal(String),
+}
+
+pub fn backoff(failures: u32) -> Duration {
+    Duration::from_millis(200u64 << failures.min(10)).min(BACKOFF_CAP)
+}
+
+async fn persist<T, Fut: Future<Output = Result<T, Failure>>>(
+    deadline: Instant,
+    mut call: impl FnMut() -> Fut,
+) -> Result<T, String> {
+    let mut failures = 0;
+    loop {
+        match call().await {
+            Ok(value) => return Ok(value),
+            Err(Failure::Fatal(message)) => return Err(message),
+            Err(Failure::Retry(message)) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(message);
+                }
+                tokio::time::sleep(backoff(failures).min(deadline - now)).await;
+                failures += 1;
+            }
+        }
+    }
+}
+
+fn refused(path: &str, status: StatusCode) -> Failure {
+    let message = format!("{path}: HTTP {}", status.as_u16());
+    if status.is_server_error()
+        || status == StatusCode::TOO_MANY_REQUESTS
+        || status == StatusCode::REQUEST_TIMEOUT
+    {
+        Failure::Retry(message)
+    } else {
+        Failure::Fatal(message)
+    }
+}
+
+fn unreachable(path: &str, error: &reqwest::Error) -> Failure {
+    let message = format!("{path}: {error:?}");
+    if message.to_lowercase().contains("certificate") {
+        Failure::Fatal(message)
+    } else {
+        Failure::Retry(message)
+    }
+}
 
 #[derive(Clone)]
 pub struct Coordinator {
     client: reqwest::Client,
-    /// The same without a read timeout, which would also count while a large file is being sent.
     uploads: reqwest::Client,
     base: String,
     token: String,
@@ -68,55 +120,48 @@ impl Coordinator {
         })
     }
 
-    /// Retries what may pass by itself: no connection, or a 5xx.
-    async fn send(
+    async fn once(
         &self,
         method: Method,
         path: &str,
-        body: Option<Vec<u8>>,
-    ) -> Result<Response, String> {
-        let mut last = String::new();
-        for attempt in 0..TRIES {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(200 << attempt)).await;
-            }
-            let mut request = self
-                .client
-                .request(method.clone(), format!("{}/{path}", self.base))
-                .bearer_auth(&self.token);
-            if let Some(body) = &body {
-                request = request
-                    .header("content-type", "application/json")
-                    .timeout(REQUEST_TIMEOUT)
-                    .body(body.clone());
-            }
-            match request.send().await {
-                Ok(response) if response.status().is_success() => return Ok(response),
-                Ok(response) => {
-                    last = format!("{path}: HTTP {}", response.status().as_u16());
-                    if !response.status().is_server_error() {
-                        break;
-                    }
-                }
-                Err(error) => last = format!("{path}: {error:?}"),
-            }
+        body: Option<&[u8]>,
+    ) -> Result<Response, Failure> {
+        let mut request = self
+            .client
+            .request(method, format!("{}/{path}", self.base))
+            .bearer_auth(&self.token)
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION);
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .timeout(REQUEST_TIMEOUT)
+                .body(body.to_vec());
         }
-        Err(last)
+        match request.send().await {
+            Ok(response) if response.status().is_success() => Ok(response),
+            Ok(response) => Err(refused(path, response.status())),
+            Err(error) => Err(unreachable(path, &error)),
+        }
     }
 
-    pub async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
-        let bytes = self
-            .send(Method::GET, path, None)
-            .await?
-            .bytes()
-            .await
-            .map_err(|e| format!("{path}: {e}"))?;
+    pub async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        until: Instant,
+    ) -> Result<T, String> {
+        let response = persist(until, || self.once(Method::GET, path, None)).await?;
+        let bytes = response.bytes().await.map_err(|e| format!("{path}: {e}"))?;
         serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))
     }
 
-    /// Streams into `out`, giving up past `limit` bytes.
-    pub async fn download(&self, path: &str, out: &Path, limit: u64) -> Result<(), String> {
-        let mut response = self.send(Method::GET, path, None).await?;
+    pub async fn download(
+        &self,
+        path: &str,
+        out: &Path,
+        limit: u64,
+        until: Instant,
+    ) -> Result<(), String> {
+        let mut response = persist(until, || self.once(Method::GET, path, None)).await?;
         let mut file = tokio::fs::File::create(out)
             .await
             .map_err(|e| format!("{path}: {e}"))?;
@@ -133,51 +178,56 @@ impl Coordinator {
         file.flush().await.map_err(|e| format!("{path}: {e}"))
     }
 
-    /// Sends a file's bytes. No deadline on the whole request: it takes as long as the file is big.
-    pub async fn upload(&self, path: &str, file: &Path) -> Result<(), String> {
-        let mut last = String::new();
-        for attempt in 0..TRIES {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(200 << attempt)).await;
-            }
+    pub async fn upload(&self, path: &str, file: &Path, until: Instant) -> Result<(), String> {
+        persist(until, || async {
             let body = tokio::fs::File::open(file)
                 .await
-                .map_err(|e| format!("{path}: {e}"))?;
+                .map_err(|e| Failure::Fatal(format!("{path}: {e}")))?;
             let length = body
                 .metadata()
                 .await
-                .map_err(|e| format!("{path}: {e}"))?
+                .map_err(|e| Failure::Fatal(format!("{path}: {e}")))?
                 .len();
             let sent = self
                 .uploads
                 .put(format!("{}/{path}", self.base))
                 .bearer_auth(&self.token)
+                .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
                 .header("content-length", length)
                 .body(reqwest::Body::wrap_stream(ReaderStream::new(body)))
                 .send()
                 .await;
             match sent {
-                Ok(response) if response.status().is_success() => return Ok(()),
-                Ok(response) => {
-                    last = format!("{path}: HTTP {}", response.status().as_u16());
-                    // 429: the coordinator still counts an earlier try of this attempt's as open.
-                    let busy = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
-                    if !busy && !response.status().is_server_error() {
-                        break;
-                    }
-                }
-                Err(error) => last = format!("{path}: {error:?}"),
+                Ok(response) if response.status().is_success() => Ok(()),
+                Ok(response) => Err(refused(path, response.status())),
+                Err(error) => Err(unreachable(path, &error)),
             }
-        }
-        Err(last)
+        })
+        .await
     }
 
-    pub async fn post<T: serde::Serialize + ?Sized>(
-        &self,
-        path: &str,
-        body: &T,
-    ) -> Result<(), String> {
-        let body = serde_json::to_vec(body).map_err(|e| format!("{path}: {e}"))?;
-        self.send(Method::POST, path, Some(body)).await.map(drop)
+    pub async fn post_logs(&self, batch: &[LogChunk]) -> Result<Option<u64>, Failure> {
+        let body = serde_json::to_vec(batch).map_err(|e| Failure::Fatal(format!("logs: {e}")))?;
+        let bytes = self
+            .once(Method::POST, "logs", Some(&body))
+            .await?
+            .bytes()
+            .await
+            .map_err(|e| Failure::Retry(format!("logs: {e}")))?;
+        Ok(serde_json::from_slice::<LogAck>(&bytes)
+            .ok()
+            .map(|ack| ack.stored_seq))
+    }
+
+    pub async fn report(&self, report: &FinalReport, until: Instant) -> Result<(), String> {
+        let mut stdout = tokio::io::stdout();
+        let _ = stdout
+            .write_all(format!("{}\n", report_line(&self.token, report)).as_bytes())
+            .await;
+        let _ = stdout.flush().await;
+        let body = serde_json::to_vec(report).map_err(|e| format!("report: {e}"))?;
+        persist(until, || self.once(Method::POST, "report", Some(&body)))
+            .await
+            .map(drop)
     }
 }

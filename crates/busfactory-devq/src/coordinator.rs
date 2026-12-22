@@ -19,7 +19,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::report::{LogChunk, Termination};
+use busfactory_devq_core::report::{LogChunk, LogStream, Termination, REPORT_LINE_PREFIX};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
@@ -800,18 +800,27 @@ impl Coordinator {
         self.finish(attempt, state, reason, outcome)
     }
 
-    /// Copies the engine's output into the journal when the runner sent none. With some already
-    /// there nothing is added: the engine numbers its lines its own way, and mixing the two would
-    /// hand a reader's cursor duplicates or holes.
+    /// Copies the engine's output into the journal when the runner sent none. When the runner
+    /// sent some and its report counts more than arrived, the engine's text after what is stored
+    /// fills the gap, but only if it starts with exactly what is stored.
     async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
         let id = attempt.to_string();
-        if store::last_log(&lock(&self.db), &id)? > 0 {
+        let (last, wanted) = {
+            let db = lock(&self.db);
+            (
+                store::last_log(&db, &id)?,
+                store::report(&db, &id)?.map_or(0, |r| r.last_log_seq),
+            )
+        };
+        if last > 0 && last >= wanted {
             return Ok(());
         }
         let (chunks, truncated) = self.output(name).await.map_err(backend_error)?;
+        let limit = parse_bytes(&self.config.limits.max_log_per_job).unwrap_or(0);
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
-        if store::last_log(&tx, &id)? == 0 {
+        let last = store::last_log(&tx, &id)?;
+        if last == 0 {
             for chunk in &chunks {
                 store::add_log(&tx, &id, chunk)?;
             }
@@ -820,6 +829,46 @@ impl Coordinator {
                 params![id, truncated],
             )
             .map_err(internal)?;
+        } else {
+            let stored: String = store::logs(&tx, &id, 0, usize::MAX)?
+                .0
+                .iter()
+                .map(|c| c.data.as_str())
+                .collect();
+            let engine: String = chunks
+                .iter()
+                .map(|c| c.data.as_str())
+                .filter(|data| {
+                    !data.starts_with(REPORT_LINE_PREFIX) && !data.starts_with("devq-runner:")
+                })
+                .collect();
+            if let Some(rest) = engine
+                .strip_prefix(stored.as_str())
+                .filter(|r| !r.is_empty())
+            {
+                let (mut seq, mut used, mut cut) = (last, stored.len() as u64, false);
+                for line in rest.split_inclusive('\n') {
+                    if used + line.len() as u64 > limit {
+                        cut = true;
+                        break;
+                    }
+                    seq += 1;
+                    used += line.len() as u64;
+                    let chunk = LogChunk {
+                        seq,
+                        stream: LogStream::Stdout,
+                        data: line.to_string(),
+                        at_ms: self.clock.now_ms(),
+                    };
+                    store::add_log(&tx, &id, &chunk)?;
+                }
+                let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
+                tx.execute(
+                    "UPDATE attempts SET log_bytes = ?2, logs_truncated = ?3 WHERE id = ?1",
+                    params![id, int(used), reported_cut || cut || truncated],
+                )
+                .map_err(internal)?;
+            }
         }
         tx.commit().map_err(internal)
     }
@@ -1052,11 +1101,15 @@ impl Coordinator {
             self.advance(&db, attempt, JobState::Collecting, change)?;
             asked
         };
+        if self.config.server.worker_url.is_some() {
+            self.recover_report(job, name, seen.is_some()).await?;
+        }
         let kept = self.keep_output(attempt, name).await;
         // With the engine's view gone there may be nothing left to ask for output.
         if seen.is_some() {
             kept?;
         }
+        let mut unknown = false;
         {
             let mut db = lock(&self.db);
             let tx = db.transaction().map_err(internal)?;
@@ -1076,10 +1129,13 @@ impl Coordinator {
                 outcome: Some(outcome),
                 ..Change::default()
             };
+            unknown = state == JobState::OutcomeUnknown;
             self.advance(&tx, attempt, state, change)?;
             tx.commit().map_err(internal)?;
         }
-        self.drop_unlisted_blobs(&id)?;
+        if !unknown {
+            self.drop_unlisted_blobs(&id)?;
+        }
         self.touched();
         self.backend.remove(name).await.map_err(backend_error)
     }
@@ -1288,7 +1344,7 @@ impl Coordinator {
 
     fn runner_grace_seconds(&self) -> u64 {
         match self.config.server.worker_url {
-            Some(_) => 600,
+            Some(_) => self.config.limits.report_retry_seconds,
             None => 0,
         }
     }
