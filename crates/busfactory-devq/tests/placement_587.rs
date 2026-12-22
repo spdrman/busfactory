@@ -200,9 +200,8 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
 #[tokio::test]
 async fn list_shows_reserved_against_total_for_every_worker() {
     let pool = pool(&[("w1", size(4, 8)), ("w2", size(8, 16))]);
-    let job = pool.submit("a", 3, 2);
+    pool.foreign(3, 2).await;
     pool.tick().await;
-    assert_eq!(pool.status(job)["state"], "running");
     let page = serde_json::to_value(
         pool.coordinator
             .list(&alice(), &ListQuery::default())

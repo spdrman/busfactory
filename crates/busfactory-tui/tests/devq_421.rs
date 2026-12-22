@@ -69,6 +69,7 @@ fn job(
         principal: "local".into(),
         created_at_ms: created,
         updated_at_ms: created,
+        placement: None,
     }
 }
 
