@@ -87,7 +87,14 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         runtime.block_on(async {
             let client = HttpClient::connect(&config)?;
-            act(action, &config, &client, json, &busfactory_control::default_runtime_dir()).await
+            act(
+                action,
+                &config,
+                &client,
+                json,
+                &busfactory_control::default_runtime_dir(),
+            )
+            .await
         })
     });
     outcome.unwrap_or_else(|e| failed(&e, json))
@@ -338,7 +345,9 @@ async fn act(
                 }
             }
         }
-        Action::Serve => return Err(DevqError::new(ErrorCode::Internal, "serve is not a client")),
+        Action::Serve | Action::DiskProbe { .. } => {
+            return Err(DevqError::new(ErrorCode::Internal, "not a client action"))
+        }
     }
     Ok(0)
 }

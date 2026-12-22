@@ -1,13 +1,48 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::journal_disk::{Ranked, VolumeProbe};
+use busfactory_devq_core::config::{discover, DevqConfig};
+use busfactory_devq_core::journal_disk::{
+    choose, iscsi_backing_paths, parse_container_mounts, parse_probe_output, probe_from_reading,
+    rank, shared_with, Ranked, VolumeProbe, PROBE_MOUNT, PROBE_SCRIPT,
+};
+use busfactory_devq_core::outcome::exit;
 
 pub const DEFAULT_PROBE_IMAGE: &str = "python:3.13-slim";
 
+const DISK_FILESYSTEMS: [&str; 10] = [
+    "ext4", "ext3", "xfs", "btrfs", "zfs", "f2fs", "nfs", "nfs4", "cifs", "fuseblk",
+];
+const NOT_VOLUMES: [&str; 4] = ["/var/lib/docker", "/boot", "/etc", "/snap"];
+
 pub fn probe_args(image: &str, volume: &str, rounds: usize) -> Vec<String> {
-    let _ = (image, volume, rounds);
-    todo!()
+    [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--cpus",
+        "0.5",
+        "--memory",
+        "128m",
+        "--memory-swap",
+        "128m",
+        "--pids-limit",
+        "64",
+        "--read-only",
+        "-v",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .chain([
+        format!("{volume}:{PROBE_MOUNT}"),
+        image.to_string(),
+        "python3".to_string(),
+        "-c".to_string(),
+        PROBE_SCRIPT.to_string(),
+        rounds.to_string(),
+    ])
+    .collect()
 }
 
 pub fn collect(
@@ -17,18 +52,56 @@ pub fn collect(
     rounds: usize,
     iscsi_paths: &[String],
 ) -> (Vec<VolumeProbe>, Vec<String>) {
-    let _ = (docker, image, volumes, rounds, iscsi_paths);
-    todo!()
+    let running = docker(&["ps".to_string(), "-q".to_string()]).unwrap_or_default();
+    let ids: Vec<String> = running.split_whitespace().map(String::from).collect();
+    let mounts = if ids.is_empty() {
+        Vec::new()
+    } else {
+        let mut args = vec!["inspect".to_string()];
+        args.extend(ids);
+        docker(&args)
+            .and_then(|json| parse_container_mounts(&json))
+            .unwrap_or_default()
+    };
+    let mut probes = Vec::new();
+    let mut failures = Vec::new();
+    for volume in volumes {
+        let reading =
+            docker(&probe_args(image, volume, rounds)).map(|out| parse_probe_output(&out));
+        match reading {
+            Err(e) => failures.push(format!("{volume}: {}", e.trim())),
+            Ok(reading) => {
+                let users = shared_with(volume, &mounts, iscsi_paths);
+                match probe_from_reading(volume, &reading, users) {
+                    Some(probe) => probes.push(probe),
+                    None => failures.push(format!("{volume}: the probe printed no timings")),
+                }
+            }
+        }
+    }
+    (probes, failures)
 }
 
 pub fn recommended<'a>(config: &DevqConfig, ranked: &'a [Ranked]) -> Option<&'a Ranked> {
-    let _ = (config, ranked);
-    todo!()
+    let pinned = config
+        .server
+        .journal_volume
+        .as_ref()
+        .and_then(|p| p.to_str());
+    choose(ranked, pinned)
 }
 
 pub fn discover_volumes(mounts_text: &str) -> Vec<String> {
-    let _ = mounts_text;
-    todo!()
+    mounts_text
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let (path, filesystem) = (fields.get(1)?, fields.get(2)?);
+            let real = DISK_FILESYSTEMS.contains(filesystem)
+                && !NOT_VOLUMES.iter().any(|skip| path.starts_with(skip));
+            real.then(|| path.to_string())
+        })
+        .collect()
 }
 
 pub fn run(
@@ -40,8 +113,82 @@ pub fn run(
     docker: Option<String>,
     iscsi_config: Option<PathBuf>,
 ) -> u8 {
-    let _ = (config, json, volumes, image, rounds, docker, iscsi_config);
-    todo!()
+    let config = match DevqConfig::load(discover(config).as_deref()) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("devq: {} [{}]", e.message, e.code.as_str());
+            return exit::VALIDATION;
+        }
+    };
+    let mut volumes: Vec<String> = volumes
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    if volumes.is_empty() {
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        volumes = discover_volumes(&mounts);
+    }
+    if volumes.is_empty() {
+        eprintln!("devq: no volumes to probe here; name them with --volume");
+        return exit::VALIDATION;
+    }
+    let words: Vec<String> = docker
+        .as_deref()
+        .unwrap_or("docker")
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let ask = |args: &[String]| -> Result<String, String> {
+        let output = Command::new(&words[0])
+            .args(&words[1..])
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    };
+    let iscsi = iscsi_config
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| iscsi_backing_paths(&text))
+        .unwrap_or_default();
+    let image = image.unwrap_or_else(|| DEFAULT_PROBE_IMAGE.to_string());
+    let (probes, failures) = collect(&ask, &image, &volumes, rounds, &iscsi);
+    let ranked = rank(&probes);
+    let chosen = recommended(&config, &ranked);
+    if json {
+        let body = serde_json::json!({
+            "volumes": probes,
+            "ranking": ranked.iter().map(|r| &r.why).collect::<Vec<_>>(),
+            "chosen": chosen.map(|r| &r.path),
+            "pinned": config.server.journal_volume,
+            "failures": failures,
+        });
+        println!("{body}");
+    } else {
+        for (i, r) in ranked.iter().enumerate() {
+            println!("{}. {}", i + 1, r.why);
+        }
+        for failure in &failures {
+            println!("failed  {failure}");
+        }
+        match (chosen, &config.server.journal_volume) {
+            (Some(r), Some(_)) => println!("would use {} (pinned in the config)", r.path),
+            (Some(r), None) => println!("would use {} (fastest and quietest)", r.path),
+            (None, Some(pin)) => println!(
+                "would use {} (pinned in the config, not probed)",
+                pin.display()
+            ),
+            (None, None) => println!("nothing could be probed"),
+        }
+    }
+    if probes.is_empty() {
+        exit::INFRASTRUCTURE
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
@@ -86,13 +233,19 @@ mod tests {
             asked.borrow_mut().push(args.to_vec());
             match args[0].as_str() {
                 "ps" => Ok("abc\n".into()),
-                "inspect" => Ok(r#"[{"Name":"/retnd","Mounts":[{"Source":"/volume1/retnd"}]}]"#.into()),
+                "inspect" => {
+                    Ok(r#"[{"Name":"/retnd","Mounts":[{"Source":"/volume1/retnd"}]}]"#.into())
+                }
                 "run" if args.iter().any(|a| a == "/volume1:/probe") => Ok(fake_output(180.0)),
                 "run" if args.iter().any(|a| a == "/volume2:/probe") => Ok(fake_output(4.0)),
                 _ => Err("no such volume".into()),
             }
         };
-        let volumes = ["/volume1".to_string(), "/volume2".to_string(), "/gone".to_string()];
+        let volumes = [
+            "/volume1".to_string(),
+            "/volume2".to_string(),
+            "/gone".to_string(),
+        ];
         let (probes, failures) = collect(&docker, "img", &volumes, 100, &[]);
         assert_eq!(probes.len(), 2);
         assert_eq!(probes[0].path, "/volume1");
@@ -109,8 +262,14 @@ mod tests {
         let probes = [];
         let _ = rank(&probes);
         let ranked = vec![
-            Ranked { path: "/a".into(), why: "a".into() },
-            Ranked { path: "/b".into(), why: "b".into() },
+            Ranked {
+                path: "/a".into(),
+                why: "a".into(),
+            },
+            Ranked {
+                path: "/b".into(),
+                why: "b".into(),
+            },
         ];
         let mut config = DevqConfig::default();
         assert_eq!(recommended(&config, &ranked).unwrap().path, "/a");

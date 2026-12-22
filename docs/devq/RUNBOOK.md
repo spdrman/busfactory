@@ -72,6 +72,8 @@ Don't copy the SQLite file alone while the coordinator runs. To restore, stop th
 
 The journal syncs to disk on every write, so a slow disk under `server.state_dir` slows every handler. `busfactory doctor --devq` times a few hundred small write-and-fsync rounds in the state directory and warns when the p99 is over 50 ms or the host's io pressure (`some avg60` in `/proc/pressure/io`) is over 30%. Run it on the coordinator's host, and again after anything else starts using the same volume.
 
+`busfactory --devq disk-probe` answers where it should live. For each volume it runs a throw-away container with only that volume mounted (no network, no Docker socket), times a few hundred write-and-fsync rounds, reads the host's io pressure and lists the containers and iSCSI backing files that use the volume. It prints the volumes ranked and says which one it would use. `--volume PATH` names the candidates (default: the disks mounted where it runs), `--docker "ssh nas docker"` probes another host, `--iscsi-config` points at the target config, and `server.journal_volume` in the config pins the answer. The coordinator also times its own journal write on every pass and logs a warning when it is slow.
+
 To move the directory: wait until nothing is running, stop the coordinator, `mv` the old directory aside (`state.superseded`), copy it to the new volume with `cp -a`, point `server.state_dir` at the copy and start. Then run doctor again and compare the numbers with the old volume. The backup and restore steps above cover the copy itself.
 
 ## Install and upgrade

@@ -63,9 +63,18 @@ fn container_mounts_come_from_docker_inspect() {
     assert_eq!(
         mounts,
         [
-            ContainerMount { container: "retnd".into(), source: "/volume1/retnd".into() },
-            ContainerMount { container: "web".into(), source: "/volume2/web".into() },
-            ContainerMount { container: "web".into(), source: "/volume1/shared".into() },
+            ContainerMount {
+                container: "retnd".into(),
+                source: "/volume1/retnd".into()
+            },
+            ContainerMount {
+                container: "web".into(),
+                source: "/volume2/web".into()
+            },
+            ContainerMount {
+                container: "web".into(),
+                source: "/volume1/shared".into()
+            },
         ]
     );
     assert!(parse_container_mounts("not json").is_err());
@@ -87,10 +96,22 @@ fn iscsi_backing_files_come_from_the_target_config() {
 #[test]
 fn a_volume_lists_the_containers_and_luns_that_use_it_once_each() {
     let mounts = [
-        ContainerMount { container: "retnd".into(), source: "/volume1/retnd".into() },
-        ContainerMount { container: "retnd".into(), source: "/volume1/other".into() },
-        ContainerMount { container: "web".into(), source: "/volume2/web".into() },
-        ContainerMount { container: "near".into(), source: "/volume10/x".into() },
+        ContainerMount {
+            container: "retnd".into(),
+            source: "/volume1/retnd".into(),
+        },
+        ContainerMount {
+            container: "retnd".into(),
+            source: "/volume1/other".into(),
+        },
+        ContainerMount {
+            container: "web".into(),
+            source: "/volume2/web".into(),
+        },
+        ContainerMount {
+            container: "near".into(),
+            source: "/volume10/x".into(),
+        },
     ];
     let luns = ["/volume1/iscsi/lun0.img".to_string()];
     assert_eq!(shared_with("/volume1", &mounts, &luns), ["iSCSI", "retnd"]);

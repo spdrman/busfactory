@@ -155,7 +155,30 @@ pub fn measure_fsync(dir: &Path, rounds: usize) -> std::io::Result<Vec<f64>> {
 
 pub const PROBE_MOUNT: &str = "/probe";
 
-pub const PROBE_SCRIPT: &str = "";
+pub const PROBE_SCRIPT: &str = r#"import os, sys, time
+n = int(sys.argv[1])
+p = '/probe/.devq-fsync-probe-' + str(os.getpid())
+fd = os.open(p, os.O_CREAT | os.O_WRONLY, 0o600)
+for _ in range(n):
+    os.write(fd, b'\0' * 4096)
+    t = time.perf_counter()
+    os.fsync(fd)
+    print('fsync_ms %.3f' % ((time.perf_counter() - t) * 1000))
+os.close(fd)
+os.unlink(p)
+st = os.statvfs('/probe')
+print('free_bytes', st.f_bavail * st.f_frsize)
+for line in open('/proc/mounts'):
+    f = line.split()
+    if len(f) > 2 and f[1] == '/probe':
+        print('filesystem', f[2])
+try:
+    for line in open('/proc/pressure/io'):
+        if line.startswith('some '):
+            print('io_some_avg60', line.split('avg60=')[1].split()[0])
+except OSError:
+    pass
+"#;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProbeReading {
@@ -172,27 +195,67 @@ pub struct ContainerMount {
 }
 
 pub fn parse_probe_output(text: &str) -> ProbeReading {
-    let _ = text;
-    todo!()
+    let mut reading = ProbeReading::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once(' ') else {
+            continue;
+        };
+        match key {
+            "fsync_ms" => reading.samples_ms.extend(value.parse::<f64>().ok()),
+            "free_bytes" => reading.free_bytes = value.parse().ok(),
+            "filesystem" => reading.filesystem = Some(value.to_string()),
+            "io_some_avg60" => reading.io_some_pct = value.parse().ok(),
+            _ => {}
+        }
+    }
+    reading
 }
 
 pub fn parse_container_mounts(inspect_json: &str) -> Result<Vec<ContainerMount>, String> {
-    let _ = inspect_json;
-    todo!()
+    let containers: serde_json::Value =
+        serde_json::from_str(inspect_json).map_err(|e| e.to_string())?;
+    let list = containers
+        .as_array()
+        .ok_or("expected a list of containers")?;
+    let mut mounts = Vec::new();
+    for container in list {
+        let name = container["Name"].as_str().unwrap_or_default();
+        let name = name.trim_start_matches('/');
+        for mount in container["Mounts"].as_array().into_iter().flatten() {
+            if let Some(source) = mount["Source"].as_str() {
+                mounts.push(ContainerMount {
+                    container: name.to_string(),
+                    source: source.to_string(),
+                });
+            }
+        }
+    }
+    Ok(mounts)
 }
 
 pub fn iscsi_backing_paths(config_json: &str) -> Vec<String> {
-    let _ = config_json;
-    todo!()
+    let Ok(config) = serde_json::from_str::<serde_json::Value>(config_json) else {
+        return Vec::new();
+    };
+    config["storage_objects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|object| object["dev"].as_str().map(String::from))
+        .collect()
 }
 
-pub fn shared_with(
-    volume: &str,
-    mounts: &[ContainerMount],
-    iscsi_paths: &[String],
-) -> Vec<String> {
-    let _ = (volume, mounts, iscsi_paths, BTreeSet::<String>::new());
-    todo!()
+pub fn shared_with(volume: &str, mounts: &[ContainerMount], iscsi_paths: &[String]) -> Vec<String> {
+    let root = volume.trim_end_matches('/');
+    let under = |path: &str| path == volume || path.starts_with(&format!("{root}/"));
+    let mut users = BTreeSet::new();
+    for mount in mounts.iter().filter(|m| under(&m.source)) {
+        users.insert(mount.container.clone());
+    }
+    if iscsi_paths.iter().any(|p| under(p)) {
+        users.insert("iSCSI".to_string());
+    }
+    users.into_iter().collect()
 }
 
 pub fn probe_from_reading(
@@ -200,6 +263,15 @@ pub fn probe_from_reading(
     reading: &ProbeReading,
     shared_with: Vec<String>,
 ) -> Option<VolumeProbe> {
-    let _ = (path, reading, shared_with);
-    todo!()
+    Some(VolumeProbe {
+        path: path.to_string(),
+        filesystem: reading
+            .filesystem
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string()),
+        free_bytes: reading.free_bytes.unwrap_or(0),
+        shared_with,
+        fsync: fsync_stats(&reading.samples_ms)?,
+        io_some_pct: reading.io_some_pct.unwrap_or(0.0),
+    })
 }
