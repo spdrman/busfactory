@@ -62,7 +62,19 @@ pub enum Action {
     Status { job: Option<JobId> },
     /// Wait until a job settles; giving up never cancels it
     Wait {
-        job: JobId,
+        #[arg(required = true, value_name = "JOB")]
+        jobs: Vec<JobId>,
+        #[arg(
+            long,
+            conflicts_with = "all",
+            help = "Return when the first of the jobs settles"
+        )]
+        any: bool,
+        #[arg(
+            long,
+            help = "Return when every job has settled (the default with several jobs)"
+        )]
+        all: bool,
         /// e.g. 45s, 30m, 2h
         #[arg(long, value_name = "DURATION")]
         timeout: Option<String>,
@@ -209,6 +221,12 @@ pub struct JobArgs {
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
+    #[arg(
+        long = "extra-workspace",
+        value_name = "NAME=DIR",
+        help = "Another worktree to send; the variable NAME holds the path the job sees it at (repeatable)"
+    )]
+    pub extra_workspaces: Vec<String>,
     /// Working directory, relative to the workspace
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<String>,
