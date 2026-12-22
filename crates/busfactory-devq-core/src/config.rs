@@ -266,6 +266,7 @@ pub struct Limits {
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
     pub disk_floor_bytes: String,
+    pub pass_budget_ms: u64,
 }
 
 impl Default for Limits {
@@ -290,6 +291,7 @@ impl Default for Limits {
             max_disk: None,
             disk_floor_percent: 10,
             disk_floor_bytes: "20GiB".into(),
+            pass_budget_ms: 2_000,
         }
     }
 }
@@ -658,6 +660,9 @@ impl DevqConfig {
             ("max_artifacts_per_job", &self.limits.max_artifacts_per_job),
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
+        }
+        if self.limits.pass_budget_ms == 0 {
+            return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0
