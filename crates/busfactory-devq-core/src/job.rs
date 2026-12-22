@@ -20,6 +20,10 @@ pub enum Blocker {
         wanted_bytes: u64,
         free_bytes: u64,
     },
+    Disk {
+        wanted_bytes: u64,
+        free_bytes: u64,
+    },
     Platform {
         wanted: Platform,
         node: Platform,

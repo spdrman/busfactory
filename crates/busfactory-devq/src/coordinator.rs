@@ -26,7 +26,7 @@ use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
-use busfactory_devq_core::worker::NodeLoad;
+use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
 use busfactory_devq_core::{
     AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
     JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
@@ -1133,8 +1133,55 @@ impl Coordinator {
         }
     }
 
+    fn placed(&self) -> Vec<Record> {
+        let outstanding: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        store::in_states(&lock(&self.db), &outstanding).unwrap_or_default()
+    }
+
+    fn overlay_disk(&self, workers: &mut [WorkerInfo], placed: &[Record]) {
+        let limits = &self.config.limits;
+        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
+        for w in workers {
+            let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
+                .into_iter()
+                .find_map(|name| self.config.nodes.get(name))
+                .and_then(|node| parse_bytes(node.disk.as_deref()?).ok());
+            let reserved: u64 = placed
+                .iter()
+                .map(|r| &r.job)
+                .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
+                .filter_map(|job| job.request.disk_bytes)
+                .sum();
+            let seen = w.disk.unwrap_or_default();
+            if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
+                continue;
+            }
+            let disk = DiskInfo {
+                budget,
+                reserved,
+                ..seen
+            };
+            w.disk = Some(disk);
+            if w.availability == Availability::Ready {
+                if let Some(why) = disk.below_floor(limits.disk_floor_percent, floor_bytes) {
+                    w.availability = Availability::Draining;
+                    w.availability_reason.get_or_insert(why);
+                }
+            }
+        }
+    }
+
     async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
-        Ok(self.with_loads(self.backend.workers().await?))
+        Ok(self.with_disk(self.with_loads(self.backend.workers().await?)))
+    }
+
+    fn with_disk(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
+        let placed = self.placed();
+        self.overlay_disk(&mut workers, &placed);
+        workers
     }
 
     pub async fn pool_status(&self) -> PoolStatus {
@@ -1372,7 +1419,7 @@ impl Coordinator {
             .collect();
         let records = store::in_states(&lock(&self.db), &outstanding)?;
         let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
-        let workers = self.with_loads(snapshot.workers);
+        let workers = self.with_disk(self.with_loads(snapshot.workers));
         *lock(&self.seen_workers) = workers.clone();
         self.watch_membership().await;
         let services: HashMap<String, ServiceObservation> = snapshot
@@ -2042,6 +2089,7 @@ impl Coordinator {
             total: ResourceRequest,
             free: ResourceRequest,
             held: Vec<(ResourceRequest, u64)>,
+            disk_free: Option<u64>,
             barrier: Option<(u64, ResourceRequest)>,
         }
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
@@ -2132,6 +2180,9 @@ impl Coordinator {
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
                     held,
+                    disk_free: w
+                        .disk
+                        .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
                     barrier: None,
                 }
             })
@@ -2155,12 +2206,15 @@ impl Coordinator {
             let gpus = job.request.gpus;
             let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
+            let disk = job.request.disk_bytes;
+            let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
                 .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
                 .filter(|(_, n)| want.fits(&n.free))
+                .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -2240,6 +2294,7 @@ impl Coordinator {
                 continue;
             }
             node.free = minus(node.free, want);
+            node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
             if let Some((shadow, spare)) = &mut node.barrier {
                 if ends_at > *shadow {
@@ -2414,6 +2469,17 @@ fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
             free_bytes,
         });
     }
+    if let (Some(wanted_bytes), Some(budget)) = (
+        request.disk_bytes,
+        worker.disk.and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
+    ) {
+        if wanted_bytes > budget {
+            blockers.push(Blocker::Disk {
+                wanted_bytes,
+                free_bytes: budget,
+            });
+        }
+    }
     NodeFit {
         worker: worker.id.clone(),
         blockers,
@@ -2426,15 +2492,30 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
     let eligible: Vec<&WorkerInfo> = eligible.collect();
-    let fits = |requires: &[String], gpus: u32| {
-        eligible.iter().any(|w| {
-            w.could_fit(&request.reservation(), request.platform, requires, gpus)
-        })
+    let holds = |w: &&WorkerInfo, requires: &[String], gpus: u32| {
+        w.could_fit(&request.reservation(), request.platform, requires, gpus)
     };
-    if fits(&request.requires, request.gpus) {
+    let holds_disk = |w: &WorkerInfo| {
+        request
+            .disk_bytes
+            .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
+    };
+    if eligible
+        .iter()
+        .any(|w| holds(w, &request.requires, request.gpus) && holds_disk(w))
+    {
         return None;
     }
-    if fits(&request.requires, 0) {
+    if eligible
+        .iter()
+        .any(|w| holds(w, &request.requires, request.gpus))
+    {
+        return Some(format!(
+            "no eligible worker has a disk budget of {}",
+            format_bytes(request.disk_bytes.unwrap_or(0))
+        ));
+    }
+    if eligible.iter().any(|w| holds(w, &request.requires, 0)) {
         let most = eligible.iter().map(|w| w.gpus.total).max().unwrap_or(0);
         let problems: String = eligible
             .iter()
@@ -2445,7 +2526,7 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
             request.gpus
         ));
     }
-    if fits(&[], request.gpus) {
+    if eligible.iter().any(|w| holds(w, &[], request.gpus)) {
         return Some(format!(
             "no eligible worker carries every label the job requires: {}",
             request.requires.join(", ")

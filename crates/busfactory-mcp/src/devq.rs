@@ -73,7 +73,7 @@ fn input_schema(tool: &str) -> Value {
             json!({
                 "workspace": { "type": "string", "description": "Directory to snapshot, inside the workspace roots." },
                 "argv": { "type": "array", "items": string, "minItems": 1, "description": "Run directly, without a shell." },
-                "profile": string, "cpu": string, "memory": string, "cwd": string, "image": string,
+                "profile": string, "cpu": string, "memory": string, "disk": string, "cwd": string, "image": string,
                 "platform": { "type": "string", "enum": ["amd64", "arm64"], "description": "Defaults to what the image alias is built for." },
                 "timeout": { "type": "string", "description": "How long the command may run, e.g. 30m." },
                 "queue_timeout": string,
@@ -385,6 +385,7 @@ async fn answer(
                     "profile",
                     "cpu",
                     "memory",
+                    "disk",
                     "cwd",
                     "image",
                     "platform",
@@ -420,6 +421,7 @@ async fn answer(
                 profile: owned("profile")?,
                 cpu: owned("cpu")?,
                 memory: owned("memory")?,
+                disk: owned("disk")?,
                 image: owned("image")?,
                 platform: string(name, m, "platform")?
                     .map(|arch| arch.parse().map(|arch| Platform { arch }))

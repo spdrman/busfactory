@@ -669,7 +669,7 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 
 | Tool | Takes | Gives |
 |---|---|---|
-| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
+| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
 | `devq_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
 | `devq_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
 | `devq_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |

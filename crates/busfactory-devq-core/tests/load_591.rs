@@ -29,6 +29,7 @@ fn node(guard: Option<ResourceRequest>, hosts_coordinator: bool) -> WorkerInfo {
         hosts_coordinator,
         host: None,
         availability_reason: None,
+        disk: None,
         ineligible_reasons: Vec::new(),
     }
 }

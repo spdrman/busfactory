@@ -18,7 +18,7 @@ use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
-use busfactory_devq_core::worker::NodeLoad;
+use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
 use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
     Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
@@ -477,8 +477,8 @@ async fn act(
 
 pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
     let mut lines = vec![format!(
-        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  RESERVED",
-        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY"
+        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  RESERVED",
+        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY", "DISK"
     )];
     for w in &reply.workers {
         let reason = w
@@ -508,17 +508,32 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
         };
         let why = format!("{reason}{note}{gpus}{tags}");
         lines.push(format!(
-            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {}{why}",
+            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
             plain(&w.hostname),
             format!("{:?}", w.platform.arch).to_lowercase(),
             format!("{:?}", w.availability).to_lowercase(),
             if w.eligible { "yes" } else { "no" },
             size(&w.total),
+            disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
         ));
     }
     lines
+}
+
+fn disk_cell(disk: Option<&DiskInfo>) -> String {
+    match disk {
+        Some(DiskInfo {
+            budget: Some(budget),
+            reserved,
+            ..
+        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        Some(DiskInfo {
+            free: Some(free), ..
+        }) => format!("{} free", format_bytes(*free)),
+        _ => "-".into(),
+    }
 }
 
 pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
@@ -618,6 +633,14 @@ fn blocker(b: &Blocker) -> String {
             "memory (wants {:.1} GiB, free {:.1} GiB)",
             gib(*wanted_bytes),
             gib(*free_bytes)
+        ),
+        Blocker::Disk {
+            wanted_bytes,
+            free_bytes,
+        } => format!(
+            "disk (wants {}, budget left {})",
+            format_bytes(*wanted_bytes),
+            format_bytes(*free_bytes)
         ),
         Blocker::Platform { wanted, node } => {
             format!("platform ({:?} wanted, node is {:?})", wanted.arch, node.arch)
@@ -876,6 +899,7 @@ async fn send_all(
         profile: job.profile,
         cpu: job.cpu,
         memory: job.memory,
+        disk: job.disk,
         image: job.image,
         platform,
         cwd: job.cwd.or(under),

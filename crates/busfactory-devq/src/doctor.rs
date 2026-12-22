@@ -582,6 +582,7 @@ mod tests {
             hosts_coordinator: false,
             host: None,
             availability_reason: None,
+            disk: None,
             load: None,
         }
     }

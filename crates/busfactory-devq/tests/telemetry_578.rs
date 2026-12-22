@@ -204,6 +204,7 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         gpus: Default::default(),
         host: None,
         availability_reason: None,
+        disk: None,
     }
 }
 
