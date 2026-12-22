@@ -21,6 +21,7 @@ fn worker(total: ResourceRequest, reserved: Option<ResourceRequest>) -> WorkerIn
         total,
         reserved,
         observed_at_ms: 0,
+        ineligible_reasons: Vec::new(),
     }
 }
 
