@@ -657,6 +657,9 @@ impl DevqConfig {
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
+        if self.limits.pass_budget_ms == 0 {
+            return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
+        }
         if self.limits.queue_timeout_seconds == 0
             || self.limits.cancel_confirm_seconds == 0
             || self.limits.start_timeout_seconds == 0

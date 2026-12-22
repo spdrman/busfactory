@@ -2,7 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +40,7 @@ use tokio::sync::{watch, Notify};
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use budget::{elapsed_ms, Phase};
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
 
@@ -54,6 +55,9 @@ mod runner;
 const TICK: Duration = Duration::from_secs(1);
 const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
+const HEARTBEAT_EVERY_MS: u64 = 60_000;
+const STALLED_PASSES: usize = 3;
+const STALL_MS: u64 = 5_000;
 
 
 
@@ -63,6 +67,12 @@ pub struct Coordinator {
     clock: Arc<dyn Clock>,
     db: Mutex<Connection>,
     writes: Mutex<journal_health::WriteTimes>,
+    journal_micros: AtomicU64,
+    last_heartbeat_ms: Mutex<Option<u64>>,
+    recent_passes_ms: Mutex<VecDeque<u64>>,
+    pass_seq: AtomicU64,
+    phase_ran: Mutex<HashMap<Phase, u64>>,
+    pending_removals: Mutex<Vec<String>>,
     changed: Mutex<HashMap<JobId, watch::Sender<u64>>>,
     activity: AtomicU64,
     live: Mutex<HashMap<JobId, u64>>,
@@ -287,6 +297,12 @@ impl Coordinator {
             clock,
             db: Mutex::new(db),
             writes: Mutex::default(),
+            journal_micros: AtomicU64::new(0),
+            last_heartbeat_ms: Mutex::new(None),
+            recent_passes_ms: Mutex::default(),
+            pass_seq: AtomicU64::new(0),
+            phase_ran: Mutex::default(),
+            pending_removals: Mutex::default(),
             changed: Mutex::default(),
             activity: AtomicU64::new(0),
             live: Mutex::default(),
@@ -391,21 +407,48 @@ impl Coordinator {
     }
 
     pub(crate) fn degraded(&self) -> Option<String> {
-        None
+        let mut causes = Vec::new();
+        if let Some(p99) = lock(&self.writes).p99_when_measured(self.clock.now_ms()) {
+            if p99 > journal_health::SLOW_WRITE_MS {
+                causes.push(format!("journal p99 {p99:.0} ms"));
+            }
+        }
+        let recent = lock(&self.recent_passes_ms);
+        if recent.len() == STALLED_PASSES && recent.iter().all(|ms| *ms > STALL_MS) {
+            causes.push(format!("{STALLED_PASSES} passes in a row over {} s", STALL_MS / 1_000));
+        }
+        (!causes.is_empty())
+            .then(|| format!("held: control plane degraded ({})", causes.join(", ")))
     }
 
-    pub(crate) fn note_pass(&self, _duration_ms: u64) {}
+    pub(crate) fn note_pass(&self, duration_ms: u64) {
+        let mut recent = lock(&self.recent_passes_ms);
+        if recent.len() == STALLED_PASSES {
+            recent.pop_front();
+        }
+        recent.push_back(duration_ms);
+    }
 
     fn heartbeat(&self) {
-        let written = journal_health::record_heartbeat(&lock(&self.db), self.clock.now_ms());
-        match written {
-            Ok(ms) if ms > journal_health::SLOW_WRITE_MS => {
-                tracing::warn!(
-                    write_ms = ms,
-                    "journal writes are slow: run busfactory doctor --devq"
-                )
+        let now = self.clock.now_ms();
+        {
+            let mut last = lock(&self.last_heartbeat_ms);
+            if last.is_some_and(|at| now.saturating_sub(at) < HEARTBEAT_EVERY_MS) {
+                return;
             }
-            Ok(ms) => tracing::debug!(write_ms = ms, "journal write"),
+            *last = Some(now);
+        }
+        match journal_health::record_heartbeat(&lock(&self.db), now) {
+            Ok(ms) => {
+                let mut writes = lock(&self.writes);
+                writes.record(now, ms);
+                if let Some(p99) = writes.p99(now).filter(|p| *p > journal_health::SLOW_WRITE_MS) {
+                    tracing::warn!(
+                        p99_ms = p99,
+                        "journal writes are slow: run busfactory doctor --devq"
+                    );
+                }
+            }
             Err(e) => tracing::warn!(error = %e, "journal heartbeat failed"),
         }
     }
@@ -466,6 +509,7 @@ impl Coordinator {
             .map(|o| serde_json::to_string(&o))
             .transpose()
             .map_err(internal)?;
+        let write_started = std::time::Instant::now();
         db.execute(
             "UPDATE attempts SET state = ?2, reason = ?3, worker_id = COALESCE(?4, worker_id),
                  updated_ms = ?5, started_ms = COALESCE(started_ms, ?6),
@@ -483,6 +527,10 @@ impl Coordinator {
             ],
         )
         .map_err(internal)?;
+        let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
+        lock(&self.writes).record(self.clock.now_ms(), write_ms);
+        self.journal_micros
+            .fetch_add((write_ms * 1000.0) as u64, Ordering::Relaxed);
         if moves {
             db.execute(
                 "INSERT INTO events (id, attempt_id, at_ms, state, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -655,14 +703,16 @@ impl Coordinator {
         let head = queued
             .first()
             .map(|j| self.placement_of(&j.request, Some(1)));
-        Ok(QueueResponse::build(
+        let mut response = QueueResponse::build(
             &self.config,
             &workers,
             &queued,
             head,
             outstanding,
             self.clock.now_ms(),
-        ))
+        );
+        response.held = self.degraded();
+        Ok(response)
     }
 
     fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
@@ -699,6 +749,14 @@ impl Coordinator {
                 None
             };
             status.placement = Some(self.placement_of(&status.request, queue_position));
+            if status.state == JobState::Queued {
+                if let Some(why) = self.degraded() {
+                    status.reason = Some(match status.reason.take() {
+                        Some(reason) => format!("{why}; {reason}"),
+                        None => why,
+                    });
+                }
+            }
         }
         Ok(status)
     }
@@ -1395,14 +1453,35 @@ impl Coordinator {
     pub async fn reconcile(&self) -> Result<(), DevqError> {
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
-        let result = self.pass().await;
+        let journal_before = self.journal_micros.load(Ordering::Relaxed);
+        let mut timings: Vec<(Phase, u64)> = Vec::new();
+        let result = self.pass(started, &mut timings).await;
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
+        self.note_pass(duration_ms);
         let backend_calls = self.backend.calls().saturating_sub(calls);
-        if duration_ms >= 2_000 {
-            tracing::warn!(duration_ms, backend_calls, "reconcile pass was slow");
+        let journal_ms = self
+            .journal_micros
+            .load(Ordering::Relaxed)
+            .saturating_sub(journal_before)
+            / 1000;
+        if duration_ms >= self.config.limits.pass_budget_ms {
+            let (slowest, slowest_ms) = budget::slowest(&timings).unzip();
+            tracing::warn!(
+                duration_ms,
+                backend_calls,
+                journal_ms,
+                slowest_phase = ?slowest,
+                slowest_ms,
+                "reconcile pass was slow"
+            );
         } else {
-            tracing::debug!(duration_ms, backend_calls, "reconcile pass");
+            tracing::debug!(duration_ms, backend_calls, journal_ms, "reconcile pass");
+        }
+        match self.degraded() {
+            Some(why) if self.news("degraded", &why) => tracing::warn!("{why}"),
+            Some(_) => {}
+            None => self.settled("degraded"),
         }
         result
     }
@@ -1422,8 +1501,14 @@ impl Coordinator {
         }
     }
 
-    async fn pass(&self) -> Result<(), DevqError> {
+    async fn pass(
+        &self,
+        started: std::time::Instant,
+        timings: &mut Vec<(Phase, u64)>,
+    ) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
+        let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let budget = Duration::from_millis(self.config.limits.pass_budget_ms);
         let health = self.backend.health().await;
         {
             let mut error = lock(&self.backend_error);
@@ -1433,16 +1518,14 @@ impl Coordinator {
                 self.touch_all();
             }
         }
-        self.expire_queued()?;
-        // A file that cannot be deleted must not stop jobs being followed.
-        let expired = self.gc().unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "retention pass failed");
-            Vec::new()
-        });
         if health.is_err() {
-            // Nothing is placed and nothing is concluded while the manager is away.
+            for phase in [Phase::Expire, Phase::Gc] {
+                self.run_phase(phase, seq, timings, &[], &HashMap::new())
+                    .await?;
+            }
             return Ok(());
         }
+        let followed = std::time::Instant::now();
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
@@ -1451,12 +1534,12 @@ impl Coordinator {
         let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
         let workers = self.with_disk(self.with_loads(snapshot.workers));
         *lock(&self.seen_workers) = workers.clone();
-        self.watch_membership().await;
         let services: HashMap<String, ServiceObservation> = snapshot
             .services
             .into_iter()
             .map(|s| (s.name.clone(), s))
             .collect();
+        *lock(&self.live_services) = services.keys().cloned().collect();
         for record in records {
             let key = record.job.id.to_string();
             let name = service_name(
@@ -1475,14 +1558,83 @@ impl Coordinator {
                 Err(_) => {}
             }
         }
+        timings.push((Phase::Follow, elapsed_ms(followed)));
+        let dispatched = std::time::Instant::now();
+        let placed = self.dispatch(&workers).await;
+        timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
+        let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
+            .iter()
+            .map(|(phase, at)| (*phase, *at))
+            .collect();
+        for (ran, phase) in budget::oldest_deferred_first(&ran_before)
+            .into_iter()
+            .enumerate()
+        {
+            if ran > 0 && started.elapsed() >= budget {
+                break;
+            }
+            self.run_phase(phase, seq, timings, &workers, &services)
+                .await?;
+        }
+        placed
+    }
+
+    async fn run_phase(
+        &self,
+        phase: Phase,
+        seq: u64,
+        timings: &mut Vec<(Phase, u64)>,
+        workers: &[WorkerInfo],
+        services: &HashMap<String, ServiceObservation>,
+    ) -> Result<(), DevqError> {
+        lock(&self.phase_ran).insert(phase, seq);
+        let began = std::time::Instant::now();
+        let result = match phase {
+            Phase::Expire => self.expire_queued(),
+            Phase::Gc => {
+                let expired = self.gc().unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "retention pass failed");
+                    Vec::new()
+                });
+                lock(&self.pending_removals).extend(expired);
+                Ok(())
+            }
+            Phase::Removals => self.remove_expired(services).await,
+            Phase::Prepull => {
+                self.prepull(workers).await;
+                Ok(())
+            }
+            Phase::Membership => {
+                self.watch_membership().await;
+                Ok(())
+            }
+            Phase::Sweep => self.sweep(services.values().cloned().collect()).await,
+            Phase::Cleanup => {
+                self.cleanup_pass().await;
+                Ok(())
+            }
+            Phase::Watch => {
+                self.watch_pool(workers).await;
+                self.watch_output().await;
+                Ok(())
+            }
+            Phase::Follow | Phase::Dispatch => Ok(()),
+        };
+        timings.push((phase, elapsed_ms(began)));
+        result
+    }
+
+    async fn remove_expired(
+        &self,
+        services: &HashMap<String, ServiceObservation>,
+    ) -> Result<(), DevqError> {
+        let expired = std::mem::take(&mut *lock(&self.pending_removals));
         for name in expired {
-            // Whatever sits on that name may not be this journal's to remove.
             if let Some(seen) = services.get(&name) {
                 if !self.journalled(seen)? {
                     continue;
                 }
             }
-            // Its secrets, if an earlier removal left any.
             match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
@@ -1493,6 +1645,10 @@ impl Coordinator {
                 }
             }
         }
+        Ok(())
+    }
+
+    async fn prepull(&self, workers: &[WorkerInfo]) {
         let mut busy: HashSet<String> = lock(&self.pulls)
             .iter()
             .filter(|(_, done)| !**done)
@@ -1540,12 +1696,6 @@ impl Coordinator {
                 }
             }
         }
-        *lock(&self.live_services) = services.keys().cloned().collect();
-        self.sweep(services.into_values().collect()).await?;
-        self.cleanup_pass().await;
-        self.watch_pool(&workers).await;
-        self.watch_output().await;
-        self.dispatch(&workers).await
     }
 
     fn queue_expired(&self, job: &JobStatus) -> bool {
@@ -2256,6 +2406,14 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
+        if let Some(why) = self.degraded() {
+            tracing::debug!("{why}");
+            return Ok(());
+        }
+        queued.retain(|r| !self.queue_expired(&r.job));
+        if queued.is_empty() {
+            return Ok(());
+        }
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
         let grace = self.runner_grace_seconds();
@@ -2811,7 +2969,7 @@ mod tests {
         submit(&coordinator, "k");
         coordinator.reconcile().await.unwrap();
         let now = clock.now_ms();
-        assert!(lock(&coordinator.writes).p50(now).is_some());
+        assert!(lock(&coordinator.writes).p99(now).is_some());
     }
 
     #[test]

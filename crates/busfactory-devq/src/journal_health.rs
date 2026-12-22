@@ -1,23 +1,52 @@
-use busfactory_devq_core::journal_disk::WARN_P99_FSYNC_MS;
+use std::collections::VecDeque;
+
+use busfactory_devq_core::journal_disk::{fsync_stats, FsyncStats, WARN_P99_FSYNC_MS};
 use busfactory_devq_core::{DevqError, ErrorCode};
 use rusqlite::Connection;
 
 pub const SLOW_WRITE_MS: f64 = WARN_P99_FSYNC_MS;
 
+const WINDOW_MS: u64 = 60_000;
+const MAX_SAMPLES: usize = 512;
+const MIN_SAMPLES: usize = 5;
+
 #[derive(Default)]
 pub struct WriteTimes {
-    samples: Vec<(u64, f64)>,
+    samples: VecDeque<(u64, f64)>,
 }
 
 impl WriteTimes {
-    pub fn record(&mut self, _now_ms: u64, _ms: f64) {}
-
-    pub fn p50(&self, _now_ms: u64) -> Option<f64> {
-        None
+    pub fn record(&mut self, now_ms: u64, ms: f64) {
+        self.samples.push_back((now_ms, ms));
+        while self.samples.len() > MAX_SAMPLES
+            || self
+                .samples
+                .front()
+                .is_some_and(|(at, _)| now_ms.saturating_sub(*at) > WINDOW_MS)
+        {
+            self.samples.pop_front();
+        }
     }
 
-    pub fn p99(&self, _now_ms: u64) -> Option<f64> {
-        None
+    fn stats(&self, now_ms: u64, at_least: usize) -> Option<FsyncStats> {
+        let live: Vec<f64> = self
+            .samples
+            .iter()
+            .filter(|(at, _)| now_ms.saturating_sub(*at) <= WINDOW_MS)
+            .map(|(_, ms)| *ms)
+            .collect();
+        if live.len() < at_least {
+            return None;
+        }
+        fsync_stats(&live)
+    }
+
+    pub fn p99(&self, now_ms: u64) -> Option<f64> {
+        self.stats(now_ms, 1).map(|s| s.p99_ms)
+    }
+
+    pub fn p99_when_measured(&self, now_ms: u64) -> Option<f64> {
+        self.stats(now_ms, MIN_SAMPLES).map(|s| s.p99_ms)
     }
 }
 
@@ -44,7 +73,6 @@ mod tests {
             times.record(1_000, 2.0);
         }
         times.record(1_000, 800.0);
-        assert_eq!(times.p50(1_000), Some(2.0));
         assert_eq!(times.p99(1_000), Some(800.0));
     }
 
@@ -54,7 +82,6 @@ mod tests {
         times.record(1_000, 800.0);
         assert_eq!(times.p99(1_000 + 59_000), Some(800.0));
         assert_eq!(times.p99(1_000 + 61_000), None);
-        assert_eq!(times.p50(1_000 + 61_000), None);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use rusqlite::Connection;
 
 use crate::store::internal;
 
-pub const OUTAGE_GAP_MS: u64 = 30_000;
+pub const OUTAGE_GAP_MS: u64 = 90_000;
 pub const PROPOSED_START_TIMEOUT_S: u64 = 600;
 const DAY_MS: u64 = 86_400_000;
 const OUTAGE_PREFIX: &str = "outage:";

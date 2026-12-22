@@ -1,5 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Phase {
+    Follow,
+    Dispatch,
     Expire,
     Gc,
     Removals,
@@ -23,12 +25,24 @@ impl Phase {
     ];
 }
 
-pub(super) fn oldest_deferred_first(_last_ran: &[(Phase, u64)]) -> Vec<Phase> {
-    Phase::DEFERRABLE.to_vec()
+pub(super) fn oldest_deferred_first(last_ran: &[(Phase, u64)]) -> Vec<Phase> {
+    let mut order = Phase::DEFERRABLE.to_vec();
+    order.sort_by_key(|phase| {
+        last_ran
+            .iter()
+            .find(|(ran, _)| ran == phase)
+            .map(|(_, at)| *at + 1)
+            .unwrap_or(0)
+    });
+    order
 }
 
-pub(super) fn slowest(_timings: &[(Phase, u64)]) -> Option<(Phase, u64)> {
-    None
+pub(super) fn slowest(timings: &[(Phase, u64)]) -> Option<(Phase, u64)> {
+    timings.iter().copied().max_by_key(|(_, ms)| *ms)
+}
+
+pub(super) fn elapsed_ms(since: std::time::Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
