@@ -75,6 +75,7 @@ pub struct Coordinator {
     writes: Mutex<journal_health::WriteTimes>,
     journal_micros: AtomicU64,
     commits: Arc<AtomicU64>,
+    observed: Mutex<Observed>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
@@ -96,7 +97,7 @@ pub struct Coordinator {
     cooling: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
-    reader: Mutex<Connection>,
+    readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
     /// The CA handed to workers, when `server.worker_ca` names one.
@@ -117,6 +118,20 @@ pub struct Coordinator {
     host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
+}
+
+#[derive(Default)]
+struct Observed {
+    confirmed: Vec<AttemptId>,
+    gone: Vec<AttemptId>,
+    moves: Vec<Move>,
+}
+
+struct Move {
+    attempt: AttemptId,
+    next: JobState,
+    reason: Option<String>,
+    worker: Option<String>,
 }
 
 struct Hold {
@@ -275,7 +290,7 @@ impl Coordinator {
         }
         let mut db = store::open(&dir.join("journal.sqlite"), &config.pool.name)?;
         store::clamp_logs(&db, blobs)?;
-        let reader = store::open_reader(&dir.join("journal.sqlite"))?;
+        let readers = store::Readers::new(&dir.join("journal.sqlite"))?;
         // Whatever an upload left behind when the last coordinator died; the lock is ours now.
         for left in std::fs::read_dir(blobs.join("staging"))
             .into_iter()
@@ -336,6 +351,7 @@ impl Coordinator {
             writes: Mutex::default(),
             journal_micros: AtomicU64::new(0),
             commits,
+            observed: Mutex::default(),
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
             pass_seq: AtomicU64::new(0),
@@ -355,7 +371,7 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
-            reader: Mutex::new(reader),
+            readers,
             janitor: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
@@ -380,7 +396,7 @@ impl Coordinator {
     }
 
     pub fn audit_since(&self, from_ms: u64) -> Result<Vec<audit::Entry>, DevqError> {
-        audit::since(&lock(&self.reader), from_ms)
+        audit::since(&*self.readers.get()?, from_ms)
     }
 
     pub fn post_audit(&self, who: &Principal, posted: &audit::Posted) -> Result<(), DevqError> {
@@ -403,7 +419,7 @@ impl Coordinator {
     }
 
     pub fn roster(&self) -> Result<Vec<roster::Member>, DevqError> {
-        roster::all(&lock(&self.reader))
+        roster::all(&*self.readers.get()?)
     }
 
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
@@ -488,7 +504,10 @@ impl Coordinator {
                 seen = self.activity.load(Ordering::Relaxed);
                 busy_until = now + BUSY_FOR;
             }
-            let working_now = store::in_states(&lock(&self.db), &working)
+            let working_now = self
+                .readers
+                .get()
+                .and_then(|db| store::in_states(&db, &working))
                 .map_or(true, |found| !found.is_empty());
             let pause = if now < busy_until || working_now {
                 TICK
@@ -687,12 +706,7 @@ impl Coordinator {
             ],
         )
         .map_err(internal)?;
-        let write_ms = write_started.elapsed().as_secs_f64() * 1000.0;
-        if synced {
-            lock(&self.writes).record(self.clock.now_ms(), write_ms);
-        }
-        self.journal_micros
-            .fetch_add((write_ms * 1000.0) as u64, Ordering::Relaxed);
+        self.note_write(write_started, synced);
         if moves {
             db.execute(
                 "INSERT INTO events (id, attempt_id, at_ms, state, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -710,6 +724,52 @@ impl Coordinator {
         }
         self.touch(job.parse::<JobId>()?);
         Ok(moves)
+    }
+
+    fn note_write(&self, started: std::time::Instant, synced: bool) {
+        let write_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if synced {
+            lock(&self.writes).record(self.clock.now_ms(), write_ms);
+        }
+        self.journal_micros
+            .fetch_add((write_ms * 1000.0) as u64, Ordering::Relaxed);
+    }
+
+    fn record_observed(&self) -> Result<(), DevqError> {
+        let observed = std::mem::take(&mut *lock(&self.observed));
+        if observed.confirmed.is_empty() && observed.gone.is_empty() && observed.moves.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for attempt in observed.confirmed {
+            tx.execute(
+                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
+                [attempt.to_string()],
+            )
+            .map_err(internal)?;
+        }
+        for attempt in observed.gone {
+            tx.execute(
+                "UPDATE attempts SET gone = 1 WHERE id = ?1",
+                [attempt.to_string()],
+            )
+            .map_err(internal)?;
+        }
+        for seen in observed.moves {
+            let change = Change {
+                reason: seen.reason.as_deref(),
+                worker: seen.worker.as_deref(),
+                outcome: None,
+            };
+            if let Err(e) = self.advance(&tx, seen.attempt, seen.next, change) {
+                tracing::warn!(attempt = %seen.attempt, error = %e, "could not journal what the backend showed");
+            }
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(())
     }
 
     fn retry_automatically(
@@ -977,7 +1037,7 @@ impl Coordinator {
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        let db = lock(&self.reader);
+        let db = self.readers.get()?;
         let mut status = owned(&db, who, job)?.job;
         if !status.state.is_terminal() {
             let (peaks, starved) =
@@ -1036,7 +1096,7 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&lock(&self.reader), owner, query, limit + 1)?;
+        let mut jobs = store::list(&*self.readers.get()?, owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
         Ok(ListPage {
@@ -1100,7 +1160,7 @@ impl Coordinator {
     }
 
     fn pulse(&self, who: &Principal, job: JobId) -> Result<(JobStatus, u64), DevqError> {
-        let db = lock(&self.db);
+        let db = self.readers.get()?;
         let record = owned(&db, who, job)?;
         let last = store::last_log(&db, &record.job.attempt.id.to_string())?;
         let live = lock(&self.live).get(&job).copied().unwrap_or(0);
@@ -1252,7 +1312,7 @@ impl Coordinator {
     ) -> Result<LogPage, DevqError> {
         let max = max_bytes.min(MAX_LOG_PAGE_BYTES) as usize;
         let (record, (mut page, mut end, mut truncated)) = {
-            let db = lock(&self.reader);
+            let db = self.readers.get()?;
             let record = owned(&db, who, job)?;
             let kept = store::logs(
                 &db,
@@ -1348,7 +1408,7 @@ impl Coordinator {
         who: &Principal,
         job: JobId,
     ) -> Result<CancelResponse, DevqError> {
-        let record = owned(&lock(&self.db), who, job)?;
+        let record = owned(&*self.readers.get()?, who, job)?;
         let status = record.job;
         if status.state.is_terminal() || status.state == JobState::Queued {
             return self.cancel(who, job);
@@ -1379,12 +1439,12 @@ impl Coordinator {
             self.settle_cancel(&lock(&self.db), &status, &name)?;
         }
         self.wake.notify_one();
-        let state = owned(&lock(&self.db), who, job)?.job.state;
+        let state = owned(&*self.readers.get()?, who, job)?.job.state;
         Ok(CancelResponse { job_id: job, state })
     }
 
     pub async fn release_cancel(&self, who: &Principal, job: JobId) -> Result<(), DevqError> {
-        let status = owned(&lock(&self.db), who, job)?.job;
+        let status = owned(&*self.readers.get()?, who, job)?.job;
         if status.state != JobState::CancelRequested {
             return Ok(());
         }
@@ -1490,7 +1550,10 @@ impl Coordinator {
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
-        store::in_states(&lock(&self.db), &outstanding).unwrap_or_default()
+        self.readers
+            .get()
+            .and_then(|db| store::in_states(&db, &outstanding))
+            .unwrap_or_default()
     }
 
     fn overlay_disk(&self, workers: &mut [WorkerInfo], placed: &[Record]) {
@@ -1610,7 +1673,7 @@ impl Coordinator {
     }
 
     fn gpus_held(&self) -> Result<HashMap<String, u32>, DevqError> {
-        let db = lock(&self.db);
+        let db = self.readers.get()?;
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
@@ -1710,7 +1773,7 @@ impl Coordinator {
     }
 
     pub fn has_snapshot(&self, digest: &str) -> Result<bool, DevqError> {
-        snapshot_known(&lock(&self.reader), digest)
+        snapshot_known(&*self.readers.get()?, digest)
     }
 
     /// Where uploads are written before [`Self::stage`] takes them.
@@ -1806,7 +1869,7 @@ impl Coordinator {
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
-        let records = store::in_states(&lock(&self.db), &outstanding)?;
+        let records = store::in_states(&*self.readers.get()?, &outstanding)?;
         let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
         let workers = self.with_disk(self.with_loads(snapshot.workers));
         *lock(&self.seen_workers) = workers.clone();
@@ -1834,6 +1897,7 @@ impl Coordinator {
                 Err(_) => {}
             }
         }
+        self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
         let dispatched = std::time::Instant::now();
         let placed = self.dispatch(&workers).await;
@@ -1984,8 +2048,9 @@ impl Coordinator {
     }
 
     fn expire_queued(&self) -> Result<(), DevqError> {
-        let db = lock(&self.db);
-        for Record { job, .. } in store::in_states(&db, &[JobState::Queued])? {
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for Record { job, .. } in store::in_states(&tx, &[JobState::Queued])? {
             if self.queue_expired(&job) {
                 let message = "waited longer than its queue timeout";
                 let outcome = ended(
@@ -1998,9 +2063,12 @@ impl Coordinator {
                     outcome: Some(outcome),
                     ..Change::default()
                 };
-                self.advance(&db, job.attempt.id, JobState::TimedOut, change)?;
+                self.advance(&tx, job.attempt.id, JobState::TimedOut, change)?;
             }
         }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
         Ok(())
     }
 
@@ -2065,7 +2133,7 @@ impl Coordinator {
             return Err(backend_error(e));
         }
         self.clean_after(name, attempt, worker.as_deref()).await;
-        if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
+        if let Some(report) = store::report(&*self.readers.get()?, &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
             if report.oom_killed {
                 outcome.oom = OomEvidence::Proven;
@@ -2213,7 +2281,7 @@ impl Coordinator {
     async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let id = attempt.to_string();
-        let resumed = store::intent(&lock(&self.db), &id)?.is_some();
+        let resumed = store::intent(&*self.readers.get()?, &id)?.is_some();
         store::keep_intent(&lock(&self.db), &id, "requeue")?;
         if let (false, Some(worker)) = (resumed, &job.attempt.worker_id) {
             let until = self.clock.now_ms().saturating_add(
@@ -2325,11 +2393,13 @@ impl Coordinator {
                 );
                 return self.finish(attempt, JobState::InfrastructureFailed, &message, outcome);
             }
-            self.confirm(attempt)?;
+            if !record.confirmed {
+                lock(&self.observed).confirmed.push(attempt);
+            }
         }
         // Read again: a cancel may have arrived while the backend was answering.
-        let state = store::job(&lock(&self.db), job.id)?.map_or(job.state, |r| r.job.state);
-        let report = store::report(&lock(&self.db), &attempt.to_string())?;
+        let state = store::job(&*self.readers.get()?, job.id)?.map_or(job.state, |r| r.job.state);
+        let report = store::report(&*self.readers.get()?, &attempt.to_string())?;
         let finished = seen
             .as_ref()
             .is_some_and(|s| matches!(s.task, TaskState::Complete | TaskState::Failed));
@@ -2364,7 +2434,7 @@ impl Coordinator {
                 return Ok(());
             };
             let asked = store::entered_ms(
-                &lock(&self.db),
+                &*self.readers.get()?,
                 &attempt.to_string(),
                 JobState::CancelRequested,
             )?;
@@ -2376,7 +2446,7 @@ impl Coordinator {
             return self.settle_cancel(&lock(&self.db), job, &name);
         }
 
-        let intent = store::intent(&lock(&self.db), &attempt.to_string())?;
+        let intent = store::intent(&*self.readers.get()?, &attempt.to_string())?;
         let (intent, doubtful) = match intent.as_deref().map(|i| i.split_once('|')) {
             Some(Some((base, node))) => (Some(base), node.strip_prefix("doubtful:")),
             Some(None) => (intent.as_deref(), None),
@@ -2440,20 +2510,18 @@ impl Coordinator {
                 }
                 // No service and no task left, and devq does not run it again, so it stops
                 // holding a slot. The outcome stays unknown.
-                JobState::OutcomeUnknown => lock(&self.db)
-                    .execute(
-                        "UPDATE attempts SET gone = 1 WHERE id = ?1",
-                        [attempt.to_string()],
-                    )
-                    .map(drop)
-                    .map_err(internal),
+                JobState::OutcomeUnknown => {
+                    lock(&self.observed).gone.push(attempt);
+                    Ok(())
+                }
                 _ => {
-                    let change = Change {
-                        reason: Some("the service disappeared"),
-                        ..Change::default()
-                    };
-                    self.advance(&lock(&self.db), attempt, JobState::OutcomeUnknown, change)
-                        .map(drop)
+                    lock(&self.observed).moves.push(Move {
+                        attempt,
+                        next: JobState::OutcomeUnknown,
+                        reason: Some("the service disappeared".to_string()),
+                        worker: None,
+                    });
+                    Ok(())
                 }
             };
         };
@@ -2474,7 +2542,7 @@ impl Coordinator {
                         .saturating_mul(1000)
             });
             if ran_out {
-                let reported = store::report(&lock(&self.db), &attempt.to_string())?.is_some();
+                let reported = store::report(&*self.readers.get()?, &attempt.to_string())?.is_some();
                 let line = if reported || self.config().server.worker_url.is_none() {
                     None
                 } else {
@@ -2504,7 +2572,7 @@ impl Coordinator {
                 && seen.task.job_state() == JobState::Starting
             {
                 let since = store::entered_ms(
-                    &lock(&self.db),
+                    &*self.readers.get()?,
                     &attempt.to_string(),
                     JobState::Starting,
                 )?;
@@ -2577,9 +2645,15 @@ impl Coordinator {
                 )
                 .await
             }
-            next => self
-                .advance(&lock(&self.db), attempt, next, change)
-                .map(drop),
+            next => {
+                lock(&self.observed).moves.push(Move {
+                    attempt,
+                    next,
+                    reason: change.reason.map(str::to_string),
+                    worker: change.worker.map(str::to_string),
+                });
+                Ok(())
+            }
         }
     }
 
@@ -2604,7 +2678,7 @@ impl Coordinator {
             self.advance(&db, attempt, JobState::Collecting, change)?;
             asked
         };
-        if self.config().server.worker_url.is_some() && store::report(&lock(&self.db), &id)?.is_none()
+        if self.config().server.worker_url.is_some() && store::report(&*self.readers.get()?, &id)?.is_none()
         {
             match self.signed_report(name, attempt).await {
                 Ok(Some(report)) => {
@@ -2678,7 +2752,7 @@ impl Coordinator {
             let Ok(job) = job.parse::<JobId>() else {
                 continue;
             };
-            let record = store::job(&lock(&self.db), job)?;
+            let record = store::job(&*self.readers.get()?, job)?;
             let Some(record) = record.filter(|_| self.journalled(&seen).unwrap_or(false)) else {
                 tracing::warn!(service = %seen.name, "a service this journal does not know; left alone");
                 continue;

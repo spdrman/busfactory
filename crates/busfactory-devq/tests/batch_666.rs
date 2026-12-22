@@ -58,7 +58,7 @@ impl Pool {
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
             "execution_timeout_seconds": 86_400,
-            "queue_timeout_seconds": 60,
+            "queue_timeout_seconds": 20,
             "idempotency_key": key,
         }))
         .unwrap();
@@ -104,7 +104,7 @@ async fn jobs_that_waited_too_long_expire_in_one_commit_666() {
     let jobs: Vec<JobId> = (0..6).map(|i| pool.submit(&format!("j{i}"))).collect();
     pool.commits_in_a_pass().await;
     pool.commits_in_a_pass().await;
-    pool.clock.advance(61_000);
+    pool.clock.advance(21_000);
     let commits = pool.commits_in_a_pass().await;
     let expired = jobs
         .iter()
