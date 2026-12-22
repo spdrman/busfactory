@@ -977,6 +977,17 @@ mod tests {
     }
 
     #[test]
+    fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
+        for id in ["control-eligible", "no-load-report"] {
+            let fix = fix_text(id);
+            assert!(!fix.contains("node role") && !fix.contains("guard update"), "{id}: {fix}");
+        }
+        let c = check("automatic retries", Verdict::Warn, "x");
+        assert_eq!(c.id, "automatic-retries");
+        assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
+    }
+
+    #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
         let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
