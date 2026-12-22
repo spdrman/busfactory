@@ -1,7 +1,3 @@
-//! `busfactory doctor --devq` (#414): can this machine reach the coordinator, can the manager be
-//! asked, which nodes would take a job and why the others would not, and are the approved images
-//! in their registry. It only reads.
-
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
@@ -21,23 +17,80 @@ use serde::Serialize;
 use crate::client::{coordinator_url, HttpClient, COORDINATOR_URL_ENV};
 use crate::swarm::{PoolService, SwarmBackend};
 
-/// How long one question may take.
 const PROBE: Duration = Duration::from_secs(15);
 
 #[derive(Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Verdict {
     Ok,
-    /// Could not be checked from here, or works with a catch.
     Warn,
     Fail,
 }
 
 #[derive(Serialize)]
 struct Check {
+    id: String,
     check: String,
     verdict: Verdict,
     detail: String,
+    fix: String,
+    #[serde(skip)]
+    auto: Option<(String, String)>,
+}
+
+const FIXES: &[(&str, &str)] = &[
+    ("client", "busfactory --devq config set client.url <coordinator url>, and client.token_file <path>"),
+    ("coordinator", "busfactory --devq serve on the coordinator's host, or busfactory --devq config set client.url <url> if it moved"),
+    ("discovery", "busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url>"),
+    ("queue", "busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds"),
+    ("stuck", "busfactory --devq cancel --force <job>, then busfactory --devq retry <job>"),
+    ("leftover", "ssh <worker> docker rm -f <container>"),
+    ("pool-services", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
+    ("gpu", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
+    ("gone-nodes", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
+    ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
+    ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
+    ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then restart the coordinator"),
+    ("no-load-report", "restart the guard service on that node with a guard image set so it reports load, and watch busfactory --devq workers for its load column"),
+    ("automatic-retries", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
+    ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
+    ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
+    ("nodes", "busfactory --devq workers for the reason per node"),
+    ("manager-guard", "start the guard service on the manager so the pool sees its load, then run busfactory doctor --devq again"),
+    ("manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
+    ("profiles", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
+    ("images-drift", "remove [images] from this config, the coordinator's list is used"),
+    ("images", "add [images.<alias>] to the coordinator's config"),
+    ("image", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
+    ("profile", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
+    ("journal-slow", "busfactory --devq disk-probe, then set server.journal_volume to the best volume and move the state directory as RUNBOOK says"),
+    ("timeouts", "busfactory --devq tune, then set the timeouts it names"),
+    ("backup", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
+    ("register", "nothing to fix"),
+];
+
+const RENAMED: &[(&str, &str)] = &[
+    ("journal-disk", "journal-slow"),
+    ("guard-without-label", "label-drift"),
+    ("load-report", "no-load-report"),
+    ("control-node", "control-eligible"),
+    ("last-start", "restart-unexplained"),
+    ("roster", "roster-config-diff"),
+];
+
+fn slug(name: &str) -> String {
+    let plain = name.to_lowercase().replace(' ', "-");
+    RENAMED
+        .iter()
+        .find(|(from, _)| *from == plain)
+        .map_or(plain, |(_, to)| (*to).to_owned())
+}
+
+fn fix_text(id: &str) -> &'static str {
+    FIXES
+        .iter()
+        .find(|(key, _)| id == *key || id.strip_prefix(key).is_some_and(|rest| rest.starts_with('-')))
+        .map_or("", |(_, fix)| fix)
 }
 
 #[derive(Serialize)]
@@ -45,7 +98,6 @@ struct Node {
     hostname: String,
     id: String,
     availability: Availability,
-    /// Why no job is placed here; empty for a node that takes jobs.
     not_taking_jobs: Vec<String>,
 }
 
@@ -71,11 +123,21 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
 }
 
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
+    let check = name.into();
+    let id = slug(&check);
     Check {
-        check: name.into(),
+        fix: fix_text(&id).to_owned(),
+        id,
+        check,
         verdict,
         detail: detail.into(),
+        auto: None,
     }
+}
+
+fn with_fix(mut c: Check, fix: String) -> Check {
+    c.fix = fix;
+    c
 }
 
 async fn timed<T>(ask: impl Future<Output = Result<T, BackendError>>) -> Result<T, String> {
@@ -99,14 +161,17 @@ fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
         .filter(|j| now_ms.saturating_sub(j.updated_at_ms) >= limit_ms)
         .map(|j| {
             let minutes = now_ms.saturating_sub(j.updated_at_ms) / 60_000;
-            check(
-                "stuck job",
-                Verdict::Warn,
-                format!(
-                    "{id} has been {state} for {minutes} min: busfactory --devq cancel --force {id}, then busfactory --devq retry {id} to run it again",
-                    id = j.id,
-                    state = j.state.as_str(),
+            with_fix(
+                check(
+                    "stuck job",
+                    Verdict::Warn,
+                    format!(
+                        "{id} has been {state} for {minutes} min: busfactory --devq cancel --force {id}, then busfactory --devq retry {id} to run it again",
+                        id = j.id,
+                        state = j.state.as_str(),
+                    ),
                 ),
+                format!("busfactory --devq cancel --force {id}, then busfactory --devq retry {id}", id = j.id),
             )
         })
         .collect()
@@ -223,7 +288,6 @@ pub(crate) async fn passes(config: &DevqConfig) -> Result<(), String> {
 pub async fn examine(config: &DevqConfig) -> Report {
     let mut checks = Vec::new();
 
-    // What a client of this pool sees.
     let mut seen = None;
     let mut pool_images = None;
     match HttpClient::connect(config) {
@@ -243,14 +307,19 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         if let Some(moved) = pointer.url.filter(|moved| {
                             moved.trim_end_matches('/') != url.trim_end_matches('/')
                         }) {
-                            checks.push(check(
-                                "discovery",
-                                Verdict::Warn,
-                                format!(
-                                    "the coordinator of pool {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
-                                    pointer.pool
+                            let mut found = with_fix(
+                                check(
+                                    "discovery",
+                                    Verdict::Warn,
+                                    format!(
+                                        "the coordinator of pool {} publishes {moved}, not {url}; set client.url (or {COORDINATOR_URL_ENV}) to it",
+                                        pointer.pool
+                                    ),
                                 ),
-                            ));
+                                format!("busfactory doctor --devq --fix discovery (runs: busfactory --devq config set client.url {moved})"),
+                            );
+                            found.auto = Some(("client.url".into(), moved.clone()));
+                            checks.push(found);
                         }
                     }
                     seen = Some(reply);
@@ -302,7 +371,6 @@ pub async fn examine(config: &DevqConfig) -> Report {
         }
     }
 
-    // What Docker on this machine says. Only the coordinator's host needs to be a manager.
     let swarm = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
         .with_reserve(config.server_reserve().ok().flatten().unwrap_or_default())
         .with_manager_takes_jobs(config.pool.manager_takes_jobs);
@@ -329,13 +397,16 @@ pub async fn examine(config: &DevqConfig) -> Report {
     if local.is_ok() {
         if let Ok(Ok(left)) = tokio::time::timeout(PROBE, swarm.leftovers()).await {
             for l in left {
-                checks.push(check(
-                    "leftover container",
-                    Verdict::Warn,
-                    format!(
-                        "{} is still running on {} although its service is gone: ssh {} docker rm -f {}",
-                        l.service, l.worker, l.worker, l.container
+                checks.push(with_fix(
+                    check(
+                        "leftover container",
+                        Verdict::Warn,
+                        format!(
+                            "{} is still running on {} although its service is gone: ssh {} docker rm -f {}",
+                            l.service, l.worker, l.worker, l.container
+                        ),
                     ),
+                    format!("ssh {} docker rm -f {}", l.worker, l.container),
                 ));
             }
         }
@@ -414,7 +485,6 @@ pub async fn examine(config: &DevqConfig) -> Report {
         checks.push(check("profiles", Verdict::Warn, shape.join("; ")));
     }
 
-    // The registry is asked through the local manager, which is what pulls the image.
     let approved = pool_images.as_ref().unwrap_or(&config.images);
     if approved.is_empty() {
         let verdict = if local.is_ok() || !managed_elsewhere {
@@ -587,9 +657,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
 }
 
-/// Exit 0 when nothing failed, [`exit::INFRASTRUCTURE`] when something did, and
-/// [`exit::VALIDATION`] for a config that cannot be read.
-pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
     let loaded = DevqConfig::load(discover(config).as_deref())
         .and_then(|config| match coordinator {
             Some(name) => config.select(name),
@@ -609,7 +677,9 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
             return exit::VALIDATION;
         }
     };
-    // Engine and coordinator text goes to a terminal: no control characters.
+    if let Some(id) = fix {
+        return apply_fix(&report, id, config, json);
+    }
     let plain = |s: &str| -> String {
         s.chars()
             .map(|c| if c.is_control() { ' ' } else { c })
@@ -630,6 +700,9 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
                 Verdict::Fail => "FAIL",
             };
             let _ = writeln!(out, "{verdict:<4}  {:<14}  {}", c.check, plain(&c.detail));
+            if c.verdict != Verdict::Ok && !c.fix.is_empty() {
+                let _ = writeln!(out, "      fix [{}]: {}", c.id, plain(&c.fix));
+            }
         }
         for n in &report.nodes {
             let why = if n.not_taking_jobs.is_empty() {
@@ -644,6 +717,53 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
         0
     } else {
         exit::INFRASTRUCTURE
+    }
+}
+
+fn apply_fix(report: &Report, id: &str, config: Option<&Path>, json: bool) -> u8 {
+    let say = |applied: bool, fix: &str, message: String| {
+        if json {
+            println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
+        } else if applied {
+            println!("{message}");
+        } else {
+            eprintln!("devq: {message}");
+        }
+    };
+    let Some(found) = report.checks.iter().find(|c| c.id == id && c.verdict != Verdict::Ok) else {
+        say(false, "", format!("no check {id} is failing or warning"));
+        return exit::VALIDATION;
+    };
+    let Some((key, value)) = &found.auto else {
+        say(
+            false,
+            &found.fix,
+            format!("{id} is not fixed by doctor, run this yourself: {}", found.fix),
+        );
+        return exit::VALIDATION;
+    };
+    match crate::cli::set_client_setting(config, key, value) {
+        Ok(path) => {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let line = format!("{at} {id} config set {key} {value}\n");
+            let log = path.with_file_name("doctor-fixes.log");
+            let recorded = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .and_then(|mut f| f.write_all(line.as_bytes()));
+            say(true, &found.fix, format!("{key} is set in {}", path.display()));
+            if let Err(e) = recorded {
+                eprintln!("devq: the fix is applied but {} cannot be written: {e}", log.display());
+            }
+            0
+        }
+        Err(e) => {
+            say(false, &found.fix, e.message);
+            exit::VALIDATION
+        }
     }
 }
 
@@ -821,6 +941,76 @@ mod tests {
             .contains(&format!("busfactory --devq cancel --force {}", stuck_cancel.id)));
         assert!(found[1].detail.contains(&stuck_starting.id.to_string()));
         assert!(found[1].detail.contains("starting"));
+    }
+
+    #[test]
+    fn every_check_the_code_raises_has_fix_text_674() {
+        let source = include_str!("doctor.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let mut ids = Vec::new();
+        for part in production.split("check(").skip(1) {
+            let rest = part.trim_start();
+            let rest = rest.strip_prefix("format!(").map_or(rest, str::trim_start);
+            let Some(rest) = rest.strip_prefix('"') else { continue };
+            let name = rest.split(['"', '{']).next().unwrap().trim();
+            ids.push(slug(name));
+        }
+        assert!(ids.len() > 20, "{ids:?}");
+        for id in ids {
+            assert!(!fix_text(&id).is_empty(), "check {id} has no fix text");
+        }
+    }
+
+    #[test]
+    fn a_dynamic_check_name_takes_the_fix_of_its_family_674() {
+        assert_eq!(fix_text("gpu-mars"), fix_text("gpu"));
+        assert_eq!(fix_text("image-rust"), fix_text("image"));
+        assert_eq!(fix_text("images-drift"), FIXES.iter().find(|f| f.0 == "images-drift").unwrap().1);
+        assert_eq!(fix_text("unknown-check"), "");
+    }
+
+    #[test]
+    fn a_stuck_job_names_its_own_commands_as_the_fix_674() {
+        let now = 10_000_000;
+        let j = job(JobState::Starting, now - 3_600_000);
+        let found = stuck(std::slice::from_ref(&j), now, 600_000);
+        assert_eq!(found[0].id, "stuck-job");
+        assert!(found[0].fix.contains(&format!("cancel --force {}", j.id)), "{}", found[0].fix);
+    }
+
+    #[test]
+    fn checks_carry_the_final_ids_named_in_the_issue_674() {
+        let cases = [
+            ("journal disk", "journal-slow"),
+            ("guard without label", "label-drift"),
+            ("load report", "no-load-report"),
+            ("control node", "control-eligible"),
+            ("last start", "restart-unexplained"),
+            ("roster", "roster-config-diff"),
+        ];
+        for (name, id) in cases {
+            let c = check(name, Verdict::Warn, "x");
+            assert_eq!(c.id, id, "{name}");
+            assert!(!c.fix.is_empty(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_manager_guard_fix_does_not_tell_people_to_let_the_manager_take_jobs_674() {
+        let fix = fix_text("manager-guard");
+        assert!(!fix.contains("manager_takes_jobs"));
+        assert_ne!(fix, fix_text("manager"));
+    }
+
+    #[test]
+    fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
+        for id in ["control-eligible", "no-load-report"] {
+            let fix = fix_text(id);
+            assert!(!fix.contains("node role") && !fix.contains("guard update"), "{id}: {fix}");
+        }
+        let c = check("automatic retries", Verdict::Warn, "x");
+        assert_eq!(c.id, "automatic-retries");
+        assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
     }
 
     #[test]

@@ -381,6 +381,28 @@ fn invalid_write(path: &Path, e: std::io::Error) -> DevqError {
     )
 }
 
+pub(crate) fn set_client_setting(
+    config: Option<&Path>,
+    key: &str,
+    value: &str,
+) -> Result<PathBuf, DevqError> {
+    let path = busfactory_devq_core::config::discover(config)
+        .or_else(|| {
+            let home = std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+            Some(home.join("devq").join("config.toml"))
+        })
+        .unwrap_or_else(|| PathBuf::from("config.toml"));
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let written = DevqConfig::with_client_setting(&text, key, value)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
+    }
+    std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))?;
+    Ok(path)
+}
+
 /// Says that `what` has no body in this build.
 pub fn not_built(what: &str) -> u8 {
     eprintln!("devq: {what} is not built yet");
@@ -399,23 +421,8 @@ pub fn run(cli: DevqCli) -> u8 {
             }
         },
         Some(Action::Config(ConfigAction::Set { key, value })) => {
-            let path = busfactory_devq_core::config::discover(cli.config.as_deref())
-                .or_else(|| {
-                    let home = std::env::var_os("XDG_CONFIG_HOME")
-                        .map(PathBuf::from)
-                        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-                    Some(home.join("devq").join("config.toml"))
-                })
-                .unwrap_or_else(|| PathBuf::from("config.toml"));
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let written = DevqConfig::with_client_setting(&text, &key, &value).and_then(|written| {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| invalid_write(&path, e))?;
-                }
-                std::fs::write(&path, written).map_err(|e| invalid_write(&path, e))
-            });
-            match written {
-                Ok(()) => {
+            match set_client_setting(cli.config.as_deref(), &key, &value) {
+                Ok(path) => {
                     println!("{key} is set in {}", path.display());
                     0
                 }
@@ -462,6 +469,6 @@ pub fn run(cli: DevqCli) -> u8 {
 }
 
 /// `busfactory doctor --devq`.
-pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    crate::doctor::run(config, coordinator, json)
+pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
+    crate::doctor::run(config, coordinator, json, fix)
 }
