@@ -391,6 +391,23 @@ impl Api {
                 }
                 Ok(bytes(Bytes::new()))
             }
+            (&Method::GET, ["v1", "roster"]) => ok(&c.roster()?),
+            (&Method::POST, ["v1", "nodes", name]) => {
+                let change: crate::roster::NodeChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.set_node(&who, name, &change).await?;
+                Ok(bytes(Bytes::new()))
+            }
+            (&Method::GET, ["v1", "audit"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(ErrorCode::PermissionDenied, "the audit is for operators"));
+                }
+                ok(&c.audit_since(number("since_ms")?.unwrap_or(0))?)
+            }
+            (&Method::POST, ["v1", "audit"]) => {
+                let posted: crate::audit::Posted = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.post_audit(&who, &posted)?;
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(
                 ErrorCode::PermissionDenied,
                 "the pool status and metrics are for operators",
