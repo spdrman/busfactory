@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 /// Every capability, in the order a person turns them on (gates needs write).
-pub const ALL: [&str; 32] = [
+pub const ALL: [&str; 33] = [
     "write",
     "gates",
     "run",
@@ -24,6 +24,7 @@ pub const ALL: [&str; 32] = [
     "attach",
     "present",
     "devq-control",
+    "devq-setup",
     "attach-run",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
     "workflow-pack",
@@ -80,6 +81,7 @@ mod tests {
             "attach",
             "present",
             "devq-control",
+            "devq-setup",
             "tools",
             "workflow-pack",
             "ledger-update",

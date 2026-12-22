@@ -50,6 +50,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
+| `--allow devq-setup` | `devq_setup_plan`, `devq_setup_apply` and `devq_setup_verify`, the guided pool setup; needs `--devq` (exit 2 otherwise) | no, the keyboard's |
 | `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |

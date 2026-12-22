@@ -24,6 +24,7 @@ pub mod register;
 pub mod reload;
 pub mod serve;
 pub mod server;
+pub mod setup;
 mod store;
 pub mod swarm;
 mod tuning;

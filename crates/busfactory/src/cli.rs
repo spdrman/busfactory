@@ -239,7 +239,7 @@ pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
     /// session-cancel, session-transcript, permission, attach and present (#322), or
-    /// devq-control (needs --devq), or one command tool each (docs/MCP.md, Command tools):
+    /// devq-control (needs --devq), devq-setup (needs --devq), or one command tool each (docs/MCP.md, Command tools):
     /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
     /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
     /// ledger-update, memory-add, memory-index, skill-import, session-prune, extensions-test
@@ -256,7 +256,7 @@ pub struct McpArgs {
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "attach-run", "devq-control", "tools",
+            "attach", "present", "attach-run", "devq-control", "devq-setup", "tools",
             "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
             "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
             "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
