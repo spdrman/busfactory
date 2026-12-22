@@ -35,7 +35,6 @@ pub struct Api {
     pub containers: Vec<Value>,
     /// `id?query` of every container deleted.
     pub removed_containers: Vec<String>,
-    /// Names of the volumes deleted.
     pub removed_volumes: Vec<String>,
 }
 
@@ -203,6 +202,7 @@ fn answer(
                 None => reply(201, json!({"ID": format!("id-{name}")})),
             }
         }
+        ("GET", ["containers", "json"]) => reply(200, json!(api.containers)),
         ("GET", ["containers", id, "json"]) => {
             match api.containers.iter().find(|c| c["Id"] == *id) {
                 Some(c) => reply(200, c.clone()),
