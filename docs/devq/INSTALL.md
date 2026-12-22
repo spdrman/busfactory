@@ -97,6 +97,12 @@ busfactory doctor --devq
 
 It reports the coordinator, the manager, each node (and why it takes no jobs, if it doesn't) and whether every approved image is in its registry. The node reasons and the registry check need to run on the manager. Add `--json` for scripts: `busfactory --json doctor --devq`.
 
+### Finding the coordinator
+
+A client takes the address from `DEVQ_COORDINATOR_URL` when it is set, else from `client.url`; `doctor --devq` says which one it used. Set `server.public_url` on the coordinator (https, or loopback) and it publishes that address, with its pool name and nothing else, at `GET /.well-known/devq`. No token is needed to read it and none is ever in it. When the coordinator a client reaches publishes a different address than the one the client used, doctor warns and names the new one. The client does not follow it by itself: change `client.url` or the environment variable.
+
+A `busfactory mcp` started without `--devq` has no devq tools; its instructions and the refusal of a `devq_*` call say to start it as `busfactory mcp --devq`.
+
 ## Use it
 
 ```sh

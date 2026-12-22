@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use busfactory_devq_core::api::{
-    ImagesResponse, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
+    DiscoveryResponse, ImagesResponse, ListQuery, RetryRequest, MAX_LOG_PAGE_BYTES, MAX_WAIT_MS,
 };
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
@@ -255,6 +255,13 @@ impl Api {
         if let Some(rest) = request.uri().path().strip_prefix(RUNNER_API) {
             let rest = rest.to_string();
             return self.runner(&rest, authorization.as_deref(), request).await;
+        }
+        if request.method() == Method::GET && request.uri().path() == "/.well-known/devq" {
+            let config = self.coordinator.config();
+            return ok(&DiscoveryResponse {
+                pool: config.pool.name.clone(),
+                url: config.server.public_url.clone(),
+            });
         }
         let who = self.tokens.check(authorization.as_deref())?;
         let method = request.method().clone();

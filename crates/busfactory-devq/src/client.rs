@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    ArtifactInfo, ArtifactList, CancelResponse, DiscoveryResponse, ImagesResponse, ListPage, ListQuery, LogPage,
     RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
     MAX_WAIT_MS,
 };
@@ -118,8 +118,13 @@ pub struct HttpClient {
     token: String,
 }
 
-pub fn coordinator_url(config: &DevqConfig, _env: Option<&str>) -> (String, &'static str) {
-    (config.client.url.clone(), "config")
+pub const COORDINATOR_URL_ENV: &str = "DEVQ_COORDINATOR_URL";
+
+pub fn coordinator_url(config: &DevqConfig, env: Option<&str>) -> (String, &'static str) {
+    match env.filter(|url| !url.is_empty()) {
+        Some(url) => (url.to_string(), COORDINATOR_URL_ENV),
+        None => (config.client.url.clone(), "config"),
+    }
 }
 
 fn invalid(message: String) -> DevqError {
@@ -137,12 +142,13 @@ impl HttpClient {
     /// From the `[client]` table: the URL, the token's file and an optional CA of its own.
     pub fn connect(config: &DevqConfig) -> Result<Self, DevqError> {
         let client = &config.client;
-        let base = Url::parse(&client.url)
-            .map_err(|e| invalid(format!("client.url {:?}: {e}", client.url)))?;
+        let (url, source) =
+            coordinator_url(config, std::env::var(COORDINATOR_URL_ENV).ok().as_deref());
+        let base = Url::parse(&url).map_err(|e| invalid(format!("{source} {url:?}: {e}")))?;
         let loopback = matches!(base.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
         if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
             return Err(invalid(format!(
-                "client.url {base} would send the token in the clear; use https"
+                "{source} {base} would send the token in the clear; use https"
             )));
         }
         let path = client.token_file.as_ref().ok_or_else(|| {
@@ -166,6 +172,14 @@ impl HttpClient {
             .build()
             .map_err(|e| invalid(format!("HTTP client: {e}")))?;
         Ok(Self { http, base, token })
+    }
+
+    pub async fn pointer(&self) -> Result<DiscoveryResponse, DevqError> {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty().extend([".well-known", "devq"]);
+        }
+        Self::json(self.http.get(url)).await
     }
 
     /// `/v1/<segments>`, each segment encoded.

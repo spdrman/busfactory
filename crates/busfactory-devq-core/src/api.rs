@@ -16,6 +16,7 @@
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
 //! | `GET /v1/images` | | [`ImagesResponse`] |
+//! | `GET /.well-known/devq` | | [`DiscoveryResponse`], no token needed |
 
 use std::collections::BTreeMap;
 
@@ -142,6 +143,12 @@ pub struct ArtifactList {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ImagesResponse {
     pub images: BTreeMap<String, Image>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DiscoveryResponse {
+    pub pool: String,
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

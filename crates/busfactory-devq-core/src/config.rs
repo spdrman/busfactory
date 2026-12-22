@@ -339,6 +339,14 @@ impl DevqConfig {
                 )));
             }
         }
+        if let Some(url) = &self.server.public_url {
+            let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
+            if !url.starts_with("https://") && !loopback.iter().any(|l| url.starts_with(l)) {
+                return Err(invalid(format!(
+                    "server.public_url {url:?} must be https, so a client does not move its token to a plain address"
+                )));
+            }
+        }
         let cap = self.cap()?;
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
