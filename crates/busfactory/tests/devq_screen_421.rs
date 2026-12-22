@@ -70,6 +70,7 @@ fn the_screen_shows_a_real_pool_and_leaving_restores_the_terminal() {
         Image {
             reference: image,
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
