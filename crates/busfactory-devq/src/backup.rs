@@ -238,6 +238,7 @@ pub struct Status {
 pub struct Step {
     pub what: String,
     pub argv: Vec<String>,
+    pub write: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -465,6 +466,7 @@ pub fn failover_plan(plan: &Failover, backup: &Path) -> Vec<Step> {
     let step = |what: &str, argv: Vec<String>| Step {
         what: what.to_string(),
         argv,
+        write: None,
     };
     let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<String>>();
     let dir = backup.display().to_string();
@@ -533,6 +535,11 @@ pub fn run_steps(
         done.push(format!("{}: ok", step.what));
     }
     Ok(done)
+}
+
+pub fn sh_quote(word: &str) -> String {
+    let _ = word;
+    todo!()
 }
 
 pub fn command(argv: &[String]) -> Result<String, String> {
@@ -909,19 +916,18 @@ mod tests {
                 "/mnt/copies/backup-7"
             ]
         );
-        assert!(
-            steps[1].argv.contains(&"higara".to_string())
-                && steps[1].argv.contains(&"stop".to_string())
-        );
+        assert!(steps[1].argv.contains(&"higara".to_string()));
+        assert!(steps[1].argv.last().unwrap().contains("stop"));
         assert!(steps[2]
             .argv
             .iter()
             .any(|a| a == "mars:/var/lib/devq/restore/"));
-        assert!(steps[3].argv.contains(&"backup-restore".to_string()));
-        assert!(steps[5]
-            .argv
-            .iter()
-            .any(|a| a.contains("https://mars:8787") && a.contains("coordinator.url")));
+        assert!(steps[3].argv.last().unwrap().contains("backup-restore"));
+        assert_eq!(
+            steps[5].write,
+            Some(("/srv/devq/coordinator.url".to_string(), "https://mars:8787\n".to_string()))
+        );
+        assert!(steps[5].argv.is_empty());
 
         let bare = Failover {
             old_host: None,
@@ -938,6 +944,56 @@ mod tests {
             .any(|w| w.contains("stop") || w.contains("publish")));
     }
 
+    fn hostile() -> Failover {
+        Failover {
+            target_host: "-oProxyCommand=touch /tmp/pwned".into(),
+            old_host: Some("old".into()),
+            unit: "devq; reboot".into(),
+            state_dir: "/var/lib/d s; rm -rf /x".into(),
+            restore_dir: "/r'; id; '".into(),
+            new_url: "https://x'; touch /tmp/pwned; '".into(),
+            pointer_file: Some("/srv/url'; id; '".into()),
+        }
+    }
+
+    #[test]
+    fn the_pointer_is_written_by_the_program_and_never_by_a_shell() {
+        let steps = failover_plan(&hostile(), Path::new("/b"));
+        let pointer = steps.last().unwrap();
+        assert_eq!(
+            pointer.write,
+            Some(("/srv/url'; id; '".to_string(), "https://x'; touch /tmp/pwned; '\n".to_string()))
+        );
+        assert!(pointer.argv.is_empty());
+        assert!(!steps.iter().any(|s| s.argv.first().is_some_and(|a| a == "sh")));
+    }
+
+    #[test]
+    fn remote_steps_end_the_options_and_quote_every_word_the_far_shell_sees() {
+        let steps = failover_plan(&hostile(), Path::new("/b"));
+        for step in steps.iter().filter(|s| s.argv.first().is_some_and(|a| a == "ssh")) {
+            assert_eq!(step.argv[1], "--", "{step:?}");
+            assert_eq!(step.argv.len(), 4, "host and one command string: {step:?}");
+        }
+        let restore = steps.iter().find(|s| s.what.contains("restore it")).unwrap();
+        let remote = restore.argv.last().unwrap();
+        assert!(remote.contains("'/var/lib/d s; rm -rf /x'"), "{remote}");
+        assert!(remote.contains("'/r'\\''; id; '\\'''"), "{remote}");
+        let start = steps.iter().find(|s| s.what.contains("start the")).unwrap();
+        assert!(start.argv.last().unwrap().contains("'devq; reboot'"));
+        let copy = steps.iter().find(|s| s.what.contains("copy")).unwrap();
+        let dashes = copy.argv.iter().position(|a| a == "--").unwrap();
+        assert!(copy.argv.contains(&"-s".to_string()));
+        assert!(copy.argv[..dashes].iter().all(|a| a == "rsync" || a.starts_with('-')));
+        assert!(copy.argv[dashes + 1..].iter().any(|a| a.starts_with("-oProxyCommand")));
+    }
+
+    #[test]
+    fn quoting_survives_a_single_quote() {
+        assert_eq!(sh_quote("a'b"), "'a'\\''b'");
+        assert_eq!(sh_quote("plain"), "'plain'");
+    }
+
     #[test]
     fn steps_stop_at_the_first_failure() {
         let steps: Vec<Step> = ["a", "b", "c"]
@@ -945,6 +1001,7 @@ mod tests {
             .map(|n| Step {
                 what: n.to_string(),
                 argv: vec![n.to_string()],
+                write: None,
             })
             .collect();
         let seen = std::cell::RefCell::new(Vec::new());
