@@ -70,6 +70,7 @@ pub struct Server {
     pub worker_url: Option<String>,
     /// The CA (PEM) workers check the coordinator's certificate against, when it is not public.
     pub worker_ca: Option<PathBuf>,
+    pub journal_volume: Option<PathBuf>,
 }
 
 impl Default for Server {
@@ -82,6 +83,7 @@ impl Default for Server {
             tokens_file: None,
             worker_url: None,
             worker_ca: None,
+            journal_volume: None,
         }
     }
 }

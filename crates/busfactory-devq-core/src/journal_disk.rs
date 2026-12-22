@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
@@ -150,4 +151,55 @@ pub fn measure_fsync(dir: &Path, rounds: usize) -> std::io::Result<Vec<f64>> {
     outcome?;
     removed?;
     Ok(samples)
+}
+
+pub const PROBE_MOUNT: &str = "/probe";
+
+pub const PROBE_SCRIPT: &str = "";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProbeReading {
+    pub samples_ms: Vec<f64>,
+    pub free_bytes: Option<u64>,
+    pub filesystem: Option<String>,
+    pub io_some_pct: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContainerMount {
+    pub container: String,
+    pub source: String,
+}
+
+pub fn parse_probe_output(text: &str) -> ProbeReading {
+    let _ = text;
+    todo!()
+}
+
+pub fn parse_container_mounts(inspect_json: &str) -> Result<Vec<ContainerMount>, String> {
+    let _ = inspect_json;
+    todo!()
+}
+
+pub fn iscsi_backing_paths(config_json: &str) -> Vec<String> {
+    let _ = config_json;
+    todo!()
+}
+
+pub fn shared_with(
+    volume: &str,
+    mounts: &[ContainerMount],
+    iscsi_paths: &[String],
+) -> Vec<String> {
+    let _ = (volume, mounts, iscsi_paths, BTreeSet::<String>::new());
+    todo!()
+}
+
+pub fn probe_from_reading(
+    path: &str,
+    reading: &ProbeReading,
+    shared_with: Vec<String>,
+) -> Option<VolumeProbe> {
+    let _ = (path, reading, shared_with);
+    todo!()
 }
