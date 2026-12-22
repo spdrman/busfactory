@@ -2,12 +2,7 @@ use std::fs;
 use std::path::Path;
 
 fn doc(path: &str) -> String {
-    fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(path),
-    )
-    .unwrap()
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
 }
 
 fn pasteable(text: &str) -> String {
@@ -30,10 +25,7 @@ fn agents_doc_tells_an_agent_to_register_from_the_shell() {
     ] {
         assert!(text.contains(needle), "AGENTS.md lacks {needle}");
     }
-    assert!(
-        text.contains("Don't run the command locally"),
-        "AGENTS.md must forbid a local run"
-    );
+    assert!(text.contains("Don't run the command locally"), "AGENTS.md must forbid a local run");
 }
 
 #[test]
@@ -47,18 +39,9 @@ fn routing_doc_covers_register() {
 fn both_docs_carry_a_pasteable_block_that_registers() {
     for path in ["docs/devq/AGENTS.md", "docs/devq/ROUTING.md"] {
         let block = pasteable(&doc(path));
-        assert!(
-            block.contains("--register"),
-            "{path}: pasteable block lacks --register"
-        );
-        assert!(
-            block.contains("no live session"),
-            "{path}: pasteable block lacks the stop rule"
-        );
-        assert!(
-            block.contains("--json"),
-            "{path}: pasteable block lacks --json"
-        );
+        assert!(block.contains("--register"), "{path}: pasteable block lacks --register");
+        assert!(block.contains("no live session"), "{path}: pasteable block lacks the stop rule");
+        assert!(block.contains("--json"), "{path}: pasteable block lacks --json");
     }
 }
 

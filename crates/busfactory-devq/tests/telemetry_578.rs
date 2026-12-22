@@ -194,6 +194,11 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         },
         reserved: Some(ResourceRequest::default()),
         observed_at_ms: 0,
+        ineligible_reasons: Vec::new(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
         host: None,
         availability_reason: None,
     }
@@ -216,6 +221,7 @@ fn workers_are_named_for_the_host_with_the_hostname_and_arch_beside_it() {
         observed_at_ms: 0,
         backend_healthy: true,
         backend_error: None,
+        ..WorkersResponse::default()
     });
     let header = &lines[0];
     for column in ["NAME", "HOSTNAME", "ARCH", "STATE"] {

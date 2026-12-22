@@ -94,11 +94,7 @@ impl Telemetry {
             let icloud = ["Mobile Documents", "CloudStorage", "iCloud"]
                 .iter()
                 .any(|m| row.path.contains(m));
-            if icloud
-                || self
-                    .baseline
-                    .contains(&(row.host.clone(), row.path.clone()))
-            {
+            if icloud || self.baseline.contains(&(row.host.clone(), row.path.clone())) {
                 continue;
             }
             match self
@@ -130,9 +126,8 @@ impl Telemetry {
             .map(|r| (r.host.clone(), r.path.clone()))
             .collect();
         self.scan(found);
-        self.rows.retain(|r| {
-            !hosts.contains(&r.host) || keys.contains(&(r.host.clone(), r.path.clone()))
-        });
+        self.rows
+            .retain(|r| !hosts.contains(&r.host) || keys.contains(&(r.host.clone(), r.path.clone())));
     }
 
     pub fn baseline_text(&self) -> String {
@@ -275,10 +270,7 @@ pub fn line(r: &Row, now_ms: u64) -> String {
     if let Some(e) = &r.error {
         flags.push(format!("error: {e}"));
     }
-    let session = r
-        .session
-        .as_ref()
-        .map_or(String::new(), |s| format!(" [{s}]"));
+    let session = r.session.as_ref().map_or(String::new(), |s| format!(" [{s}]"));
     format!(
         "{} {:?} {} {}{} {}",
         r.host,
@@ -300,13 +292,7 @@ pub fn render(buf: &mut Buffer, area: Rect, t: &Telemetry, filter: &Filter, now_
         .map(|(h, b)| format!("{h} {}", gb(*b)))
         .collect();
     let head = format!("Telemetry, net new: {}", totals.join("  "));
-    buf.set_stringn(
-        area.x,
-        area.y,
-        head,
-        area.width as usize,
-        ratatui::style::Style::default(),
-    );
+    buf.set_stringn(area.x, area.y, head, area.width as usize, ratatui::style::Style::default());
     for (i, r) in t
         .visible(filter, now_ms)
         .iter()

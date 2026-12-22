@@ -10,8 +10,8 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, QueueResponse,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
     DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
@@ -184,6 +184,8 @@ impl FakeClient {
             started_at_ms: None,
             finished_at_ms: None,
             outcome: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
         }
     }
 }
@@ -228,6 +230,7 @@ impl DevqClient for FakeClient {
                 state: s.state,
                 snapshot: request.snapshot.clone(),
                 deduplicated: true,
+                hint: None,
             });
         }
         if request
@@ -262,6 +265,8 @@ impl DevqClient for FakeClient {
                     principal: "local".into(),
                     created_at_ms: now,
                     updated_at_ms: now,
+                    hint: None,
+                    placement: None,
                 },
                 logs: Vec::new(),
                 artifacts: Vec::new(),
@@ -273,6 +278,7 @@ impl DevqClient for FakeClient {
             state: JobState::Queued,
             snapshot: request.snapshot.clone(),
             deduplicated: false,
+            hint: None,
         })
     }
 
@@ -305,6 +311,7 @@ impl DevqClient for FakeClient {
             jobs,
             next_cursor,
             observed_at_ms: self.clock.now_ms(),
+            workers: Vec::new(),
         })
     }
 
@@ -397,6 +404,14 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
+        })
+    }
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        Ok(PoolStatus {
+            observed_at_ms: self.clock.now_ms(),
+            ..PoolStatus::default()
         })
     }
 
@@ -417,6 +432,7 @@ impl DevqClient for FakeClient {
             &self.config,
             &state.workers,
             &queued,
+            None,
             outstanding,
             self.clock.now_ms(),
         ))

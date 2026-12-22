@@ -67,6 +67,7 @@ fn request() -> JobRequest {
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        reserve_memory_bytes: None,
     }
 }
 
@@ -90,11 +91,15 @@ fn status() -> JobStatus {
                 message: None,
                 oom: OomEvidence::None,
             }),
+            cpu_usec: None,
+            peak_memory_bytes: None,
         },
         request: request(),
         principal: "local".into(),
         created_at_ms: 1000,
         updated_at_ms: 3000,
+        hint: None,
+        placement: None,
     }
 }
 
@@ -132,6 +137,7 @@ fn api_bodies() {
             state: JobState::Queued,
             snapshot: None,
             deduplicated: false,
+            hint: None,
         },
     );
     golden(
@@ -140,6 +146,7 @@ fn api_bodies() {
             jobs: vec![status()],
             next_cursor: Some(job_id()),
             observed_at_ms: 4000,
+            workers: Vec::new(),
         },
     );
     golden(
@@ -175,6 +182,7 @@ fn api_bodies() {
                 hostname: "dev-01".into(),
                 platform: Platform::default(),
                 eligible: true,
+                ineligible_reasons: Vec::new(),
                 availability: Availability::Ready,
                 total: ResourceRequest {
                     nano_cpus: 16_000_000_000,
@@ -184,10 +192,15 @@ fn api_bodies() {
                 observed_at_ms: 4000,
                 host: None,
                 availability_reason: None,
+                guard: None,
+                held_back: None,
+                hosts_coordinator: false,
+                load: None,
             }],
             observed_at_ms: 4000,
             backend_healthy: false,
             backend_error: Some("manager unreachable".into()),
+            ..WorkersResponse::default()
         },
     );
     let mut error = DevqError::new(ErrorCode::ManagerUnavailable, "manager unreachable");
@@ -228,6 +241,8 @@ fn runner_protocol_and_snapshot() {
             artifacts: vec![artifact()],
             missing_artifacts: Vec::new(),
             oom_killed: false,
+            peak_memory_bytes: None,
+            cpu_usec: None,
             message: None,
             collection_error: None,
         },

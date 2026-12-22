@@ -253,6 +253,8 @@ impl Attempt {
             artifacts: Vec::new(),
             missing_artifacts: Vec::new(),
             oom_killed: false,
+            peak_memory_bytes: None,
+            cpu_usec: None,
             message: None,
             collection_error: None,
         }

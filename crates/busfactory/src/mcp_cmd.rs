@@ -107,8 +107,7 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
                 devq_off = Some(format!(
                     "the devq tools are off: {} (devq config: {})",
                     e.message,
-                    path.as_deref()
-                        .map_or("none found".into(), |p| p.display().to_string())
+                    path.as_deref().map_or("none found".into(), |p| p.display().to_string())
                 ));
                 None
             }

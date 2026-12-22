@@ -6,28 +6,13 @@ use serde_json::Value;
 fn attached(traces: &std::path::Path, now: Instant) -> Attachments {
     let mut a = Attachments::new(true, false).with_traces(Some(traces.to_path_buf()));
     let out = a
-        .request_attach(
-            "claude-a",
-            None,
-            &[],
-            (None, None, None, None),
-            &[],
-            None,
-            now,
-        )
+        .request_attach("claude-a", None, &[], (None, None, None, None), &[], None, now)
         .unwrap();
     a.accept(out["code"].as_str().unwrap(), now).unwrap();
     a
 }
 
-fn run_step(
-    a: &mut Attachments,
-    run: &str,
-    step: &str,
-    calls: usize,
-    usage: Option<Reported>,
-    now: Instant,
-) {
+fn run_step(a: &mut Attachments, run: &str, step: &str, calls: usize, usage: Option<Reported>, now: Instant) {
     let (reply, rx) = tokio::sync::oneshot::channel();
     std::mem::forget(rx);
     a.handle(
@@ -36,11 +21,7 @@ fn run_step(
             prompt: "go".into(),
             within: Duration::from_secs(60),
             session: None,
-            about: Some(About {
-                run: run.into(),
-                workflow: "review".into(),
-                step: step.into(),
-            }),
+            about: Some(About { run: run.into(), workflow: "review".into(), step: step.into() }),
             reply,
         },
         now,
@@ -53,8 +34,7 @@ fn run_step(
     if let Some(u) = usage {
         a.report_usage("claude-a", &token, &u, now).unwrap();
     }
-    a.step_result("claude-a", &token, "done", "ok", now)
-        .unwrap();
+    a.step_result("claude-a", &token, "done", "ok", now).unwrap();
 }
 
 fn sidecar(traces: &std::path::Path, run: &str) -> Value {
@@ -67,19 +47,12 @@ fn a_finished_attached_step_leaves_its_telemetry_next_to_the_run_for_inspect() {
     let dir = tempfile::tempdir().unwrap();
     let now = Instant::now();
     let mut a = attached(dir.path(), now);
-    let usage = Reported {
-        input_tokens: Some(7),
-        output_tokens: Some(3),
-        model: None,
-    };
+    let usage = Reported { input_tokens: Some(7), output_tokens: Some(3), model: None };
     run_step(&mut a, "run-01A", "look", 2, Some(usage), now);
     let rows = sidecar(dir.path(), "run-01A");
     assert_eq!(rows[0]["step"], "look");
     assert_eq!(rows[0]["state"], "done");
-    assert_eq!(
-        rows[0]["telemetry"],
-        "tool calls 2, tokens 7 in, 3 out, cost not reported"
-    );
+    assert_eq!(rows[0]["telemetry"], "tool calls 2, tokens 7 in, 3 out, cost not reported");
 }
 
 #[test]

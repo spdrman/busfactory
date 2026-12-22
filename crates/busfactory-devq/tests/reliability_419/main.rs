@@ -53,12 +53,17 @@ fn worker(id: &str, total: ResourceRequest) -> WorkerInfo {
         hostname: id.into(),
         platform: Platform::default(),
         eligible: true,
+        ineligible_reasons: Vec::new(),
         availability: Availability::Ready,
         total,
         reserved: None,
         observed_at_ms: 0,
         host: None,
         availability_reason: None,
+        guard: None,
+        held_back: None,
+        hosts_coordinator: false,
+        load: None,
     }
 }
 
@@ -88,6 +93,7 @@ fn service() -> ServiceSpec {
         platform: Platform::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 

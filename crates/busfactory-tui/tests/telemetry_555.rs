@@ -55,20 +55,8 @@ fn only_net_new_rows_after_the_baseline_are_listed() {
 fn icloud_paths_are_skipped() {
     let mut t = Telemetry::default();
     t.scan(vec![
-        row(
-            "mac",
-            "/Users/r/Library/Mobile Documents/com~apple~CloudDocs/x",
-            Kind::Dir,
-            9,
-            50,
-        ),
-        row(
-            "mac",
-            "/Users/r/Library/CloudStorage/iCloudDrive/y",
-            Kind::Dir,
-            9,
-            50,
-        ),
+        row("mac", "/Users/r/Library/Mobile Documents/com~apple~CloudDocs/x", Kind::Dir, 9, 50),
+        row("mac", "/Users/r/Library/CloudStorage/iCloudDrive/y", Kind::Dir, 9, 50),
         row("mac", "/Users/r/workspace/z", Kind::Dir, 9, 50),
     ]);
     assert_eq!(t.rows.len(), 1);
@@ -96,31 +84,15 @@ fn rows_sort_by_size_and_filter_by_host_kind_age_and_session() {
         row("mac", "/b", Kind::File, 20, 50),
         other,
     ]);
-    let all: Vec<_> = t
-        .visible(&Filter::default(), NOW)
-        .iter()
-        .map(|r| r.path.clone())
-        .collect();
+    let all: Vec<_> = t.visible(&Filter::default(), NOW).iter().map(|r| r.path.clone()).collect();
     assert_eq!(all, ["/c", "/b", "/a"]);
-    let host = Filter {
-        host: Some("mac".into()),
-        ..Filter::default()
-    };
+    let host = Filter { host: Some("mac".into()), ..Filter::default() };
     assert_eq!(t.visible(&host, NOW).len(), 2);
-    let kind = Filter {
-        kind: Some(Kind::Worktree),
-        ..Filter::default()
-    };
+    let kind = Filter { kind: Some(Kind::Worktree), ..Filter::default() };
     assert_eq!(t.visible(&kind, NOW).len(), 1);
-    let age = Filter {
-        min_age_ms: Some(10 * HOUR),
-        ..Filter::default()
-    };
+    let age = Filter { min_age_ms: Some(10 * HOUR), ..Filter::default() };
     assert_eq!(t.visible(&age, NOW).len(), 2);
-    let session = Filter {
-        session: Some("s2".into()),
-        ..Filter::default()
-    };
+    let session = Filter { session: Some("s2".into()), ..Filter::default() };
     assert_eq!(t.visible(&session, NOW)[0].path, "/c");
 }
 
@@ -140,10 +112,7 @@ fn totals_are_per_host() {
 #[test]
 fn retained_rows_are_never_in_the_plan_or_removed() {
     let mut t = Telemetry::default();
-    t.scan(vec![
-        row("mac", "/keep", Kind::Dir, 10, 50),
-        row("mac", "/drop", Kind::Dir, 20, 50),
-    ]);
+    t.scan(vec![row("mac", "/keep", Kind::Dir, 10, 50), row("mac", "/drop", Kind::Dir, 20, 50)]);
     t.set_retained(&[key("mac", "/keep")], true);
     let plan = t.dry_run(NOW, false);
     assert_eq!(plan.len(), 1);
@@ -177,10 +146,7 @@ fn in_flight_rows_are_flagged_and_skipped_unless_overridden() {
     assert!(!idle.in_flight(NOW));
     t.scan(vec![cwd, used, recent, idle]);
     let plan = t.dry_run(NOW, false);
-    assert_eq!(
-        plan.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(),
-        ["/idle"]
-    );
+    assert_eq!(plan.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), ["/idle"]);
     assert_eq!(t.dry_run(NOW, true).len(), 4);
 }
 
@@ -200,16 +166,8 @@ fn nothing_outside_the_listed_rows_is_ever_removed() {
     let mut t = Telemetry::default();
     t.scan(vec![row("mac", "/w/a", Kind::Dir, 1, 50)]);
     let mut plan = t.dry_run(NOW, false);
-    plan.push(busfactory_tui::telemetry::Planned {
-        host: "mac".into(),
-        path: "/etc".into(),
-        bytes: 1,
-    });
-    plan.push(busfactory_tui::telemetry::Planned {
-        host: "nas".into(),
-        path: "/w/a".into(),
-        bytes: 1,
-    });
+    plan.push(busfactory_tui::telemetry::Planned { host: "mac".into(), path: "/etc".into(), bytes: 1 });
+    plan.push(busfactory_tui::telemetry::Planned { host: "nas".into(), path: "/w/a".into(), bytes: 1 });
     let mut fake = Fake::default();
     assert_eq!(t.delete_pass(&plan, NOW, false, &mut fake), 1);
     assert_eq!(fake.removed, [key("mac", "/w/a")]);
@@ -232,26 +190,12 @@ fn unsafe_paths_are_refused_even_when_listed() {
 #[test]
 fn every_deletion_is_logged_and_a_failure_stays_with_its_error() {
     let mut t = Telemetry::default();
-    t.scan(vec![
-        row("mac", "/ok", Kind::Dir, 4, 50),
-        row("mac", "/bad", Kind::Dir, 8, 50),
-    ]);
+    t.scan(vec![row("mac", "/ok", Kind::Dir, 4, 50), row("mac", "/bad", Kind::Dir, 8, 50)]);
     let plan = t.dry_run(NOW, false);
-    let mut fake = Fake {
-        fail: vec!["/bad".into()],
-        ..Fake::default()
-    };
+    let mut fake = Fake { fail: vec!["/bad".into()], ..Fake::default() };
     assert_eq!(t.delete_pass(&plan, NOW, false, &mut fake), 1);
     assert_eq!(t.log.len(), 1);
-    assert_eq!(
-        (
-            t.log[0].host.as_str(),
-            t.log[0].path.as_str(),
-            t.log[0].bytes,
-            t.log[0].at_ms
-        ),
-        ("mac", "/ok", 4, NOW)
-    );
+    assert_eq!((t.log[0].host.as_str(), t.log[0].path.as_str(), t.log[0].bytes, t.log[0].at_ms), ("mac", "/ok", 4, NOW));
     assert_eq!(t.rows.len(), 1);
     assert_eq!(t.rows[0].path, "/bad");
     assert_eq!(t.rows[0].error.as_deref(), Some("busy"));
@@ -269,11 +213,7 @@ fn the_screen_shows_rows_totals_and_flags() {
     let mut buf = Buffer::empty(area);
     render(&mut buf, area, &t, &Filter::default(), NOW);
     let text: String = (0..area.height)
-        .map(|y| {
-            (0..area.width)
-                .map(|x| buf[(x, y)].symbol().to_owned())
-                .collect::<String>()
-        })
+        .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_owned()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("/w/live") && text.contains("/w/kept"));
@@ -286,18 +226,11 @@ fn the_screen_shows_rows_totals_and_flags() {
 #[test]
 fn the_baseline_survives_a_round_trip_through_text() {
     let mut t = Telemetry::default();
-    t.reset_baseline(&[
-        row("mac", "/w/old", Kind::Dir, 5, 50),
-        row("nas", "/w/also old", Kind::Dir, 5, 50),
-    ]);
+    t.reset_baseline(&[row("mac", "/w/old", Kind::Dir, 5, 50), row("nas", "/w/also old", Kind::Dir, 5, 50)]);
     let text = t.baseline_text();
     let mut later = Telemetry::default();
     later.set_baseline_text(&text);
-    later.scan(vec![
-        row("mac", "/w/old", Kind::Dir, 5, 50),
-        row("nas", "/w/also old", Kind::Dir, 5, 50),
-        row("mac", "/w/new", Kind::Dir, 5, 50),
-    ]);
+    later.scan(vec![row("mac", "/w/old", Kind::Dir, 5, 50), row("nas", "/w/also old", Kind::Dir, 5, 50), row("mac", "/w/new", Kind::Dir, 5, 50)]);
     assert_eq!(later.rows.len(), 1);
     assert_eq!(later.rows[0].path, "/w/new");
 }
