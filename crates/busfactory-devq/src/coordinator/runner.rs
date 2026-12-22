@@ -3,6 +3,7 @@
 //! an untrusted job: bounded while it arrives, digests recomputed, names checked.
 
 use std::collections::{BTreeMap, HashSet};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::api::{ArtifactInfo, ArtifactList};
@@ -74,6 +75,17 @@ impl Coordinator {
             target: "devq-token".into(),
             data: Some(self.job_token(attempt)),
         }];
+        if let Some(dir) = &self.config.server.spool_dir {
+            let own = dir.join(attempt.to_string());
+            if let Err(e) = std::fs::create_dir_all(&own).and_then(|()| {
+                std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o777))
+            }) {
+                tracing::warn!(error = %e, dir = %own.display(), "cannot make the job's spool directory");
+            }
+            spec.binds
+                .push((own.display().to_string(), "/spool".into()));
+            spec.env.insert("DEVQ_SPOOL_DIR".into(), "/spool".into());
+        }
         if let Some(ca) = &self.worker_ca {
             spec.secrets.push(SecretMount {
                 secret: format!("devq-ca-{attempt}"),
@@ -124,13 +136,15 @@ impl Coordinator {
 
     pub fn runner_manifest(&self, job: &JobStatus) -> Result<RunnerManifest, DevqError> {
         let request = &job.request;
+        let (_, cache_env) = self.cache_plan(job);
         Ok(RunnerManifest {
             job_id: job.id,
             attempt_id: job.attempt.id,
             argv: request.argv.clone(),
             cwd: request.cwd.clone(),
-            env: request.env.clone(),
+            env: request.env.clone().into_iter().chain(cache_env).collect(),
             snapshot: request.snapshot.clone(),
+            extra_snapshots: request.extra_snapshots.clone(),
             execution_timeout_seconds: request.execution_timeout_seconds,
             artifacts: request.artifacts.clone(),
             max_log_bytes: parse_bytes(&self.config.limits.max_log_per_job)?,
@@ -138,19 +152,35 @@ impl Coordinator {
         })
     }
 
-    /// The stored manifest or archive of the job's snapshot.
     pub fn runner_snapshot(&self, job: &JobStatus, suffix: &str) -> Result<PathBuf, DevqError> {
         let digest = job
             .request
             .snapshot
             .as_ref()
             .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no snapshot"))?;
-        Ok(self
-            .config
+        Ok(self.snapshot_file(digest, suffix))
+    }
+
+    pub fn runner_extra_snapshot(
+        &self,
+        job: &JobStatus,
+        name: &str,
+        suffix: &str,
+    ) -> Result<PathBuf, DevqError> {
+        let digest = job
+            .request
+            .extra_snapshots
+            .get(name)
+            .ok_or_else(|| DevqError::new(ErrorCode::NotFound, "this job has no such extra snapshot"))?;
+        Ok(self.snapshot_file(digest, suffix))
+    }
+
+    fn snapshot_file(&self, digest: &str, suffix: &str) -> PathBuf {
+        self.config
             .server
             .state_dir
             .join("snapshots")
-            .join(format!("{digest}.{suffix}")))
+            .join(format!("{digest}.{suffix}"))
     }
 
     /// Keeps chunks in order, once each, up to the pool's limit. Past the limit they are dropped and
@@ -195,7 +225,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         Ok(())
     }
 
@@ -316,7 +346,7 @@ impl Coordinator {
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
         drop(db);
-        self.touched();
+        self.touch(job.id);
         self.wake.notify_one();
         Ok(())
     }

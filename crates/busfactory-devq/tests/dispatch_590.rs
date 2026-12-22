@@ -47,6 +47,7 @@ fn pool(workers: &[(&str, ResourceRequest)]) -> Pool {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
@@ -88,6 +89,9 @@ impl Pool {
             constraints: Vec::new(),
             secrets: Vec::new(),
             gpus: 0,
+            caches: Vec::new(),
+            binds: Vec::new(),
+            reserve_memory_bytes: None,
         };
         self.backend.create(&other).await.unwrap();
     }

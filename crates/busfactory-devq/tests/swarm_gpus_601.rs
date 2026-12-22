@@ -44,6 +44,9 @@ fn spec(gpus: u32) -> ServiceSpec {
         constraints: vec!["node.labels.devq.enabled==true".into()],
         secrets: Vec::new(),
         gpus,
+        caches: Vec::new(),
+        binds: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 

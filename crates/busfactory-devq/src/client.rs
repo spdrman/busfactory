@@ -6,15 +6,17 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use busfactory_devq_core::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryRequest,
-    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse, MAX_WAIT_MS,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryRequest, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    WorkersResponse, MAX_WAIT_MS,
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus,
+    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus, LoadReport,
 };
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -165,10 +167,15 @@ impl HttpClient {
         Ok(Self { http, base, token })
     }
 
-    pub async fn report_gpu(&self, node: &str, probe: &GpuProbe) -> Result<(), DevqError> {
-        let body = serde_json::to_vec(probe)
-            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("gpu probe: {e}")))?;
-        Self::send(self.call(Method::POST, &["workers", node, "gpu"]).body(body))
+    pub async fn report_load(
+        &self,
+        node: &str,
+        load: &NodeLoad,
+        gpu: Option<GpuProbe>,
+    ) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(&LoadReport { load: *load, gpu })
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
+        Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
             .await
             .map(drop)
     }
@@ -276,6 +283,34 @@ impl DevqClient for HttpClient {
         Self::json(request).await
     }
 
+    async fn wait_change(&self, job: JobId, timeout_ms: u64) -> Result<WaitResponse, DevqError> {
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let request = self
+            .call(Method::GET, &["jobs", &job.to_string(), "wait"])
+            .query(&[("timeout_ms", timeout_ms.to_string()), ("until", "change".into())])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
+    }
+
+    async fn wait_many(
+        &self,
+        jobs: &[JobId],
+        all: bool,
+        timeout_ms: u64,
+    ) -> Result<WaitManyResponse, DevqError> {
+        let timeout_ms = timeout_ms.min(MAX_WAIT_MS);
+        let ids: Vec<String> = jobs.iter().map(JobId::to_string).collect();
+        let request = self
+            .call(Method::GET, &["jobs", "wait"])
+            .query(&[
+                ("jobs", ids.join(",")),
+                ("mode", if all { "all" } else { "any" }.to_string()),
+                ("timeout_ms", timeout_ms.to_string()),
+            ])
+            .timeout(Duration::from_millis(timeout_ms) + Duration::from_secs(15));
+        Self::json(request).await
+    }
+
     async fn logs(&self, job: JobId, cursor: u64, max_bytes: u32) -> Result<LogPage, DevqError> {
         let request = self
             .call(Method::GET, &["jobs", &job.to_string(), "logs"])
@@ -285,6 +320,13 @@ impl DevqClient for HttpClient {
 
     async fn cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
         Self::json(self.call(Method::POST, &["jobs", &job.to_string(), "cancel"])).await
+    }
+
+    async fn force_cancel(&self, job: JobId) -> Result<CancelResponse, DevqError> {
+        let request = self
+            .call(Method::POST, &["jobs", &job.to_string(), "cancel"])
+            .query(&[("force", "true")]);
+        Self::json(request).await
     }
 
     async fn retry(
@@ -305,6 +347,10 @@ impl DevqClient for HttpClient {
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
         Self::json(self.call(Method::GET, &["workers"])).await
+    }
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        Self::json(self.call(Method::GET, &["pool"])).await
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

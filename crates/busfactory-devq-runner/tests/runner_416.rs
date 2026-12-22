@@ -42,6 +42,7 @@ impl Job {
             cwd: ".".into(),
             env: BTreeMap::new(),
             snapshot: None,
+            extra_snapshots: BTreeMap::new(),
             execution_timeout_seconds: 60,
             artifacts: Vec::new(),
             max_log_bytes: 1 << 20,
@@ -76,6 +77,19 @@ impl Job {
         attempts.get_mut(&self.id).unwrap().snapshot = Some((manifest, archive));
     }
 
+    fn extra(&self, name: &str, manifest: SnapshotManifest, archive: Vec<u8>) {
+        self.edit(|m| {
+            m.extra_snapshots
+                .insert(name.to_string(), manifest.digest());
+        });
+        let mut attempts = self.stub.attempts.lock().unwrap();
+        attempts
+            .get_mut(&self.id)
+            .unwrap()
+            .extras
+            .insert(name.to_string(), (manifest, archive));
+    }
+
     fn command(&self) -> Command {
         let scheme = if self.stub.ca_pem.is_some() {
             "https"
@@ -90,6 +104,8 @@ impl Job {
             .env("DEVQ_CA_FILE", self.dir.path().join("ca"))
             .env("DEVQ_WORK_DIR", self.dir.path().join("work"))
             .env("DEVQ_MEMORY_EVENTS", self.dir.path().join("memory.events"))
+            .env("DEVQ_MEMORY_PEAK", self.dir.path().join("memory.peak"))
+            .env("DEVQ_CPU_STAT", self.dir.path().join("cpu.stat"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         command
@@ -168,6 +184,53 @@ fn alive(pid: &str) -> bool {
     // A zombie still has a /proc entry; it is not running.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| !stat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
+}
+
+const SCCACHE_STATS: &str = r#"{"stats":{"compile_requests":5,"cache_hits":{"counts":{"Rust":3}},"cache_misses":{"counts":{"Rust":1}},"cache_write_duration":{"secs":1,"nanos":0},"cache_read_hit_duration":{"secs":2,"nanos":0},"compiler_write_duration":{"secs":30,"nanos":0}}}"#;
+
+fn with_fake_sccache(job: &Job) -> Command {
+    let bin = job.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("sccache");
+    std::fs::write(&script, format!("#!/bin/sh\necho '{SCCACHE_STATS}'\n")).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut command = job.command();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    command.env("PATH", path);
+    command
+}
+
+#[test]
+fn the_report_carries_the_cache_hits_when_sccache_is_on() {
+    let job = Job::new(&["true"], false);
+    job.edit(|m| {
+        m.env
+            .insert("SCCACHE_DIR".into(), "/tmp/sccache-595".into());
+    });
+    let output = with_fake_sccache(&job).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let report = job.report(&String::from_utf8_lossy(&output.stderr));
+    let cache = report.cache.expect("cache stats in the report");
+    assert_eq!((cache.hits, cache.misses), (3, 1));
+    assert_eq!(
+        (cache.compile_ms, cache.cache_read_ms, cache.cache_write_ms),
+        (30_000, 2_000, 1_000)
+    );
+}
+
+#[test]
+fn the_report_has_no_cache_section_when_sccache_is_off() {
+    let job = Job::new(&["true"], false);
+    let output = with_fake_sccache(&job).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        job.report(&String::from_utf8_lossy(&output.stderr)).cache,
+        None
+    );
 }
 
 #[test]
@@ -380,6 +443,43 @@ fn a_memory_kill_is_read_from_the_cgroup_even_when_the_command_carries_on() {
 }
 
 #[test]
+fn the_peak_memory_of_the_cgroup_goes_into_the_report_596() {
+    let job = Job::new(&["sh", "-c", "exit 0"], false);
+    std::fs::write(job.dir.path().join("memory.peak"), "734003200\n").unwrap();
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.peak_memory_bytes, Some(734_003_200));
+}
+
+#[test]
+fn no_peak_is_reported_where_the_cgroup_has_none_596() {
+    let job = Job::new(&["sh", "-c", "exit 0"], false);
+    let (_, report) = job.run();
+    assert_eq!(report.peak_memory_bytes, None);
+}
+
+#[test]
+fn the_cpu_time_of_the_job_is_reported() {
+    let job = Job::new(&["sh", "-c", "echo 'usage_usec 1500100' > \"$CPU\""], false);
+    let cpu = job.dir.path().join("cpu.stat");
+    std::fs::write(&cpu, "usage_usec 100\nuser_usec 60\nsystem_usec 40\n").unwrap();
+    job.edit(|m| {
+        m.env.insert("CPU".into(), cpu.display().to_string());
+    });
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.cpu_usec, Some(1500000));
+}
+
+#[test]
+fn a_cgroup_that_cannot_be_read_leaves_the_cpu_time_out() {
+    let job = Job::new(&["true"], false);
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.cpu_usec, None);
+}
+
+#[test]
 fn logs_are_sequenced_split_by_stream_and_bounded() {
     let job = Job::new(
         &[
@@ -499,4 +599,86 @@ fn another_attempts_token_gets_nothing() {
     assert!(job.stub.attempts.lock().unwrap()[&job.id]
         .reports
         .is_empty());
+}
+
+fn plain_tree(files: &[(&str, &str)]) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, content) in files {
+        std::fs::write(dir.path().join(name), content).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn j588_each_extra_tree_is_unpacked_beside_the_source_and_named_by_its_variable() {
+    let main = plain_tree(&[("main.txt", "main\n")]);
+    let app = plain_tree(&[("app.txt", "app\n")]);
+    let docs = plain_tree(&[("docs.txt", "docs\n")]);
+    let job = Job::new(
+        &[
+            "sh",
+            "-c",
+            "cat main.txt \"$APP_DIR/app.txt\" \"$DOCS_DIR/docs.txt\"; test \"$APP_DIR\" != \"$DOCS_DIR\"",
+        ],
+        false,
+    );
+    let (manifest, archive) = packed(main.path());
+    job.snapshot(manifest, archive);
+    let (manifest, archive) = packed(app.path());
+    job.extra("APP_DIR", manifest, archive);
+    let (manifest, archive) = packed(docs.path());
+    job.extra("DOCS_DIR", manifest, archive);
+    let (code, report) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(report.termination, Termination::Exited);
+    assert_eq!(report.command_exit_code, Some(0));
+    assert_eq!(job.output(), "main\napp\ndocs\n");
+    assert!(!job.dir.path().join("work").join(&job.id).exists());
+}
+
+#[test]
+fn j588_an_extra_tree_stays_out_of_the_main_source_and_of_the_artifacts() {
+    let main = plain_tree(&[("main.txt", "main\n")]);
+    let app = plain_tree(&[("app.txt", "app\n")]);
+    let job = Job::new(&["sh", "-c", "ls; ls \"$APP_DIR\""], false);
+    let (manifest, archive) = packed(main.path());
+    job.snapshot(manifest, archive);
+    let (manifest, archive) = packed(app.path());
+    job.extra("APP_DIR", manifest, archive);
+    let (code, _) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(job.output(), "main.txt\napp.txt\n");
+}
+
+#[test]
+fn j588_a_corrupt_extra_tree_stops_the_job_before_the_command_runs() {
+    let main = plain_tree(&[("main.txt", "main\n")]);
+    let app = plain_tree(&[("app.txt", "app\n")]);
+    let job = Job::new(&["echo", "ran"], false);
+    let (manifest, archive) = packed(main.path());
+    job.snapshot(manifest, archive);
+    let (manifest, mut archive) = packed(app.path());
+    let middle = archive.len() / 2;
+    archive[middle] ^= 0xff;
+    job.extra("APP_DIR", manifest, archive);
+    let (code, report) = job.run();
+    assert_eq!((code, report.termination), (205, Termination::SnapshotInvalid));
+    assert_eq!(job.output(), "", "the command must not have run");
+}
+
+#[test]
+fn j588_an_extra_variable_cannot_be_overridden_by_the_job_env() {
+    let main = plain_tree(&[("main.txt", "main\n")]);
+    let app = plain_tree(&[("app.txt", "app\n")]);
+    let job = Job::new(&["sh", "-c", "cat \"$APP_DIR/app.txt\""], false);
+    let (manifest, archive) = packed(main.path());
+    job.snapshot(manifest, archive);
+    let (manifest, archive) = packed(app.path());
+    job.extra("APP_DIR", manifest, archive);
+    job.edit(|m| {
+        m.env.insert("APP_DIR".into(), "/nowhere".into());
+    });
+    let (code, _) = job.run();
+    assert_eq!(code, 0);
+    assert_eq!(job.output(), "app\n");
 }

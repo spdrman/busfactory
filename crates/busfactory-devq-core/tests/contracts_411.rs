@@ -399,6 +399,9 @@ fn service(job: JobId, cpu: &str, memory: &str) -> ServiceSpec {
         constraints: Vec::new(),
         secrets: Vec::new(),
         gpus: 0,
+        caches: Vec::new(),
+        binds: Vec::new(),
+        reserve_memory_bytes: None,
     }
 }
 
@@ -584,4 +587,14 @@ async fn the_fake_client_follows_the_rules_for_logs_cancel_retry_and_lists() {
     let e = client.status(job).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::CoordinatorUnavailable);
     assert!(e.retryable);
+}
+
+#[test]
+fn memory_is_always_whole_gib_582() {
+    use busfactory_devq_core::resources::format_memory;
+    assert_eq!(format_memory(0), "0GiB");
+    assert_eq!(format_memory(28_504_420 << 10), "27GiB");
+    assert_eq!(format_memory(93_402_920 << 10), "89GiB");
+    assert_eq!(format_memory(1536 << 20), "2GiB");
+    assert_eq!(format_memory(6 << 20), "0GiB");
 }

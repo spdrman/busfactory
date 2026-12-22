@@ -32,13 +32,13 @@ Remove the `node-generic-resources`, `default-runtime` and `runtimes` lines you 
 
 ## The health probe
 
-Swarm advertises what `daemon.json` says, whether or not the driver still works, so devq asks the card directly. On each GPU worker, run the probe next to the guard service, with an operator token:
+Swarm advertises what `daemon.json` says, whether or not the driver still works, so devq asks the card directly. On each GPU worker, run the same `probe` that reports load for the guard service (#591), with an operator token and the two GPU flags:
 
 ```
-busfactory --devq gpu-probe --node <swarm node id> --image <image with nvidia-smi> --expect 1
+busfactory --devq probe --node <swarm node id> --gpu-image <image with nvidia-smi> --gpu-expect 1
 ```
 
-Every 60 seconds (`--interval`) it runs `docker run --rm --pull never --gpus all <image> nvidia-smi -L` in a throw-away container, counts the cards it lists, and posts the answer to the coordinator (`--once` reports a single time and exits 1 when it failed). The image has to be on the node already, because the probe never pulls.
+On each report (`--interval`, 10 seconds by default) it runs `docker run --rm --pull never --gpus all <image> nvidia-smi -L` in a throw-away container, counts the cards it lists, and sends the answer to the coordinator along with the load, in the same request (`--once` reports a single time). The image has to be on the node already, because the probe never pulls.
 
 A failed query, or fewer cards than expected, marks the node's cards unhealthy. The coordinator then places no GPU job there: the job stays `queued` and `status` says `; mars gpu probe failed: <why>`, CPU jobs are not affected, `busfactory --devq workers` shows the reason in the GPUS column and `doctor` prints it as a warning. The next passing report clears it. A report older than 3 minutes is ignored, so a probe that has died is the same as no probe: the node is trusted again, and one that was never probed is trusted too.
 

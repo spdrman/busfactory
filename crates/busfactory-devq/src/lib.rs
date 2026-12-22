@@ -3,14 +3,20 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod backup;
 pub mod cli;
 pub mod client;
 pub mod commands;
 pub mod coordinator;
+mod backup_cli;
+mod disk_probe;
 mod doctor;
+mod journal_health;
+mod lab_hosts;
 pub mod gpu_probe;
-pub mod serve;
 pub mod register;
+pub mod serve;
 pub mod server;
 mod store;
 pub mod swarm;
+mod tuning;
