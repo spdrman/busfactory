@@ -167,13 +167,15 @@ async fn a_restart_keeps_retrying_the_cleanup_and_clears_the_note() {
     *rig.node.leftovers.lock().unwrap() = vec![resource("c1", &service, 4096)];
     rig.node.refusals.store(1, Ordering::SeqCst);
     rig.finish(job).await;
-    let restarted = Coordinator::open(rig.config.clone(), None, rig.backend.clone(), rig.clock.clone()).unwrap();
+    let Rig { _dir, clock, backend, coordinator, node, config } = rig;
+    drop(coordinator);
+    let restarted = Coordinator::open(config, None, backend, clock.clone()).unwrap();
     let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
-    nodes.insert("w1".into(), rig.node.clone());
+    nodes.insert("w1".into(), node.clone());
     restarted.set_janitor(Janitor { nodes, policy: Policy { approved: Vec::new(), keep_last: 5, pool_repos: vec![REPO.into()] } });
-    rig.clock.advance(6 * 60_000);
+    clock.advance(6 * 60_000);
     restarted.cleanup_pass().await;
-    assert!(rig.node.leftovers.lock().unwrap().is_empty());
+    assert!(node.leftovers.lock().unwrap().is_empty());
     assert_eq!(restarted.status(&alice(), job).unwrap().attempt.leftover_note, None);
 }
 

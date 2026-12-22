@@ -24,6 +24,17 @@ fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
 impl Coordinator {
     pub fn set_janitor(&self, janitor: Janitor) {
         *lock(&self.janitor) = Some(Arc::new(janitor));
+        let notes = store::leftover_notes(&lock(&self.db)).unwrap_or_default();
+        let mut uncleaned = lock(&self.uncleaned);
+        for (id, note) in notes {
+            let parsed = note
+                .strip_prefix("container of ")
+                .and_then(|rest| rest.split_once(" still on "))
+                .and_then(|(service, rest)| Some((service, rest.split_once(": ")?.0)));
+            if let (Some((service, hostname)), Ok(attempt)) = (parsed, id.parse::<AttemptId>()) {
+                uncleaned.insert(service.to_owned(), (attempt, hostname.to_owned()));
+            }
+        }
     }
 
     pub(super) fn worker_of(&self, attempt: AttemptId) -> Option<String> {
