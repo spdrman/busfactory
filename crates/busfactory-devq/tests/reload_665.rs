@@ -83,7 +83,10 @@ fn a_reload_records_the_changed_and_restart_needed_keys_in_the_audit() {
 #[tokio::test]
 async fn an_audit_that_cannot_be_reached_does_not_stop_a_restart_it_only_warns() {
     let mut config = DevqConfig::default();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("token"), "t\n").unwrap();
     config.client.url = "http://127.0.0.1:1".into();
+    config.client.token_file = Some(dir.path().join("token"));
     let client = HttpClient::connect(&config).unwrap();
     let warning = record_intent(&client, "new reserve").await.unwrap();
     assert!(warning.contains("not recorded"), "{warning}");

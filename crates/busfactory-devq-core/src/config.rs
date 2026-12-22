@@ -56,15 +56,17 @@ fn differing(path: String, old: &serde_json::Value, new: &serde_json::Value, out
     if old == new {
         return;
     }
-    match (old, new) {
-        (Value::Object(a), Value::Object(b)) => {
-            let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-            for key in keys {
-                let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
-                differing(child, a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
-            }
+    if old.is_object() || new.is_object() {
+        let empty = serde_json::Map::new();
+        let a = old.as_object().unwrap_or(&empty);
+        let b = new.as_object().unwrap_or(&empty);
+        let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        for key in keys {
+            let child = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+            differing(child, a.get(key).unwrap_or(&Value::Null), b.get(key).unwrap_or(&Value::Null), out);
         }
-        _ => out.push(path),
+    } else {
+        out.push(path);
     }
 }
 
@@ -887,6 +889,11 @@ impl DevqConfig {
         next.pool.manager_takes_jobs = self.pool.manager_takes_jobs;
         for (name, node) in &mut next.nodes {
             node.role = self.nodes.get(name).and_then(|n| n.role);
+        }
+        for (name, node) in &self.nodes {
+            if node.role.is_some() && !next.nodes.contains_key(name) {
+                next.nodes.insert(name.clone(), Node { role: node.role, ..Node::default() });
+            }
         }
         let old = serde_json::to_value(self).unwrap_or_default();
         let kept = serde_json::to_value(&next).unwrap_or_default();

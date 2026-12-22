@@ -47,14 +47,21 @@ pub fn reload(config: Option<&Path>) -> u8 {
     }
 }
 
+pub async fn record_intent(client: &HttpClient, reason: &str) -> Option<String> {
+    let posted = Posted {
+        kind: "restart_intent".into(),
+        subject: "coordinator".into(),
+        detail: serde_json::json!({ "reason": reason }),
+    };
+    client.post_audit(&posted).await.err().map(|e| {
+        format!("the reason was not recorded ({}), so the next start will show as unexplained; restarting anyway", e.message)
+    })
+}
+
 pub async fn restart(client: &HttpClient, reason: &str) -> Result<u8, DevqError> {
-    client
-        .post_audit(&Posted {
-            kind: "restart_intent".into(),
-            subject: "coordinator".into(),
-            detail: serde_json::json!({ "reason": reason }),
-        })
-        .await?;
+    if let Some(warning) = record_intent(client, reason).await {
+        eprintln!("devq: warning: {warning}");
+    }
     match std::process::Command::new("docker").args(["restart", CONTAINER]).status() {
         Ok(status) if status.success() => Ok(0),
         Ok(status) => Err(DevqError::new(ErrorCode::Internal, format!("docker restart {CONTAINER} exited with {status}"))),

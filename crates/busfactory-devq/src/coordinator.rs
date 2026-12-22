@@ -405,6 +405,23 @@ impl Coordinator {
         if !plain {
             return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
         }
+        if change.standing == roster::Standing::In {
+            let config = self.config();
+            let by_role = config
+                .node_roles()
+                .any(|(node, role)| role == busfactory_devq_core::config::Role::Control && node.eq_ignore_ascii_case(name));
+            let by_host = self
+                .backend
+                .workers()
+                .await
+                .is_ok_and(|workers| workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(name) && config.is_control(w)));
+            if by_role || by_host {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{name} is a control node, so it cannot be added to the roster: give it nodes.{name}.role = \"worker\" together with server.reserve first"),
+                ));
+            }
+        }
         roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
@@ -429,6 +446,14 @@ impl Coordinator {
         let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
         *lock(&self.janitor) = janitor.map(Arc::new);
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(reloaded.config.clone());
+        if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
+            self.audit(
+                "coordinator",
+                "config_reload",
+                &reloaded.config.pool.name,
+                serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
+            );
+        }
         self.wake.notify_one();
         Ok(reloaded)
     }

@@ -478,7 +478,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
 
     if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
-        checks.push(check("control node", Verdict::Fail, failure));
+        let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
+        checks.push(check("control node", verdict, failure));
     }
     let shape = config.profile_shape_warnings(&seen_workers);
     if !shape.is_empty() {
