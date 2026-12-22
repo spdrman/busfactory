@@ -626,6 +626,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_card_probe_and_a_missing_declared_card_are_each_a_warning_naming_the_node() {
+        let mut broken = worker(true, &[]);
+        broken.hostname = "MARS".into();
+        broken.gpus.unhealthy = Some("the card query failed: Driver/library version mismatch".into());
+        let mut short = worker(true, &[]);
+        short.hostname = "OTHER".into();
+        short.gpus.problem = Some("declared 1, Swarm advertises 0".into());
+        let fine = worker(true, &[]);
+        let checks = gpu_checks(&[broken, short, fine]);
+        assert_eq!(checks.len(), 2);
+        assert!(checks.iter().all(|c| c.verdict == Verdict::Warn));
+        assert_eq!(checks[0].check, "gpu MARS");
+        assert!(checks[0].detail.contains("Driver/library version mismatch"), "{}", checks[0].detail);
+        assert_eq!(checks[1].check, "gpu OTHER");
+        assert!(checks[1].detail.contains("declared 1"), "{}", checks[1].detail);
+    }
+
+    #[test]
     fn a_pool_that_lost_an_expected_node_fails_the_check_and_names_why() {
         let lost = worker(false, &["no node label devq.enabled=true"]);
         let mut named = lost.clone();
