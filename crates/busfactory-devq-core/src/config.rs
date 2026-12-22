@@ -217,6 +217,8 @@ pub struct Image {
     pub reference: String,
     #[serde(default)]
     pub platform: Platform,
+    #[serde(default)]
+    pub toolchains: Vec<String>,
 }
 
 /// TOML may write a CPU count as `4`, `2.5` or `"2.5"`.
@@ -252,6 +254,7 @@ pub struct JobSpec {
     /// A fresh one is made when absent, so only a caller that repeats a key gets deduplication.
     pub idempotency_key: Option<String>,
     pub snapshot: Option<String>,
+    pub extra_snapshots: BTreeMap<String, String>,
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
@@ -635,6 +638,7 @@ impl DevqConfig {
                 .idempotency_key
                 .unwrap_or_else(|| JobId::new().to_string()),
             snapshot: spec.snapshot,
+            extra_snapshots: spec.extra_snapshots,
             profile: spec.profile,
             project: spec.project,
             agent: spec.agent,

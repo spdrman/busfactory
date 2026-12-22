@@ -126,6 +126,7 @@ fn pool() -> Pool {
         Image {
             reference: format!("registry.local/devq@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let tokens = dir.path().join("tokens.json");
