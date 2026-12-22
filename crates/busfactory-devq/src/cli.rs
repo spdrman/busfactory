@@ -188,6 +188,10 @@ pub enum Action {
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
+        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees")]
+        gpu_image: Option<String>,
+        #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
+        gpu_expect: u32,
     },
 }
 
@@ -258,6 +262,9 @@ pub struct JobArgs {
         help = "low, normal or high: the queue is in priority order, then in submission order"
     )]
     pub priority: Priority,
+    /// GPUs to reserve, e.g. 1
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub gpus: u32,
     /// A label the worker must carry (repeatable)
     #[arg(long = "require", value_name = "LABEL")]
     pub requires: Vec<String>,

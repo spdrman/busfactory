@@ -15,8 +15,9 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{FinalReport, LogChunk, RUNNER_API};
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
-use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus, LoadReport,
+};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http::{header, Method, Request, Response, StatusCode};
@@ -313,8 +314,11 @@ impl Api {
                         "only an operator token reports a node's load",
                     ));
                 }
-                let load: NodeLoad = read_json(request.into_body(), MAX_JSON_BYTES).await?;
-                c.report_load(node, load);
+                let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.report_load(node, report.load);
+                if let Some(probe) = report.gpu {
+                    c.report_gpu(node, probe);
+                }
                 Ok(bytes(Bytes::new()))
             }
             (&Method::GET, ["v1", "pool"] | ["metrics"]) if !who.operator => Err(DevqError::new(

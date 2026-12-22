@@ -18,6 +18,7 @@ use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::worker::NodeLoad;
+use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
     Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform,
     ResourceRequest,
@@ -88,9 +89,19 @@ pub fn run(action: Action, config: Option<&Path>, json: bool) -> u8 {
                 node,
                 interval,
                 once,
+                gpu_image,
+                gpu_expect,
             } = &action
             {
-                return probe(&client, node, Path::new("/proc"), *interval, *once).await;
+                let cards = gpu_image
+                    .as_ref()
+                    .map(|image| crate::gpu_probe::DockerCards {
+                        image: image.clone(),
+                    });
+                let gpu = cards
+                    .as_ref()
+                    .map(|c| (c as &dyn crate::gpu_probe::CardQuery, *gpu_expect));
+                return probe(&client, node, Path::new("/proc"), *interval, *once, gpu).await;
             }
             act(
                 action,
@@ -398,18 +409,20 @@ async fn act(
                 say_json(&reply);
             } else {
                 let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
+                let carded = reply.workers.iter().any(|w| !w.gpus.is_none());
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND{}",
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  WHY NOT / BOUND{}{}",
                     "WORKER",
                     "STATE",
                     "ELIGIBLE",
                     "CAPACITY",
                     "RESERVED",
+                    if carded { "  GPUS (reserved/total)" } else { "" },
                     if labelled { "  LABELS" } else { "" }
                 ));
                 for w in &reply.workers {
                     say(&format!(
-                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}{}",
+                        "{:<20}  {:<8}  {:<8}  {:<22}  {:<22}  {}{}{}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
@@ -421,6 +434,15 @@ async fn act(
                             w.bound().unwrap_or_default()
                         } else {
                             plain(&w.ineligible_reasons.join("; "))
+                        },
+                        if carded {
+                            let mut gpus = format!("  {}/{}", w.gpus.reserved, w.gpus.total);
+                            if let Some(problem) = w.gpus.unhealthy.as_ref().or(w.gpus.problem.as_ref()) {
+                                gpus.push_str(&format!(" ({})", plain(problem)));
+                            }
+                            gpus
+                        } else {
+                            String::new()
                         },
                         if labelled {
                             format!("  {}", plain(&w.labels.join(",")))
@@ -476,11 +498,18 @@ pub async fn probe(
     proc_root: &Path,
     interval: u64,
     once: bool,
+    cards: Option<(&dyn crate::gpu_probe::CardQuery, u32)>,
 ) -> Result<u8, DevqError> {
     loop {
         match read_load(proc_root) {
             Some(load) => {
-                if let Err(e) = client.report_load(node, &load).await {
+                let gpu = match cards {
+                    Some((query, expected)) => {
+                        Some(GpuProbe::from_query(query.list().await, expected))
+                    }
+                    None => None,
+                };
+                if let Err(e) = client.report_load(node, &load, gpu).await {
                     if once {
                         return Err(e);
                     }
@@ -807,6 +836,7 @@ async fn send_all(
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         priority: job.priority,
         requires: job.requires,
+        gpus: job.gpus,
         env,
         artifacts: job
             .artifacts

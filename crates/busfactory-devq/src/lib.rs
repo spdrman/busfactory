@@ -16,6 +16,7 @@ pub mod join;
 pub mod doctor;
 mod journal_health;
 mod lab_hosts;
+pub mod gpu_probe;
 pub mod register;
 pub mod serve;
 pub mod server;

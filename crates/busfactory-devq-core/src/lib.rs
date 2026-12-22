@@ -36,4 +36,4 @@ pub use outcome::{JobOutcome, OomEvidence, OutcomeKind};
 pub use request::{ArtifactPattern, JobRequest, Priority};
 pub use resources::ResourceRequest;
 pub use state::JobState;
-pub use worker::{Arch, Availability, Platform, WorkerInfo};
+pub use worker::{Arch, Availability, GpuProbe, Gpus, LoadReport, Platform, WorkerInfo};

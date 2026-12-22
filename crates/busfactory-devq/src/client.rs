@@ -14,7 +14,9 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::request::is_safe_relative;
 use busfactory_devq_core::snapshot::SnapshotManifest;
 use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus};
+use busfactory_devq_core::{
+    AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus, LoadReport,
+};
 use reqwest::{header, Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -218,8 +220,13 @@ impl HttpClient {
         Self::json(self.http.get(url)).await
     }
 
-    pub async fn report_load(&self, node: &str, load: &NodeLoad) -> Result<(), DevqError> {
-        let body = serde_json::to_vec(load)
+    pub async fn report_load(
+        &self,
+        node: &str,
+        load: &NodeLoad,
+        gpu: Option<GpuProbe>,
+    ) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(&LoadReport { load: *load, gpu })
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
         Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
             .await

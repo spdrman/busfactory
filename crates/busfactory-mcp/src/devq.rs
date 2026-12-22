@@ -78,6 +78,7 @@ fn input_schema(tool: &str) -> Value {
                 "queue_timeout": string,
                 "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal", "description": "The queue is in priority order, then in submission order." },
                 "requires": strings,
+                "gpus": { "type": "integer", "minimum": 0, "maximum": 8, "default": 0, "description": "GPUs to reserve; the job waits for a worker with that many free." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
             }),
@@ -389,6 +390,7 @@ async fn answer(
                     "queue_timeout",
                     "priority",
                     "requires",
+                    "gpus",
                     "artifacts",
                     "required_artifacts",
                     "idempotency_key",
@@ -429,6 +431,13 @@ async fn answer(
                     .transpose()?
                     .unwrap_or_default(),
                 requires: strings(name, m, "requires")?,
+                gpus: match m.get("gpus") {
+                    None => 0,
+                    Some(v) => v
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| bad(format!("{name}: gpus must be a whole number")))?,
+                },
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,
                 project: owned("project")?,

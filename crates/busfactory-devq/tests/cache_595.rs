@@ -61,6 +61,7 @@ fn pool(worker_url: Option<&str>) -> Pool {
             image: None,
             reserve_memory: None,
             requires: Vec::new(),
+            gpus: 0,
             caches: vec!["cargo-registry".into(), "sccache".into()],
         },
     );
@@ -179,6 +180,7 @@ async fn swarm_gets_each_cache_as_a_labelled_volume_mount() {
         platform: Default::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        gpus: 0,
         caches: vec![CacheMount {
             volume: "devq-cache-local-alice-sccache".into(),
             target: "/home/devq/.sccache".into(),
