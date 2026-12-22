@@ -173,6 +173,7 @@ async fn a_pass_leaves_the_exited_container_of_a_service_that_is_still_live() {
     let job = rig.submit_and_start().await;
     let service = service_name("local", job, 1);
     *rig.node.stopped.lock().unwrap() = vec![resource("mine", &service, GIB), resource("old", "devq-local-gone-a1", GIB)];
+    rig.clock.advance(6 * 60_000);
     rig.coordinator.cleanup_pass().await;
     assert_eq!(rig.node.removed.lock().unwrap().as_slice(), ["old"]);
 }
