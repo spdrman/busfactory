@@ -37,6 +37,7 @@ impl Job {
                 dir.path().join("flag").display().to_string(),
             )]),
             snapshot: None,
+            extra_snapshots: BTreeMap::new(),
             execution_timeout_seconds: 120,
             artifacts: Vec::new(),
             max_log_bytes: 1 << 20,
