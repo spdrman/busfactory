@@ -40,6 +40,8 @@ pub struct WorkerInfo {
     /// Declared reservations of the tasks placed on it, never measured use. `None` is unknown.
     pub reserved: Option<ResourceRequest>,
     pub observed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 impl WorkerInfo {

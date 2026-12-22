@@ -87,6 +87,7 @@ fn worker(
         total: res("8", "16GiB"),
         reserved,
         observed_at_ms: T0,
+        labels: Vec::new(),
     }
 }
 

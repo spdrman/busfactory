@@ -548,6 +548,7 @@ async fn send(
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
         priority: job.priority,
+        requires: job.requires,
         env,
         artifacts: job
             .artifacts

@@ -156,6 +156,7 @@ impl FakeBackend {
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
+            labels: Vec::new(),
         });
         state.place();
     }

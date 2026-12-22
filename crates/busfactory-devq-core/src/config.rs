@@ -32,6 +32,13 @@ pub struct DevqConfig {
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
+    pub nodes: BTreeMap<String, Node>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Node {
+    pub labels: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -155,6 +162,8 @@ pub struct Profile {
     pub execution_timeout_seconds: u64,
     #[serde(default)]
     pub image: Option<String>,
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +211,7 @@ pub struct JobSpec {
     pub project: Option<String>,
     pub agent: Option<String>,
     pub priority: Priority,
+    pub requires: Vec<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -398,6 +408,7 @@ impl DevqConfig {
                 memory: memory.into(),
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                requires: Vec::new(),
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -455,6 +466,7 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
+            requires: spec.requires,
         };
         request.check()?;
         Ok(request)

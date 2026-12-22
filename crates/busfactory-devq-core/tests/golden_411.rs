@@ -67,6 +67,7 @@ fn request() -> JobRequest {
         project: Some("demo".into()),
         agent: None,
         priority: Priority::Normal,
+        requires: Vec::new(),
     }
 }
 
@@ -182,6 +183,7 @@ fn api_bodies() {
                 },
                 reserved: None,
                 observed_at_ms: 4000,
+                labels: Vec::new(),
             }],
             observed_at_ms: 4000,
             backend_healthy: false,

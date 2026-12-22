@@ -490,6 +490,7 @@ impl SwarmBackend {
                     },
                     reserved: Some(reserved),
                     observed_at_ms: now,
+                    labels: Vec::new(),
                     id,
                 };
                 Some((worker, why))
