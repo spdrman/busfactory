@@ -80,26 +80,36 @@ async fn the_image_list_needs_a_token() {
 async fn doctor_does_not_warn_when_the_coordinator_approves_images() {
     let rig = rig().await;
     let checks = report(&client_config(&rig)).await;
-    let blind = checks
-        .iter()
-        .any(|c| c["detail"].as_str().is_some_and(|d| d.contains("no image is approved")));
+    let blind = checks.iter().any(|c| {
+        c["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("no image is approved"))
+    });
     assert!(!blind, "{checks:?}");
     let images = check(&checks, "images").expect("an images check");
     assert_eq!(images["verdict"], "ok", "{images}");
-    assert!(images["detail"].as_str().unwrap().contains("rust"), "{images}");
+    assert!(
+        images["detail"].as_str().unwrap().contains("rust"),
+        "{images}"
+    );
 }
 
 #[tokio::test]
 async fn doctor_flags_a_profile_whose_image_the_pool_does_not_approve() {
     let rig = rig().await;
     let mut config = client_config(&rig);
-    config.profiles.insert("mine".into(), profile_using("ghost"));
+    config
+        .profiles
+        .insert("mine".into(), profile_using("ghost"));
     config.profiles.insert("fine".into(), profile_using("rust"));
     let checks = report(&config).await;
     let mine = check(&checks, "profile mine").expect("a check for the profile");
     assert_eq!(mine["verdict"], "fail", "{mine}");
     let detail = mine["detail"].as_str().unwrap();
-    assert!(detail.contains("ghost") && detail.contains("rust"), "{detail}");
+    assert!(
+        detail.contains("ghost") && detail.contains("rust"),
+        "{detail}"
+    );
     let fine = check(&checks, "profile fine");
     assert!(fine.is_none_or(|c| c["verdict"] == "ok"), "{fine:?}");
 }
@@ -108,7 +118,9 @@ async fn doctor_flags_a_profile_whose_image_the_pool_does_not_approve() {
 async fn the_client_names_the_alias_before_it_uploads_anything() {
     let rig = rig().await;
     let mut config = client_config(&rig);
-    config.profiles.insert("mine".into(), profile_using("ghost"));
+    config
+        .profiles
+        .insert("mine".into(), profile_using("ghost"));
     let tree = rig.dir.path().join("tree");
     std::fs::create_dir_all(&tree).unwrap();
     let git = |args: &[&str]| {
@@ -124,7 +136,14 @@ async fn the_client_names_the_alias_before_it_uploads_anything() {
     config.client.workspace_roots = vec![tree.clone()];
     let workspace = tree.to_str().unwrap();
     let action = DevqCli::try_parse_from([
-        "devq", "submit", "--workspace", workspace, "--profile", "mine", "--", "true",
+        "devq",
+        "submit",
+        "--workspace",
+        workspace,
+        "--profile",
+        "mine",
+        "--",
+        "true",
     ])
     .unwrap()
     .action
@@ -136,5 +155,8 @@ async fn the_client_names_the_alias_before_it_uploads_anything() {
     let staged = std::fs::read_dir(rig.dir.path().join("state").join("snapshots"))
         .map(|d| d.count())
         .unwrap_or(0);
-    assert_eq!(staged, 0, "the source was sent for a job that could never run");
+    assert_eq!(
+        staged, 0,
+        "the source was sent for a job that could never run"
+    );
 }

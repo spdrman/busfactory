@@ -10,8 +10,8 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
-    ImagesResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
+    ArtifactInfo, ArtifactList, CancelResponse, ImagesResponse, ListPage, ListQuery, LogPage,
+    RetryResponse, StageResponse, SubmitResponse, WaitResponse, WorkersResponse,
     DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT,
 };
 use crate::client::DevqClient;
