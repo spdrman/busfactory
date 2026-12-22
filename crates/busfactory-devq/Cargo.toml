@@ -38,6 +38,7 @@ subtle = "2"
 tar = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs", "process", "signal"] }
+toml = "0.8"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"

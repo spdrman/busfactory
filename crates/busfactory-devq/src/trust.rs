@@ -29,7 +29,7 @@ fn registry_ok(registry: &str) -> bool {
     })
 }
 
-fn pinned_ok(registry: &str, reference: &str) -> bool {
+pub(crate) fn pinned_ok(registry: &str, reference: &str) -> bool {
     let Some(rest) = reference.strip_prefix(registry).and_then(|r| r.strip_prefix('/')) else {
         return false;
     };

@@ -188,7 +188,7 @@ impl Material {
     }
 }
 
-fn word(text: &str) -> String {
+pub(crate) fn word(text: &str) -> String {
     if text
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "_./:@=-".contains(c))
