@@ -242,6 +242,8 @@ pub struct Profile {
     #[serde(default)]
     pub image: Option<String>,
     #[serde(default)]
+    pub caches: Vec<String>,
+    #[serde(default)]
     pub requires: Vec<String>,
 }
 
@@ -517,6 +519,16 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(unknown) = profile
+                .caches
+                .iter()
+                .find(|c| !crate::cache::KNOWN.contains(&c.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: unknown cache {unknown:?}; one of: {}",
+                    crate::cache::KNOWN.join(", ")
+                )));
+            }
             if let Some(reserve) = &profile.reserve_memory {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
@@ -565,6 +577,7 @@ impl DevqConfig {
                 reserve_memory: None,
                 execution_timeout_seconds: minutes * 60,
                 image: None,
+                caches: Vec::new(),
                 requires: Vec::new(),
             })
             .ok_or_else(|| {

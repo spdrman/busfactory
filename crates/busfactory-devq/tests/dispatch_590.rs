@@ -88,6 +88,7 @@ impl Pool {
             platform: Default::default(),
             constraints: Vec::new(),
             secrets: Vec::new(),
+            caches: Vec::new(),
             binds: Vec::new(),
             reserve_memory_bytes: None,
         };

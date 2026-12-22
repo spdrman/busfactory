@@ -33,6 +33,7 @@ async fn a_bind_becomes_a_bind_mount_on_the_service() {
         platform: Platform::default(),
         constraints: Vec::new(),
         secrets: Vec::new(),
+        caches: Vec::new(),
         binds: vec![("/var/lib/devq-spool".into(), "/spool".into())],
         reserve_memory_bytes: None,
     };

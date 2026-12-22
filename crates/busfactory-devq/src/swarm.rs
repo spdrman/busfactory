@@ -13,10 +13,11 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use bollard::errors::Error;
 use bollard::models::{
-    self, Limit, NodeSpecAvailabilityEnum, NodeState, ResourceObject, Service, ServiceSpecMode,
-    ServiceSpecModeReplicatedJob, Task, TaskSpec, TaskSpecContainerSpec, TaskSpecContainerSpecFile,
-    TaskSpecContainerSpecPrivileges, TaskSpecContainerSpecSecrets, TaskSpecPlacement,
-    TaskSpecResources, TaskSpecRestartPolicy, TaskSpecRestartPolicyConditionEnum,
+    self, Limit, Mount, MountType, MountVolumeOptions, NodeSpecAvailabilityEnum, NodeState,
+    ResourceObject, Service, ServiceSpecMode, ServiceSpecModeReplicatedJob, Task, TaskSpec,
+    TaskSpecContainerSpec, TaskSpecContainerSpecFile, TaskSpecContainerSpecPrivileges,
+    TaskSpecContainerSpecSecrets, TaskSpecPlacement, TaskSpecResources, TaskSpecRestartPolicy,
+    TaskSpecRestartPolicyConditionEnum,
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
@@ -791,12 +792,27 @@ impl Backend for SwarmBackend {
                     mounts: Some(
                         spec.binds
                             .iter()
-                            .map(|(source, target)| models::Mount {
-                                typ: Some(models::MountType::BIND),
+                            .map(|(source, target)| Mount {
+                                typ: Some(MountType::BIND),
                                 source: Some(source.clone()),
                                 target: Some(target.clone()),
                                 ..Default::default()
                             })
+                            .chain(spec.caches.iter().map(|cache| Mount {
+                                typ: Some(MountType::VOLUME),
+                                source: Some(cache.volume.clone()),
+                                target: Some(cache.target.clone()),
+                                read_only: Some(false),
+                                volume_options: Some(MountVolumeOptions {
+                                    labels: Some(HashMap::from([
+                                        (LABEL_MANAGED.to_string(), "true".to_string()),
+                                        (LABEL_POOL.to_string(), self.pool.clone()),
+                                        ("devq.cache".to_string(), "true".to_string()),
+                                    ])),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }))
                             .collect(),
                     ),
                     init: Some(true),

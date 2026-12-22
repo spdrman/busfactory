@@ -2,7 +2,7 @@
 //! it, and then only moves a job on what the [`Backend`] shows: nothing is ever run locally, and
 //! nothing whose outcome is unknown is run again unless somebody asks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +18,7 @@ use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation,
     ServiceSpec, TaskState, LABEL_ATTEMPT, LABEL_JOB, MAX_ATTEMPTS,
 };
+use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig};
 use busfactory_devq_core::report::{LogChunk, Termination};
@@ -2126,6 +2127,20 @@ impl Coordinator {
         }
     }
 
+    pub(crate) fn cache_plan(
+        &self,
+        job: &JobStatus,
+    ) -> (Vec<CacheMount>, BTreeMap<String, String>) {
+        let caches = job
+            .request
+            .profile
+            .as_deref()
+            .and_then(|name| self.config.profile(name).ok())
+            .map(|profile| profile.caches)
+            .unwrap_or_default();
+        busfactory_devq_core::cache::plan(&self.config.pool.name, &job.principal, &caches)
+    }
+
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
         let attempt = job.attempt.id;
         let refuse = |message: String, code: ErrorCode| {
@@ -2145,6 +2160,7 @@ impl Coordinator {
             .unwrap_or_default();
         let mut constraints = vec![format!("node.labels.{key}=={value}")];
         constraints.extend(node.map(|id| format!("node.id=={id}")));
+        let (caches, cache_env) = self.cache_plan(job);
         let mut spec = ServiceSpec {
             pool: self.config.pool.name.clone(),
             job_id: job.id,
@@ -2152,13 +2168,14 @@ impl Coordinator {
             attempt_number: job.attempt.number,
             image,
             command: request.argv.clone(),
-            env: request.env.clone(),
+            env: request.env.clone().into_iter().chain(cache_env).collect(),
             resources: request.resources,
             reserve_memory_bytes: request.reserve_memory_bytes,
             pids_limit: request.pids_limit,
             platform: request.platform,
             constraints,
             secrets: Vec::new(),
+            caches,
             binds: Vec::new(),
         };
         if let Some(url) = &self.config.server.worker_url {
