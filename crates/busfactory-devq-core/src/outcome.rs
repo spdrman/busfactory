@@ -61,6 +61,23 @@ pub struct JobOutcome {
 }
 
 impl JobOutcome {
+    pub fn summary(&self) -> String {
+        let kind = match (self.outcome, self.command_exit_code) {
+            (OutcomeKind::CommandFailed, Some(code)) => return format!("failed (exit {code})"),
+            (OutcomeKind::CommandFailed, None) => "failed",
+            (OutcomeKind::Succeeded, _) => "succeeded",
+            (OutcomeKind::Cancelled, _) => "cancelled",
+            (OutcomeKind::TimedOut, _) => "timed_out",
+            (OutcomeKind::InfrastructureFailed, _) => "infrastructure_failed",
+            (OutcomeKind::Unschedulable, _) => "unschedulable",
+            (OutcomeKind::Unknown, _) => "unknown",
+        };
+        match &self.message {
+            Some(message) if self.outcome != OutcomeKind::Succeeded => format!("{kind}: {message}"),
+            _ => kind.to_string(),
+        }
+    }
+
     /// The process exit status a waiting client should end with.
     pub fn exit_code(&self) -> u8 {
         match self.outcome {

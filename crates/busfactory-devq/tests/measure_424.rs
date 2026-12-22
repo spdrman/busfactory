@@ -109,6 +109,7 @@ async fn coordinator_targets_over_the_fake_backend() {
         Image {
             reference: format!("registry.local/devq@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     let (_, client, tasks) = start(&config, &backend).await;
