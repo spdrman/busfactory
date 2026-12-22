@@ -130,6 +130,16 @@ mod tests {
     }
 
     #[test]
+    fn reports_in_a_per_job_subdirectory_are_found_and_expired() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = dir.path().join("attempt-1");
+        let path = write(&job, &spooled()).unwrap();
+        assert_eq!(pending(dir.path()), [path.clone()]);
+        let later = SystemTime::now() + Duration::from_secs(7200);
+        assert_eq!(expire(dir.path(), later, Duration::from_secs(3600)), [path]);
+    }
+
+    #[test]
     fn old_spools_are_dropped_and_new_ones_kept() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(dir.path(), &spooled()).unwrap();

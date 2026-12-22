@@ -45,14 +45,28 @@ fn request() -> JobRequest {
 }
 
 #[tokio::test]
-async fn a_pool_with_a_spool_directory_gives_every_runner_that_directory() {
-    let (_dir, backend, coordinator) = rig(|c| c.server.spool_dir = Some("/var/lib/devq-spool".into()));
+async fn every_runner_gets_only_its_own_subdirectory_of_the_spool() {
+    use std::os::unix::fs::PermissionsExt;
+    let spool = tempfile::tempdir().unwrap();
+    let parent = spool.path().to_path_buf();
+    let (_dir, backend, coordinator) = rig(|c| c.server.spool_dir = Some(parent.clone()));
     let who = Principal { name: "alice".into(), operator: false };
-    let job = coordinator.submit(&who, &request()).unwrap().job_id;
-    coordinator.reconcile().await.unwrap();
-    let spec = backend.spec(&service_name("local", job, 1)).unwrap();
-    assert_eq!(spec.binds, [("/var/lib/devq-spool".to_string(), "/spool".to_string())]);
-    assert_eq!(spec.env["DEVQ_SPOOL_DIR"], "/spool");
+    let mut seen = Vec::new();
+    for key in ["k1", "k2"] {
+        let mut wanted = request();
+        wanted.idempotency_key = key.into();
+        let job = coordinator.submit(&who, &wanted).unwrap().job_id;
+        coordinator.reconcile().await.unwrap();
+        let spec = backend.spec(&service_name("local", job, 1)).unwrap();
+        let attempt = spec.attempt_id.to_string();
+        let source = parent.join(&attempt);
+        assert_eq!(spec.binds, [(source.display().to_string(), "/spool".to_string())]);
+        assert_eq!(spec.env["DEVQ_SPOOL_DIR"], "/spool");
+        assert!(source.is_dir(), "the job's own directory is made before it starts");
+        assert_eq!(std::fs::metadata(&source).unwrap().permissions().mode() & 0o777, 0o777);
+        seen.push(source);
+    }
+    assert_ne!(seen[0], seen[1]);
 }
 
 #[tokio::test]
