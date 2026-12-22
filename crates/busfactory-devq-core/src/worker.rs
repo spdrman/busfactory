@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::resources::ResourceRequest;
+use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -58,12 +58,27 @@ pub struct DiskInfo {
 
 impl DiskInfo {
     pub fn below_floor(&self, percent: u8, bytes: u64) -> Option<String> {
-        None
+        let (free, total) = (self.free?, self.total?);
+        let low = free < bytes || u128::from(free) * 100 < u128::from(total) * u128::from(percent);
+        low.then(|| {
+            format!(
+                "disk below the free-space floor: {} free of {} (floor {percent}% or {})",
+                format_bytes(free),
+                format_bytes(total),
+                format_bytes(bytes)
+            )
+        })
     }
 }
 
 pub fn disk_from_labels(labels: &std::collections::HashMap<String, String>) -> Option<DiskInfo> {
-    None
+    let read = |key: &str| labels.get(key).and_then(|v| v.parse::<u64>().ok());
+    let (free, total) = (read("devq.disk_free"), read("devq.disk_total"));
+    (free.is_some() || total.is_some()).then(|| DiskInfo {
+        free,
+        total,
+        ..DiskInfo::default()
+    })
 }
 
 pub fn availability_reason(

@@ -127,6 +127,12 @@ pub struct JobArgs {
     /// Memory to reserve and limit to, e.g. 4GiB
     #[arg(long, value_name = "SIZE")]
     pub memory: Option<String>,
+    #[arg(
+        long,
+        value_name = "SIZE",
+        help = "Disk to reserve on the node, e.g. 10GiB; counted against the node's [nodes.<name>] disk budget"
+    )]
+    pub disk: Option<String>,
     /// An approved image alias
     #[arg(long, value_name = "ALIAS")]
     pub image: Option<String>,

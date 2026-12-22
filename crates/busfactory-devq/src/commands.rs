@@ -14,8 +14,9 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, JobSpec};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::resources::parse_bytes;
+use busfactory_devq_core::resources::{format_bytes, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_devq_core::worker::DiskInfo;
 use busfactory_devq_core::{
     ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
 };
@@ -372,8 +373,8 @@ async fn act(
 
 pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
     let mut lines = vec![format!(
-        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  RESERVED",
-        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY"
+        "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  RESERVED",
+        "NAME", "HOSTNAME", "ARCH", "STATE", "ELIGIBLE", "CAPACITY", "DISK"
     )];
     for w in &reply.workers {
         let why = w
@@ -381,17 +382,32 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             .as_deref()
             .map_or_else(String::new, |r| format!("  ({})", plain(r)));
         lines.push(format!(
-            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {}{why}",
+            "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
             plain(&w.hostname),
             format!("{:?}", w.platform.arch).to_lowercase(),
             format!("{:?}", w.availability).to_lowercase(),
             if w.eligible { "yes" } else { "no" },
             size(&w.total),
+            disk_cell(w.disk.as_ref()),
             w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
         ));
     }
     lines
+}
+
+fn disk_cell(disk: Option<&DiskInfo>) -> String {
+    match disk {
+        Some(DiskInfo {
+            budget: Some(budget),
+            reserved,
+            ..
+        }) => format!("{}/{}", format_bytes(*reserved), format_bytes(*budget)),
+        Some(DiskInfo {
+            free: Some(free), ..
+        }) => format!("{} free", format_bytes(*free)),
+        _ => "-".into(),
+    }
 }
 
 fn size(r: &ResourceRequest) -> String {
@@ -594,6 +610,7 @@ async fn send(
         profile: job.profile,
         cpu: job.cpu,
         memory: job.memory,
+        disk: job.disk,
         image: job.image,
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,

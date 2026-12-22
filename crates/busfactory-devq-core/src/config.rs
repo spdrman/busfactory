@@ -13,7 +13,7 @@ use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
-use crate::resources::{parse_bytes, parse_cpu, ResourceRequest};
+use crate::resources::{format_bytes, parse_bytes, parse_cpu, ResourceRequest};
 use crate::worker::Platform;
 
 pub const CONFIG_ENV: &str = "DEVQ_CONFIG";
@@ -377,6 +377,19 @@ impl DevqConfig {
             }
         }
         let cap = self.cap()?;
+        for (name, node) in &self.nodes {
+            parse_bytes(&node.disk).map_err(|e| invalid(format!("nodes.{name}.disk: {e}")))?;
+        }
+        if let Some(max) = &self.limits.max_disk {
+            parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+        }
+        parse_bytes(&self.limits.disk_floor_bytes)
+            .map_err(|e| invalid(format!("limits.disk_floor_bytes: {e}")))?;
+        if self.limits.disk_floor_percent > 100 {
+            return Err(invalid(
+                "limits.disk_floor_percent is a percentage from 0 to 100".into(),
+            ));
+        }
         for (key, value) in [
             ("max_snapshot", &self.limits.max_snapshot),
             ("max_log_per_job", &self.limits.max_log_per_job),
@@ -411,6 +424,9 @@ impl DevqConfig {
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
+            if let Some(disk) = &profile.disk {
+                parse_bytes(disk).map_err(at)?;
+            }
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
                 return Err(invalid(format!(
                     "profiles.{name}: needs a lower case name and a positive timeout"
@@ -485,6 +501,11 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let disk_bytes = spec
+            .disk
+            .or_else(|| profile.as_ref().and_then(|p| p.disk.clone()))
+            .map(|d| parse_bytes(&d))
+            .transpose()?;
         let request = JobRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
@@ -510,7 +531,7 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
-            disk_bytes: None,
+            disk_bytes,
         };
         request.check()?;
         Ok(request)
@@ -544,6 +565,19 @@ impl DevqConfig {
             ));
         }
         request.resources.check_cap(&self.cap()?)?;
+        if let (Some(disk), Some(max)) = (request.disk_bytes, &self.limits.max_disk) {
+            let max = parse_bytes(max).map_err(|e| invalid(format!("limits.max_disk: {e}")))?;
+            if disk > max {
+                return Err(DevqError::new(
+                    ErrorCode::ResourceCapExceeded,
+                    format!(
+                        "disk {} is over this pool's limit of {}",
+                        format_bytes(disk),
+                        format_bytes(max)
+                    ),
+                ));
+            }
+        }
         if request.execution_timeout_seconds > self.limits.max_execution_timeout_seconds {
             return Err(DevqError::new(
                 ErrorCode::ResourceCapExceeded,

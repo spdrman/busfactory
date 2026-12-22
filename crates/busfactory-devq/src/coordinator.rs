@@ -23,6 +23,7 @@ use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::worker::DiskInfo;
 use busfactory_devq_core::{
     AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
     JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
@@ -643,10 +644,53 @@ impl Coordinator {
         }
     }
 
+    fn placed(&self) -> Vec<Record> {
+        let outstanding: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding())
+            .collect();
+        store::in_states(&lock(&self.db), &outstanding).unwrap_or_default()
+    }
+
+    fn overlay_disk(&self, workers: &mut [WorkerInfo], placed: &[Record]) {
+        let limits = &self.config.limits;
+        let floor_bytes = parse_bytes(&limits.disk_floor_bytes).unwrap_or(0);
+        for w in workers {
+            let budget = [w.display_name(), w.hostname.as_str(), w.id.as_str()]
+                .into_iter()
+                .find_map(|name| self.config.nodes.get(name))
+                .and_then(|node| parse_bytes(&node.disk).ok());
+            let reserved: u64 = placed
+                .iter()
+                .map(|r| &r.job)
+                .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
+                .filter_map(|job| job.request.disk_bytes)
+                .sum();
+            let seen = w.disk.unwrap_or_default();
+            if budget.is_none() && reserved == 0 && seen.free.is_none() && seen.total.is_none() {
+                continue;
+            }
+            let disk = DiskInfo {
+                budget,
+                reserved,
+                ..seen
+            };
+            w.disk = Some(disk);
+            if w.availability == Availability::Ready {
+                if let Some(why) = disk.below_floor(limits.disk_floor_percent, floor_bytes) {
+                    w.availability = Availability::Draining;
+                    w.availability_reason.get_or_insert(why);
+                }
+            }
+        }
+    }
+
     /// What the backend says now, else the last list it gave, marked unhealthy.
     pub async fn workers(&self) -> WorkersResponse {
         let (workers, backend_error) = match self.backend.workers().await {
-            Ok(workers) => {
+            Ok(mut workers) => {
+                let placed = self.placed();
+                self.overlay_disk(&mut workers, &placed);
                 *lock(&self.seen_workers) = workers.clone();
                 (workers, None)
             }
@@ -1174,6 +1218,7 @@ impl Coordinator {
             total: ResourceRequest,
             free: ResourceRequest,
             held: Vec<(ResourceRequest, u64)>,
+            disk_free: Option<u64>,
             barrier: Option<(u64, ResourceRequest)>,
         }
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
@@ -1198,7 +1243,8 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let workers = self.backend.workers().await.map_err(backend_error)?;
+        let mut workers = self.backend.workers().await.map_err(backend_error)?;
+        self.overlay_disk(&mut workers, &placed);
         *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
@@ -1239,6 +1285,9 @@ impl Coordinator {
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
                     held,
+                    disk_free: w
+                        .disk
+                        .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
                     barrier: None,
                 }
             })
@@ -1259,11 +1308,14 @@ impl Coordinator {
             let want = job.request.resources;
             let platform = job.request.platform;
             let ends_at = ends(&job);
+            let disk = job.request.disk_bytes;
+            let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
                 .filter(|(_, n)| want.fits(&n.free))
+                .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -1309,7 +1361,11 @@ impl Coordinator {
                         .iter()
                         .filter(|n| n.platform == platform)
                         .map(|n| {
-                            if want.fits(&n.free) {
+                            if let Some((_, free)) =
+                                want.fits(&n.free).then(|| disk_short(n)).flatten()
+                            {
+                                format!("{} has {} disk free", n.id, format_bytes(free))
+                            } else if want.fits(&n.free) {
                                 format!("{} has room but is kept free for the job ahead", n.id)
                             } else {
                                 format!(
@@ -1348,6 +1404,7 @@ impl Coordinator {
                 continue;
             }
             node.free = minus(node.free, want);
+            node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             if let Some((shadow, spare)) = &mut node.barrier {
                 if ends_at > *shadow {
                     *spare = minus(*spare, want);
@@ -1474,10 +1531,24 @@ fn backend_error(e: BackendError) -> DevqError {
 /// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
 /// all the answer is "wait": nodes come and go.
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
-    let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
-    eligible.peek()?;
-    if eligible.any(|w| w.could_fit(&request.resources, request.platform)) {
+    let eligible: Vec<&WorkerInfo> = workers.iter().filter(|w| w.eligible).collect();
+    if eligible.is_empty() {
         return None;
+    }
+    let holds_disk = |w: &WorkerInfo| {
+        request
+            .disk_bytes
+            .is_none_or(|d| w.disk.and_then(|x| x.budget).is_none_or(|b| d <= b))
+    };
+    let holds = |w: &&WorkerInfo| w.could_fit(&request.resources, request.platform);
+    if eligible.iter().any(|w| holds(w) && holds_disk(w)) {
+        return None;
+    }
+    if eligible.iter().any(holds) {
+        return Some(format!(
+            "no eligible worker has a disk budget of {}",
+            format_bytes(request.disk_bytes.unwrap_or(0))
+        ));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",

@@ -131,7 +131,12 @@ async fn a_job_bigger_than_every_budget_is_unschedulable_and_says_disk() {
     let job = pool.submit("big", Some(30));
     pool.tick().await;
     assert_eq!(pool.state(job), JobState::Unschedulable);
-    let why = pool.coordinator.status(&alice(), job).unwrap().reason.unwrap();
+    let why = pool
+        .coordinator
+        .status(&alice(), job)
+        .unwrap()
+        .reason
+        .unwrap();
     assert!(why.contains("disk"), "{why}");
     assert_eq!(pool.backend.creates(), 0);
 }
@@ -198,7 +203,10 @@ fn the_floor_names_the_numbers_and_unknown_space_never_blocks() {
         ..Default::default()
     };
     let why = known.below_floor(10, 2 * GIB).unwrap();
-    assert!(why.contains("5GiB") && why.contains("100GiB") && why.contains("10%"), "{why}");
+    assert!(
+        why.contains("5GiB") && why.contains("100GiB") && why.contains("10%"),
+        "{why}"
+    );
     assert_eq!(known.below_floor(4, 2 * GIB), None);
     assert_eq!(DiskInfo::default().below_floor(90, 90 * GIB), None);
 }
@@ -211,7 +219,8 @@ fn the_free_space_comes_from_node_labels() {
     ]);
     let disk = disk_from_labels(&labels).unwrap();
     assert_eq!((disk.free, disk.total), (Some(7 * GIB), Some(70 * GIB)));
-    let broken = std::collections::HashMap::from([("devq.disk_free".to_string(), "lots".to_string())]);
+    let broken =
+        std::collections::HashMap::from([("devq.disk_free".to_string(), "lots".to_string())]);
     assert_eq!(disk_from_labels(&broken), None);
     assert_eq!(disk_from_labels(&Default::default()), None);
 }
@@ -242,7 +251,10 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
         disk: disk.map(str::to_owned),
         ..Default::default()
     };
-    assert_eq!(config.request(spec(None)).unwrap().disk_bytes, Some(10 * GIB));
+    assert_eq!(
+        config.request(spec(None)).unwrap().disk_bytes,
+        Some(10 * GIB)
+    );
     assert_eq!(
         config.request(spec(Some("3GiB"))).unwrap().disk_bytes,
         Some(3 * GIB)
@@ -252,7 +264,10 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
 
     config.limits.max_disk = Some("5GiB".into());
     let over = config.request(spec(None)).unwrap();
-    assert_eq!(config.admit(&over).unwrap_err().code, ErrorCode::ResourceCapExceeded);
+    assert_eq!(
+        config.admit(&over).unwrap_err().code,
+        ErrorCode::ResourceCapExceeded
+    );
     let fine = config.request(spec(Some("5GiB"))).unwrap();
     assert!(config.admit(&fine).is_ok());
 }
@@ -263,5 +278,9 @@ fn a_budget_that_is_not_a_size_is_a_config_error() {
     assert!(error.message.contains("nodes.mercury"), "{}", error.message);
     assert!(DevqConfig::parse("[nodes.mercury]\ndisk = \"80GiB\"\n").is_ok());
     let floor = DevqConfig::parse("[limits]\ndisk_floor_percent = 101\n").unwrap_err();
-    assert!(floor.message.contains("disk_floor_percent"), "{}", floor.message);
+    assert!(
+        floor.message.contains("disk_floor_percent"),
+        "{}",
+        floor.message
+    );
 }

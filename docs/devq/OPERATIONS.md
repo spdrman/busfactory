@@ -10,7 +10,7 @@ A dedicated worker is a machine, or a VM with fixed CPU and memory, whose only l
 * A job gets no swap, a PID limit and `no-new-privileges`.
 * What a job asks for that no eligible node could ever hold ends `unschedulable` instead of waiting.
 
-That is a bound on declared reservations. Nothing looks at live load, and CPU is a quota, not a set of cores. Disk and network aren't reserved at all.
+That is a bound on declared reservations. Nothing looks at live load, and CPU is a quota, not a set of cores. Network isn't reserved at all. Disk is reserved only where you give a node a budget: `[nodes.mercury] disk = "80GiB"` (the node's `devq.host` label, its hostname or its id), and a job asks for disk with `--disk 10GiB` or a profile's `disk`, which is counted against that budget when it is placed, so the pool never places more than the budget holds. A job that asks for none reserves none. The budget is a scheduling reservation: Swarm has no per-service disk quota, so nothing stops a job writing past what it asked for. A node reports its free space through the node labels `devq.disk_free` and `devq.disk_total` (bytes, refreshed by a cron job on the manager, for example `docker node update --label-add devq.disk_free=$(df --output=avail -B1 /var/lib/docker | tail -1) <node>`), and a node below `limits.disk_floor_percent` (10) or `limits.disk_floor_bytes` (20GiB) of free space is shown as draining, with the numbers, and gets no new jobs until it recovers. `limits.max_disk` caps one job's request.
 
 ## Shared hosts
 
