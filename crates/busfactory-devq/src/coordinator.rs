@@ -1170,24 +1170,30 @@ impl Coordinator {
             .iter()
             .filter(|w| w.eligible && w.availability == Availability::Ready)
             .map(|w| {
-                let held: Vec<(ResourceRequest, u64)> = placed
+                let here: Vec<&JobStatus> = placed
                     .iter()
-                    .filter(|r| r.job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
-                    .map(|r| (r.job.request.resources, ends(&r.job)))
+                    .map(|r| &r.job)
+                    .filter(|job| job.attempt.worker_id.as_deref() == Some(w.id.as_str()))
+                    .collect();
+                let held: Vec<(ResourceRequest, u64)> = here
+                    .iter()
+                    .map(|job| (job.request.resources, ends(job)))
                     .collect();
                 let journalled = held
                     .iter()
                     .fold(ResourceRequest::default(), |sum, (r, _)| plus(sum, *r));
-                let swarm = w.reserved.unwrap_or_default();
-                let taken = ResourceRequest {
-                    nano_cpus: swarm.nano_cpus.max(journalled.nano_cpus),
-                    memory_bytes: swarm.memory_bytes.max(journalled.memory_bytes),
-                };
+                let seen_by_swarm = here
+                    .iter()
+                    .filter(|job| matches!(job.state, JobState::Starting | JobState::Running))
+                    .fold(ResourceRequest::default(), |sum, job| {
+                        plus(sum, job.request.resources)
+                    });
+                let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
                     id: w.id.clone(),
                     platform: w.platform,
                     total: w.total,
-                    free: minus(w.total, taken),
+                    free: minus(minus(w.total, journalled), outside),
                     held,
                     barrier: None,
                 }
@@ -1245,16 +1251,8 @@ impl Coordinator {
                         .enumerate()
                         .filter_map(|(i, s)| s.map(|s| (i, s)))
                         .min_by_key(|(_, (end, _))| *end);
-                    match soonest {
-                        Some((i, barrier)) => nodes[i].barrier = Some(barrier),
-                        None => {
-                            for n in nodes
-                                .iter_mut()
-                                .filter(|n| n.platform == platform && want.fits(&n.total))
-                            {
-                                n.barrier = Some((0, ResourceRequest::default()));
-                            }
-                        }
+                    if let Some((i, barrier)) = soonest {
+                        nodes[i].barrier = Some(barrier);
                     }
                 }
                 waiting += 1;
