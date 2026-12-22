@@ -101,6 +101,24 @@ pub enum Action {
         #[arg(long)]
         env: bool,
     },
+    /// Time each candidate volume for the coordinator's journal and say which one to use
+    DiskProbe {
+        /// A volume to time (repeatable; default the disks mounted here)
+        #[arg(long = "volume", value_name = "PATH")]
+        volumes: Vec<PathBuf>,
+        /// Image with python3 for the throw-away probe container
+        #[arg(long, value_name = "IMAGE")]
+        image: Option<String>,
+        /// Write and fsync rounds per volume
+        #[arg(long, value_name = "N", default_value_t = 300)]
+        rounds: usize,
+        /// The docker command to use, e.g. "ssh nas docker"
+        #[arg(long, value_name = "COMMAND")]
+        docker: Option<String>,
+        /// The iSCSI target config (JSON) whose backing files count as users of a volume
+        #[arg(long, value_name = "PATH")]
+        iscsi_config: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -223,6 +241,21 @@ pub fn run(cli: DevqCli) -> u8 {
             privileged_ok,
             env,
         }) => crate::lab_hosts::run(&inventory, privileged_ok, env, cli.json),
+        Some(Action::DiskProbe {
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        }) => crate::disk_probe::run(
+            cli.config.as_deref(),
+            cli.json,
+            volumes,
+            image,
+            rounds,
+            docker,
+            iscsi_config,
+        ),
         Some(action) => crate::commands::run(action, cli.config.as_deref(), cli.json),
     }
 }

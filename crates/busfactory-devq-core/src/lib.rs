@@ -15,6 +15,7 @@ pub mod fake_client;
 pub mod id;
 pub mod job;
 pub mod lab_host;
+pub mod journal_disk;
 pub mod outcome;
 pub mod report;
 pub mod request;
