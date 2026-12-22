@@ -5,13 +5,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use busfactory_devq_core::api::{
-    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, RetryResponse,
-    StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse, API_VERSION,
-    DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
+    CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
+    RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse, WorkersResponse,
+    API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES, MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
 use busfactory_devq_core::backend::{
     service_name, Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation,
@@ -23,8 +24,9 @@ use busfactory_devq_core::report::{LogChunk, Termination};
 use busfactory_devq_core::resources::{format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
-    AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
-    JobStatus, OomEvidence, OutcomeKind, Platform, ResourceRequest, WorkerInfo,
+    AttemptId, Availability, Blocker, DevqError, ErrorCode, JobId, JobOutcome, JobRequest,
+    JobState, JobStatus, NodeFit, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
+    WorkerInfo,
 };
 use rusqlite::{params, Connection};
 use tokio::sync::{watch, Notify};
@@ -33,10 +35,12 @@ use crate::auth::Principal;
 use crate::store::{self, int, internal, Record};
 
 mod gc;
+mod pool;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
 const TICK: Duration = Duration::from_secs(1);
+const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 
 pub struct Coordinator {
     config: DevqConfig,
@@ -58,6 +62,9 @@ pub struct Coordinator {
     worker_ca: Option<String>,
     /// Attempts past their start deadline whose stop is not confirmed yet.
     expiring: Mutex<HashSet<AttemptId>>,
+    removal_failures: AtomicU64,
+    last_pass_ms: Mutex<Option<u64>>,
+    last_membership_ms: Mutex<Option<u64>>,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
 }
@@ -213,6 +220,9 @@ impl Coordinator {
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
             expiring: Default::default(),
+            removal_failures: AtomicU64::new(0),
+            last_pass_ms: Mutex::new(None),
+            last_membership_ms: Mutex::new(None),
             _locks: locks,
         }))
     }
@@ -429,7 +439,32 @@ impl Coordinator {
     }
 
     pub fn status(&self, who: &Principal, job: JobId) -> Result<JobStatus, DevqError> {
-        Ok(owned(&lock(&self.db), who, job)?.job)
+        let db = lock(&self.db);
+        let mut status = owned(&db, who, job)?.job;
+        if matches!(
+            status.state,
+            JobState::Queued | JobState::Submitted | JobState::PendingCapacity
+        ) {
+            let queue_position = if status.state == JobState::Queued {
+                let mut queued = store::in_states(&db, &[JobState::Queued])?;
+                queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+                queued
+                    .iter()
+                    .position(|r| r.job.id == status.id)
+                    .and_then(|i| u32::try_from(i + 1).ok())
+            } else {
+                None
+            };
+            let nodes = lock(&self.seen_workers)
+                .iter()
+                .map(|w| node_fit(w, &status.request))
+                .collect();
+            status.placement = Some(Placement {
+                queue_position,
+                nodes,
+            });
+        }
+        Ok(status)
     }
 
     pub fn list(&self, who: &Principal, query: &ListQuery) -> Result<ListPage, DevqError> {
@@ -445,6 +480,7 @@ impl Coordinator {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
             observed_at_ms: self.clock.now_ms(),
+            workers: lock(&self.seen_workers).clone(),
         })
     }
 
@@ -806,20 +842,42 @@ impl Coordinator {
         }
     }
 
+    pub async fn pool_status(&self) -> PoolStatus {
+        let reply = self.workers().await;
+        let now = self.clock.now_ms();
+        let mut status = self.measure(now).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not measure the pool");
+            PoolStatus::default()
+        });
+        status.observed_at_ms = now;
+        status.stuck_removals = self.removal_failures.load(Ordering::Relaxed);
+        status.pass_duration_ms = *lock(&self.last_pass_ms);
+        status.workers = reply.workers.iter().map(pool::worker_use).collect();
+        status
+    }
+
     /// What the backend says now, else the last list it gave, marked unhealthy.
     pub async fn workers(&self) -> WorkersResponse {
         let (workers, backend_error) = match self.backend.workers().await {
             Ok(workers) => {
                 *lock(&self.seen_workers) = workers.clone();
+                if let Err(e) = self.observe_nodes(&workers, self.clock.now_ms()) {
+                    tracing::warn!(error = %e, "could not journal the nodes");
+                }
                 (workers, None)
             }
             Err(e) => (lock(&self.seen_workers).clone(), Some(e.message)),
         };
+        let now = self.clock.now_ms();
+        let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
         WorkersResponse {
             workers,
-            observed_at_ms: self.clock.now_ms(),
+            observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
             backend_error,
+            gone,
+            pool_now,
+            pool_peak_24h,
         }
     }
 
@@ -877,8 +935,26 @@ impl Coordinator {
         self.config.server.state_dir.join("staging")
     }
 
-    /// One pass: expire, follow what was submitted, tidy up, then submit more.
     pub async fn reconcile(&self) -> Result<(), DevqError> {
+        let started = Instant::now();
+        let done = self.pass().await;
+        *lock(&self.last_pass_ms) = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        done
+    }
+
+    async fn watch_membership(&self) {
+        let now = self.clock.now_ms();
+        {
+            let mut last = lock(&self.last_membership_ms);
+            if last.is_some_and(|t| now.saturating_sub(t) < MEMBERSHIP_EVERY_MS) {
+                return;
+            }
+            *last = Some(now);
+        }
+        self.workers().await;
+    }
+
+    async fn pass(&self) -> Result<(), DevqError> {
         let _one = self.tick.lock().await;
         let health = self.backend.health().await;
         {
@@ -899,6 +975,10 @@ impl Coordinator {
             // Nothing is placed and nothing is concluded while the manager is away.
             return Ok(());
         }
+        if let Ok(workers) = self.backend.workers().await {
+            *lock(&self.seen_workers) = workers;
+        }
+        self.watch_membership().await;
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
@@ -918,6 +998,7 @@ impl Coordinator {
             }
             // Its secrets, if an earlier removal left any.
             if let Err(e) = self.backend.remove(&name).await {
+                self.removal_failures.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
             }
         }
@@ -1324,6 +1405,7 @@ impl Coordinator {
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
                 if let Err(e) = self.backend.remove(&seen.name).await {
+                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
                 }
             }
@@ -1602,6 +1684,43 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
 
 fn backend_error(e: BackendError) -> DevqError {
     DevqError::new(ErrorCode::BackendError, e.message)
+}
+
+fn node_fit(worker: &WorkerInfo, request: &JobRequest) -> NodeFit {
+    let mut blockers = Vec::new();
+    if !worker.eligible {
+        blockers.push(Blocker::NotEligible);
+    }
+    if worker.availability != Availability::Ready {
+        blockers.push(Blocker::NotReady {
+            availability: worker.availability,
+        });
+    }
+    if worker.platform != request.platform {
+        blockers.push(Blocker::Platform {
+            wanted: request.platform,
+            node: worker.platform,
+        });
+    }
+    let reserved = worker.reserved.unwrap_or_default();
+    let free_cpus = worker.total.nano_cpus.saturating_sub(reserved.nano_cpus);
+    let free_bytes = worker.total.memory_bytes.saturating_sub(reserved.memory_bytes);
+    if request.resources.nano_cpus > free_cpus {
+        blockers.push(Blocker::Cpu {
+            wanted_nano_cpus: request.resources.nano_cpus,
+            free_nano_cpus: free_cpus,
+        });
+    }
+    if request.resources.memory_bytes > free_bytes {
+        blockers.push(Blocker::Memory {
+            wanted_bytes: request.resources.memory_bytes,
+            free_bytes,
+        });
+    }
+    NodeFit {
+        worker: worker.id.clone(),
+        blockers,
+    }
 }
 
 /// Why no eligible worker could hold the job even when empty. With no eligible worker in sight at
