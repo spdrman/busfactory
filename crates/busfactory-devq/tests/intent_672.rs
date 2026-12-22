@@ -6,6 +6,7 @@ use busfactory_devq_core::backend::{service_name, PendingReason, TaskState};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::worker::Availability;
 use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
@@ -170,4 +171,24 @@ async fn a_node_that_is_cooling_down_still_cools_after_a_restart() {
     pool.clock.advance(PAST_START_TIMEOUT);
     pool.ticks().await;
     assert_eq!(pool.status(job).state, JobState::Running);
+}
+
+#[tokio::test]
+async fn a_removal_that_was_doubtful_stays_open_after_a_restart_until_the_node_answers() {
+    let mut pool = pool(&["w1"]);
+    let job = pool.submit();
+    pool.ticks().await;
+    assert_eq!(pool.status(job).state, JobState::Running);
+    let name = pool.name(job);
+    pool.backend.stick_removal(&name);
+    pool.clock.advance(PAST_EXECUTION_TIMEOUT);
+    pool.ticks().await;
+    pool.backend.set_availability("w1", Availability::Down);
+    pool.restart_after_the_service_was_removed(&name).await;
+    pool.ticks().await;
+    let waiting = pool.status(job);
+    assert!(!waiting.state.is_settled(), "{:?} {:?}", waiting.state, waiting.reason);
+    pool.backend.set_availability("w1", Availability::Ready);
+    pool.ticks().await;
+    assert_eq!(pool.status(job).state, JobState::TimedOut);
 }
