@@ -20,7 +20,7 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{LogChunk, Termination};
-use busfactory_devq_core::resources::{format_bytes, format_cpu, parse_bytes};
+use busfactory_devq_core::resources::{format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
 use busfactory_devq_core::{
     AttemptId, Availability, DevqError, ErrorCode, JobId, JobOutcome, JobRequest, JobState,
@@ -1407,7 +1407,7 @@ fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",
         format_cpu(request.resources.nano_cpus),
-        format_bytes(request.resources.memory_bytes),
+        format_memory(request.resources.memory_bytes),
         request.platform.arch
     ))
 }
