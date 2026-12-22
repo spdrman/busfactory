@@ -145,6 +145,7 @@ pub struct Devq {
     filter: String,
     typing: bool,
     help: bool,
+    tip_pinned: bool,
     /// The job that is open, over the lists.
     detail: Option<Detail>,
     watches: u32,
@@ -163,6 +164,10 @@ pub fn now_ms() -> u64 {
 impl Devq {
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    pub fn tip_pinned(&self) -> bool {
+        self.tip_pinned
     }
 
     pub fn selected(&self) -> Option<JobId> {
@@ -351,6 +356,11 @@ impl Devq {
         if ev.ctrl || ev.alt {
             return None;
         }
+        let was_pinned = std::mem::take(&mut self.tip_pinned);
+        if ev.code == KeyCode::Char('t') && !self.help && !self.typing && self.detail.is_none() {
+            self.tip_pinned = !was_pinned;
+            return None;
+        }
         if self.help {
             self.help = false;
             return None;
@@ -484,27 +494,54 @@ fn bar(part: u64, whole: u64, cells: usize) -> String {
     format!("[{}{}]", "█".repeat(full), "░".repeat(cells - full))
 }
 
-/// One line of cells: each is `(width, text, style)`, a space between them. A width of 0 takes
-/// the rest of the line.
-fn cells(buf: &mut Buffer, row: Rect, parts: &[(u16, &str, Style)]) {
-    let mut x = 0;
-    for (w, s, style) in parts {
-        let w = if *w == 0 {
-            row.width.saturating_sub(x)
-        } else {
-            *w
-        };
-        put(buf, row, x, 0, &clip(s, usize::from(w)), *style);
-        x = x.saturating_add(w + 1);
-    }
+pub(crate) struct Cut {
+    pub(crate) rect: Rect,
+    pub(crate) text: String,
+    pub(crate) focus: bool,
 }
 
-/// The lines of an area handed out from the top.
 pub(crate) struct Lines {
     pub(crate) left: Rect,
+    pub(crate) cuts: Vec<Cut>,
 }
 
 impl Lines {
+    pub(crate) fn new(left: Rect) -> Self {
+        Self {
+            left,
+            cuts: Vec::new(),
+        }
+    }
+
+    fn cut(&mut self, rect: Rect, text: &str) {
+        if rect.width > 0 && text.chars().count() > usize::from(rect.width) {
+            self.cuts.push(Cut {
+                rect,
+                text: text.to_owned(),
+                focus: false,
+            });
+        }
+    }
+
+    fn cells(&mut self, buf: &mut Buffer, row: Rect, parts: &[(u16, &str, Style)]) {
+        let mut x = 0;
+        for (w, s, style) in parts {
+            let w = if *w == 0 {
+                row.width.saturating_sub(x)
+            } else {
+                *w
+            };
+            put(buf, row, x, 0, &clip(s, usize::from(w)), *style);
+            let cell = Rect {
+                x: row.x.saturating_add(x),
+                width: w.min(row.width.saturating_sub(x)),
+                ..row
+            };
+            self.cut(cell, s);
+            x = x.saturating_add(w + 1);
+        }
+    }
+
     pub(crate) fn next(&mut self) -> Rect {
         let row = Rect {
             height: self.left.height.min(1),
@@ -518,11 +555,11 @@ impl Lines {
     pub(crate) fn line(&mut self, buf: &mut Buffer, text: &str, style: Style) {
         let row = self.next();
         put(buf, row, 0, 0, &clip(text, usize::from(row.width)), style);
+        self.cut(row, text);
     }
 }
 
-/// Draws the screen over `full`.
-pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
+pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<Cut> {
     let area = centred(
         full,
         full.width.saturating_sub(4).max(40),
@@ -544,19 +581,15 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
     };
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let foot = 2.min(inner.height);
-    let mut body = Lines {
-        left: Rect {
-            height: inner.height - foot,
-            ..inner
-        },
-    };
-    let mut bottom = Lines {
-        left: Rect {
-            y: inner.bottom() - foot,
-            height: foot,
-            ..inner
-        },
-    };
+    let mut body = Lines::new(Rect {
+        height: inner.height - foot,
+        ..inner
+    });
+    let mut bottom = Lines::new(Rect {
+        y: inner.bottom() - foot,
+        height: foot,
+        ..inner
+    });
 
     if d.help {
         let help: &[&str] = if d.detail.is_some() {
@@ -569,7 +602,7 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
         }
         bottom.line(buf, "", dim);
         bottom.line(buf, "any key closes this help", dim);
-        return;
+        return Vec::new();
     }
 
     let (said, bad) = match d.detail.as_ref().and_then(Detail::error) {
@@ -593,7 +626,8 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
             .status()
             .map_or_else(|| "-".into(), |s| d.worker_name(s));
         devq_detail::render(buf, &mut body, &mut bottom, open, &worker, d.pool_now(), th);
-        return;
+        body.cuts.append(&mut bottom.cuts);
+        return body.cuts;
     }
     devq_jobs::render(buf, &mut body, &d.registered, d.now_ms, th);
     if d.pool.is_some() {
@@ -611,9 +645,11 @@ pub fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) {
         "Enter  Tab  s  f  /  r  ? keys  Esc"
     };
     bottom.line(buf, keys, dim);
+    body.cuts.append(&mut bottom.cuts);
+    body.cuts
 }
 
-const HELP: [&str; 11] = [
+const HELP: [&str; 12] = [
     "Enter             open the selected job: output, artifacts, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the workers",
     "PgUp/PgDn, g/G    a page, the first, the last",
@@ -622,6 +658,7 @@ const HELP: [&str; 11] = [
     "f                 show: all, waiting, running, settled",
     "/                 filter jobs by any word in their row",
     "r                 ask the pool again now",
+    "t                 the full text of the selected job's command, again to close",
     "c                 clear the shell jobs that have ended",
     "?                 this help",
     "Esc or q          close the screen; jobs go on",
@@ -707,7 +744,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     }
     let wide = body.left.width >= 90;
     for w in &all[first..first + room] {
-        let host = clean(&w.hostname, 40);
+        let host = clean(&w.hostname, 200);
         let state = match (w.eligible, w.availability) {
             (false, _) => "ineligible",
             (true, Availability::Ready) => "ready",
@@ -746,7 +783,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
             let cpu_bar = meter(w.reserved.map(|r| r.nano_cpus), w.total.nano_cpus);
             let mem_bar = meter(w.reserved.map(|r| r.memory_bytes), w.total.memory_bytes);
             let arch = format!("{:?}", w.platform.arch).to_lowercase();
-            cells(
+            body.cells(
                 buf,
                 row,
                 &[
@@ -764,7 +801,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
             let host_w = row.width.saturating_sub(34).clamp(7, 14);
             let state_w = if row.width >= 60 { 10 } else { 8 };
             let cpu = cpu.replace(" cpu", "cpu");
-            cells(
+            body.cells(
                 buf,
                 row,
                 &[
@@ -803,7 +840,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         70.. => (4, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
-    let columns = |buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+    let columns = |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
         let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
         parts.push((8, text[1], styles[1]));
         parts.push((state_w, text[2], styles[2]));
@@ -816,10 +853,11 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         }
         // The command, and the reason where there is room, take the rest.
         parts.push((0, text[6], styles[6]));
-        cells(buf, row, &parts);
+        body.cells(buf, row, &parts);
     };
     let row = body.next();
     columns(
+        body,
         buf,
         row,
         [
@@ -854,7 +892,9 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
             format_cpu(r.nano_cpus),
             format_memory(r.memory_bytes)
         );
-        let mut command = clean(&j.request.argv.join(" "), 200);
+        let argv = j.request.argv.join(" ");
+        let full_command = clean(&argv, 4000);
+        let mut command = clean(&argv, 200);
         if res_w > 0 {
             if let Some(reason) = &j.reason {
                 command = format!("{:<24} ({})", clip(&command, 24), clean(reason, 120));
@@ -862,14 +902,25 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         }
         let mut styles = [fg; 7];
         styles[2] = Style::new().fg(state_colour(j.state, th));
+        let before = body.cuts.len();
         columns(
+            body,
             buf,
             row,
             [mark, &id, j.state.as_str(), &age, &worker, &res, &command],
             styles,
         );
+        if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
+            last.text = full_command;
+            if let (true, Some(reason)) = (res_w > 0, &j.reason) {
+                last.text = format!("{}\nreason: {}", last.text, clean(reason, 300));
+            }
+        }
         if selected {
             buf.set_style(row, th.interact(Interact::Selected));
+            for cut in &mut body.cuts[before..] {
+                cut.focus = true;
+            }
         }
     }
 

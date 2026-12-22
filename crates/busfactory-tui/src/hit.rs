@@ -59,8 +59,8 @@ pub enum HitId {
     CopyHint,
     /// The nth row of the prompt.
     PromptRow(usize),
-    /// The nth candidate of the completion popup.
     PopupItem(usize),
+    DevqCell(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
