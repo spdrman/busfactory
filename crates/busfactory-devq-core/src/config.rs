@@ -3,7 +3,7 @@
 //! Precedence: command line flags, then the file `DEVQ_CONFIG` names, then the file in the user's
 //! config directory, then the built-in defaults. A flag overrides the one value it names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -363,7 +363,28 @@ impl DevqConfig {
                 )));
             }
         }
+        let declared: BTreeSet<&str> = self
+            .nodes
+            .values()
+            .flat_map(|n| n.labels.iter().map(String::as_str))
+            .collect();
+        for (name, node) in &self.nodes {
+            if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+        }
         for (name, profile) in &self.profiles {
+            if let Some(label) = profile
+                .requires
+                .iter()
+                .find(|l| !is_name(l) || !declared.contains(l.as_str()))
+            {
+                return Err(invalid(format!(
+                    "profiles.{name}: requires {label:?}, which no [nodes.*] declares"
+                )));
+            }
             let at = |e: DevqError| invalid(format!("profiles.{name}: {e}"));
             let r = ResourceRequest::parse(&profile.cpu, &profile.memory).map_err(at)?;
             r.check_cap(&cap).map_err(at)?;
@@ -466,7 +487,13 @@ impl DevqConfig {
             project: spec.project,
             agent: spec.agent,
             priority: spec.priority,
-            requires: spec.requires,
+            requires: spec
+                .requires
+                .into_iter()
+                .chain(profile.iter().flat_map(|p| p.requires.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
         };
         request.check()?;
         Ok(request)

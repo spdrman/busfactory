@@ -322,18 +322,28 @@ async fn act(
             if json {
                 say_json(&reply);
             } else {
+                let labelled = reply.workers.iter().any(|w| !w.labels.is_empty());
                 say(&format!(
-                    "{:<20}  {:<8}  {:<8}  {:<22}  RESERVED",
-                    "WORKER", "STATE", "ELIGIBLE", "CAPACITY"
+                    "{:<20}  {:<8}  {:<8}  {:<22}  {}",
+                    "WORKER",
+                    "STATE",
+                    "ELIGIBLE",
+                    "CAPACITY",
+                    if labelled { "RESERVED  LABELS" } else { "RESERVED" }
                 ));
                 for w in &reply.workers {
+                    let reserved = w.reserved.as_ref().map_or_else(|| "unknown".into(), size);
                     say(&format!(
                         "{:<20}  {:<8}  {:<8}  {:<22}  {}",
                         plain(&w.hostname),
                         format!("{:?}", w.availability).to_lowercase(),
                         if w.eligible { "yes" } else { "no" },
                         size(&w.total),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size)
+                        if labelled {
+                            format!("{reserved:<16}  {}", plain(&w.labels.join(",")))
+                        } else {
+                            reserved
+                        }
                     ));
                 }
             }

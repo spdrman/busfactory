@@ -599,9 +599,22 @@ impl Coordinator {
         }
     }
 
+    async fn pool_workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        let mut workers = self.backend.workers().await?;
+        for w in &mut workers {
+            let declared = self
+                .config
+                .nodes
+                .get(&w.hostname)
+                .or_else(|| self.config.nodes.get(&w.id));
+            w.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+        }
+        Ok(workers)
+    }
+
     /// What the backend says now, else the last list it gave, marked unhealthy.
     pub async fn workers(&self) -> WorkersResponse {
-        let (workers, backend_error) = match self.backend.workers().await {
+        let (workers, backend_error) = match self.pool_workers().await {
             Ok(workers) => {
                 *lock(&self.seen_workers) = workers.clone();
                 (workers, None)
@@ -967,7 +980,7 @@ impl Coordinator {
                 return self.give_up_starting(&name, attempt).await;
             }
             if matches!(seen.task, TaskState::Pending(_)) {
-                let workers = self.backend.workers().await.map_err(backend_error)?;
+                let workers = self.pool_workers().await.map_err(backend_error)?;
                 if let Some(message) = never_fits(&workers, &job.request) {
                     let outcome = ended(
                         OutcomeKind::Unschedulable,
@@ -1126,6 +1139,8 @@ impl Coordinator {
     async fn dispatch(&self) -> Result<(), DevqError> {
         struct Node {
             id: String,
+            name: String,
+            labels: Vec<String>,
             platform: Platform,
             total: ResourceRequest,
             free: ResourceRequest,
@@ -1154,7 +1169,7 @@ impl Coordinator {
         if queued.is_empty() {
             return Ok(());
         }
-        let workers = self.backend.workers().await.map_err(backend_error)?;
+        let workers = self.pool_workers().await.map_err(backend_error)?;
         *lock(&self.seen_workers) = workers.clone();
         queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
         let now = self.clock.now_ms();
@@ -1191,6 +1206,8 @@ impl Coordinator {
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
                 Node {
                     id: w.id.clone(),
+                    name: w.hostname.clone(),
+                    labels: w.labels.clone(),
                     platform: w.platform,
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
@@ -1214,11 +1231,14 @@ impl Coordinator {
             }
             let want = job.request.resources;
             let platform = job.request.platform;
+            let requires = &job.request.requires;
+            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
             let ends_at = ends(&job);
             let chosen = nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| carries(n))
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| {
                     n.barrier
@@ -1234,7 +1254,7 @@ impl Coordinator {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform || !want.fits(&n.total) {
+                            if n.platform != platform || !carries(n) || !want.fits(&n.total) {
                                 return None;
                             }
                             let mut held = n.held.clone();
@@ -1256,7 +1276,18 @@ impl Coordinator {
                     }
                 }
                 waiting += 1;
-                let reason = format!("number {waiting} in the queue, waiting for room on a worker");
+                let mut reason =
+                    format!("number {waiting} in the queue, waiting for room on a worker");
+                for n in nodes.iter().filter(|n| n.platform == platform) {
+                    let missing: Vec<&str> = requires
+                        .iter()
+                        .filter(|r| !n.labels.contains(r))
+                        .map(String::as_str)
+                        .collect();
+                    if !missing.is_empty() {
+                        reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                }
                 let change = Change {
                     reason: Some(&reason),
                     ..Change::default()
@@ -1401,8 +1432,21 @@ fn backend_error(e: BackendError) -> DevqError {
 fn never_fits(workers: &[WorkerInfo], request: &JobRequest) -> Option<String> {
     let mut eligible = workers.iter().filter(|w| w.eligible).peekable();
     eligible.peek()?;
-    if eligible.any(|w| w.could_fit(&request.resources, request.platform)) {
+    let eligible: Vec<&WorkerInfo> = eligible.collect();
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.resources, request.platform, &request.requires))
+    {
         return None;
+    }
+    if eligible
+        .iter()
+        .any(|w| w.could_fit(&request.resources, request.platform, &[]))
+    {
+        return Some(format!(
+            "no eligible worker carries every label the job requires: {}",
+            request.requires.join(", ")
+        ));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",

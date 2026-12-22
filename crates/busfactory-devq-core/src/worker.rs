@@ -46,7 +46,19 @@ pub struct WorkerInfo {
 
 impl WorkerInfo {
     /// Could this worker hold the job if it were otherwise empty?
-    pub fn could_fit(&self, want: &ResourceRequest, platform: Platform) -> bool {
-        self.eligible && self.platform == platform && want.fits(&self.total)
+    pub fn could_fit(
+        &self,
+        want: &ResourceRequest,
+        platform: Platform,
+        requires: &[String],
+    ) -> bool {
+        self.eligible
+            && self.platform == platform
+            && want.fits(&self.total)
+            && self.missing(requires).next().is_none()
+    }
+
+    pub fn missing<'a>(&'a self, requires: &'a [String]) -> impl Iterator<Item = &'a String> {
+        requires.iter().filter(|r| !self.labels.contains(r))
     }
 }
