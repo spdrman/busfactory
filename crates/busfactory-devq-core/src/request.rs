@@ -13,6 +13,7 @@ use crate::worker::Platform;
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_PATTERNS: usize = 64;
 pub const MAX_ENV_VARS: usize = 64;
+pub const MAX_REQUIRES: usize = 16;
 pub const DEFAULT_PIDS_LIMIT: u32 = 1024;
 pub const MAX_PIDS_LIMIT: u32 = 32_768;
 
@@ -109,6 +110,8 @@ pub struct JobRequest {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Priority::is_normal")]
     pub priority: Priority,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
 }
 
 fn dot() -> String {
@@ -193,6 +196,14 @@ impl JobRequest {
             if !name_ok || k.starts_with("DEVQ_") || v.contains('\0') {
                 return invalid(format!("environment variable {k:?} is not allowed (letters, digits and `_`; `DEVQ_` is reserved)"));
             }
+        }
+        if self.requires.len() > MAX_REQUIRES {
+            return invalid(format!("at most {MAX_REQUIRES} required labels"));
+        }
+        if let Some(label) = self.requires.iter().find(|l| !is_name(l)) {
+            return invalid(format!(
+                "required label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+            ));
         }
         if self.artifacts.len() > MAX_ARTIFACT_PATTERNS {
             return invalid(format!("at most {MAX_ARTIFACT_PATTERNS} artifact patterns"));
