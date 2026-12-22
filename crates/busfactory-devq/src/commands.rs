@@ -17,7 +17,7 @@ use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
 use busfactory_devq_core::{
-    ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, ResourceRequest,
+    ArtifactPattern, DevqError, ErrorCode, JobId, JobState, JobStatus, Platform, ResourceRequest,
 };
 use serde::Serialize;
 
@@ -571,6 +571,7 @@ async fn send(
         cpu: job.cpu,
         memory: job.memory,
         image: job.image,
+        platform: job.platform.map(|arch| Platform { arch }),
         cwd: job.cwd.or(under),
         execution_timeout_seconds: seconds(job.timeout)?,
         queue_timeout_seconds: seconds(job.queue_timeout)?,
