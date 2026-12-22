@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use busfactory_devq_core::api::{
     ArtifactInfo, ListPage, LogPage, RetryResponse, SubmitResponse, WaitResponse, WorkersResponse,
 };
-use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, RunnerManifest, Termination};
+use busfactory_devq_core::report::{
+    FinalReport, LogAck, LogChunk, LogStream, RunnerManifest, Termination,
+};
 use busfactory_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
 use busfactory_devq_core::{
     Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DevqError, ErrorCode, JobId,
@@ -232,8 +234,10 @@ fn runner_protocol_and_snapshot() {
             artifacts: request().artifacts,
             max_log_bytes: 32 << 20,
             max_artifact_bytes: 1 << 30,
+            report_retry_seconds: 1800,
         },
     );
+    golden("log_ack", &LogAck { stored_seq: 7 });
     golden("log_chunk", &chunk());
     golden(
         "final_report",

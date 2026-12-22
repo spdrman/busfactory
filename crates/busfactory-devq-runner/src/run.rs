@@ -1,11 +1,11 @@
-//! One attempt, start to finish.
-
 use std::collections::HashSet;
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use busfactory_devq_core::api::ArtifactInfo;
@@ -13,7 +13,7 @@ use busfactory_devq_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::{
     artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
-    MAX_ARTIFACT_FILES, URL_ENV,
+    DEFAULT_REPORT_RETRY_SECONDS, MAX_ARTIFACT_FILES, URL_ENV,
 };
 use busfactory_devq_core::request::is_env_name;
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
@@ -22,11 +22,11 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch, Notify};
+use tokio::time::Instant;
 
-use crate::coordinator::Coordinator;
+use crate::coordinator::{backoff, Coordinator, Failure};
 
-/// What the command inherits from the image, and nothing else.
 const INHERITED: [&str; 7] = [
     "PATH",
     "LANG",
@@ -36,21 +36,19 @@ const INHERITED: [&str; 7] = [
     "RUSTUP_HOME",
     "RUSTUP_TOOLCHAIN",
 ];
-/// Between TERM and KILL. Docker's own stop grace is 10 seconds, and the report has to fit after.
 const GRACE: Duration = Duration::from_secs(5);
-/// How long to wait for output after the process group is gone. Only a process that left the group
-/// can still hold a pipe, and the container's end takes care of that one.
 const DRAIN: Duration = Duration::from_secs(2);
 const BATCH: usize = 32;
 
-/// The runner's own exit code, or why nothing could be reported.
 pub async fn attempt() -> Result<u8, String> {
     let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let mut int = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
     let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set"));
     let id = var(ATTEMPT_ENV)?;
     let coordinator = Coordinator::connect(&var(URL_ENV)?, &id)?;
-    let manifest: RunnerManifest = coordinator.get("manifest").await?;
+    let begun = Instant::now();
+    let startup = begun + Duration::from_secs(DEFAULT_REPORT_RETRY_SECONDS);
+    let manifest: RunnerManifest = coordinator.get("manifest", startup).await?;
     if manifest.attempt_id.to_string() != id {
         return Err("the manifest is for another attempt".into());
     }
@@ -59,7 +57,6 @@ pub async fn attempt() -> Result<u8, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("devq"));
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot create the work directory: {e}"))?;
-    // Not recursive, so a directory somebody else left here is refused.
     let dir = work.join(manifest.attempt_id.to_string());
     let private = |path: &Path| {
         DirBuilder::new()
@@ -81,7 +78,6 @@ pub async fn attempt() -> Result<u8, String> {
         last_log_seq: 0,
         logs_truncated: false,
         artifacts: Vec::new(),
-        // Until something matches and arrives, a required pattern is missing.
         missing_artifacts: manifest
             .artifacts
             .iter()
@@ -96,9 +92,13 @@ pub async fn attempt() -> Result<u8, String> {
         cache: None,
     };
 
+    let retry = Duration::from_secs(manifest.report_retry_seconds);
+    let mut ended_at: Option<Instant> = None;
+    let mut mid_line = false;
+    let mut stopping = false;
     let source = dir.join("src");
     let prepared = tokio::select! {
-        prepared = fetch_source(&coordinator, &manifest, &dir, &source) => Some(prepared),
+        prepared = fetch_source(&coordinator, &manifest, &dir, &source, startup) => Some(prepared),
         _ = term.recv() => None,
         _ = int.recv() => None,
     };
@@ -119,7 +119,6 @@ pub async fn attempt() -> Result<u8, String> {
                 }
                 Ok(mut child) => {
                     report.started_at_ms = now_ms();
-                    // The child leads its own group, so its pid names the group.
                     let group = child.id().and_then(|id| Pid::from_raw(id as i32));
                     let (send, receive) = mpsc::channel(64);
                     let mut readers = Vec::new();
@@ -133,11 +132,71 @@ pub async fn attempt() -> Result<u8, String> {
                         let _ = send.try_send((LogStream::Stderr, line));
                     }
                     drop(send);
+                    let spool = Arc::new(Mutex::new(Spool::create(&dir.join("spool"))?));
+                    let news = Arc::new(Notify::new());
+                    let (finished, finish_line) = watch::channel(None);
                     let logs = tokio::spawn(forward(
-                        coordinator.clone(),
                         receive,
                         manifest.max_log_bytes,
+                        spool.clone(),
+                        news.clone(),
                     ));
+                    async fn ship(
+                        coordinator: Coordinator,
+                        spool: Arc<Mutex<Spool>>,
+                        news: Arc<Notify>,
+                        mut finished: watch::Receiver<Option<Instant>>,
+                    ) {
+                        let (mut acked, mut failures) = (0u64, 0u32);
+                        loop {
+                            let (batch, last) = {
+                                let spool = locked(&spool);
+                                (spool.read(acked, BATCH), spool.last())
+                            };
+                            let deadline = *finished.borrow();
+                            let Some(newest) = batch.last().map(|c| c.seq) else {
+                                if deadline.is_some() {
+                                    return;
+                                }
+                                tokio::select! {
+                                    () = news.notified() => {}
+                                    _ = finished.changed() => {}
+                                    () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                                }
+                                continue;
+                            };
+                            match coordinator.post_logs(&batch).await {
+                                Ok(reply) => {
+                                    let stored = reply.map_or(newest, |seq| seq.min(last));
+                                    if stored > acked {
+                                        (acked, failures) = (stored, 0);
+                                        continue;
+                                    }
+                                    if reply.is_some() {
+                                        acked = stored;
+                                    }
+                                }
+                                Err(Failure::Fatal(message)) => {
+                                    eprintln!("devq-runner: logs stop here for the coordinator: {message}");
+                                    return;
+                                }
+                                Err(Failure::Retry(_)) => {}
+                            }
+                            let wait = backoff(failures);
+                            failures += 1;
+                            let deadline = *finished.borrow();
+                            if deadline.is_some_and(|d| Instant::now() + wait >= d) {
+                                return;
+                            }
+                            tokio::select! {
+                                () = tokio::time::sleep(wait) => {}
+                                _ = finished.changed() => {}
+                            }
+                        }
+                    }
+
+                    let shipping =
+                        tokio::spawn(ship(coordinator.clone(), spool, news, finish_line));
 
                     let deadline = Duration::from_secs(manifest.execution_timeout_seconds);
                     let (stopped, status) = tokio::select! {
@@ -167,9 +226,27 @@ pub async fn attempt() -> Result<u8, String> {
                             report.logs_truncated = true;
                         }
                     }
-                    let (last, truncated) = logs.await.map_err(|e| format!("log task: {e}"))?;
+                    let (last, truncated, open) =
+                        logs.await.map_err(|e| format!("log task: {e}"))?;
+                    mid_line = open;
                     report.last_log_seq = last;
                     report.logs_truncated |= truncated;
+                    let coordinator_stops =
+                        begun + Duration::from_secs(manifest.execution_timeout_seconds) + retry;
+                    let now = Instant::now();
+                    let until = (now + retry)
+                        .min(coordinator_stops.checked_sub(GRACE).unwrap_or(begun))
+                        .max(now);
+                    ended_at = Some(until);
+                    let _ = finished.send(Some(until));
+                    tokio::select! {
+                        _ = shipping => {}
+                        _ = term.recv() => stopping = true,
+                        _ = int.recv() => stopping = true,
+                    }
+                    if stopping {
+                        ended_at = Some(Instant::now());
+                    }
                 }
             }
             report.oom_killed = oom_kills() > oom_before;
@@ -177,14 +254,15 @@ pub async fn attempt() -> Result<u8, String> {
             report.cpu_usec = cpu_usec()
                 .zip(cpu_before)
                 .map(|(after, before)| after.saturating_sub(before));
-            // Not after a stop from outside: there is no time left to send anything.
             if matches!(
                 report.termination,
                 Termination::Exited | Termination::Signalled | Termination::TimedOut
             ) && !manifest.artifacts.is_empty()
+                && !stopping
             {
+                let until = ended_at.unwrap_or_else(|| Instant::now() + retry);
                 tokio::select! {
-                    () = artifacts(&coordinator, &manifest, &source, &mut report) => {}
+                    () = artifacts(&coordinator, &manifest, &source, &mut report, until) => {}
                     _ = term.recv() => {
                         report.collection_error = Some("stopped while sending artifacts".into());
                     }
@@ -193,7 +271,13 @@ pub async fn attempt() -> Result<u8, String> {
         }
     }
     report.finished_at_ms = now_ms();
-    let delivered = coordinator.post("report", &report).await;
+    let delivered = coordinator
+        .report(
+            &report,
+            ended_at.unwrap_or_else(|| Instant::now() + retry),
+            mid_line,
+        )
+        .await;
     let _ = std::fs::remove_dir_all(&dir);
     if let Err(error) = delivered {
         let spooled = std::env::var_os("DEVQ_SPOOL_DIR").map(|spool_dir| {
@@ -222,7 +306,6 @@ pub async fn attempt() -> Result<u8, String> {
         Termination::TimedOut => exit::TIMED_OUT,
         Termination::Cancelled => exit::CANCELLED,
         Termination::SnapshotInvalid => exit::INFRASTRUCTURE,
-        // What a shell says for a command it could not start.
         Termination::SpawnFailed => 127,
     })
 }
@@ -248,9 +331,7 @@ async fn cache_stats(manifest: &RunnerManifest, dir: &Path) -> Option<CacheRepor
 }
 
 enum Unready {
-    /// Could not be fetched: nothing is known about the snapshot, so nothing is reported.
     Unavailable(String),
-    /// Fetched, and it is not what it claims to be.
     Invalid(String),
 }
 
@@ -259,9 +340,10 @@ async fn fetch_source(
     manifest: &RunnerManifest,
     dir: &Path,
     source: &Path,
+    until: Instant,
 ) -> Result<(), Unready> {
     match manifest.snapshot.clone() {
-        Some(digest) => fetch_tree(coordinator, "snapshot", digest, dir, source).await?,
+        Some(digest) => fetch_tree(coordinator, "snapshot", digest, dir, source, until).await?,
         None => std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?,
     }
     for (name, digest) in &manifest.extra_snapshots {
@@ -273,7 +355,7 @@ async fn fetch_source(
             std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
         }
         let path = format!("snapshot/extra/{name}");
-        fetch_tree(coordinator, &path, digest.clone(), dir, &target).await?;
+        fetch_tree(coordinator, &path, digest.clone(), dir, &target, until).await?;
     }
     Ok(())
 }
@@ -288,10 +370,11 @@ async fn fetch_tree(
     digest: String,
     dir: &Path,
     target: &Path,
+    until: Instant,
 ) -> Result<(), Unready> {
     let limits = SnapshotLimits::default();
     let files: SnapshotManifest = coordinator
-        .get(&format!("{path}/manifest"))
+        .get(&format!("{path}/manifest"), until)
         .await
         .map_err(Unready::Unavailable)?;
     let archive = dir.join("snapshot.tar.zst");
@@ -300,6 +383,7 @@ async fn fetch_tree(
             &format!("{path}/archive"),
             &archive,
             limits.max_bytes + (256 << 20),
+            until,
         )
         .await
         .map_err(Unready::Unavailable)?;
@@ -362,14 +446,12 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
         .map_err(|e| format!("cannot run {program:?}: {e}"))
 }
 
-/// Sends every regular file under the working directory that matches a pattern, up to the job's
-/// limit. Links are neither followed nor sent, so nothing outside the tree can be picked up. What
-/// matched and could not be sent goes in `collection_error`.
 async fn artifacts(
     coordinator: &Coordinator,
     manifest: &RunnerManifest,
     source: &Path,
     report: &mut FinalReport,
+    until: Instant,
 ) {
     let mut problems = Vec::new();
     let mut patterns = Vec::new();
@@ -380,7 +462,6 @@ async fn artifacts(
         }
     }
     let wanted = |name: &str| patterns.iter().any(|matches| matches(name));
-    // `spawn` checked that the working directory stays in the workspace; the command has run since.
     let inside = source.canonicalize().and_then(|root| {
         let cwd = root.join(&manifest.cwd).canonicalize()?;
         Ok(cwd.starts_with(&root).then_some(cwd))
@@ -443,7 +524,7 @@ async fn artifacts(
                 continue;
             }
             if let Err(e) = coordinator
-                .upload(&format!("artifacts/{sha256}"), &path)
+                .upload(&format!("artifacts/{sha256}"), &path, until)
                 .await
             {
                 problems.push(format!("{name}: {e}"));
@@ -474,7 +555,6 @@ async fn artifacts(
     }
 }
 
-/// TERM to the group, then KILL for whatever is still there.
 async fn stop(child: &mut Child, group: Option<Pid>) -> std::io::Result<ExitStatus> {
     if let Some(group) = group {
         let _ = kill_process_group(group, Signal::TERM);
@@ -507,7 +587,6 @@ async fn read(
     loop {
         let n = from.read(&mut buffer).await.unwrap_or(0);
         pending.extend_from_slice(&buffer[..n]);
-        // Keep back a character that the next read will finish.
         let keep = if n == 0 { 0 } else { unfinished(&pending) };
         let ready = pending.len() - keep;
         if ready > 0 {
@@ -523,7 +602,6 @@ async fn read(
     }
 }
 
-/// How many bytes at the end are the start of a UTF-8 character.
 fn unfinished(bytes: &[u8]) -> usize {
     for back in 1..=bytes.len().min(3) {
         let byte = bytes[bytes.len() - back];
@@ -540,21 +618,73 @@ fn unfinished(bytes: &[u8]) -> usize {
     0
 }
 
-/// Numbers the output, copies it to the container's own streams (so the manager has it too) and
-/// sends it on, up to `limit` bytes. A coordinator that stops taking logs does not stop the job: the
-/// report's last number shows the gap.
+struct Spool {
+    file: File,
+    ends: Vec<u64>,
+}
+
+impl Spool {
+    fn create(path: &Path) -> Result<Self, String> {
+        OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map(|file| Self {
+                file,
+                ends: Vec::new(),
+            })
+            .map_err(|e| format!("cannot create the log spool: {e}"))
+    }
+
+    fn append(&mut self, chunk: &LogChunk) -> std::io::Result<()> {
+        let mut line = serde_json::to_vec(chunk).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        self.file.write_all(&line)?;
+        let end = self.ends.last().copied().unwrap_or(0) + line.len() as u64;
+        self.ends.push(end);
+        Ok(())
+    }
+
+    fn last(&self) -> u64 {
+        self.ends.len() as u64
+    }
+
+    fn read(&self, after: u64, count: usize) -> Vec<LogChunk> {
+        let first = usize::try_from(after).unwrap_or(usize::MAX);
+        if first >= self.ends.len() {
+            return Vec::new();
+        }
+        let stop = (first + count).min(self.ends.len());
+        let from = if first == 0 { 0 } else { self.ends[first - 1] };
+        let mut bytes = vec![0u8; (self.ends[stop - 1] - from) as usize];
+        if self.file.read_exact_at(&mut bytes, from).is_err() {
+            return Vec::new();
+        }
+        bytes
+            .split(|b| *b == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect()
+    }
+}
+
+fn locked(spool: &Mutex<Spool>) -> std::sync::MutexGuard<'_, Spool> {
+    spool.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 async fn forward(
-    coordinator: Coordinator,
     mut from: mpsc::Receiver<(LogStream, String)>,
     limit: u64,
-) -> (u64, bool) {
-    let (mut seq, mut used, mut truncated, mut lost) = (0u64, 0u64, false, false);
+    spool: Arc<Mutex<Spool>>,
+    news: Arc<Notify>,
+) -> (u64, bool, bool) {
+    let (mut used, mut truncated, mut spooling, mut mid_line) = (0u64, false, true, false);
     let mut stdout = tokio::io::stdout();
     let mut stderr = tokio::io::stderr();
-    let mut next = from.recv().await;
-    while let Some(first) = next.take() {
-        let mut batch = Vec::new();
+    while let Some(first) = from.recv().await {
         let mut item = Some(first);
+        let mut batched = 0;
         while let Some((stream, mut data)) = item {
             let room = usize::try_from(limit - used).unwrap_or(usize::MAX);
             if data.len() > room {
@@ -569,36 +699,39 @@ async fn forward(
                 used += data.len() as u64;
             }
             if !data.is_empty() {
+                if matches!(stream, LogStream::Stdout) {
+                    mid_line = !data.ends_with('\n');
+                }
                 let out: &mut (dyn tokio::io::AsyncWrite + Unpin + Send) = match stream {
                     LogStream::Stdout => &mut stdout,
                     LogStream::Stderr => &mut stderr,
                 };
                 let _ = out.write_all(data.as_bytes()).await;
                 let _ = out.flush().await;
-                seq += 1;
-                batch.push(LogChunk {
-                    seq,
-                    stream,
-                    data,
-                    at_ms: now_ms(),
-                });
+                if spooling {
+                    let mut spool = locked(&spool);
+                    let chunk = LogChunk {
+                        seq: spool.last() + 1,
+                        stream,
+                        data,
+                        at_ms: now_ms(),
+                    };
+                    if let Err(error) = spool.append(&chunk) {
+                        eprintln!("devq-runner: the log spool stopped: {error}");
+                        spooling = false;
+                        truncated = true;
+                    }
+                }
+                batched += 1;
             }
-            item = (batch.len() < BATCH)
-                .then(|| from.try_recv().ok())
-                .flatten();
+            item = (batched < BATCH).then(|| from.try_recv().ok()).flatten();
         }
-        if !batch.is_empty() && !lost {
-            if let Err(error) = coordinator.post("logs", &batch).await {
-                eprintln!("devq-runner: logs stop here for the coordinator: {error}");
-                lost = true;
-            }
-        }
-        next = from.recv().await;
+        news.notify_one();
     }
-    (seq, truncated)
+    let last = locked(&spool).last();
+    (last, truncated, mid_line)
 }
 
-/// The cgroup's count of processes killed for memory; 0 where it cannot be read.
 fn oom_kills() -> u64 {
     let path = std::env::var_os("DEVQ_MEMORY_EVENTS")
         .unwrap_or_else(|| "/sys/fs/cgroup/memory.events".into());
