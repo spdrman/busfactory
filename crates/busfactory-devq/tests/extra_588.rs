@@ -1,0 +1,237 @@
+
+#[path = "common/runner_rig.rs"]
+mod rig;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use busfactory_devq::cli::{Action, JobArgs};
+use busfactory_devq::commands::run_with;
+use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake_client::FakeClient;
+use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
+use busfactory_devq_core::{ErrorCode, JobState};
+use reqwest::StatusCode;
+use rig::{request, rig, Rig};
+
+const DAY_MS: u64 = 86_400_000;
+
+fn tree(rig: &Rig, name: &str, content: &str) -> (SnapshotManifest, PathBuf) {
+    let source = rig.dir.path().join(format!("tree-{name}"));
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("file"), content).unwrap();
+    let archive = rig.dir.path().join(format!("{name}.tar.zst"));
+    let manifest = pack(&source, &archive, &PackOptions::default())
+        .unwrap()
+        .manifest;
+    (manifest, archive)
+}
+
+async fn staged(rig: &Rig, name: &str, content: &str) -> (String, PathBuf) {
+    let (manifest, archive) = tree(rig, name, content);
+    rig.client().stage(&manifest, &archive).await.unwrap();
+    (manifest.digest(), archive)
+}
+
+async fn get(rig: &Rig, url: &str, token: &str) -> (StatusCode, Vec<u8>) {
+    let response = rig.http.get(url).bearer_auth(token).send().await.unwrap();
+    (response.status(), response.bytes().await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn j588_a_job_naming_an_extra_snapshot_nobody_staged_is_refused() {
+    let rig = rig().await;
+    let (main, _) = staged(&rig, "main", "main").await;
+    let mut wants = request("a", &[]);
+    wants.snapshot = Some(main);
+    wants.extra_snapshots = BTreeMap::from([("APP_DIR".to_string(), "e".repeat(64))]);
+    let refused = rig
+        .coordinator
+        .submit(&rig::operator(), &wants)
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::SnapshotInvalid, "{refused}");
+}
+
+#[tokio::test]
+async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
+    let rig = rig().await;
+    let (main, _) = staged(&rig, "main", "main").await;
+    let (app, app_archive) = staged(&rig, "app", "the app").await;
+    let (docs, _) = staged(&rig, "docs", "the docs").await;
+    let mut wants = request("a", &[]);
+    wants.snapshot = Some(main);
+    wants.extra_snapshots = BTreeMap::from([
+        ("APP_DIR".to_string(), app.clone()),
+        ("DOCS_DIR".to_string(), docs.clone()),
+    ]);
+    let a = rig.start(wants).await;
+
+    let (status, body) = get(&rig, &format!("{}/manifest", a.base), &a.token).await;
+    assert_eq!(status, StatusCode::OK);
+    let manifest: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(manifest["extra_snapshots"]["APP_DIR"], app);
+    assert_eq!(manifest["extra_snapshots"]["DOCS_DIR"], docs);
+
+    let (status, body) = get(
+        &rig,
+        &format!("{}/snapshot/extra/APP_DIR/manifest", a.base),
+        &a.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let served: SnapshotManifest = serde_json::from_slice(&body).unwrap();
+    assert_eq!(served.digest(), app);
+
+    let (status, body) = get(
+        &rig,
+        &format!("{}/snapshot/extra/APP_DIR/archive", a.base),
+        &a.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, std::fs::read(app_archive).unwrap());
+
+    let (status, _) = get(
+        &rig,
+        &format!("{}/snapshot/extra/OTHER_DIR/manifest", a.base),
+        &a.token,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = get(
+        &rig,
+        &format!("{}/snapshot/extra/APP_DIR/manifest", a.base),
+        "not-the-token",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn j588_a_snapshot_only_an_unfinished_job_names_as_extra_outlives_the_retention() {
+    let rig = rig().await;
+    let state = rig.coordinator.config().server.state_dir.clone();
+    let (app, _) = staged(&rig, "app", "the app").await;
+    let (spare, _) = staged(&rig, "spare", "nobody uses this").await;
+    let mut wants = request("a", &[]);
+    wants.extra_snapshots = BTreeMap::from([("APP_DIR".to_string(), app.clone())]);
+    wants.execution_timeout_seconds = 80_000;
+    let a = rig.start(wants).await;
+    assert_eq!(rig.state(a.job), JobState::Running);
+
+    rig.clock.advance(8 * DAY_MS);
+    rig.coordinator.reconcile().await.unwrap();
+
+    let file = |digest: &str| state.join("snapshots").join(format!("{digest}.tar.zst"));
+    assert!(!file(&spare).exists());
+    assert!(file(&app).exists());
+}
+
+fn config() -> DevqConfig {
+    let mut config = DevqConfig::default();
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "0".repeat(64)),
+            platform: Default::default(),
+        },
+    );
+    config
+}
+
+fn source(dir: &std::path::Path, name: &str, content: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("file"), content).unwrap();
+    path
+}
+
+fn job(workspace: PathBuf, extra: &[String]) -> JobArgs {
+    JobArgs {
+        image: Some("rust".into()),
+        cpu: Some("1".into()),
+        memory: Some("1GiB".into()),
+        workspace: Some(workspace),
+        extra_workspaces: extra.to_vec(),
+        argv: vec!["npx".into(), "playwright".into(), "test".into()],
+        ..JobArgs::default()
+    }
+}
+
+async fn submit(
+    dir: &std::path::Path,
+    extra: &[String],
+) -> (u8, FakeClient, Vec<busfactory_devq_core::JobStatus>) {
+    let tests = source(dir, "tests", "the specs");
+    let mut config = config();
+    config.client.workspace_roots = vec![dir.to_path_buf()];
+    let fake = FakeClient::new(config.clone());
+    let code = run_with(
+        Action::Submit(job(tests, extra)),
+        &config,
+        &fake,
+        false,
+        dir,
+    )
+    .await;
+    let jobs = fake
+        .list(&Default::default())
+        .await
+        .unwrap()
+        .jobs;
+    (code, fake, jobs)
+}
+
+#[tokio::test]
+async fn j588_extra_workspace_stages_each_tree_and_names_it_by_its_variable() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = source(dir.path(), "app", "the app");
+    let docs = source(dir.path(), "docs", "the docs");
+    let extra = [
+        format!("APP_DIR={}", app.display()),
+        format!("DOCS_DIR={}", docs.display()),
+    ];
+    let (code, fake, jobs) = submit(dir.path(), &extra).await;
+    assert_eq!(code, 0);
+    assert_eq!(jobs.len(), 1);
+    let request = fake.status(jobs[0].id).await.unwrap().request;
+    assert!(request.snapshot.is_some());
+    assert_eq!(
+        request.extra_snapshots.keys().collect::<Vec<_>>(),
+        ["APP_DIR", "DOCS_DIR"]
+    );
+    let digests: std::collections::BTreeSet<_> = request
+        .extra_snapshots
+        .values()
+        .chain(request.snapshot.as_ref())
+        .collect();
+    assert_eq!(digests.len(), 3);
+}
+
+#[tokio::test]
+async fn j588_extra_workspace_that_is_not_name_equals_directory_stops_before_anything_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = source(dir.path(), "app", "the app");
+    for bad in [
+        app.display().to_string(),
+        format!("app-dir={}", app.display()),
+        format!("DEVQ_APP={}", app.display()),
+        format!("APP_DIR={}", dir.path().join("missing").display()),
+        format!("APP_DIR={}", dir.path().join("..").display()),
+    ] {
+        let (code, _, jobs) = submit(dir.path(), &[bad.clone()]).await;
+        assert_ne!(code, 0, "{bad}");
+        assert!(jobs.is_empty(), "{bad}");
+    }
+    let (code, _, jobs) = submit(
+        dir.path(),
+        &[
+            format!("APP_DIR={}", app.display()),
+            format!("APP_DIR={}", app.display()),
+        ],
+    )
+    .await;
+    assert_ne!(code, 0, "one name twice");
+    assert!(jobs.is_empty());
+}

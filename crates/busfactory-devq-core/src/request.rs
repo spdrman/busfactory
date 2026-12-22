@@ -98,6 +98,8 @@ pub struct JobRequest {
     /// Digest of a staged [`crate::snapshot::SnapshotManifest`]; `None` runs on the image alone.
     #[serde(default)]
     pub snapshot: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra_snapshots: BTreeMap<String, String>,
     #[serde(default)]
     pub profile: Option<String>,
     /// Labels for filtering only; they grant nothing.

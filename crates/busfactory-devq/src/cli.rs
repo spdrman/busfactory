@@ -124,6 +124,12 @@ pub struct JobArgs {
     /// The worktree to snapshot (default: the one around the current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
+    #[arg(
+        long = "extra-workspace",
+        value_name = "NAME=DIR",
+        help = "Another worktree to send; the variable NAME holds the path the job sees it at (repeatable)"
+    )]
+    pub extra_workspaces: Vec<String>,
     /// Working directory, relative to the workspace
     #[arg(long, value_name = "DIR")]
     pub cwd: Option<String>,

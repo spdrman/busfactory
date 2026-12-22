@@ -131,6 +131,7 @@ impl Coordinator {
             cwd: request.cwd.clone(),
             env: request.env.clone(),
             snapshot: request.snapshot.clone(),
+            extra_snapshots: Default::default(),
             execution_timeout_seconds: request.execution_timeout_seconds,
             artifacts: request.artifacts.clone(),
             max_log_bytes: parse_bytes(&self.config.limits.max_log_per_job)?,
