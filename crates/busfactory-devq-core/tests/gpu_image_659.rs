@@ -31,7 +31,10 @@ fn the_opt_in_layer_adds_an_amd64_gpu_image_built_from_its_own_dockerfile() {
 #[test]
 fn the_gpu_image_sits_on_the_rust_image_and_asks_the_runtime_for_graphics() {
     let text = read("docker/devq-gpu/Dockerfile");
-    assert!(text.contains("ARG BASE\n"), "the base is a build argument, so no new base is pulled");
+    assert!(
+        text.lines().any(|l| l == "ARG BASE=192.168.0.10:5000/devq-rust:1"),
+        "the base defaults to the devq-rust image the pool already has, because setup passes no base"
+    );
     assert!(text.contains("FROM ${BASE}"));
     assert!(text.contains("NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics"));
     assert!(text.contains("libvulkan1"));
@@ -57,6 +60,10 @@ fn the_probe_and_the_pool_use_the_same_image_in_the_docs() {
     let doc = read("docs/devq/GPU.md");
     assert!(doc.contains("gpu-amd64"));
     assert!(doc.contains("docker/devq-gpu/pool.toml"));
+    assert!(
+        doc.contains("docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:1 -t 192.168.0.10:5000/devq-gpu:1 ."),
+        "the documented build command has to name the base"
+    );
     assert!(doc.contains("--gpu-image"));
     assert!(doc.contains("issue_2179_atlas_charge"));
 }
