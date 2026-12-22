@@ -68,6 +68,19 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE attempts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
+", "
+    CREATE TABLE nodes (
+        id TEXT PRIMARY KEY,
+        hostname TEXT NOT NULL,
+        arch TEXT NOT NULL,
+        first_seen_ms INTEGER NOT NULL,
+        last_seen_ms INTEGER NOT NULL,
+        last_state TEXT NOT NULL,
+        eligible INTEGER NOT NULL,
+        nano_cpus INTEGER NOT NULL,
+        memory_bytes INTEGER NOT NULL,
+        gone INTEGER NOT NULL DEFAULT 0
+    );
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.

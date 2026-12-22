@@ -84,6 +84,7 @@ fn worker(
         hostname: host.into(),
         platform: Platform { arch: Arch::Amd64 },
         eligible: true,
+        ineligible_reasons: Vec::new(),
         availability,
         total: res("8", "16GiB"),
         reserved,
@@ -145,6 +146,7 @@ fn pool() -> Pool {
             observed_at_ms: T0,
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
         },
         observed_at_ms: T0,
     }

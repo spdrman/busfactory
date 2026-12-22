@@ -27,6 +27,7 @@ struct State {
     unavailable: bool,
     next_create: Option<BackendErrorKind>,
     creates: usize,
+    removals_fail: bool,
 }
 
 struct Service {
@@ -152,12 +153,21 @@ impl FakeBackend {
             hostname: id.into(),
             platform: Platform::default(),
             eligible: true,
+            ineligible_reasons: Vec::new(),
             availability: Availability::Ready,
             total,
             reserved: None,
             observed_at_ms: self.clock.now_ms(),
         });
         state.place();
+    }
+
+    pub fn remove_worker(&self, id: &str) {
+        self.lock().workers.retain(|w| w.id != id);
+    }
+
+    pub fn set_removals_fail(&self, fail: bool) {
+        self.lock().removals_fail = fail;
     }
 
     pub fn add_worker_info(&self, worker: WorkerInfo) {
@@ -309,6 +319,12 @@ impl Backend for FakeBackend {
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         let mut state = self.up()?;
+        if state.removals_fail {
+            return Err(BackendError::new(
+                BackendErrorKind::Unavailable,
+                "fake removal is stuck",
+            ));
+        }
         state.services.remove(name);
         state.place();
         Ok(())

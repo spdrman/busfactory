@@ -10,7 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::api::{
-    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, RetryResponse,
+    ArtifactInfo, ArtifactList, CancelResponse, ListPage, ListQuery, LogPage, PoolStatus, RetryResponse,
     StageResponse, SubmitResponse, WaitResponse, WorkersResponse, DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,
 };
@@ -399,6 +399,14 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
+            ..WorkersResponse::default()
+        })
+    }
+
+    async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        Ok(PoolStatus {
+            observed_at_ms: self.clock.now_ms(),
+            ..PoolStatus::default()
         })
     }
 
