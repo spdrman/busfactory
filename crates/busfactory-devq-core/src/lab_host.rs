@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+const GIB: u64 = 1 << 30;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LabNeeds {
     pub arch: String,
@@ -52,12 +54,81 @@ pub struct Refusal {
 }
 
 pub fn lab_needs() -> LabNeeds {
-    todo!()
+    LabNeeds {
+        arch: "amd64".into(),
+        privileged: true,
+        cpu_groups: vec![2, 4],
+        memory_bytes: 6 * GIB,
+        tmpfs_bytes: 2 * GIB,
+        run_minutes: 20,
+    }
 }
 
 pub fn cpuset(ids: &[u32]) -> String {
-    let _ = ids;
-    todo!()
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < ids.len() {
+        let mut j = i;
+        while j + 1 < ids.len() && ids[j + 1] == ids[j] + 1 {
+            j += 1;
+        }
+        parts.push(if i == j {
+            ids[i].to_string()
+        } else {
+            format!("{}-{}", ids[i], ids[j])
+        });
+        i = j + 1;
+    }
+    parts.join(",")
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / GIB as f64)
+}
+
+fn refusal_reason(
+    needs: &LabNeeds,
+    candidate: &Candidate,
+    today: &str,
+    one_off_privileged_ok: bool,
+) -> Result<HostProbe, String> {
+    let policy = &candidate.policy;
+    if let Some(exclusion) = &policy.excluded {
+        let ended = exclusion.until.as_deref().is_some_and(|until| {
+            until.len() == 10 && until.as_bytes()[4] == b'-' && until <= today
+        });
+        if !ended {
+            return Err(match &exclusion.until {
+                Some(until) => format!("excluded until {until} ({})", exclusion.reason),
+                None => format!("excluded ({})", exclusion.reason),
+            });
+        }
+    }
+    if needs.privileged && !policy.privileged_lab && !one_off_privileged_ok {
+        return Err("privileged lab not agreed for this host".into());
+    }
+    let probe = candidate
+        .probe
+        .clone()
+        .map_err(|e| format!("probe failed: {e}"))?;
+    if probe.arch != needs.arch {
+        return Err(format!("arch {}, the lab needs {}", probe.arch, needs.arch));
+    }
+    let cpus: u32 = needs.cpu_groups.iter().sum();
+    if (probe.free_cpus.len() as u32) < cpus {
+        return Err(format!(
+            "needs {cpus} free CPUs, has {} after guards",
+            probe.free_cpus.len()
+        ));
+    }
+    if probe.free_memory_bytes < needs.memory_bytes {
+        return Err(format!(
+            "needs {} free memory, has {}",
+            gib(needs.memory_bytes),
+            gib(probe.free_memory_bytes)
+        ));
+    }
+    Ok(probe)
 }
 
 pub fn choose(
@@ -66,6 +137,51 @@ pub fn choose(
     today: &str,
     one_off_privileged_ok: bool,
 ) -> Result<Choice, Vec<Refusal>> {
-    let _ = (needs, candidates, today, one_off_privileged_ok);
-    todo!()
+    let mut fits: Vec<(&Candidate, HostProbe)> = Vec::new();
+    let mut refusals = Vec::new();
+    for candidate in candidates {
+        match refusal_reason(needs, candidate, today, one_off_privileged_ok) {
+            Ok(probe) => fits.push((candidate, probe)),
+            Err(reason) => refusals.push(Refusal {
+                host: candidate.policy.name.clone(),
+                reason,
+            }),
+        }
+    }
+    let best = fits
+        .iter()
+        .enumerate()
+        .max_by_key(|(i, (_, p))| {
+            (
+                p.free_cpus.len(),
+                p.free_memory_bytes,
+                std::cmp::Reverse(*i),
+            )
+        })
+        .map(|(i, _)| i);
+    let Some(best) = best else {
+        return Err(refusals);
+    };
+    let (candidate, probe) = &fits[best];
+    let total: u32 = needs.cpu_groups.iter().sum();
+    let mut take = probe.free_cpus.clone();
+    take.sort_unstable();
+    let mut rest = take.split_off(take.len() - total as usize);
+    let mut cpu_sets = Vec::new();
+    for group in &needs.cpu_groups {
+        let tail = rest.split_off(*group as usize);
+        cpu_sets.push(cpuset(&rest));
+        rest = tail;
+    }
+    Ok(Choice {
+        host: candidate.policy.name.clone(),
+        cpu_sets,
+        why: format!(
+            "{}: {} free CPUs, {} free memory, {} arch",
+            candidate.policy.name,
+            probe.free_cpus.len(),
+            gib(probe.free_memory_bytes),
+            probe.arch
+        ),
+    })
 }
