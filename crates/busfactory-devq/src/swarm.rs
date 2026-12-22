@@ -23,8 +23,8 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, ServiceObservation, ServiceSpec,
-    TaskState, LABEL_MANAGED, LABEL_POOL,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, ServiceObservation,
+    ServiceSpec, TaskState, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::report::{LogChunk, LogStream};
@@ -46,6 +46,7 @@ pub struct SwarmBackend {
     /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
+    engines: HashMap<String, String>,
 }
 
 fn failed(kind: BackendErrorKind, what: &str, e: &Error) -> BackendError {
@@ -62,13 +63,6 @@ fn status_code(e: &Error) -> Option<u16> {
         Error::DockerResponseServerError { status_code, .. } => Some(*status_code),
         _ => None,
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Leftover {
-    pub service: String,
-    pub worker: String,
-    pub container: String,
 }
 
 fn labels_of(service: &Service) -> Option<&HashMap<String, String>> {
@@ -212,7 +206,13 @@ impl SwarmBackend {
             node_label: (key.to_string(), value.to_string()),
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
+            engines: HashMap::new(),
         }
+    }
+
+    pub fn with_node_engines(mut self, engines: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.engines = engines.into_iter().collect();
+        self
     }
 
     async fn docker(&self) -> Result<&Docker, BackendError> {
@@ -273,41 +273,6 @@ impl SwarmBackend {
                     == Some(name)
         });
         Ok(tasks)
-    }
-
-    pub async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
-        let docker = self.docker().await?;
-        let live: HashSet<String> = docker
-            .list_services(None)
-            .await
-            .map_err(unavailable("list services"))?
-            .into_iter()
-            .filter_map(|s| s.id)
-            .collect();
-        let hostnames: HashMap<String, String> = docker
-            .list_nodes(None)
-            .await
-            .map_err(unavailable("list nodes"))?
-            .into_iter()
-            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
-            .collect();
-        Ok(self
-            .tasks(None)
-            .await?
-            .into_iter()
-            .filter(|t| self.ours(container_labels(t)) && on_a_node(t))
-            .filter(|t| !t.service_id.as_ref().is_some_and(|s| live.contains(s)))
-            .filter_map(|t| {
-                let service = container_labels(&t)?.get(LABEL_SERVICE)?.clone();
-                let node = t.node_id?;
-                let container = t.status?.container_status?.container_id?;
-                (!container.is_empty()).then(|| Leftover {
-                    service,
-                    worker: hostnames.get(&node).cloned().unwrap_or(node),
-                    container,
-                })
-            })
-            .collect())
     }
 
     async fn ready_nodes(&self) -> Result<HashSet<String>, BackendError> {
@@ -792,6 +757,41 @@ impl Backend for SwarmBackend {
 
     /// Succeeds only once the manager has no task record left, which is when the container is
     /// gone. Otherwise it says [`BackendErrorKind::Ambiguous`] and is asked again.
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        let docker = self.docker().await?;
+        let live: HashSet<String> = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?
+            .into_iter()
+            .filter_map(|s| s.id)
+            .collect();
+        let hostnames: HashMap<String, String> = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        Ok(self
+            .tasks(None)
+            .await?
+            .into_iter()
+            .filter(|t| self.ours(container_labels(t)) && on_a_node(t))
+            .filter(|t| !t.service_id.as_ref().is_some_and(|s| live.contains(s)))
+            .filter_map(|t| {
+                let service = container_labels(&t)?.get(LABEL_SERVICE)?.clone();
+                let node = t.node_id?;
+                let container = t.status?.container_status?.container_id?;
+                (!container.is_empty()).then(|| Leftover {
+                    service,
+                    worker: hostnames.get(&node).cloned().unwrap_or(node),
+                    container,
+                })
+            })
+            .collect())
+    }
+
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
         if let Some(service) = self.service(name).await? {
             if !self.ours(labels_of(&service)) {

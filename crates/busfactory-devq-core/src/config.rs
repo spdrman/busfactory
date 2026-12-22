@@ -40,6 +40,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
 }
@@ -49,6 +50,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
         }

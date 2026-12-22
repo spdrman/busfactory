@@ -31,7 +31,8 @@ pub fn serve(config: Option<&Path>) -> Result<(), DevqError> {
         let listen = config.server.listen.clone();
         // `DOCKER_HOST` or the local socket. A manager that is away makes the pool unhealthy; there
         // is no local fallback.
-        let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label);
+        let backend = SwarmBackend::new(None, &config.pool.name, &config.pool.node_label)
+            .with_node_engines(config.pool.node_engines.clone());
         let coordinator = Coordinator::open(
             config,
             pool_locks.as_deref(),
