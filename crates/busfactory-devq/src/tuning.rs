@@ -6,7 +6,7 @@ use rusqlite::Connection;
 
 use crate::store::internal;
 
-pub const OUTAGE_GAP_MS: u64 = 30_000;
+pub const OUTAGE_GAP_MS: u64 = 90_000;
 pub const PROPOSED_START_TIMEOUT_S: u64 = 600;
 const DAY_MS: u64 = 86_400_000;
 const OUTAGE_PREFIX: &str = "outage:";
@@ -374,6 +374,19 @@ mod tests {
         assert_eq!(record_outage_on_start(&db, 1_120_000).unwrap(), Some(120.0));
         assert_eq!(load_outages(&db, 0).unwrap(), [120.0]);
         assert!(load_outages(&db, 2_000_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_minute_between_heartbeats_is_not_an_outage() {
+        let (_dir, db) = journal();
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES ('heartbeat_ms', '1000000')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(record_outage_on_start(&db, 1_060_000).unwrap(), None);
+        assert_eq!(record_outage_on_start(&db, 1_089_000).unwrap(), None);
+        assert!(load_outages(&db, 0).unwrap().is_empty());
     }
 
     #[test]
