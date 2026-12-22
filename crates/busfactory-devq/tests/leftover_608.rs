@@ -4,6 +4,7 @@ mod docker_api;
 use std::sync::{Arc, Mutex};
 
 use busfactory_devq::swarm::SwarmBackend;
+use busfactory_devq_core::backend::Backend;
 use docker_api::{node, service, task, Api, Shared};
 use serde_json::json;
 

@@ -331,6 +331,7 @@ impl Api {
             (&Method::POST, ["v1", "jobs", id, "retry"]) => {
                 let id = job(id)?;
                 let body: RetryRequest = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.release_cancel(&who, id).await?;
                 ok(&c.retry(&who, id, body.acknowledge_unknown)?)
             }
             (&Method::GET, ["v1", "jobs", id, "artifacts"]) => ok(&c.artifacts(&who, job(id)?)?),

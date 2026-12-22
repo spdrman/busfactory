@@ -40,6 +40,7 @@ pub struct Pool {
     pub name: String,
     /// `key=value` a node needs to take jobs.
     pub node_label: String,
+    pub node_engines: BTreeMap<String, String>,
     pub max_outstanding_services: u32,
     pub max_accepted_jobs: u32,
 }
@@ -49,6 +50,7 @@ impl Default for Pool {
         Self {
             name: "local".into(),
             node_label: "devq.enabled=true".into(),
+            node_engines: BTreeMap::new(),
             max_outstanding_services: 32,
             max_accepted_jobs: 1000,
         }
@@ -197,7 +199,7 @@ pub struct JobSpec {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub cwd: Option<String>,
-    pub platform: Platform,
+    pub platform: Option<Platform>,
     pub execution_timeout_seconds: Option<u64>,
     pub queue_timeout_seconds: Option<u64>,
     pub env: BTreeMap<String, String>,
@@ -438,15 +440,20 @@ impl DevqConfig {
         };
         let cpu = pick(spec.cpu, profile.as_ref().map(|p| &p.cpu), "cpu")?;
         let memory = pick(spec.memory, profile.as_ref().map(|p| &p.memory), "memory")?;
+        let image = spec
+            .image
+            .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
+            .unwrap_or_else(|| DEFAULT_IMAGE.into());
+        let platform = spec
+            .platform
+            .or_else(|| self.images.get(&image).map(|i| i.platform))
+            .unwrap_or_default();
         let request = JobRequest {
             argv: spec.argv,
             cwd: spec.cwd.unwrap_or_else(|| ".".into()),
-            image: spec
-                .image
-                .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
-                .unwrap_or_else(|| DEFAULT_IMAGE.into()),
+            image,
             resources: ResourceRequest::parse(&cpu, &memory)?,
-            platform: spec.platform,
+            platform,
             queue_timeout_seconds: spec.queue_timeout_seconds,
             execution_timeout_seconds: spec
                 .execution_timeout_seconds

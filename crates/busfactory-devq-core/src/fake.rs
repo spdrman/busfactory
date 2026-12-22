@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use crate::backend::{
-    Backend, BackendError, BackendErrorKind, PendingReason, Pull, ServiceObservation, ServiceSpec,
-    Snapshot, TaskState,
+    Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
+    ServiceSpec, Snapshot, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -34,6 +34,9 @@ struct State {
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
     pull_calls: usize,
+    leftovers: Vec<Leftover>,
+    removed_containers: Vec<(String, String)>,
+    container_removal_refused: bool,
 }
 
 struct Service {
@@ -205,6 +208,22 @@ impl FakeBackend {
         self.lock().removals
     }
 
+    pub fn set_leftover(&self, service: &str, worker: &str, container: &str) {
+        self.lock().leftovers.push(Leftover {
+            service: service.into(),
+            worker: worker.into(),
+            container: container.into(),
+        });
+    }
+
+    pub fn refuse_container_removal(&self) {
+        self.lock().container_removal_refused = true;
+    }
+
+    pub fn containers_removed(&self) -> Vec<(String, String)> {
+        self.lock().removed_containers.clone()
+    }
+
     pub fn has_service(&self, name: &str) -> bool {
         self.lock().services.contains_key(name)
     }
@@ -350,6 +369,20 @@ impl Backend for FakeBackend {
         };
         state.pulls.insert(key, next.clone());
         Ok(next)
+    }
+
+    async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        Ok(self.up()?.leftovers.clone())
+    }
+
+    async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {
+        let mut state = self.up()?;
+        if state.container_removal_refused {
+            return Err(BackendError::new(BackendErrorKind::Rejected, "refused"));
+        }
+        state.removed_containers.push((worker.into(), container.into()));
+        state.leftovers.retain(|l| l.container != container);
+        Ok(())
     }
 
     async fn inspect(&self, name: &str) -> Result<Option<ServiceObservation>, BackendError> {
