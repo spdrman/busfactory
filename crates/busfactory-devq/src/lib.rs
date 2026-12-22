@@ -14,3 +14,4 @@ pub mod register;
 pub mod server;
 mod store;
 pub mod swarm;
+pub mod trust;
