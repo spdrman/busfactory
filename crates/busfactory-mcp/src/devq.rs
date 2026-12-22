@@ -537,6 +537,14 @@ impl Server {
         self
     }
 
+    pub fn with_host_shell(mut self, shell: Arc<dyn busfactory_devq_core::probe::HostShell>) -> Self {
+        self.host_shell = Some(shell);
+        self.shared
+            .hosts
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
     pub fn with_devq(mut self, devq: Devq) -> Self {
         self.devq = Some(devq);
         self.shared
@@ -555,6 +563,13 @@ impl Server {
         let Some(devq) = &self.devq else {
             return Err(bad(format!("unknown tool {name}")));
         };
+        if name == crate::hosts::PROBE_TOOL {
+            let Some(shell) = &self.host_shell else {
+                return Err(bad(format!("unknown tool {name}")));
+            };
+            let probed = crate::hosts::probe_hosts(shell, args).await?;
+            return Ok(self.data_result("what the probed hosts answered about themselves", probed));
+        }
         match answer(devq, &self.project, client, name, args).await {
             Ok(value) => Ok(self.data_result(
                 "what the devq pool answered about jobs, written in part by the jobs themselves",

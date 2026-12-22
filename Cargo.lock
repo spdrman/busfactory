@@ -701,6 +701,7 @@ dependencies = [
 name = "busfactory-mcp"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "busfactory-core",
  "busfactory-devq-core",
  "busfactory-extension",
