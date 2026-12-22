@@ -580,13 +580,11 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
         // A pinned pane folded by F7, or in a column too narrow for the boxes: one line over the
         // usual diagram (#528).
         Some(flow) if flow.pinned && (flow.collapsed || a.centre.width < 60) => {
-            let line = Rect { height: 1, ..pane };
-            let steps = |s: &str| {
-                flow.steps
-                    .iter()
-                    .filter(|x| x.status.as_deref() == Some(s))
-                    .count()
+            let line = Rect {
+                height: 1,
+                ..pane
             };
+            let steps = |s: &str| flow.steps.iter().filter(|x| x.status.as_deref() == Some(s)).count();
             let mut about = format!(" {} {} steps", th.g("·"), flow.steps.len());
             if let Some(state) = &flow.state {
                 about.push_str(&format!(" {} {state}", th.g("·")));
@@ -994,10 +992,7 @@ pub struct Ui {
     /// The agent session attached to this one, and what it may do (#322).
     pub attach: busfactory_core::attach::Attachments,
     /// The workflow tool that runs workflows without a lead, and the token that ends them (#531).
-    pub leadless: Option<(
-        std::sync::Arc<busfactory_core::tools::RunWorkflow>,
-        tokio_util::sync::CancellationToken,
-    )>,
+    pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
     /// How many prompts clients have sent through `session_send`, and those still waiting on a
     /// busy lead, for `session_status` (#494).
     pub sends: u64,
@@ -1219,6 +1214,7 @@ impl Ui {
             toast: self.toast.as_ref().map(|(t, _)| t.as_str()),
         };
         let mut drawn = None;
+        let mut cuts = Vec::new();
         term.draw(|f| {
             let buf = f.buffer_mut();
             drawn = Some(render(buf, &scene));
@@ -1231,13 +1227,40 @@ impl Ui {
             }
             if chrome.modal.as_deref() == Some("devq") {
                 let full = buf.area;
-                crate::devq::render(buf, full, &self.devq, &self.theme);
+                cuts = crate::devq::render(buf, full, &self.devq, &self.theme);
+                let pinned = self
+                    .devq
+                    .tip_pinned()
+                    .then(|| cuts.iter().rposition(|c| c.focus))
+                    .flatten();
+                let hovered = match scene.pointer.tip {
+                    Some(HitId::DevqCell(i)) => Some(i),
+                    _ => None,
+                };
+                if let Some(cut) = pinned.or(hovered).and_then(|i| cuts.get(i)) {
+                    let more = widgets::tooltip(
+                        buf,
+                        full,
+                        cut.rect,
+                        std::slice::from_ref(&cut.text),
+                        scene.pointer.tip_scroll,
+                        &self.theme,
+                    );
+                    if let Some(d) = drawn.as_mut() {
+                        d.tip_more = more;
+                    }
+                }
                 if self.theme.ascii {
                     glyphs::sweep(buf);
                 }
             }
         })?;
         self.drawn = drawn.unwrap_or_default();
+        for (i, cut) in cuts.iter().enumerate() {
+            self.drawn
+                .hits
+                .add(cut.rect, HitId::DevqCell(i), HitKind::Text, z::MODAL + 1);
+        }
         self.pending = false;
         self.size = Some(now);
         self.last = Some(state);

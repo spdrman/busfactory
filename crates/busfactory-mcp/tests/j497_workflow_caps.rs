@@ -22,25 +22,16 @@ fn setup(max: Option<usize>) -> (busfactory_mcp::Server, Xdg) {
 }
 
 fn call(server: &busfactory_mcp::Server, tool: &str, args: Value) -> Value {
-    let r = server
-        .call(None, tool, args.as_object().cloned(), Instant::now())
-        .unwrap();
+    let r = server.call(None, tool, args.as_object().cloned(), Instant::now()).unwrap();
     serde_json::to_value(r).unwrap()
 }
 
 fn create(server: &busfactory_mcp::Server, name: &str, toml: &str) -> Value {
-    call(
-        server,
-        "workflow_create",
-        json!({ "name": name, "scope": "project", "toml": toml }),
-    )
+    call(server, "workflow_create", json!({ "name": name, "scope": "project", "toml": toml }))
 }
 
 fn text(r: &Value) -> String {
-    r["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
+    r["content"][0]["text"].as_str().unwrap_or_default().to_owned()
 }
 
 #[test]
@@ -50,10 +41,7 @@ fn j497_the_default_cap_is_32_and_the_refusal_names_the_flag() {
     assert_eq!(r["isError"], true, "{r}");
     assert!(text(&r).contains("33 steps, the most is 32"), "{r}");
     assert!(text(&r).contains("--max-workflow-steps"), "{r}");
-    assert!(!home
-        .path()
-        .join("proj/.busfactory/workflows/many.toml")
-        .exists());
+    assert!(!home.path().join("proj/.busfactory/workflows/many.toml").exists());
     assert_ne!(create(&server, "ok32", &STEP.repeat(32))["isError"], true);
 }
 
@@ -62,10 +50,7 @@ fn j497_a_raised_cap_accepts_a_wider_workflow_through_create() {
     let (server, home) = setup(Some(40));
     let r = create(&server, "wide", &STEP.repeat(40));
     assert_ne!(r["isError"], true, "{r}");
-    assert!(home
-        .path()
-        .join("proj/.busfactory/workflows/wide.toml")
-        .is_file());
+    assert!(home.path().join("proj/.busfactory/workflows/wide.toml").is_file());
     let r = create(&server, "wider", &STEP.repeat(41));
     assert_eq!(r["isError"], true, "{r}");
     assert!(text(&r).contains("41 steps, the most is 40"), "{r}");
@@ -75,10 +60,7 @@ fn j497_a_raised_cap_accepts_a_wider_workflow_through_create() {
 fn j497_a_raised_cap_holds_for_workflow_update_too() {
     let (server, _home) = setup(Some(40));
     let made = create(&server, "grow", &STEP.repeat(2));
-    let rev = made["structuredContent"]["revision"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let rev = made["structuredContent"]["revision"].as_str().unwrap().to_owned();
     let args = |n: usize, rev: &str| json!({ "name": "grow", "scope": "project", "toml": STEP.repeat(n), "expected_revision": rev });
     let r = call(&server, "workflow_update", args(41, &rev));
     assert_eq!(r["isError"], true, "{r}");
@@ -109,17 +91,6 @@ fn j497_the_size_cap_does_not_move_with_the_step_cap() {
 fn j497_the_tool_description_states_both_numbers() {
     let (server, _home) = setup(None);
     let tools = serde_json::to_value(server.tools()).unwrap();
-    let d = tools
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["name"] == "workflow_create")
-        .unwrap()["description"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        d.contains("64 KiB") && d.contains("32 steps") && d.contains("--max-workflow-steps"),
-        "{d}"
-    );
+    let d = tools.as_array().unwrap().iter().find(|t| t["name"] == "workflow_create").unwrap()["description"].as_str().unwrap().to_owned();
+    assert!(d.contains("64 KiB") && d.contains("32 steps") && d.contains("--max-workflow-steps"), "{d}");
 }

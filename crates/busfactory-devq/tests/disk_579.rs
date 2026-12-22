@@ -7,7 +7,7 @@ use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, JobSpec, NodeBudget, Profile};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::worker::{disk_from_labels, DiskInfo};
-use busfactory_devq_core::{Availability, ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
+use busfactory_devq_core::{Availability, Blocker, ErrorCode, JobId, JobRequest, JobState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 
@@ -101,13 +101,14 @@ async fn a_nodes_disk_budget_is_reserved_by_each_job_and_never_oversold() {
     assert_eq!(pool.state(jobs[1]), JobState::Running);
     assert_eq!(pool.state(jobs[2]), JobState::Queued);
     assert_eq!(pool.backend.creates(), 2);
-    let why = pool
+    let placement = pool
         .coordinator
         .status(&alice(), jobs[2])
         .unwrap()
-        .reason
+        .placement
         .unwrap();
-    assert!(why.contains("disk") && why.contains("w1"), "{why}");
+    assert!(placement.nodes.iter().any(|n| n.worker == "w1"
+        && n.blockers.iter().any(|b| matches!(b, Blocker::Disk { .. }))));
 
     let name = busfactory_devq_core::backend::service_name("local", jobs[0], 1);
     pool.backend.finish(&name, 0);
@@ -233,6 +234,7 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
         Profile {
             cpu: "2".into(),
             memory: "4GiB".into(),
+            reserve_memory: None,
             execution_timeout_seconds: 600,
             image: None,
             disk: Some("10GiB".into()),

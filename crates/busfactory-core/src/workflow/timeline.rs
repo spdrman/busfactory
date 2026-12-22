@@ -54,18 +54,13 @@ impl Timeline {
         for row in &mut self.rows {
             let Some(agent) = plan["steps"]
                 .as_array()
-                .and_then(|all| {
-                    all.iter()
-                        .find(|p| p["key"] == row.step.as_str() && p["runtime"] == "attached")
-                })
+                .and_then(|all| all.iter().find(|p| p["key"] == row.step.as_str() && p["runtime"] == "attached"))
                 .map(|p| p["agent"].as_str().unwrap_or_default())
             else {
                 continue;
             };
             let report = crate::attach::pick_report(&mut unclaimed, workflow, &row.step, agent);
-            row.telemetry = Some(crate::attach::telemetry_text(
-                report.unwrap_or(&Value::Null),
-            ));
+            row.telemetry = Some(crate::attach::telemetry_text(report.unwrap_or(&Value::Null)));
         }
     }
 }

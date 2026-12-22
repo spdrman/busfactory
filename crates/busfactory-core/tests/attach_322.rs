@@ -35,15 +35,7 @@ fn attaching_needs_the_session_opt_in_and_the_keyboard() {
     let now = Instant::now();
     let mut off = Attachments::new(false, false);
     let why = off
-        .request_attach(
-            "claude-code",
-            None,
-            &[],
-            (None, None, None, None),
-            &[],
-            None,
-            now,
-        )
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("--control-attach"), "{why}");
 
@@ -107,15 +99,7 @@ fn a_second_client_attaches_next_to_the_first_and_the_same_client_just_hears_it_
     );
     // The same client asking again just hears it is attached.
     let again = a
-        .request_attach(
-            "claude-code",
-            None,
-            &[],
-            (None, None, None, None),
-            &[],
-            None,
-            now,
-        )
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .unwrap();
     assert_eq!(again["status"], "attached");
 }
@@ -328,41 +312,17 @@ fn a_session_that_descends_from_this_one_cannot_attach_back() {
     let mut a = Attachments::new(true, false);
     let me = a.lineage().to_owned();
     let why = a
-        .request_attach(
-            "claude-code",
-            None,
-            &[me],
-            (None, None, None, None),
-            &[],
-            None,
-            now,
-        )
+        .request_attach("claude-code", None, &[me], (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop"), "{why}");
     // Any lineage at the bound is refused as well, whoever's it is: the depth is bounded.
     let deep: Vec<String> = (0..MAX_LINEAGE).map(|i| format!("lin-other{i}")).collect();
     let why = a
-        .request_attach(
-            "claude-code",
-            None,
-            &deep,
-            (None, None, None, None),
-            &[],
-            None,
-            now,
-        )
+        .request_attach("claude-code", None, &deep, (None, None, None, None), &[], None, now)
         .unwrap_err();
     assert!(why.contains("would loop") && why.contains("depth"), "{why}");
     assert!(a
-        .request_attach(
-            "claude-code",
-            None,
-            &[],
-            (None, None, None, None),
-            &[],
-            None,
-            now
-        )
+        .request_attach("claude-code", None, &[], (None, None, None, None), &[], None, now)
         .is_ok());
 }
 
@@ -397,8 +357,7 @@ fn the_first_present_asks_the_keyboard_and_later_ones_show_at_once() {
     // A client that reconnects is asked again.
     a.detach("claude-code");
     assert!(matches!(
-        a.present("claude-code", "x", "m", &[], &[], None, now)
-            .unwrap(),
+        a.present("claude-code", "x", "m", &[], &[], None, now).unwrap(),
         Shown::Pending { .. }
     ));
 }

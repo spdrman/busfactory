@@ -80,6 +80,8 @@ pub struct JobRequest {
     /// An operator-approved image alias, never an image reference.
     pub image: String,
     pub resources: ResourceRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve_memory_bytes: Option<u64>,
     #[serde(default)]
     pub platform: Platform,
     /// How long the job may wait before it starts. `None` takes the pool's default.
@@ -136,6 +138,15 @@ pub fn is_name(s: &str) -> bool {
 }
 
 impl JobRequest {
+    pub fn reservation(&self) -> ResourceRequest {
+        ResourceRequest {
+            nano_cpus: self.resources.nano_cpus,
+            memory_bytes: self
+                .reserve_memory_bytes
+                .unwrap_or(self.resources.memory_bytes),
+        }
+    }
+
     pub fn check(&self) -> Result<(), DevqError> {
         let argv = |m: String| Err(DevqError::new(ErrorCode::InvalidArgv, m));
         let invalid = |m: String| Err(DevqError::new(ErrorCode::InvalidArgument, m));

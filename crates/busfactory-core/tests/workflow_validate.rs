@@ -276,10 +276,7 @@ fn j496_twenty_six_identical_leaf_lanes_give_one_warning_naming_all_of_them() {
     let v = validate(&j496_lanes(26, "general", ""), "t", &roster());
     assert!(v.ok, "{v:?}");
     assert_eq!(v.warnings.len(), 1, "{v:?}");
-    let list = (1..=26)
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let list = (1..=26).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     assert!(v.warnings[0].message.contains(&list), "{v:?}");
     assert!(v.warnings[0].message.contains("output = \"none\""), "{v:?}");
     assert_eq!(v.warnings[0].step, Some(1), "{v:?}");
@@ -295,11 +292,7 @@ fn j496_lanes_of_different_agents_are_still_one_warning() {
 
 #[test]
 fn j496_a_step_marked_as_a_leaf_gives_no_warning() {
-    let v = validate(
-        &j496_lanes(26, "general", "output = \"none\""),
-        "t",
-        &roster(),
-    );
+    let v = validate(&j496_lanes(26, "general", "output = \"none\""), "t", &roster());
     assert!(v.ok, "{v:?}");
     assert!(v.warnings.is_empty(), "{v:?}");
     let wf = Workflow::parse("t", &j496_lanes(2, "general", "output = \"none\"")).unwrap();
@@ -313,19 +306,12 @@ fn j496_the_one_step_not_marked_is_still_named_alone() {
     let v = validate(&text, "t", &roster());
     assert_eq!(v.warnings.len(), 1, "{v:?}");
     assert_eq!(v.warnings[0].step, Some(1), "{v:?}");
-    assert!(
-        v.warnings[0]
-            .message
-            .starts_with("nothing after this step reads its summary"),
-        "{v:?}"
-    );
+    assert!(v.warnings[0].message.starts_with("nothing after this step reads its summary"), "{v:?}");
 }
 
 #[test]
 fn j496_a_native_step_may_say_none_but_not_json() {
-    let native = |out: &str| {
-        format!("[[step]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n")
-    };
+    let native = |out: &str| format!("[[step]]\nid = \"lead\"\nagent = \"general\"\nruntime = \"cli.claude\"\nprompt = \"p {{{{input}}}}\"\n\n[[step]]\nagent = \"explore\"\nruntime = \"cli.claude\"\nparent = \"lead\"\nmode = \"native\"\noutput = \"{out}\"\nprompt = \"q\"\n");
     assert!(Workflow::parse("t", &native("none")).is_ok());
     assert!(Workflow::parse("t", &native("json")).is_err());
 }
@@ -337,11 +323,7 @@ const J497_STEP: &str = "[[step]]\nagent = \"general\"\nprompt = \"{{input}}\"\n
 fn j497_validate_warns_over_32_steps_and_names_the_limit() {
     let v = validate(&J497_STEP.repeat(33), "t", &roster());
     assert!(v.ok, "{v:?}");
-    let w: Vec<_> = v
-        .warnings
-        .iter()
-        .filter(|w| w.message.contains("workflow_create"))
-        .collect();
+    let w: Vec<_> = v.warnings.iter().filter(|w| w.message.contains("workflow_create")).collect();
     assert_eq!(w.len(), 1, "{v:?}");
     assert_eq!(w[0].step, None, "{v:?}");
     assert!(w[0].message.contains("33 steps"), "{v:?}");
@@ -357,11 +339,7 @@ fn j497_validate_warns_over_64_kib_and_names_the_limit() {
     }
     let v = validate(&text, "t", &roster());
     assert!(v.ok, "{v:?}");
-    let w: Vec<_> = v
-        .warnings
-        .iter()
-        .filter(|w| w.message.contains("workflow_create"))
-        .collect();
+    let w: Vec<_> = v.warnings.iter().filter(|w| w.message.contains("workflow_create")).collect();
     assert_eq!(w.len(), 1, "{v:?}");
     assert!(w[0].message.contains("65536"), "{v:?}");
 }
@@ -369,11 +347,5 @@ fn j497_validate_warns_over_64_kib_and_names_the_limit() {
 #[test]
 fn j497_validate_is_quiet_at_exactly_the_limits() {
     let v = validate(&J497_STEP.repeat(32), "t", &roster());
-    assert!(
-        v.ok && v
-            .warnings
-            .iter()
-            .all(|w| !w.message.contains("workflow_create")),
-        "{v:?}"
-    );
+    assert!(v.ok && v.warnings.iter().all(|w| !w.message.contains("workflow_create")), "{v:?}");
 }
