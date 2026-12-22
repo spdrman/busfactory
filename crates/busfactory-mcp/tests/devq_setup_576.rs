@@ -117,8 +117,11 @@ fn plan_is_read_only_apply_is_not_and_none_of_them_is_idempotent_by_accident() {
     let tools = server.tools();
     let hint = |name: &str| tools.iter().find(|t| t.name == name).unwrap().annotations.clone().unwrap();
     assert_eq!(hint("devq_setup_plan").read_only_hint, Some(true));
-    assert_eq!(hint("devq_setup_verify").read_only_hint, Some(true));
+    assert_eq!(hint("devq_setup_verify").read_only_hint, Some(false));
     assert_eq!(hint("devq_setup_apply").read_only_hint, Some(false));
+    assert_eq!(hint("devq_setup_plan").idempotent_hint, Some(true));
+    assert_eq!(hint("devq_setup_verify").idempotent_hint, Some(true));
+    assert_eq!(hint("devq_setup_apply").idempotent_hint, Some(true));
 }
 
 #[test]
