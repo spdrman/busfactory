@@ -64,6 +64,13 @@ fn status_code(e: &Error) -> Option<u16> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leftover {
+    pub service: String,
+    pub worker: String,
+    pub container: String,
+}
+
 fn labels_of(service: &Service) -> Option<&HashMap<String, String>> {
     service.spec.as_ref()?.labels.as_ref()
 }
@@ -266,6 +273,41 @@ impl SwarmBackend {
                     == Some(name)
         });
         Ok(tasks)
+    }
+
+    pub async fn leftovers(&self) -> Result<Vec<Leftover>, BackendError> {
+        let docker = self.docker().await?;
+        let live: HashSet<String> = docker
+            .list_services(None)
+            .await
+            .map_err(unavailable("list services"))?
+            .into_iter()
+            .filter_map(|s| s.id)
+            .collect();
+        let hostnames: HashMap<String, String> = docker
+            .list_nodes(None)
+            .await
+            .map_err(unavailable("list nodes"))?
+            .into_iter()
+            .filter_map(|n| Some((n.id?, n.description?.hostname?)))
+            .collect();
+        Ok(self
+            .tasks(None)
+            .await?
+            .into_iter()
+            .filter(|t| self.ours(container_labels(t)) && on_a_node(t))
+            .filter(|t| !t.service_id.as_ref().is_some_and(|s| live.contains(s)))
+            .filter_map(|t| {
+                let service = container_labels(&t)?.get(LABEL_SERVICE)?.clone();
+                let node = t.node_id?;
+                let container = t.status?.container_status?.container_id?;
+                (!container.is_empty()).then(|| Leftover {
+                    service,
+                    worker: hostnames.get(&node).cloned().unwrap_or(node),
+                    container,
+                })
+            })
+            .collect())
     }
 
     async fn ready_nodes(&self) -> Result<HashSet<String>, BackendError> {
