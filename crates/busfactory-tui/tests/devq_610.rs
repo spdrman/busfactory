@@ -57,6 +57,7 @@ fn job(
             peak_memory_bytes: None,
             cpu_usec: None,
             freed_bytes: None,
+            leftover_note: None,
         },
         request,
         principal: "local".into(),
