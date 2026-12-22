@@ -36,6 +36,7 @@ fn config(dir: &std::path::Path) -> DevqConfig {
         Image {
             reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
             platform: Default::default(),
+            toolchains: Vec::new(),
         },
     );
     config
