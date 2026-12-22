@@ -172,7 +172,10 @@ impl PoolExecutor {
     }
 
     async fn hook(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
-        let script = hook_script(manager.ssh.as_deref().unwrap_or("localhost"), &node.name);
+        let reach = manager.ssh.as_deref().or(manager.address.as_deref()).ok_or_else(|| {
+            format!("{} has neither an ssh target nor an address, so the benchmark hook on {} could not reach it", manager.name, node.name)
+        })?;
+        let script = hook_script(reach, &node.name)?;
         let path = plain_path("hook path", &self.hook_path)?;
         let command = format!("sh -c 'umask 077; mkdir -p \"$(dirname {path})\" && cat > {path} && chmod 700 {path}'");
         self.shell.run_with_input(node, &command, &script).await.map(drop)

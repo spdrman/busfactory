@@ -121,6 +121,10 @@ async fn a_fresh_node_joins_gets_a_guard_proves_itself_and_only_then_is_labelled
     assert!(at("devq-proof-mars") < at("--label-add devq.enabled=true n7"));
     assert_eq!(commands.last().unwrap(), "higara: docker node update --label-add devq.enabled=true n7");
     assert!(commands.iter().any(|c| c.starts_with("higara: docker service rm devq-proof-mars")));
+    let proof = commands.iter().find(|c| c.contains("service create") && c.contains("devq-proof-mars")).unwrap();
+    assert!(proof.contains("--mode replicated-job"), "{proof}");
+    assert!(proof.contains("--detach=false"), "{proof}");
+    assert!(proof.contains("--constraint node.hostname==mars"), "{proof}");
 }
 
 #[tokio::test]

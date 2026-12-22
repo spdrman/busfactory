@@ -27,6 +27,7 @@ fn report(name: &str, arch: Arch, swarm: SwarmRole) -> HostReport {
         runtime: Some(Runtime::Native),
         swarm: Some(swarm),
         ports: Vec::new(),
+        spec: None,
     }
 }
 
@@ -253,6 +254,27 @@ async fn the_benchmark_hook_lands_on_the_benchmark_host_only_and_names_the_manag
     assert_eq!(hooks[0].0, "mercury");
     assert!(hooks[0].2.contains("manager='higara'"));
     assert!(hooks[0].2.contains("docker node inspect mercury"));
+}
+
+#[tokio::test]
+async fn a_manager_without_an_ssh_target_is_reached_by_its_address_and_without_either_the_hook_step_fails() {
+    let mut rig = rig(None);
+    for (spec, _) in rig.executor.hosts.iter_mut().filter(|(s, _)| s.name == "higara") {
+        spec.ssh = None;
+        spec.address = Some("10.0.0.1".into());
+    }
+    let plan = plan(&reports(), &defaults()).unwrap();
+    let hook = plan.steps.iter().find(|s| s.id.starts_with("hook:")).unwrap();
+    rig.executor.execute(hook).await.unwrap();
+    let hooks: Vec<_> = rig.lab.inputs.lock().unwrap().iter().filter(|(_, c, _)| c.contains("devq-bench-hook.sh")).cloned().collect();
+    assert!(hooks[0].2.contains("manager='10.0.0.1'"), "{}", hooks[0].2);
+
+    for (spec, _) in rig.executor.hosts.iter_mut().filter(|(s, _)| s.name == "higara") {
+        spec.address = None;
+    }
+    let why = rig.executor.execute(hook).await.unwrap_err();
+    assert!(why.contains("neither an ssh target nor an address"), "{why}");
+    assert_eq!(rig.lab.inputs.lock().unwrap().iter().filter(|(_, c, _)| c.contains("devq-bench-hook.sh")).count(), 1);
 }
 
 #[tokio::test]

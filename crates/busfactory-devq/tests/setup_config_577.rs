@@ -49,6 +49,7 @@ fn reports() -> Vec<HostReport> {
     vec![
         report("higara", "rom@higara", Arch::Amd64, SwarmRole::Manager),
         report("mars", "rom@mars", Arch::Amd64, SwarmRole::Inactive),
+        report("mercury", "rom@mercury", Arch::Arm64, SwarmRole::Inactive),
     ]
 }
 
@@ -109,14 +110,17 @@ async fn apply_reaches_each_host_by_the_ssh_target_the_caller_gave_and_stops_in_
     let seen = shell.seen.lock().unwrap().clone();
     assert!(!seen.is_empty());
     assert!(seen.iter().all(|(_, ssh)| ssh.as_deref() == Some("rom@higara")), "{seen:?}");
+    assert!(!seen.iter().any(|(_, ssh)| ssh.as_deref() == Some("higara")), "{seen:?}");
 }
 
 #[tokio::test]
-async fn verify_without_a_coordinator_says_so_instead_of_claiming_success() {
+async fn verify_against_a_pool_that_is_not_there_fails_and_rolls_the_config_back() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("setup.toml"), SETTINGS).unwrap();
+    let own = format!("{SETTINGS}busfactory_config = \"{}\"\n", dir.path().join("busfactory.toml").display());
+    std::fs::write(dir.path().join("setup.toml"), own).unwrap();
     let setup = configured(&dir, Arc::new(Recording::default())).unwrap();
     let answer = setup.verify().await;
     assert_eq!(answer["ok"], false, "{answer}");
-    assert!(answer["why"].as_str().unwrap().contains("no coordinator in this test"), "{answer}");
+    assert_eq!(answer["rolled_back"], true, "{answer}");
+    assert!(answer["why"].as_str().unwrap().contains("doctor --devq failed"), "{answer}");
 }

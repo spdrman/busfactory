@@ -1,5 +1,3 @@
-//! #577 on a real Swarm: the guided setup from a host list to a pool that ran one job per node, against
-//! two bare Docker nodes reached over ssh. Only runs inside the devq lab, see tools/devq-lab/setup-577.sh.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;

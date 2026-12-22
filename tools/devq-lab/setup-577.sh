@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# #577 acceptance: the guided setup, from a host list to a pool that ran one job per node, on the lab.
-# The two lab nodes are made bare (no Swarm, nothing installed) and reached over ssh like real hosts. A runner
-# container on the lab network runs tests/lab_setup_577.rs, which probes them, plans, applies and verifies
-# through the same PoolSetup the devq_setup_* MCP tools use.
-# Needs the binaries in a Docker volume (DEVQ_LAB_OUT_VOLUME, directory lab-out: busfactory, devq-runner and the
-# lab_setup_577 test binary, all linux arm64 built on bookworm). Needs DEVQ_LAB_PRIVILEGED_OK=1. Env: see lib.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
 export DEVQ_LAB_ID=${DEVQ_LAB_ID:-k11}
