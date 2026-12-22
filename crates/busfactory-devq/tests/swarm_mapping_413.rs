@@ -446,6 +446,7 @@ async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
         Image {
             reference: spec().image,
             platform: Platform::default(),
+            toolchains: Vec::new(),
         },
     );
     let backend = SwarmBackend::new(Some(address.to_string()), "local", "devq.enabled=true");
