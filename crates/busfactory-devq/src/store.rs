@@ -396,6 +396,16 @@ pub fn keep_intent(db: &Connection, attempt: &str, intent: &str) -> Result<(), D
     .map_err(internal)
 }
 
+pub fn note_doubtful(db: &Connection, attempt: &str, node: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET intent = intent || '|doubtful:' || ?2
+         WHERE id = ?1 AND intent IS NOT NULL AND instr(intent, '|') = 0",
+        params![attempt, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn set_cooling(db: &Connection, worker: &str, until_ms: u64) -> Result<(), DevqError> {
     db.execute(
         "INSERT INTO cooling (worker, until_ms) VALUES (?1, ?2)

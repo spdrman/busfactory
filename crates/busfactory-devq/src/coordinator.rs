@@ -441,10 +441,6 @@ impl Coordinator {
             .map_err(internal)?;
         let current: JobState = state.parse()?;
         let moves = current.can_become(next);
-        if moves && next.is_terminal() {
-            db.execute("UPDATE attempts SET intent = NULL WHERE id = ?1", [&id])
-                .map_err(internal)?;
-        }
         // A new reason or worker for the same state is still worth journalling.
         let news = change.reason.is_some_and(|r| reason.as_deref() != Some(r))
             || change.worker.is_some_and(|w| worker.as_deref() != Some(w));
@@ -462,7 +458,8 @@ impl Coordinator {
         db.execute(
             "UPDATE attempts SET state = ?2, reason = ?3, worker_id = COALESCE(?4, worker_id),
                  updated_ms = ?5, started_ms = COALESCE(started_ms, ?6),
-                 finished_ms = COALESCE(finished_ms, ?7), outcome = COALESCE(?8, outcome)
+                 finished_ms = COALESCE(finished_ms, ?7), outcome = COALESCE(?8, outcome),
+                 intent = CASE WHEN ?9 THEN NULL ELSE intent END
              WHERE id = ?1",
             params![
                 id,
@@ -472,7 +469,8 @@ impl Coordinator {
                 now,
                 started,
                 finished,
-                outcome
+                outcome,
+                moves && next.is_terminal()
             ],
         )
         .map_err(internal)?;
@@ -1626,8 +1624,13 @@ impl Coordinator {
         if let Err(e) = self.keep_output(attempt, name).await {
             tracing::warn!(service = %name, error = %e, "stopping without its output");
         }
-        self.remove(name).await.map_err(backend_error)?;
         let worker = self.worker_of(attempt);
+        if let Err(e) = self.remove(name).await {
+            if let (BackendErrorKind::Ambiguous, Some(node)) = (e.kind, &worker) {
+                store::note_doubtful(&lock(&self.db), &attempt.to_string(), node)?;
+            }
+            return Err(backend_error(e));
+        }
         self.clean_after(name, attempt, worker.as_deref()).await;
         if let Some(report) = store::report(&lock(&self.db), &attempt.to_string())? {
             outcome.command_exit_code = report.command_exit_code;
@@ -1941,8 +1944,22 @@ impl Coordinator {
         }
 
         let intent = store::intent(&lock(&self.db), &attempt.to_string())?;
+        let (intent, doubtful) = match intent.as_deref().map(|i| i.split_once('|')) {
+            Some(Some((base, node))) => (Some(base), node.strip_prefix("doubtful:")),
+            Some(None) => (intent.as_deref(), None),
+            None => (None, None),
+        };
+        let unanswered = doubtful.is_some_and(|node| {
+            workers
+                .iter()
+                .find(|w| w.id == node)
+                .is_none_or(|w| w.availability != Availability::Ready)
+        });
+        if !finished && unanswered {
+            return Ok(());
+        }
         if !finished {
-            match intent.as_deref() {
+            match intent {
                 Some("requeue") => return self.restart_unstarted(job, &name).await,
                 Some("expire") => return self.give_up_starting(&name, attempt).await,
                 Some("stop:timed_out") if state != JobState::CancelRequested => {
