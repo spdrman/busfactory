@@ -67,6 +67,7 @@ pub fn dir_name(created_ms: u64) -> String {
 
 pub fn take(
     state_dir: &Path,
+    blob_dir: &Path,
     target: &Path,
     pool: &str,
     now_ms: u64,
@@ -101,15 +102,30 @@ pub fn take(
     {
         let digest = digest.map_err(|e| io("journal", e))?;
         copy_in(
-            state_dir,
+            blob_dir,
             target,
             &format!("snapshots/{digest}.json"),
             &mut files,
         )?;
         copy_in(
-            state_dir,
+            blob_dir,
             target,
             &format!("snapshots/{digest}.tar.zst"),
+            &mut files,
+        )?;
+    }
+    let mut attempts = source
+        .prepare("SELECT id FROM attempts")
+        .map_err(|e| io("journal", e))?;
+    for attempt in attempts
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| io("journal", e))?
+    {
+        let attempt = attempt.map_err(|e| io("journal", e))?;
+        copy_in(
+            blob_dir,
+            target,
+            &format!("logs/{attempt}.jsonl"),
             &mut files,
         )?;
     }
@@ -122,7 +138,7 @@ pub fn take(
     {
         let (attempt, digest) = row.map_err(|e| io("journal", e))?;
         copy_in(
-            state_dir,
+            blob_dir,
             target,
             &format!("artifacts/{attempt}/{digest}"),
             &mut files,
@@ -412,6 +428,7 @@ pub struct CycleReport {
 
 pub fn cycle(
     state_dir: &Path,
+    blob_dir: &Path,
     settings: &Backup,
     pool: &str,
     now_ms: u64,
@@ -420,7 +437,7 @@ pub fn cycle(
     std::fs::create_dir_all(&settings.to).map_err(|e| io("backup directory", e))?;
     let name = dir_name(now_ms);
     let backup = settings.to.join(&name);
-    take(state_dir, &backup, pool, now_ms)?;
+    take(state_dir, blob_dir, &backup, pool, now_ms)?;
     let pruned = prune(&settings.to, settings.keep)?;
     let due = status(&settings.to)
         .last_drill_ms
@@ -623,7 +640,7 @@ mod tests {
         let live = root.path().join("state");
         let db = state(&live);
         let target = root.path().join("copies").join(dir_name(5_000));
-        let manifest = take(&live, &target, POOL, 5_000).unwrap();
+        let manifest = take(&live, &live, &target, POOL, 5_000).unwrap();
         drop(db);
         assert_eq!(manifest.job_count, 3);
         assert_eq!(manifest.pool, POOL);
@@ -647,7 +664,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(7_000));
-        let manifest = take(&live, &target, POOL, 7_000).unwrap();
+        let manifest = take(&live, &live, &target, POOL, 7_000).unwrap();
         let scratch = root.path().join("scratch");
         let report = drill(&target, &scratch).unwrap();
         assert_eq!(report.job_count, 3);
@@ -661,7 +678,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(9_000));
-        take(&live, &target, POOL, 9_000).unwrap();
+        take(&live, &live, &target, POOL, 9_000).unwrap();
         std::fs::write(target.join("runner.key"), b"secret kez").unwrap();
         let err = drill(&target, &root.path().join("scratch")).unwrap_err();
         assert!(err.message.contains("runner.key"), "{}", err.message);
@@ -673,13 +690,13 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(11_000));
-        take(&live, &target, POOL, 11_000).unwrap();
+        take(&live, &live, &target, POOL, 11_000).unwrap();
         std::fs::remove_file(target.join("tokens.json")).unwrap();
         let err = drill(&target, &root.path().join("scratch-a")).unwrap_err();
         assert!(err.message.contains("tokens.json"), "{}", err.message);
 
         let other = root.path().join("copies").join(dir_name(12_000));
-        take(&live, &other, POOL, 12_000).unwrap();
+        take(&live, &live, &other, POOL, 12_000).unwrap();
         let journal = other.join("journal.sqlite");
         let mut bytes = std::fs::read(&journal).unwrap();
         bytes.truncate(bytes.len() / 2);
@@ -693,7 +710,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(13_000));
-        let mut manifest = take(&live, &target, POOL, 13_000).unwrap();
+        let mut manifest = take(&live, &live, &target, POOL, 13_000).unwrap();
         manifest.job_count = 99;
         std::fs::write(
             target.join("manifest.json"),
@@ -763,7 +780,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(20_000));
-        take(&live, &target, POOL, 20_000).unwrap();
+        take(&live, &live, &target, POOL, 20_000).unwrap();
 
         let fresh = root.path().join("fresh");
         let report = restore(&target, &fresh).unwrap();
@@ -787,7 +804,7 @@ mod tests {
         let live = root.path().join("state");
         let _db = state(&live);
         let target = root.path().join("copies").join(dir_name(21_000));
-        take(&live, &target, POOL, 21_000).unwrap();
+        take(&live, &live, &target, POOL, 21_000).unwrap();
         std::fs::write(target.join("runner.key"), b"tampered").unwrap();
         let fresh = root.path().join("fresh");
         std::fs::create_dir_all(&fresh).unwrap();
@@ -862,17 +879,17 @@ mod tests {
         let _db = state(&live);
         let to = root.path().join("copies");
         let s = settings(&to);
-        let first = cycle(&live, &s, POOL, 1_000, &quiet).unwrap();
+        let first = cycle(&live, &live, &s, POOL, 1_000, &quiet).unwrap();
         assert_eq!(first.backup, dir_name(1_000));
         assert_eq!(first.drilled, Some(true));
-        cycle(&live, &s, POOL, 1_000 + 900_000, &quiet).unwrap();
-        let third = cycle(&live, &s, POOL, 1_000 + 1_800_000, &quiet).unwrap();
+        cycle(&live, &live, &s, POOL, 1_000 + 900_000, &quiet).unwrap();
+        let third = cycle(&live, &live, &s, POOL, 1_000 + 1_800_000, &quiet).unwrap();
         assert_eq!(third.pruned, [dir_name(1_000)]);
         assert_eq!(third.drilled, None);
         let st = status(&to);
         assert_eq!(st.last_backup_ms, Some(1_000 + 1_800_000));
         assert_eq!(st.last_passing_drill_ms, Some(1_000));
-        let daily = cycle(&live, &s, POOL, 1_000 + 86_400_000 + 1, &quiet).unwrap();
+        let daily = cycle(&live, &live, &s, POOL, 1_000 + 86_400_000 + 1, &quiet).unwrap();
         assert_eq!(daily.drilled, Some(true));
     }
 
@@ -887,7 +904,7 @@ mod tests {
             assert!(args.contains(&"busfactory-devq:1".to_string()));
             Err("the drill said no".into())
         };
-        let report = cycle(&live, &s, POOL, 2_000, &failing).unwrap();
+        let report = cycle(&live, &live, &s, POOL, 2_000, &failing).unwrap();
         assert_eq!(report.drilled, Some(false));
         let st = status(&s.to);
         assert_eq!(st.last_drill_ok, Some(false));
