@@ -199,4 +199,8 @@ pub trait Backend: Send + Sync {
 
     /// Stops and deletes. Removing a service that is not there succeeds.
     async fn remove(&self, name: &str) -> Result<(), BackendError>;
+
+    fn calls(&self) -> u64 {
+        0
+    }
 }

@@ -30,6 +30,7 @@ struct State {
     stuck: Vec<String>,
     removals: usize,
     stalled: bool,
+    calls: u64,
 }
 
 struct Service {
@@ -137,7 +138,8 @@ impl FakeBackend {
     }
 
     fn up(&self) -> Result<MutexGuard<'_, State>, BackendError> {
-        let state = self.lock();
+        let mut state = self.lock();
+        state.calls += 1;
         if state.unavailable {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
@@ -177,6 +179,10 @@ impl FakeBackend {
 
     pub fn unstick_removal(&self, name: &str) {
         self.lock().stuck.retain(|n| n != name);
+    }
+
+    pub fn api_calls(&self) -> u64 {
+        self.lock().calls
     }
 
     pub fn removals(&self) -> usize {
@@ -329,6 +335,10 @@ impl Backend for FakeBackend {
             .take_while(|c| left.checked_sub(c.data.len()).map(|n| left = n).is_some())
             .cloned()
             .collect())
+    }
+
+    fn calls(&self) -> u64 {
+        self.api_calls()
     }
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
