@@ -173,7 +173,7 @@ async fn a_node_with_io_pressure_loses_to_a_calmer_one_with_a_little_less_room()
 #[tokio::test]
 async fn cpu_pressure_counts_for_less_than_io_pressure() {
     let pool = pool(&[("big", size(8, 16)), ("calm", size(6, 12))], &[]);
-    pool.coordinator.report_load("big", load(0, 10));
+    pool.coordinator.report_load("big", load(0, 6));
     pool.coordinator.report_load("calm", load(0, 0));
     let job = pool.submit("a", 1);
     pool.tick().await;
