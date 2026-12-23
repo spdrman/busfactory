@@ -132,7 +132,7 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
 fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
     busfactory_devq_core::pool_watch::silent_nodes(workers)
         .into_iter()
-        .map(|why| check("load report", Verdict::Warn, why))
+        .map(|why| check("load report", Verdict::Fail, why))
         .collect()
 }
 
