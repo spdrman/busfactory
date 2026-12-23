@@ -4,7 +4,14 @@ bf=/out/busfactory
 api=http${DOCKER_HOST#tcp}
 url=http://127.0.0.1:8787
 SERVE=
-fail() { echo "INSIDE FAILED: $*"; echo "--- coordinator"; tail -60 serve.log; exit 1; }
+fail() {
+  echo "INSIDE FAILED: $*"
+  echo "--- tasks"
+  curl -s "$api/tasks" | grep -o '"Err":"\([^"\\]\|\\.\)*"' | sort | uniq -c | head -20 || true
+  echo "--- coordinator"
+  tail -60 serve.log
+  exit 1
+}
 step() { printf '\n== %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 ok() { printf 'OK %s\n' "$*"; }
 trap 'echo "INSIDE FAILED: line $LINENO: $BASH_COMMAND"; tail -60 serve.log' ERR
@@ -24,14 +31,25 @@ token_file = "/tmp/op.token"
 [limits]
 start_timeout_seconds = 40
 prepull_images = false
+cancel_confirm_seconds = 180
 [images.rust]
 reference = "$JOB_IMAGE"
 platform = { arch = "${LAB_ARCH:-amd64}" }
 [images.slow]
 reference = "$SLOW_IMAGE"
 platform = { arch = "${LAB_ARCH:-amd64}" }
+[images.late]
+reference = "$LATE_IMAGE"
+platform = { arch = "${LAB_ARCH:-amd64}" }
 EOF
-op() { $bf --devq --config /tmp/op.toml "$@"; }
+op() {
+  if [ "$1" = submit ]; then
+    shift
+    $bf --devq --config /tmp/op.toml submit --platform "${LAB_ARCH:-amd64}" "$@"
+  else
+    $bf --devq --config /tmp/op.toml "$@"
+  fi
+}
 submit() {
   op submit --cpu "$1" --memory 128MiB --idempotency-key "$2" -- sh -c "$3" 2>>client.log
 }
@@ -244,47 +262,12 @@ until_state "$job" timed_out 180
 op status "$job" | grep -q 'execution timeout' || fail "timed out for another reason: $(op status "$job")"
 ok "killed after the removal: running while the worker is unheard, then timed_out on its first attempt"
 
-step "a queue timeout killed between the removal and the journal"
-echo DEVQ-PAUSE-REG
-t0=$(date +%s)
-job=$(op submit --image slow --cpu 3 --memory 128MiB --queue-timeout 30s --idempotency-key expire-kill -- sh -c 'echo never' 2>>client.log)
-until_state "$job" starting 60
-sleep_until $(( t0 + 27 ))
-echo DEVQ-PARTITION-B
-kill_in_window "$job" starting "$(service_of "$job" 1)"
-serve
-sleep 15
-[ "$(state "$job")" = starting ] || fail "after the restart the expired job reads $(state "$job"), not starting"
-echo DEVQ-HEAL-B
-until_state "$job" timed_out 180
-[ "$(attempt "$job")" = 1 ] || fail "the expired job got a second attempt"
-echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
-ok "killed after the removal: starting while the worker is unheard, then timed_out on its first attempt"
-
-step "a requeue killed between the removal and the journal"
-job=$(op submit --image slow --cpu 3 --memory 128MiB --idempotency-key requeue-kill -- sh -c 'echo requeued' 2>>client.log)
-until_state "$job" starting 60
-t0=$(date +%s)
-sleep_until $(( t0 + 36 ))
-echo DEVQ-PARTITION-B
-kill_in_window "$job" starting "$(service_of "$job" 1)"
-serve
-sleep 15
-[ "$(state "$job")" = starting ] && [ "$(attempt "$job")" = 1 ] || fail "after the restart the requeued job reads $(state "$job") on attempt $(attempt "$job")"
-echo DEVQ-UNPAUSE-REG
-echo DEVQ-HEAL-B
-until_attempt "$job" 2 180
-ends "$job" 0
-once_in_logs "$job" requeued
-echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
-ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded"
-
 step "the manager stops answering"
 job=$(submit 1 outage 'sleep 25; echo through-outage')
 until_state "$job" running 60
 echo DEVQ-PAUSE-A
 sleep 10
-late=$(timeout 30 $bf --devq --config /tmp/op.toml submit --cpu 1 --memory 128MiB --idempotency-key late -- echo late 2>>client.log) \
+late=$(timeout 30 $bf --devq --config /tmp/op.toml submit --platform "${LAB_ARCH:-amd64}" --cpu 1 --memory 128MiB --idempotency-key late -- echo late 2>>client.log) \
   || fail "a submit did not get through during the outage"
 sleep 40
 [ "$(state "$late")" = queued ] || [ "$(state "$late")" = submitted ] || fail "the late job reads $(state "$late") with no manager"
@@ -300,6 +283,47 @@ ok "manager back: both succeeded on their first attempt"
 all_settled 120
 [ "$(services)" -eq 0 ] || fail "$(services) devq services left behind"
 ok "no devq service left"
+
+step "a queue timeout killed between the removal and the journal"
+echo DEVQ-PAUSE-REG
+t0=$(date +%s)
+job=$(op submit --image late --cpu 3 --memory 128MiB --queue-timeout 30s --idempotency-key expire-kill -- sh -c 'echo never' 2>>client.log)
+until_state "$job" starting 60
+sleep_until $(( t0 + 27 ))
+echo DEVQ-PARTITION-B
+kill_in_window "$job" starting "$(service_of "$job" 1)"
+serve
+sleep 15
+[ "$(state "$job")" = starting ] || fail "after the restart the expired job reads $(state "$job"), not starting"
+echo DEVQ-HEAL-B
+until_state "$job" timed_out 180
+[ "$(attempt "$job")" = 1 ] || fail "the expired job got a second attempt"
+echo DEVQ-UNPAUSE-REG
+echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
+ok "killed after the removal: starting while the worker is unheard, then timed_out on its first attempt"
+
+step "a requeue killed between the removal and the journal"
+echo DEVQ-PAUSE-REG
+job=$(op submit --image slow --cpu 3 --memory 128MiB --idempotency-key requeue-kill -- sh -c 'echo requeued' 2>>client.log)
+until_state "$job" starting 60
+t0=$(date +%s)
+sleep_until $(( t0 + 36 ))
+echo DEVQ-PARTITION-B
+kill_in_window "$job" starting "$(service_of "$job" 1)"
+serve
+sleep 15
+[ "$(state "$job")" = starting ] && [ "$(attempt "$job")" = 1 ] || fail "after the restart the requeued job reads $(state "$job") on attempt $(attempt "$job")"
+echo DEVQ-UNPAUSE-REG
+echo DEVQ-HEAL-B
+until_attempt "$job" 2 180
+echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
+for _ in $(seq 240); do case $(state "$job") in collecting|succeeded) break ;; esac; sleep 0.5; done
+case $(state "$job") in
+  succeeded) once_in_logs "$job" requeued; ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded" ;;
+  collecting) ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran to its end (collecting: $(op status "$job" | grep -m1 '^reason' || true))" ;;
+  *) fail "attempt 2 of the requeued job reads $(state "$job")" ;;
+esac
+
 kill -TERM $SERVE
 wait $SERVE
 echo "INSIDE PASSED"

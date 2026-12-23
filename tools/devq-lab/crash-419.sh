@@ -51,12 +51,11 @@ judge() {
   [ $bad = 0 ] && echo "OUTER PASSED every attempt started once, no node over its CPUs, the foreign service is there"
 }
 
-plant_slow_image() {
-  na run --name "bf-lab-$LAB_ID-slow" "$JOB_IMAGE" true >/dev/null
-  na commit "bf-lab-$LAB_ID-slow" "$REG_ADDR/devq-lab/slow:1" >/dev/null
-  na rm "bf-lab-$LAB_ID-slow" >/dev/null
-  na push -q "$REG_ADDR/devq-lab/slow:1" >/dev/null
-  na image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REG_ADDR/devq-lab/slow:1" | tr -d '\r' | grep "^$REG_ADDR/devq-lab/slow@" | head -1
+plant_unpulled_image() {
+  na run --name "bf-lab-$LAB_ID-$1" "$JOB_IMAGE" sh -c "echo $1 >/planted" >/dev/null
+  na commit "bf-lab-$LAB_ID-$1" "$REG_ADDR/devq-lab/$1:1" >/dev/null
+  na rm "bf-lab-$LAB_ID-$1" >/dev/null
+  printf '%s/devq-lab/%s@%s\n' "$REG_ADDR" "$1" "$(na push "$REG_ADDR/devq-lab/$1:1" | tr -d '\r' | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p' | tail -1)"
 }
 
 build() {
@@ -77,16 +76,17 @@ main() {
   build
   trap cleanup EXIT
   ./up.sh
-  local image slow; image=$(cat "$JOB_IMAGE_FILE")
+  local image slow late; image=$(cat "$JOB_IMAGE_FILE")
   JOB_IMAGE=$image
   plant_foreign
-  slow=$(plant_slow_image)
-  say "an image no node holds yet: $slow"
+  slow=$(plant_unpulled_image slow)
+  late=$(plant_unpulled_image late)
+  say "images no node holds yet: $slow $late"
   watch_node a "$NODE_A"
   watch_node b "$NODE_B"
   dk run --rm --name "$RUNNER" --platform "$PLATFORM" --network "container:$NODE_A" \
       --memory 1g --memory-swap 1g --cpus 1 -v "$BIN_VOLUME:/out:ro" \
-      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$image" -e SLOW_IMAGE="$slow" -e LAB_ARCH="$(arch_of "$PLATFORM")" \
+      -e DOCKER_HOST=tcp://127.0.0.1:2375 -e JOB_IMAGE="$image" -e SLOW_IMAGE="$slow" -e LATE_IMAGE="$late" -e LAB_ARCH="$(arch_of "$PLATFORM")" \
       "$RUST_IMAGE" timeout 2400 bash -c "$(cat ./crash-419-inside.sh)" </dev/null 2>&1 \
     | while IFS= read -r line; do
         printf '%s\n' "$line"
