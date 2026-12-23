@@ -22,6 +22,7 @@ struct Engine {
     volumes: Mutex<Vec<String>>,
     removed: Mutex<Vec<String>>,
     failing: AtomicBool,
+    unlistable: AtomicBool,
 }
 
 #[async_trait]
@@ -56,6 +57,9 @@ impl NodeDocker for Engine {
     }
 
     async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        if self.unlistable.load(Ordering::SeqCst) {
+            return Err("engine unreachable".into());
+        }
         Ok(self
             .volumes
             .lock()
@@ -737,4 +741,73 @@ async fn the_forge_is_asked_no_more_often_than_its_interval_697() {
     rig.clock.advance(100_000);
     rig.tick().await;
     assert!(forge.asked.lock().unwrap().len() > first);
+}
+
+async fn with_a_dead_second_node() -> (Rig, Arc<Engine>, Arc<Engine>) {
+    let (rig, engine) = destroy_rig(|config| {
+        config
+            .pool
+            .node_engines
+            .insert("w2".into(), "tcp://127.0.0.1:1".into());
+    })
+    .await;
+    held(&rig, &engine, "one").await;
+    let dead = Arc::new(Engine::default());
+    dead.unlistable.store(true, Ordering::SeqCst);
+    let mut nodes = BTreeMap::new();
+    nodes.insert("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>);
+    nodes.insert("w2".to_string(), dead.clone() as Arc<dyn NodeDocker>);
+    rig.coordinator.set_janitor(Janitor {
+        nodes,
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            pool_repos: Vec::new(),
+        },
+    });
+    (rig, engine, dead)
+}
+
+#[tokio::test]
+async fn forgetting_a_node_that_is_down_lets_a_destroy_finish_without_listing_it_707() {
+    let (rig, engine, _dead) = with_a_dead_second_node().await;
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    assert_eq!(rows(&rig).0, 1);
+    assert!(audit_of(&rig, "cache_destroyed").is_empty());
+    let forget = CacheDrop {
+        forget_node: Some("w2".into()),
+        ..CacheDrop::default()
+    };
+    rig.coordinator
+        .cache_drop(&person("root", true), &forget)
+        .await
+        .unwrap();
+    rig.tick().await;
+    assert_eq!(rows(&rig), (0, 0));
+    assert_eq!(audit_of(&rig, "cache_destroyed").len(), 1);
+}
+
+#[tokio::test]
+async fn a_node_that_stays_down_past_the_grace_ends_the_destroy_with_an_unverified_audit_707() {
+    let (rig, engine, _dead) = with_a_dead_second_node().await;
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    rig.clock.advance(60_000);
+    rig.tick().await;
+    assert_eq!(rows(&rig).0, 1, "still inside the grace");
+    assert!(audit_of(&rig, "cache_destroy_unverified").is_empty());
+    rig.clock.advance(11 * 60_000);
+    rig.tick().await;
+    assert_eq!(rows(&rig), (0, 0));
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    let unverified = audit_of(&rig, "cache_destroy_unverified");
+    assert_eq!(unverified.len(), 1, "{unverified:?}");
+    assert_eq!(unverified[0]["detail"]["nodes"][0], "w2");
+    assert_eq!(audit_of(&rig, "cache_destroyed").len(), 1);
 }
