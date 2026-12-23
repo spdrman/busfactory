@@ -217,7 +217,7 @@ pub enum Action {
         interval: u64,
         #[arg(long, help = "Report once and exit")]
         once: bool,
-        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees")]
+        #[arg(long, value_name = "IMAGE", help = "An image on this node with nvidia-smi: also ask it which cards the node still sees. Use the image of the gpu-amd64 alias, so the probe and the jobs run the same one")]
         gpu_image: Option<String>,
         #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
         gpu_expect: u32,

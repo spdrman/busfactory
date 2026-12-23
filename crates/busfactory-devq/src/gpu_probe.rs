@@ -18,6 +18,10 @@ pub struct DockerCards {
     pub image: String,
 }
 
+pub fn is_timeout(error: &str) -> bool {
+    error.contains("no answer in") || error.contains("Timeout error")
+}
+
 fn first_line(said: &str) -> &str {
     said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no output")
 }

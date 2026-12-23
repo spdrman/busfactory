@@ -801,6 +801,7 @@ pub async fn probe(
     cards: Option<(&dyn crate::gpu_probe::CardQuery, u32)>,
 ) -> Result<u8, DevqError> {
     let mut pending = None;
+    let mut timed_out_before = false;
     loop {
         let Some(load) = read_load(proc_root) else {
             if once {
@@ -834,8 +835,11 @@ pub async fn probe(
                 () = &mut wake => break,
                 answer = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
                     pending = None;
+                    let timed_out = answer.as_ref().is_err_and(|e| crate::gpu_probe::is_timeout(e));
+                    let hold = timed_out && !timed_out_before;
+                    timed_out_before = timed_out;
                     let gpu = GpuProbe::from_query(answer, expected);
-                    if let Some(load) = read_load(proc_root) {
+                    if let (false, Some(load)) = (hold, read_load(proc_root)) {
                         if let Err(e) = client.report_load(node, &load, Some(gpu)).await {
                             eprintln!("devq probe: {}", plain(&e.message));
                         }

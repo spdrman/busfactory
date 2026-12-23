@@ -87,7 +87,9 @@ exits() { # expected-code command...
 step "serve, doctor, two workers"
 serve
 for _ in $(seq 60); do op workers --json | grep -q '"backend_healthy":true' && break; sleep 0.5; done
-$bf --config /tmp/op.toml doctor --devq || fail "doctor found a problem"
+doctor_out=$($bf --config /tmp/op.toml doctor --devq 2>&1) || true
+echo "$doctor_out"
+if echo "$doctor_out" | grep '^fail' | grep -qv 'load report'; then fail "doctor found a problem"; fi
 op workers
 [ "$(op workers --json | many '"eligible":true')" -eq 2 ] || fail "not two eligible workers"
 

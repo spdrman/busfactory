@@ -40,9 +40,31 @@ The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` 
 
 `gpu-amd64` is the image for jobs that ask for `--gpus`. `docker/devq-gpu/Dockerfile` builds it on top of the `devq-rust` image you already have (the base is the `BASE` build argument, so nothing new is pulled): it adds the Vulkan loader and `vulkaninfo`, a `nvidia_icd.json` that points the loader at the driver the runtime injects, and `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics` so the runtime injects the graphics libraries and not only the compute ones. It is amd64 only, since the card is. It is opt-in: it is not in the shipped pool defaults, because then every setup with an amd64 host would build it. Copy `docker/devq-gpu/pool.toml` into your user or project pool defaults to add it. The image does not set `NVIDIA_VISIBLE_DEVICES`, so a job without `--gpus` sees no card and Swarm's `swarm-resource` setting stays what hands cards out.
 
-Build it natively on an amd64 host, from the repository root: `docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:1 -t 192.168.0.10:5000/devq-gpu:1 .` (the base also defaults to that reference, since setup passes none; change both if your devq-rust image has another tag). Then push it to the registry, approve it by digest in the pool config like the others, and hand the same reference to the probe as `--gpu-image`, so the probe and the jobs run one image.
+Build it natively on an amd64 host, from the repository root: `docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:2 -t 192.168.0.10:5000/devq-gpu:3 .` (the base also defaults to that reference, since setup passes none; change both if your devq-rust image has another tag). Then push it to the registry, approve it by digest in the pool config like the others, and hand the same reference to the probe as `--gpu-image`, so the probe and the jobs run one image.
 
-Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list should show the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. On MARS the image is built, pushed and pinned as `gpu-amd64`, and `vulkaninfo --summary` through the pool lists the card as a discrete NVIDIA GPU (job `01a2a16f-7f52-7168-ba35-b50b61613bc3`). An earlier build of the image failed with `Could not get 'vkCreateInstance' via 'vk_icdGetInstanceProcAddr' for ICD libGLX_nvidia.so.0`, so the ICD file matters. The two planviewer tests have not been run through it.
+Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list shows the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. On MARS `gpu-amd64` is `devq-gpu:3`, `devq-gpu@sha256:dd2881207fea563a68c80824bae4aa372b5780bb0d5a90e384dbc9df3fd67f5b`, built on `devq-rust:2`.
+
+What the driver needs in the image: the Vulkan loader and, because the NVIDIA Vulkan driver loads `libEGL.so.1` while it starts, `libegl1`. Without `libegl1` the loader reports `Could not get 'vkCreateInstance' via 'vk_icdGetInstanceProcAddr' for ICD libGLX_nvidia.so.0` and `ERROR_INCOMPATIBLE_DRIVER`, before any device is opened (`devq-gpu:2`, built from this Dockerfile before it had the package, failed that way; the first hand-built image had it). The ICD file is not what decides it, and `gpu_image_docs_659` checks the Dockerfile installs `libegl1`.
+
+### Run through the pool on `devq-gpu:3`, 2026-12-23
+
+All with `--gpus 1`, through the temporary alias `gpu-next` (since removed):
+
+* `vulkaninfo --summary` (job 01a2a1e0-d03a-72b9-a13e-3ef8391e23ca): `deviceName = NVIDIA GeForce RTX 4060`, `driverName = NVIDIA`.
+* wgpu 24 adapter listing (job 01a2a1e0-e3c3-71e6-947c-9d1b58b63730): `ADAPTER name="NVIDIA GeForce RTX 4060" backend=Vulkan type=DiscreteGpu driver="NVIDIA"`, plus the same card through GL.
+* `issue_2179_atlas_charge` with `WGPU_BACKEND=vulkan` (job 01a2a1e0-f87f-7778-8a20-536df6eaff10): 1 passed.
+* `render_issue_691_fidelity` (job 01a2a1e1-0c14-7406-b8cc-9c67a04ef340, `--features shell`): runs on the card, but `render_issue_691_the_shell_does_not_drift_further_from_the_main_board_captures` fails, 12.00% of the chrome differs (limit 12.5%) and the top band is at 9.81% against its 8.5%.
+
+That last failure is a pixel comparison inside planviewer's test. It renders the egui shell with `egui_kittest` (wgpu), pastes it into `design/derived/ref/main.{light,dark}@1x.png` (the design ingest's pictures of the derived Main board, not a render by any machine) and diffs the chrome pixels. The limits are written in the test: 12.5% overall and per band 8.5% top, 11% left, 13.5% right, 18% bottom, set in #1605 just above the reading of a shell render on x86 (the ignored sibling test records 11.69% light and 11.96% dark). The card's rasteriser reads a little higher, so the top band is over its limit by 1.3 points. It is the limit against a different rasteriser, not a fault in the image or in the baseline pictures, and the 8.5% has to move in planviewer.
+
+What the runs showed about the environment:
+
+* Set `WGPU_BACKEND=vulkan` (`--env WGPU_BACKEND=vulkan`), as planviewer's own gate image does, so the card is picked and not the GL path.
+* `error: XDG_RUNTIME_DIR is invalid or not set in the environment.` is printed during start-up and is harmless.
+* planviewer pins Rust 1.100.0, which `devq-rust:2` does not carry (it has 1.89 and 1.99). The job has network, so `rustup toolchain install 1.100.0 --profile minimal` works, but the job's home is a per-job directory, so the `rustup`/`cargo` proxies fail with "rustup is not installed at '/home/devq/.cargo'". Put the toolchain's own bin directory first instead: `export PATH=$(dirname $(rustup which --toolchain 1.100.0 rustc)):$PATH RUSTUP_TOOLCHAIN=1.100.0`.
+* A cold build of planviewer's two test targets took about 20 seconds (render) and 3 minutes (egui app) on 4 cpus.
+
+The first image, `devq-gpu@sha256:705463c7...` (on `devq-rust:1`), was built by hand on MARS and gave the same results.
 
 ## What ran on MARS
 
@@ -82,7 +104,7 @@ The order to follow:
 3. Same with `--gpu-image` set to an image that is not on the node: the query fails, same result.
 4. Report with `--gpu-expect 1` again: the problem text goes and the job is no longer held for it.
 
-To run it from the guard so it reports on its own, `busfactory --devq guard update <node> --gpu-image <reference> --gpu-expect 1` (see INSTALL.md). The probe asks Docker through its API (no docker CLI in the guard image), so the guard needs root and `/var/run/docker.sock`. A card query that is slow no longer holds the load report back: the loop reports load every interval and sends the card answer on its own when it arrives. A query gets 120 seconds, and the container it made is removed even when it timed out.
+To run it from the guard so it reports on its own, `busfactory --devq guard update <node> --gpu-image <reference> --gpu-expect 1` (see INSTALL.md). The probe asks Docker through its API (no docker CLI in the guard image), so the guard needs root and `/var/run/docker.sock`. A card query that is slow no longer holds the load report back: the loop reports load every interval and sends the card answer on its own when it arrives. A query gets 120 seconds, and the container it made is removed even when it timed out. A single timeout is not reported (the node keeps its last answer until it expires); two in a row are.
 
 ## What is proven
 
@@ -91,6 +113,7 @@ On 2026-12-23, on the real pool (coordinator on HIGARA, card on MARS, an RTX 406
 * 07:55 `--gpu-expect 1` with the gpu-amd64 image: `workers` shows `gpus 0/1`, no problem text, with the measured line next to it (`measured cpu 0% io 32% mem 6% load 11.01`).
 * 07:57 `--gpu-expect 2`: `gpus 0/1 (the card query listed 1 of 2 cards)`. A `--gpus 1 --image gpu-amd64` job (01a2a1e8-617a-73b1-8b8e-69cb1a9aa8ee) stayed `queued` with `number 7 in the queue, waiting for room on a worker; MARS gpu probe failed: the card query listed 1 of 2 cards`, while a CPU job submitted at the same time (01a2a1e8-63df-7028-9d24-e87b9eeb7a89) ran.
 * 08:06 a wrong image (`192.168.0.10:5000/devq-gpu-missing:0`): `gpus 0/1 (the card query failed: Docker responded with status code 404: No such image: ...)`, and the next `--gpus 1` job (01a2a1f0-61a9-7444-9a69-780d51d3e240) stayed `queued` with that reason.
+* 08:00 a first `--gpus 1` job started at 08:00:29, when the earlier failed report (07:57) aged out of its 180 second TTL, not because a passing report cleared it. The wrong-image and passing runs after it used a new job for that reason.
 * 08:15 `--gpu-expect 1` with the right image again: `gpus 0/1` with no text, and the queued job's reason lost the `gpu probe failed` part.
 * A `--gpus 1` job that did run reported `GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-80c831e6-d88b-c06e-4ca3-bbc28775618f)`.
 

@@ -111,6 +111,15 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
 
 struct Cards(Option<&'static str>);
 
+struct TimesOut;
+
+#[async_trait]
+impl CardQuery for TimesOut {
+    async fn list(&self) -> Result<String, String> {
+        Err("the card query failed: no answer in 120s".to_owned())
+    }
+}
+
 #[async_trait]
 impl CardQuery for Cards {
     async fn list(&self) -> Result<String, String> {
@@ -159,4 +168,20 @@ async fn a_card_answer_that_comes_after_the_load_report_is_reported_on_its_own_6
     rig.tick().await;
     let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("1 of 2"), "{said}");
+}
+
+#[tokio::test]
+async fn one_card_query_timeout_is_not_reported_but_two_in_a_row_are_658() {
+    let rig = rig().await;
+    rig.backend.set_gpus("w1", 1);
+    rig.tick().await;
+    let proc = proc_with_calm_load();
+    let client = rig.client();
+    let _ = tokio::time::timeout(Duration::from_millis(1500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    rig.tick().await;
+    assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+    let _ = tokio::time::timeout(Duration::from_millis(3500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    rig.tick().await;
+    let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
+    assert!(said.contains("no answer in"), "{said}");
 }

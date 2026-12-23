@@ -452,16 +452,19 @@ fn services_check(services: &[PoolService]) -> Check {
 }
 
 pub(crate) async fn passes(config: &DevqConfig) -> Result<(), String> {
-    let report = examine(config).await;
-    if report.ok {
-        return Ok(());
-    }
+    gate(&examine(config).await)
+}
+
+fn gate(report: &Report) -> Result<(), String> {
     let failed: Vec<String> = report
         .checks
         .iter()
-        .filter(|c| c.verdict == Verdict::Fail)
+        .filter(|c| c.verdict == Verdict::Fail && c.id != "no-load-report")
         .map(|c| format!("{}: {}", c.check, c.detail))
         .collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
     Err(failed.join("; "))
 }
 
@@ -1057,6 +1060,18 @@ mod tests {
         assert!(checks[0].verdict == Verdict::Fail);
         assert!(checks[0].detail.contains("busfactory --devq guard update MARS"), "{}", checks[0].detail);
         assert!(checks[0].fix.contains("busfactory --devq guard update <node>"), "{}", checks[0].fix);
+    }
+
+    #[test]
+    fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
+        let mut silent = worker(true, &[]);
+        silent.hostname = "MARS".into();
+        let checks = load_report_checks(&[silent]);
+        let report = Report { ok: false, checks, nodes: Vec::new() };
+        assert!(gate(&report).is_ok());
+        let mut broken = report;
+        broken.checks.push(check("nodes", Verdict::Fail, "0 of 1 take jobs"));
+        assert!(gate(&broken).unwrap_err().contains("0 of 1 take jobs"));
     }
 
     #[test]
