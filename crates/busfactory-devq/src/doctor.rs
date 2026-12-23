@@ -1133,6 +1133,7 @@ mod tests {
                 cpu_usec: None,
                 freed_bytes: None,
                 leftover_note: None,
+                cache_start: None,
             },
             request,
             principal: "alice".into(),

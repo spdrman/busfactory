@@ -192,6 +192,29 @@ pub fn pr_key(repo: &str, pr: u64) -> String {
     format!("{readable}-pr-{pr}-{short}")
 }
 
+pub fn branch_key(repo_id: &str, branch: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let readable: String = branch
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if alnum(c) || "._-".contains(c) { c } else { '-' })
+        .skip_while(|c| !alnum(*c))
+        .take(40)
+        .collect();
+    let readable = if readable.is_empty() {
+        "branch".to_string()
+    } else {
+        readable
+    };
+    let short: String = Sha256::digest(format!("{repo_id}\0{branch}").as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{readable}-br-{short}")
+}
+
 pub fn is_env_name(name: &str) -> bool {
     name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
