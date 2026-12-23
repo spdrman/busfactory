@@ -51,5 +51,11 @@ pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, singl
 pub fn update_node(node: &str, image: &str) -> Result<String, String> {
     plain("node", node, "")?;
     plain("guard image", image, "/:@")?;
-    Ok(update_command(&format!("devq-guard-{node}"), "", image, false))
+    let present = [("secret", "devq-guard-token"), ("config", "devq-guard-config"), ("config", "devq-ca")]
+        .iter()
+        .map(|(kind, name)| {
+            format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run devq-setup with a guard image first, or make it as docs/devq/INSTALL.md says' >&2; exit 1; }}; ")
+        })
+        .collect::<String>();
+    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false)))
 }

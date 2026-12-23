@@ -35,6 +35,7 @@ pub struct Material {
     pub server_cert: String,
     pub server_key: Secret,
     pub token: Secret,
+    pub guard_token: Secret,
 }
 
 pub struct Bootstrap {
@@ -172,7 +173,19 @@ impl Material {
                 token
             }
         };
+        let guard_token = match read(&dir.join("guard-token"))? {
+            Some(text) => text.trim().to_owned(),
+            None => {
+                let token: String = rand::random::<[u8; 32]>()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                write_new(&dir.join("guard-token"), &token, true)?;
+                token
+            }
+        };
         Ok(Self {
+            guard_token: Secret(guard_token),
             ca_cert,
             server_cert,
             server_key: Secret(server_key.serialize_pem()),
@@ -182,8 +195,11 @@ impl Material {
 
     pub fn tokens_json(&self, principal: &str) -> Secret {
         Secret(
-            json!({ "tokens": [{ "principal": principal, "token": self.token.0, "operator": true }] })
-                .to_string(),
+            json!({ "tokens": [
+                { "principal": principal, "token": self.token.0, "operator": true },
+                { "principal": "guard", "token": self.guard_token.0, "load_only": true }
+            ] })
+            .to_string(),
         )
     }
 }
@@ -237,6 +253,7 @@ pub fn plan(b: &Bootstrap, m: &Material) -> Vec<Step> {
         write("server.crt", "tls/server.crt", &m.server_cert),
         write("server.key", "tls/server.key", &m.server_key.0),
         write("tokens.json", "tokens.json", &m.tokens_json("ops").0),
+        write("guard.token", "state/guard.token", &m.guard_token.0),
         write("config.toml", "config.toml", &config),
         step(
             "registry",
