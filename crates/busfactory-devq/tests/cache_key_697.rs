@@ -1,3 +1,4 @@
+use busfactory_devq_core::request::pr_key;
 use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
@@ -95,12 +96,12 @@ fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
             &alice(),
             &request(
                 "one",
-                json!({"cache_key": "pr-12", "pr": 12, "repo": "spdrman/busfactory"}),
+                json!({"cache_key": pr_key("spdrman/busfactory", 12), "pr": 12, "repo": "spdrman/busfactory"}),
             ),
         )
         .unwrap()
         .job_id;
-    assert_eq!(stored_key(&pool, job).as_deref(), Some("pr-12"));
+    assert_eq!(stored_key(&pool, job), Some(pr_key("spdrman/busfactory", 12)));
     let row: (String, String, String, Option<i64>, Option<String>) = journal(&pool)
         .query_row(
             "SELECT principal, platform, key, pr, repo FROM cache_keys",
@@ -110,9 +111,36 @@ fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
         .unwrap();
     assert_eq!(row.0, "alice");
     assert_eq!(row.1, "amd64");
-    assert_eq!(row.2, "pr-12");
+    assert_eq!(row.2, pr_key("spdrman/busfactory", 12));
     assert_eq!(row.3, Some(12));
     assert_eq!(row.4.as_deref(), Some("spdrman/busfactory"));
+}
+
+#[test]
+fn the_same_pr_number_in_two_repos_is_two_keys_with_their_own_repo_697() {
+    let pool = pool();
+    for (id, repo) in [("one", "acme/widgets"), ("two", "acme/gadgets")] {
+        pool.coordinator
+            .submit(
+                &alice(),
+                &request(id, json!({"cache_key": pr_key(repo, 12), "pr": 12, "repo": repo})),
+            )
+            .unwrap();
+    }
+    let rows: Vec<(String, String)> = journal(&pool)
+        .prepare("SELECT key, repo FROM cache_keys ORDER BY repo")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (pr_key("acme/gadgets", 12), "acme/gadgets".to_string()),
+            (pr_key("acme/widgets", 12), "acme/widgets".to_string()),
+        ]
+    );
 }
 
 #[test]
