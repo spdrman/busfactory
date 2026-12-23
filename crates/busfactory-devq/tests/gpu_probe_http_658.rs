@@ -1,6 +1,11 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
+use std::time::Duration;
+
+use async_trait::async_trait;
+use busfactory_devq::commands::probe;
+use busfactory_devq::gpu_probe::CardQuery;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{GpuProbe, LoadReport};
 use rig::{request, rig, rig_with};
@@ -102,4 +107,56 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
     assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
     rig.tick().await;
     assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
+}
+
+struct Cards(Option<&'static str>);
+
+#[async_trait]
+impl CardQuery for Cards {
+    async fn list(&self) -> Result<String, String> {
+        match self.0 {
+            Some(text) => Ok(text.to_owned()),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+fn proc_with_calm_load() -> tempfile::TempDir {
+    let proc = tempfile::tempdir().unwrap();
+    std::fs::create_dir(proc.path().join("pressure")).unwrap();
+    for file in ["io", "cpu", "memory"] {
+        std::fs::write(proc.path().join("pressure").join(file), "some avg10=2.00 avg60=0.00 avg300=0.00 total=1\n").unwrap();
+    }
+    std::fs::write(proc.path().join("loadavg"), "1.00 1.00 1.00 1/100 9\n").unwrap();
+    proc
+}
+
+#[tokio::test]
+async fn a_card_query_that_never_answers_does_not_hold_the_load_report_back_658() {
+    let rig = rig().await;
+    rig.backend.set_gpus("w1", 1);
+    rig.tick().await;
+    let proc = proc_with_calm_load();
+    let stuck = Cards(None);
+    let client = rig.client();
+    let ran = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&stuck, 1)))).await;
+    assert!(ran.is_err(), "the loop keeps running");
+    rig.tick().await;
+    let worker = rig.coordinator.workers().await.workers.remove(0);
+    assert_eq!(worker.load.map(|l| l.io_pct), Some(2));
+    assert_eq!(worker.gpus.unhealthy, None);
+}
+
+#[tokio::test]
+async fn a_card_answer_that_comes_after_the_load_report_is_reported_on_its_own_658() {
+    let rig = rig().await;
+    rig.backend.set_gpus("w1", 2);
+    rig.tick().await;
+    let proc = proc_with_calm_load();
+    let one_card = Cards(Some("GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-4f2a)\n"));
+    let client = rig.client();
+    let _ = tokio::time::timeout(Duration::from_millis(1500), probe(&client, "w1", proc.path(), 1, false, Some((&one_card, 2)))).await;
+    rig.tick().await;
+    let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
+    assert!(said.contains("1 of 2"), "{said}");
 }

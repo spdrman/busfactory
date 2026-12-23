@@ -7,7 +7,7 @@ use bollard::query_parameters::{LogsOptionsBuilder, RemoveContainerOptionsBuilde
 use bollard::Docker;
 use futures_util::StreamExt;
 
-const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[async_trait]
 pub trait CardQuery: Send + Sync {
@@ -41,7 +41,9 @@ impl DockerCards {
             .create_container(None, body)
             .await
             .map_err(|e| format!("the card query failed: {}", first_line(&e.to_string())))?;
-        let outcome = self.finish(docker, &made.id).await;
+        let outcome = tokio::time::timeout(QUERY_TIMEOUT, self.finish(docker, &made.id))
+            .await
+            .unwrap_or_else(|_| Err(format!("the card query failed: no answer in {}s", QUERY_TIMEOUT.as_secs())));
         let gone = RemoveContainerOptionsBuilder::new().force(true).build();
         let _ = docker.remove_container(&made.id, Some(gone)).await;
         outcome
@@ -80,8 +82,6 @@ impl DockerCards {
 impl CardQuery for DockerCards {
     async fn list(&self) -> Result<String, String> {
         let docker = Docker::connect_with_defaults().map_err(|e| format!("cannot reach docker: {e}"))?;
-        tokio::time::timeout(QUERY_TIMEOUT, self.run(&docker))
-            .await
-            .map_err(|_| format!("no answer in {}s", QUERY_TIMEOUT.as_secs()))?
+        self.run(&docker).await
     }
 }

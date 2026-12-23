@@ -81,6 +81,8 @@ To move a node's running guard onto the image without a coordinator restart or a
 ```sh
 busfactory --devq guard update <node>
 ```
+
+For a node with a card, add `--gpu-image <image with nvidia-smi on the node> --gpu-expect <n>` and the guard also runs the card probe from GPU.md on each report. That gives the guard root and the engine socket (`/var/run/docker.sock`), which it uses through the Docker API to start the throw-away `nvidia-smi -L` container, so give it only to a node you already trust with that. `join` for the node again makes the guard without them, so repeat the update after a join. `doctor --devq` fails for an eligible node that sent no load report in the last minute, and names this command.
 ## An image
 
 Push it to your registry and take the digest:
