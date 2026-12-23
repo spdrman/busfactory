@@ -616,3 +616,50 @@ fn submit_passes_retries_and_retry_on_on_to_the_pool_662() {
     );
     assert!(refused.map_or(true, |res| res.is_error == Some(true)));
 }
+
+#[test]
+fn submit_takes_a_cache_key_or_a_pr_and_the_status_shows_it_697() {
+    let r = rig();
+    let keyed = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "keyed", "cache_key": "feature-x"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": keyed["job_id"]}));
+    assert_eq!(status["request"]["cache_key"], "feature-x");
+    let pr = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "pr", "pr": 12, "repo": "spdrman/busfactory"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": pr["job_id"]}));
+    assert_eq!(status["request"]["cache_key"], "pr-12");
+    assert_eq!(status["request"]["pr"], 12);
+    assert_eq!(status["request"]["repo"], "spdrman/busfactory");
+    let plain = r.ok(
+        "devq_status",
+        json!({"job_id": r.submit("plain-key")["job_id"]}),
+    );
+    assert!(plain["request"].get("cache_key").is_none());
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    for field in ["cache_key", "pr", "repo"] {
+        assert!(submit.input_schema["properties"].get(field).is_some(), "{field}");
+    }
+    assert_eq!(submit.input_schema["properties"]["pr"]["type"], "integer");
+}
+
+#[test]
+fn submit_refuses_a_bad_cache_key_or_a_pr_that_clashes_with_it_697() {
+    let r = rig();
+    for extra in [
+        json!({"cache_key": "Not Valid"}),
+        json!({"pr": 12, "cache_key": "other"}),
+        json!({"pr": 0}),
+        json!({"pr": "twelve"}),
+        json!({"repo": "spdrman/busfactory"}),
+    ] {
+        let mut args = json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust"});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let refused = r.raw("devq_submit", args);
+        assert!(refused.map_or(true, |res| res.is_error == Some(true)), "{extra}");
+    }
+}
