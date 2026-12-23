@@ -433,10 +433,10 @@ impl Coordinator {
             let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
             return audit::record_intent(&db, now, &who.name, reason);
         }
-        if !posted.kind.starts_with("node_") {
+        if !posted.kind.starts_with("node_") && posted.kind != "doctor_fix" {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
-                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+                format!("{:?} is not a kind a client may post: node_*, doctor_fix or restart_intent", posted.kind),
             ));
         }
         audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
@@ -2531,6 +2531,9 @@ impl Coordinator {
             )?;
             let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
             if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
+                if e.message.contains("not confirmed") {
+                    store::note_reason(&lock(&self.db), &attempt.to_string(), &e.message)?;
+                }
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");

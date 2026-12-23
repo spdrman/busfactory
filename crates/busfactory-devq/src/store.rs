@@ -599,6 +599,15 @@ pub fn add_log(
     Ok(())
 }
 
+pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested' AND reason IS NOT ?2",
+        params![attempt, reason],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqError> {
     db.execute(
         "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
@@ -768,6 +777,28 @@ mod tests {
         let held: Vec<_> = (0..IDLE_READERS + 3).map(|_| readers.get().unwrap()).collect();
         drop(held);
         assert_eq!(readers.idle.lock().unwrap().len(), IDLE_READERS);
+    }
+
+    #[test]
+    fn an_unchanged_reason_is_not_written_again_674() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        db.execute(
+            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES ('a', 'j', 1, 'cancel_requested', 1, 1)",
+            [],
+        )
+        .unwrap();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        let before = db.total_changes();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        assert_eq!(db.total_changes(), before);
+        note_reason(&db, "a", "stop not confirmed on another node").unwrap();
+        assert_eq!(db.total_changes(), before + 1);
     }
 
     #[test]
