@@ -1,7 +1,3 @@
-//! #696: the devq jobs table shows how long each job ran instead of its age, lists newest first by
-//! the UUID v7 id until a column is chosen, and sorts by a heading: a click or the key cycles
-//! descending, ascending, none.
-
 mod common;
 
 use std::time::Instant;
@@ -356,4 +352,19 @@ fn the_title_names_the_sort_696() {
     r.ui.devq.cycle_sort(Column::Worker);
     r.settle();
     assert!(r.text().contains("sort: worker desc"), "{}", r.text());
+}
+
+#[test]
+fn the_column_keys_skip_headings_that_are_not_drawn_696() {
+    let mut r = open((50, 24));
+    for _ in 0..6 {
+        r.ui.devq.key(busfactory_core::KeyEvent { code: KeyCode::Right, ctrl: false, alt: false, shift: false });
+    }
+    r.ui.devq.key(busfactory_core::KeyEvent { code: KeyCode::Char('s'), ctrl: false, alt: false, shift: false });
+    assert_eq!(r.ui.devq.sorted_by().map(|s| s.0), Some(Column::Command));
+    for _ in 0..2 {
+        r.ui.devq.key(busfactory_core::KeyEvent { code: KeyCode::Left, ctrl: false, alt: false, shift: false });
+    }
+    r.ui.devq.key(busfactory_core::KeyEvent { code: KeyCode::Char('s'), ctrl: false, alt: false, shift: false });
+    assert_eq!(r.ui.devq.sorted_by().map(|s| s.0), Some(Column::State));
 }

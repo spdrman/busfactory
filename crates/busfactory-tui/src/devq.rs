@@ -24,8 +24,8 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
-pub use crate::devq_detail::{Detail, JobView};
 use crate::devq_jobs::{self, Entry, Jobs};
+pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
@@ -122,11 +122,6 @@ impl Column {
             Self::Command => "command",
         }
     }
-
-    fn beside(self, by: isize) -> Self {
-        let at = Self::ALL.iter().position(|c| *c == self).unwrap_or(0);
-        Self::ALL[at.saturating_add_signed(by).min(Self::ALL.len() - 1)]
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,16 +142,6 @@ fn ran_ms(j: &JobStatus, now: u64) -> Option<u64> {
             .unwrap_or(now)
             .saturating_sub(started),
     )
-}
-
-pub(crate) fn span(ms: u64) -> String {
-    let s = ms / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
-        3600..86_400 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
-        _ => format!("{}d{:02}h", s / 86_400, s % 86_400 / 3600),
-    }
 }
 
 /// Which jobs the table lists.
@@ -528,8 +513,18 @@ impl Devq {
                     Focus::Workers => Focus::Jobs,
                 }
             }
-            KeyCode::Left => self.column = self.column.beside(-1),
-            KeyCode::Right => self.column = self.column.beside(1),
+            KeyCode::Left | KeyCode::Right => {
+                let shown: Vec<Column> = self.header_cells.borrow().iter().map(|c| c.0).collect();
+                let at = Column::ALL.iter().position(|c| *c == self.column).unwrap_or(0);
+                let towards: Vec<Column> = if ev.code == KeyCode::Left {
+                    Column::ALL[..at].iter().rev().copied().collect()
+                } else {
+                    Column::ALL[at + 1..].to_vec()
+                };
+                if let Some(next) = towards.into_iter().find(|c| shown.is_empty() || shown.contains(c)) {
+                    self.column = next;
+                }
+            }
             KeyCode::Char('s') => self.cycle_sort(self.column),
             KeyCode::Char('f') => {
                 self.show = match self.show {
@@ -815,19 +810,9 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                 .workers
                 .degraded
                 .iter()
-                .map(|n| {
-                    format!(
-                        "{} ({})",
-                        clean(&n.hostname, 40),
-                        clean(&n.why.join(", "), 80)
-                    )
-                })
+                .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
                 .collect();
-            body.line(
-                buf,
-                &format!("POOL DEGRADED: {}", said.join("; ")),
-                Style::new().fg(th.warn),
-            );
+            body.line(buf, &format!("POOL DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
         }
     }
     let Some(pool) = &d.pool else { return };
@@ -1097,7 +1082,15 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         let row = body.next();
         let selected = at == Some(i);
         let (mark, id) = (if selected { ">" } else { " " }, short_id(j.id));
-        let ran = ran_ms(j, now).map_or_else(|| "-".to_owned(), span);
+        let ran = ran_ms(j, now).map_or_else(
+            || "-".to_owned(),
+            |ms| match ms / 1000 {
+                s @ 0..60 => format!("{s}s"),
+                s @ 60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+                s @ 3600..86_400 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+                s => format!("{}d{:02}h", s / 86_400, s % 86_400 / 3600),
+            },
+        );
         let worker = d.worker_name(j);
         let r = &j.request.resources;
         let res = format!(

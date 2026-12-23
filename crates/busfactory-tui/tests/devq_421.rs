@@ -491,18 +491,12 @@ fn an_ineligible_worker_shows_why_next_to_the_word_and_a_degraded_pool_shows_in_
     let mut p = pool();
     p.workers.workers[1].eligible = false;
     p.workers.workers[1].ineligible_reasons = vec!["no node label devq.enabled=true".into()];
-    p.workers.degraded = vec![busfactory_devq_core::pool_watch::Degraded {
-        hostname: "nas".into(),
-        why: vec!["no node label devq.enabled=true".into()],
-    }];
+    p.workers.degraded = vec![busfactory_devq_core::pool_watch::Degraded { hostname: "nas".into(), why: vec!["no node label devq.enabled=true".into()] }];
     show(&mut r, p);
     let text = r.text();
     assert!(text.contains("POOL DEGRADED"), "{text}");
     assert!(text.contains("nas"), "{text}");
-    let row = text
-        .lines()
-        .find(|l| l.contains("nas") && l.contains("ineligible"))
-        .expect("a row for nas");
+    let row = text.lines().find(|l| l.contains("nas") && l.contains("ineligible")).expect("a row for nas");
     assert!(row.contains("no node label"), "{row}");
 }
 
@@ -517,11 +511,10 @@ fn a_pool_with_nothing_degraded_has_no_banner_599() {
 fn every_memory_figure_is_whole_gib_and_kib_never_shows_582() {
     let mut r = open((120, 40), Theme::recording());
     let mut p = pool();
-    let sized =
-        |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
-            total: res(cpu, kib),
-            ..worker(id, host, Availability::Ready, Some(reserved))
-        };
+    let sized = |id: &str, host: &str, cpu: &str, kib: &str, reserved: ResourceRequest| WorkerInfo {
+        total: res(cpu, kib),
+        ..worker(id, host, Availability::Ready, Some(reserved))
+    };
     p.workers.workers = vec![
         sized("w1", "mars", "8", "28504420KiB", res("4", "26GiB")),
         sized("w2", "higara", "8", "28444264KiB", res("1", "6MiB")),
