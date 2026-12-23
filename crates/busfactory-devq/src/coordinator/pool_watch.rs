@@ -8,7 +8,7 @@ const RESTORE_EVERY_MS: u64 = 60_000;
 
 impl Coordinator {
     pub(super) fn expected(&self) -> Vec<String> {
-        match roster::all(&lock(&self.db)) {
+        match self.readers.get().and_then(|db| roster::all(&db)) {
             Ok(members) => members
                 .into_iter()
                 .filter(|m| m.standing == Standing::In)
@@ -46,7 +46,7 @@ impl Coordinator {
                 }
             }
         }
-        let held_out: Vec<String> = roster::all(&lock(&self.db))
+        let held_out: Vec<String> = self.readers.get().and_then(|db| roster::all(&db))
             .unwrap_or_default()
             .into_iter()
             .filter(|m| m.standing != Standing::In)

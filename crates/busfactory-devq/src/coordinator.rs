@@ -1117,7 +1117,7 @@ impl Coordinator {
     pub async fn queue(&self) -> Result<QueueResponse, DevqError> {
         let workers = self.workers().await.workers;
         let (queued, outstanding) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let outstanding: Vec<JobState> = JobState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
@@ -1179,6 +1179,9 @@ impl Coordinator {
                 None
             };
             status.placement = Some(self.placement_of(&status.request, queue_position));
+            if let (Some(position), Some(reason)) = (queue_position, status.reason.as_mut()) {
+                *reason = with_position(reason, position);
+            }
             if status.state == JobState::Queued {
                 if let Some(why) = self.degraded() {
                     status.reason = Some(match status.reason.take() {
@@ -1216,9 +1219,22 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&*self.readers.get()?, owner, query, limit + 1)?;
+        let db = self.readers.get()?;
+        let mut jobs = store::list(&db, owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
+        if jobs.iter().any(|job| job.state == JobState::Queued) {
+            let mut queued = store::in_states(&db, &[JobState::Queued])?;
+            queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+            for job in jobs.iter_mut().filter(|job| job.state == JobState::Queued) {
+                let position = queued.iter().position(|r| r.job.id == job.id);
+                if let (Some(position), Some(reason)) =
+                    (position.and_then(|i| u32::try_from(i + 1).ok()), job.reason.as_mut())
+                {
+                    *reason = with_position(reason, position);
+                }
+            }
+        }
         Ok(ListPage {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
@@ -1401,10 +1417,7 @@ impl Coordinator {
             .collect();
         lock(&self.live).retain(|job, _| watched.contains(job));
         for job in watched {
-            let record = {
-                let db = lock(&self.db);
-                store::job(&db, job)
-            };
+            let record = self.readers.get().and_then(|db| store::job(&db, job));
             let Ok(Some(record)) = record else { continue };
             if !record.confirmed || record.job.state.is_settled() {
                 continue;
@@ -2366,7 +2379,7 @@ impl Coordinator {
     async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
         let id = attempt.to_string();
         let (last, wanted) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             (
                 store::last_log(&db, &id)?,
                 store::report(&db, &id)?.map_or(0, |r| r.last_log_seq),
@@ -2389,7 +2402,7 @@ impl Coordinator {
             .filter(|data| !data.starts_with("devq-runner:"))
             .collect();
         let (seen_last, stored_chunks) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let seen_last = store::last_log(&db, &id)?;
             let stored = if seen_last == 0 {
                 Vec::new()
@@ -2973,9 +2986,8 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Whether the service carries an attempt this journal made for the job it names.
     fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DevqError> {
-        lock(&self.db)
+        self.readers.get()?
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM attempts WHERE id = ?1 AND job_id = ?2)",
                 params![seen.labels.get(LABEL_ATTEMPT), seen.labels.get(LABEL_JOB)],
@@ -3048,7 +3060,7 @@ impl Coordinator {
             memory_bytes: a.memory_bytes.saturating_sub(b.memory_bytes),
         };
         let (mut queued, placed) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let outstanding: Vec<JobState> = JobState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
@@ -3066,7 +3078,7 @@ impl Coordinator {
             return Ok(());
         }
         queued.retain(|r| !self.queue_expired(&r.job));
-        let destroying = store::destroying_keys(&lock(&self.db))?;
+        let destroying = store::destroying_keys(&*self.readers.get()?)?;
         queued.retain(|r| {
             r.job.request.cache_key.as_ref().is_none_or(|key| {
                 !destroying.iter().any(|(principal, platform, k, _)| {
@@ -3184,8 +3196,10 @@ impl Coordinator {
             .iter()
             .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
             .collect();
+        let mut waits: Vec<(AttemptId, String)> = Vec::new();
+        let mut places: Vec<(JobStatus, String)> = Vec::new();
         for Record { job, .. } in queued {
-            let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
+            let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
                     "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
                     [job.attempt.id.to_string()],
@@ -3213,11 +3227,9 @@ impl Coordinator {
                 let reason = format!(
                     "waits for job {holder} on cache key {key}; submit without the key to run now"
                 );
-                let change = Change {
-                    reason: Some(&reason),
-                    ..Change::default()
-                };
-                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((job.attempt.id, reason));
+                }
                 continue;
             }
             let want = job.request.reservation();
@@ -3251,7 +3263,7 @@ impl Coordinator {
             };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
-                    store::cache_holder(&lock(&self.db), &principal, arch, &key)?
+                    store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
                 }
                 None => None,
             }
@@ -3361,21 +3373,12 @@ impl Coordinator {
                 ) {
                     reason.push_str(&format!("; waits for {name} (out: {why})"));
                 }
-                let change = Change {
-                    reason: Some(&reason),
-                    ..Change::default()
-                };
-                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((job.attempt.id, reason));
+                }
                 continue;
             };
             let node = &mut nodes[i];
-            let change = Change {
-                worker: Some(&node.id),
-                ..Change::default()
-            };
-            if !self.advance(&lock(&self.db), job.attempt.id, JobState::Submitted, change)? {
-                continue;
-            }
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
@@ -3394,10 +3397,71 @@ impl Coordinator {
             if let Some(key) = key_of(&job) {
                 key_holder.insert(key, job.id);
             }
-            let id = node.id.clone();
-            self.create(&job, Some(&id)).await?;
+            places.push((job, node.id.clone()));
         }
-        Ok(())
+        let moved = self.journal_dispatch(&waits, &places)?;
+        let mut failed = None;
+        let mut prepared = Vec::new();
+        for ((job, node), moved) in places.iter().zip(moved) {
+            if !moved {
+                continue;
+            }
+            match self.prepare(job, Some(node)).await {
+                Ok(Some((spec, note))) => prepared.push((job, spec, note)),
+                Ok(None) => {}
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        let notes: Vec<CacheNote> = prepared.iter().filter_map(|(_, _, note)| note.clone()).collect();
+        self.journal_cache_notes(&notes)?;
+        let mut created = Vec::new();
+        for (job, spec, _) in &prepared {
+            match self.launch(job, spec).await {
+                Ok(true) => created.push(job.attempt.id),
+                Ok(false) => {}
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        if let Err(e) = self.confirm_all(&created) {
+            failed.get_or_insert(e);
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    fn journal_dispatch(
+        &self,
+        waits: &[(AttemptId, String)],
+        places: &[(JobStatus, String)],
+    ) -> Result<Vec<bool>, DevqError> {
+        if waits.is_empty() && places.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
+        for (attempt, reason) in waits {
+            let change = Change {
+                reason: Some(reason),
+                ..Change::default()
+            };
+            self.advance(&tx, *attempt, JobState::Queued, change)?;
+        }
+        let mut moved = Vec::with_capacity(places.len());
+        for (job, node) in places {
+            let change = Change {
+                worker: Some(node),
+                ..Change::default()
+            };
+            moved.push(self.advance(&tx, job.attempt.id, JobState::Submitted, change)?);
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(moved)
     }
 
     fn runner_grace_seconds(&self) -> u64 {
@@ -3442,16 +3506,36 @@ impl Coordinator {
     }
 
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
-        let attempt = job.attempt.id;
-        let refuse = |message: String, code: ErrorCode| {
-            let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
-            self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
+        let Some((spec, note)) = self.prepare(job, node).await? else {
+            return Ok(());
         };
+        self.journal_cache_notes(note.as_slice())?;
+        if self.launch(job, &spec).await? {
+            self.confirm(job.attempt.id)?;
+        }
+        Ok(())
+    }
+
+    fn refuse(&self, attempt: AttemptId, message: String, code: ErrorCode) -> Result<(), DevqError> {
+        let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
+        self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
+    }
+
+    async fn prepare(
+        &self,
+        job: &JobStatus,
+        node: Option<&str>,
+    ) -> Result<Option<(ServiceSpec, Option<CacheNote>)>, DevqError> {
+        let attempt = job.attempt.id;
         let request = &job.request;
         let image = match self.config().admit(request) {
             Ok(image) => image.reference.clone(),
-            Err(e) => return refuse(e.message, e.code),
+            Err(e) => {
+                self.refuse(attempt, e.message, e.code)?;
+                return Ok(None);
+            }
         };
+        let mut note = None;
         let config = self.config();
         let (key, value) = config
             .pool
@@ -3504,7 +3588,7 @@ impl Coordinator {
                 let volume = match (&kept, node) {
                     (Some((key, volume)), Some(id)) => {
                         let started =
-                            store::cache_key_start(&lock(&self.db), &job.principal, arch, key)?;
+                            store::cache_key_start(&*self.readers.get()?, &job.principal, arch, key)?;
                         spec.env.insert("DEVQ_KEEP_KEY".into(), volume.clone());
                         spec.env.insert("DEVQ_KEEP_IMAGE".into(), spec.image.clone());
                         if let Some((state, strikes, generation)) = started {
@@ -3519,15 +3603,13 @@ impl Coordinator {
                         if request.cache_reset {
                             spec.env.insert("DEVQ_KEEP_RESET".into(), "1".into());
                         }
-                        store::note_cache_node(
-                            &lock(&self.db),
-                            &job.principal,
-                            arch,
-                            key,
-                            id,
-                            volume,
-                            self.clock.now_ms(),
-                        )?;
+                        note = Some(CacheNote {
+                            principal: job.principal.clone(),
+                            platform: arch.to_string(),
+                            key: key.to_string(),
+                            node: id.to_string(),
+                            volume: volume.clone(),
+                        });
                         spec.env.insert("DEVQ_KEEP_WORK".into(), "1".into());
                         volume.clone()
                     }
@@ -3544,20 +3626,66 @@ impl Coordinator {
                 spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
             }
         }
-        match self.backend.create(&spec).await {
-            Ok(()) => self.confirm(attempt),
+        Ok(Some((spec, note)))
+    }
+
+    async fn launch(&self, job: &JobStatus, spec: &ServiceSpec) -> Result<bool, DevqError> {
+        match self.backend.create(spec).await {
+            Ok(()) => Ok(true),
             Err(e) => match e.kind {
-                BackendErrorKind::Rejected | BackendErrorKind::NotOwned => {
-                    refuse(e.message, ErrorCode::BackendError)
-                }
+                BackendErrorKind::Rejected | BackendErrorKind::NotOwned => self
+                    .refuse(job.attempt.id, e.message, ErrorCode::BackendError)
+                    .map(|()| false),
                 BackendErrorKind::AlreadyExists
                 | BackendErrorKind::Ambiguous
                 | BackendErrorKind::Unavailable => {
                     tracing::warn!(job = %job.id, error = %e, "create unconfirmed");
-                    Ok(())
+                    Ok(false)
                 }
             },
         }
+    }
+
+    fn journal_cache_notes(&self, notes: &[CacheNote]) -> Result<(), DevqError> {
+        if notes.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for note in notes {
+            store::note_cache_node(
+                &tx,
+                &note.principal,
+                &note.platform,
+                &note.key,
+                &note.node,
+                &note.volume,
+                self.clock.now_ms(),
+            )?;
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(())
+    }
+
+    fn confirm_all(&self, attempts: &[AttemptId]) -> Result<(), DevqError> {
+        if attempts.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for attempt in attempts {
+            tx.execute(
+                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
+                [attempt.to_string()],
+            )
+            .map_err(internal)?;
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(())
     }
 }
 
@@ -3623,6 +3751,42 @@ fn disk_wait_words(
     }
     words.push(')');
     words
+}
+
+#[derive(Clone)]
+struct CacheNote {
+    principal: String,
+    platform: String,
+    key: String,
+    node: String,
+    volume: String,
+}
+
+fn steady_reason(reason: &str) -> String {
+    let rest = reason
+        .strip_prefix("number ")
+        .and_then(|r| r.split_once(" in the queue, "))
+        .map_or(reason, |(_, rest)| rest);
+    let marker = "io pressure ";
+    let mut steady = String::new();
+    let mut tail = rest;
+    while let Some(at) = tail.find(marker) {
+        let (head, after) = tail.split_at(at + marker.len());
+        steady.push_str(head);
+        tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    steady.push_str(tail);
+    steady
+}
+
+fn with_position(reason: &str, position: u32) -> String {
+    match reason
+        .strip_prefix("number ")
+        .and_then(|r| r.split_once(" in the queue, "))
+    {
+        Some((_, rest)) => format!("number {position} in the queue, {rest}"),
+        None => reason.to_string(),
+    }
 }
 
 fn backend_error(e: BackendError) -> DevqError {

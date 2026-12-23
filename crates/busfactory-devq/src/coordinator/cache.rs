@@ -39,7 +39,7 @@ impl Coordinator {
             .into_iter()
             .filter(|s| s.is_outstanding() || *s == JobState::Queued)
             .collect();
-        Ok(store::in_states(&lock(&self.db), &states)?
+        Ok(store::in_states(&*self.readers.get()?, &states)?
             .into_iter()
             .filter_map(|r| {
                 let key = r.job.request.cache_key.clone()?;
@@ -150,7 +150,7 @@ impl Coordinator {
 
     pub async fn cache_status(&self, who: &Principal) -> Result<CacheStatus, DevqError> {
         let busy = self.busy_keys()?;
-        let mut keys = store::cache_overview(&lock(&self.db))?;
+        let mut keys = store::cache_overview(&*self.readers.get()?)?;
         for key in &mut keys {
             key.busy = busy.contains(&identity(key));
         }
@@ -212,7 +212,7 @@ impl Coordinator {
             ));
         }
         let busy = self.busy_keys()?;
-        let matching: Vec<CacheKeyInfo> = store::cache_overview(&lock(&self.db))?
+        let matching: Vec<CacheKeyInfo> = store::cache_overview(&*self.readers.get()?)?
             .into_iter()
             .filter(|k| who.operator || k.principal == who.name)
             .filter(|k| drop.key.as_ref().is_none_or(|key| &k.key == key))
@@ -342,7 +342,7 @@ impl Coordinator {
             .into_iter()
             .filter(|s| s.is_outstanding() || *s == JobState::Queued)
             .collect();
-        Ok(store::in_states(&lock(&self.db), &states)?
+        Ok(store::in_states(&*self.readers.get()?, &states)?
             .into_iter()
             .filter(|r| {
                 r.job.principal == key.principal
@@ -417,12 +417,12 @@ impl Coordinator {
     }
 
     pub(super) async fn destroy_step(&self) -> Result<(), DevqError> {
-        let pending = store::destroying_keys(&lock(&self.db))?;
+        let pending = store::destroying_keys(&*self.readers.get()?)?;
         if pending.is_empty() {
             return Ok(());
         }
         let busy = self.busy_keys()?;
-        let overview = store::cache_overview(&lock(&self.db))?;
+        let overview = store::cache_overview(&*self.readers.get()?)?;
         for (principal, platform, key, reason) in pending {
             let Some(info) = overview
                 .iter()
@@ -473,7 +473,7 @@ impl Coordinator {
                     &key,
                 );
                 let mut stray = Vec::new();
-                let forgotten = store::forgotten_nodes(&lock(&self.db))?;
+                let forgotten = store::forgotten_nodes(&*self.readers.get()?)?;
                 let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
                     .await
                     .ok()
@@ -591,7 +591,7 @@ impl Coordinator {
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(store::internal)?;
-        let keys = store::cache_overview(&lock(&self.db))?;
+        let keys = store::cache_overview(&*self.readers.get()?)?;
         for key in keys.iter().filter(|k| k.state != "destroying") {
             let (Some(pr), Some(repo)) = (key.pr, &key.repo) else {
                 continue;
@@ -641,7 +641,7 @@ impl Coordinator {
         self.cache_swept_ms.store(now, Ordering::Relaxed);
         let (idle_ms, max_bytes) = self.cache_budget();
         let busy = self.busy_keys()?;
-        let all = store::cache_overview(&lock(&self.db))?;
+        let all = store::cache_overview(&*self.readers.get()?)?;
         let keys: Vec<CacheKeyInfo> = all
             .iter()
             .filter(|k| k.state != "destroying")
