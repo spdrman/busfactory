@@ -17,6 +17,7 @@ use crate::store;
 
 const DAY_MS: u64 = 86_400_000;
 const SWEEP_EVERY_MS: u64 = 60_000;
+const UNVERIFIED_AFTER_MS: u64 = 600_000;
 const NODE_CALL: Duration = Duration::from_secs(15);
 
 async fn within<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
@@ -307,12 +308,15 @@ impl Coordinator {
         for id in &ids {
             gone.extend(store::forget_node_copies(&lock(&self.db), id)?);
         }
-        if gone.is_empty() {
+        let known_node = !workers.is_empty() && workers.iter().any(|w| w.id == node || w.hostname == node)
+            || self.engine_hostnames().iter().any(|h| h == node);
+        if gone.is_empty() && !known_node {
             return Err(DevqError::new(
                 ErrorCode::NotFound,
                 format!("no cache copy sits on a node called {node}; give the node's name or its swarm id as busfactory --devq cache list shows it"),
             ));
         }
+        store::mark_nodes_forgotten(&lock(&self.db), &ids, self.clock.now_ms())?;
         self.audit(
             &who.name,
             "cache_forget_node",
@@ -442,6 +446,7 @@ impl Coordinator {
                 continue;
             }
             let mut left = 0;
+            let mut unverified: Vec<String> = Vec::new();
             for copy in &info.copies {
                 match self.remove_copy(&copy.node, &copy.volume).await {
                     Ok(()) => {
@@ -467,7 +472,25 @@ impl Coordinator {
                     &key,
                 );
                 let mut stray = Vec::new();
+                let forgotten = store::forgotten_nodes(&lock(&self.db))?;
+                let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                let grace_over = self
+                    .clock
+                    .now_ms()
+                    .saturating_sub(info.destroy_started_ms.unwrap_or(0))
+                    >= UNVERIFIED_AFTER_MS;
                 for hostname in self.engine_hostnames() {
+                    let id = workers
+                        .iter()
+                        .find(|w| w.hostname == hostname)
+                        .map_or(hostname.clone(), |w| w.id.clone());
+                    if forgotten.contains(&id) || forgotten.contains(&hostname) {
+                        continue;
+                    }
                     let Some(engine) = self.engine_for(&hostname) else {
                         continue;
                     };
@@ -481,7 +504,11 @@ impl Coordinator {
                         Ok(_) => {}
                         Err(why) => {
                             tracing::warn!(key = %key, node = %hostname, "could not list the volumes to confirm the destroy: {why}");
-                            left += 1;
+                            if grace_over {
+                                unverified.push(hostname.clone());
+                            } else {
+                                left += 1;
+                            }
                         }
                     }
                 }
@@ -501,6 +528,18 @@ impl Coordinator {
             }
             if left == 0 {
                 let now = self.clock.now_ms();
+                if !unverified.is_empty() {
+                    self.audit(
+                        "coordinator",
+                        "cache_destroy_unverified",
+                        &key,
+                        serde_json::json!({
+                            "principal": principal,
+                            "platform": platform,
+                            "nodes": unverified,
+                        }),
+                    );
+                }
                 store::finish_destroy(&lock(&self.db), &principal, &platform, &key, &reason, now)?;
                 self.audit(
                     "coordinator",

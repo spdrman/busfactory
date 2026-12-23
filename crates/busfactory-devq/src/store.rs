@@ -154,6 +154,11 @@ const MIGRATIONS: &[&str] = &["
         destroyed_ms INTEGER NOT NULL,
         PRIMARY KEY (principal, platform, key)
     );
+", "
+    CREATE TABLE cache_forgotten_nodes (
+        node TEXT PRIMARY KEY,
+        forgotten_ms INTEGER NOT NULL
+    );
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -673,6 +678,8 @@ pub fn note_cache_node(
         params![principal, platform, key, node, volume, int(now_ms)],
     )
     .map_err(internal)?;
+    db.execute("DELETE FROM cache_forgotten_nodes WHERE node = ?1", [node])
+        .map_err(internal)?;
     db.execute(
         "UPDATE cache_keys SET last_used_ms = ?4 WHERE principal = ?1 AND platform = ?2 AND key = ?3",
         params![principal, platform, key, int(now_ms)],
@@ -848,6 +855,26 @@ pub fn forget_node_copies(db: &Connection, node: &str) -> Result<Vec<(String, St
         .map_err(internal)?;
     db.execute("DELETE FROM cache_key_nodes WHERE node = ?1", [node]).map_err(internal)?;
     Ok(gone)
+}
+
+pub fn mark_nodes_forgotten(db: &Connection, nodes: &[String], now_ms: u64) -> Result<(), DevqError> {
+    for node in nodes {
+        db.execute(
+            "INSERT OR REPLACE INTO cache_forgotten_nodes (node, forgotten_ms) VALUES (?1, ?2)",
+            params![node, int(now_ms)],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+pub fn forgotten_nodes(db: &Connection) -> Result<std::collections::HashSet<String>, DevqError> {
+    db.prepare("SELECT node FROM cache_forgotten_nodes")
+        .map_err(internal)?
+        .query_map([], |r| r.get(0))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)
 }
 
 pub fn forget_cache_copy(
