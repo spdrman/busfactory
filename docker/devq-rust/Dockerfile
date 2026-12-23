@@ -19,7 +19,8 @@ RUN for toolchain in ${TOOLCHAINS}; do rustup toolchain install "$toolchain" --p
  && useradd --uid 10001 --gid 10001 --create-home devq \
  && install -d -o devq -g devq /home/devq/.cargo /home/devq/.cargo/registry /home/devq/.cargo/git /home/devq/.sccache \
  && cp -a /usr/local/cargo/bin /home/devq/.cargo/bin \
- && chown -R devq:devq /home/devq/.cargo
+ && chown -R devq:devq /home/devq/.cargo \
+ && install -d -o devq -g devq /work
 ENV CARGO_HOME=/home/devq/.cargo
 ENV PATH=/home/devq/.cargo/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 COPY --from=build /src/target/release/devq-runner /usr/local/bin/devq-runner

@@ -73,6 +73,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
     ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
+    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -198,6 +199,26 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) ->
         ));
     }
     found
+}
+
+fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[WorkerInfo]) -> Vec<Check> {
+    if !keys_in_use {
+        return Vec::new();
+    }
+    workers
+        .iter()
+        .filter(|w| w.eligible && !config.pool.node_engines.contains_key(&w.hostname))
+        .map(|w| {
+            check(
+                "cache-no-engine",
+                Verdict::Warn,
+                format!(
+                    "cache keys are in use, but node {} has no pool.node_engines entry: its keyed jobs run without a saved cache volume",
+                    w.hostname
+                ),
+            )
+        })
+        .collect()
 }
 
 fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
@@ -463,6 +484,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     let mut seen = None;
     let mut pool_images = None;
+    let mut cache_in_use = false;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
@@ -500,6 +522,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         checks.extend(queue_checks(&queue));
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
+                        cache_in_use = !cache.keys.is_empty();
                         checks.extend(cache_checks(
                             &cache,
                             std::time::SystemTime::now()
@@ -636,6 +659,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
+    checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
