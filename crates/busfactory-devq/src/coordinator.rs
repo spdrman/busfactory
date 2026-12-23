@@ -2951,6 +2951,10 @@ impl Coordinator {
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
         if let Err(e) = self.remove(name).await {
             if let Some(worker) = &worker {
+                let worker = lock(&self.seen_workers)
+                    .iter()
+                    .find(|w| &w.id == worker)
+                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
                 let reason = format!(
                     "the container did not stop; check worker {worker} for a leftover container of {name}"
                 );

@@ -691,6 +691,28 @@ impl DevqConfig {
                     .into(),
             ));
         }
+        for (name, node) in &self.nodes {
+            if node.disk_slots == Some(0) {
+                return Err(invalid(format!("nodes.{name}.disk_slots must be at least 1")));
+            }
+            if let Some(group) = &node.disk_group {
+                if node.disk_slots.is_some() {
+                    return Err(invalid(format!(
+                        "nodes.{name} has both disk_group and disk_slots; the group's disk_slots is the budget, so drop the node's"
+                    )));
+                }
+                if !self.disk_groups.contains_key(group) {
+                    return Err(invalid(format!(
+                        "nodes.{name}.disk_group {group:?} has no [disk_groups.{group}] entry"
+                    )));
+                }
+            }
+        }
+        for (name, group) in &self.disk_groups {
+            if group.disk_slots == 0 {
+                return Err(invalid(format!("disk_groups.{name}.disk_slots must be at least 1")));
+            }
+        }
         for (node, url) in &self.cleanup.docker_hosts {
             if !loopback_or_socket(url) {
                 return Err(invalid(format!(

@@ -5,7 +5,11 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Changed
+* devq places heavy work one reading at a time (#700). Every job is heavy unless its profile says `disk_use = "light"`, so on a node that reports its load a heavy job now waits for a load reading taken at least 10 seconds after the last heavy placement there. Existing configs get this without changing anything. A job whose runner has reported its command's end now reads `collecting`, and settles with the reported exit after `limits.report_settle_seconds` (120).
+
 ### Added
+* `disk_slots` per node, `disk_group` and `[disk_groups.<name>] disk_slots` cap heavy jobs per disk (#700). A group that is not declared, `disk_slots = 0`, or a node with both `disk_group` and `disk_slots` fails when the config loads.
 * A workflow can be pinned to the main screen (#528): `/workflow pin <name>` and the `pin` argument of `workflow_show_in_session` keep its step graph, and a run's live states, beside the prompt. Esc no longer closes it, `/workflow unpin` does. `F6` gives it the paging keys and `F7` folds it to one line.
 * A diagram shown while a workflow is pinned (`workflow_show_in_session` without `pin`, or `/workflow show`) opens above the pinned pane instead of replacing it, and the pinned heading now says `/workflow unpin` (#539). `tools/tui-gif.sh` turns a recording of the TUI into a GIF.
 
