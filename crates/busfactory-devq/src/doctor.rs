@@ -174,8 +174,8 @@ fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> 
 
 const UNCONFIRMED_STOP: &str = "not confirmed";
 
-fn unconfirmed_stop_limit_ms(_config: &DevqConfig) -> u64 {
-    600_000
+fn unconfirmed_stop_limit_ms(config: &DevqConfig) -> u64 {
+    config.limits.cancel_confirm_seconds.saturating_mul(500).max(1)
 }
 
 fn is_unconfirmed_stop(job: &JobStatus) -> bool {
@@ -469,7 +469,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
                     let limit_ms = Duration::from_secs(600).as_millis() as u64;
                     checks.extend(stuck(&jobs, now_ms, limit_ms));
-                    checks.extend(unconfirmed_stops(&jobs, now_ms, limit_ms));
+                    checks.extend(unconfirmed_stops(&jobs, now_ms, unconfirmed_stop_limit_ms(config)));
                     checks.extend(held_retries(&jobs));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),

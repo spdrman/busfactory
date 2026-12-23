@@ -576,7 +576,7 @@ pub fn add_log(
 
 pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
     db.execute(
-        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested'",
+        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested' AND reason IS NOT ?2",
         params![attempt, reason],
     )
     .map(drop)
