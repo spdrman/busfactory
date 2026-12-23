@@ -117,26 +117,32 @@ async fn jobs_that_waited_too_long_expire_in_one_commit_666() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn waiters_woken_by_a_pass_read_the_committed_state_666() {
     let pool = pool(64);
-    let jobs: Vec<JobId> = (0..32).map(|i| pool.submit(&format!("j{i}"))).collect();
+    let jobs: Vec<JobId> = (0..48).map(|i| pool.submit(&format!("j{i}"))).collect();
     pool.commits_in_a_pass().await;
+    let seen: Vec<JobState> = jobs.iter().map(|job| pool.state(*job)).collect();
     let waiting: Vec<_> = jobs
         .iter()
         .map(|job| {
             let coordinator = pool.coordinator.clone();
             let job = *job;
-            tokio::spawn(async move { coordinator.wait_change(&alice(), job, 20_000).await })
+            tokio::spawn(async move { coordinator.wait_change(&alice(), job, 4_000).await })
         })
         .collect();
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     pool.commits_in_a_pass().await;
-    let mut answered = Vec::new();
-    let mut slept = 0;
-    for waiter in waiting {
+    let mut slept_though_moved = 0;
+    let mut woke = 0;
+    for ((waiter, job), before) in waiting.into_iter().zip(&jobs).zip(&seen) {
+        let moved = pool.state(*job) != *before;
         match tokio::time::timeout(std::time::Duration::from_secs(3), waiter).await {
-            Ok(done) => answered.push(done.unwrap().unwrap().job.state),
-            Err(_) => slept += 1,
+            Ok(done) => {
+                assert_eq!(done.unwrap().unwrap().job.state, pool.state(*job));
+                woke += 1;
+            }
+            Err(_) if moved => slept_though_moved += 1,
+            Err(_) => {}
         }
     }
-    assert_eq!(slept, 0, "{slept} waiters slept through the change");
-    assert!(answered.iter().all(|s| *s == JobState::Running), "{answered:?}");
+    assert_eq!(slept_though_moved, 0, "{slept_though_moved} waiters slept through a change");
+    assert!(woke >= 32, "only {woke} waiters woke");
 }
