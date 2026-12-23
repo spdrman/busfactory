@@ -36,6 +36,8 @@ pub struct Api {
     /// `id?query` of every container deleted.
     pub removed_containers: Vec<String>,
     pub removed_volumes: Vec<String>,
+    /// Volumes on this engine, as the volume list reads them.
+    pub volumes: Vec<Value>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -218,7 +220,9 @@ fn answer(
             api.removed_containers.push(format!("{id}?{query}"));
             reply(204, json!({}))
         }
+        ("GET", ["volumes"]) => reply(200, json!({"Volumes": api.volumes, "Warnings": null})),
         ("DELETE", ["volumes", name]) => {
+            api.volumes.retain(|v| v["Name"] != *name);
             api.removed_volumes.push(name.to_string());
             reply(204, json!({}))
         }

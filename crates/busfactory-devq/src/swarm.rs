@@ -22,7 +22,7 @@ use bollard::models::{
 };
 use bollard::query_parameters::{
     ListSecretsOptionsBuilder, ListServicesOptionsBuilder, ListTasksOptionsBuilder,
-    LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
+    ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 use busfactory_devq_core::backend::{
@@ -55,6 +55,7 @@ pub struct SwarmBackend {
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
+    work_volumes_rederived: std::sync::atomic::AtomicBool,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     reserve: ResourceRequest,
@@ -275,6 +276,7 @@ impl SwarmBackend {
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
             work_volumes: Mutex::default(),
+            work_volumes_rederived: std::sync::atomic::AtomicBool::new(false),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
@@ -1334,6 +1336,69 @@ impl Backend for SwarmBackend {
         };
         let _ = docker.delete_service(&name).await;
         Ok(pull)
+    }
+
+    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+        if self.engines.is_empty() {
+            return Ok(());
+        }
+        if !self.work_volumes_rederived.load(Ordering::Relaxed) {
+            let live: HashSet<String> = self
+                .docker()
+                .await?
+                .list_services(None)
+                .await
+                .map_err(unavailable("list services"))?
+                .iter()
+                .filter_map(|s| labels_of(s)?.get(LABEL_ATTEMPT).cloned())
+                .collect();
+            let filters = HashMap::from([("label", vec!["devq.work=true"])]);
+            let mut complete = true;
+            for (hostname, host) in &self.engines {
+                let listed = match Docker::connect_with_host(host) {
+                    Ok(engine) => {
+                        engine
+                            .list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build()))
+                            .await
+                    }
+                    Err(e) => Err(e),
+                };
+                let Ok(listed) = listed else {
+                    complete = false;
+                    continue;
+                };
+                for volume in listed.volumes.unwrap_or_default() {
+                    let Some(attempt) = volume.name.strip_prefix(WORK_VOLUME_PREFIX) else {
+                        continue;
+                    };
+                    if !live.contains(attempt) {
+                        self.work_volumes
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .entry(format!("{WORK_VOLUME_PREFIX}{attempt}@{hostname}"))
+                            .or_insert_with(|| (volume.name.clone(), vec![hostname.clone()]));
+                    }
+                }
+            }
+            self.work_volumes_rederived.store(complete, Ordering::Relaxed);
+        }
+        let pending: Vec<String> = self
+            .work_volumes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        let mut first_failure = None;
+        for name in pending {
+            if self.service(&name).await?.is_some() {
+                continue;
+            }
+            if let Err(e) = self.drop_work_volume(&name).await {
+                first_failure.get_or_insert(e);
+            }
+        }
+        first_failure.map_or(Ok(()), Err)
     }
 
     async fn remove_container(&self, worker: &str, container: &str) -> Result<(), BackendError> {

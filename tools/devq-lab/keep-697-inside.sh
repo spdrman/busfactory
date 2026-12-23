@@ -67,7 +67,7 @@ await_work_volumes_gone() {
     [ -z "$(workvols)" ] && { echo "work volumes gone after $waited s"; return 0; }
     sleep 5
   done
-  echo "work volumes still there after 120 s: [$(workvols | tr '\n' ' ')]"
+  fail "work volumes still there after 120 s: [$(workvols | tr '\n' ' ')]"
 }
 keepvols() { curl -sf "$api/volumes" | grep -o '"Name":"devq-keep-[^"]*"' | cut -d'"' -f4 | sort; }
 state() { alice status "$1" --json | sed 's/.*"state":"\([a-z_]*\)".*"attempt":{.*/\1/'; }
