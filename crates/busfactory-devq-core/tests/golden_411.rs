@@ -78,6 +78,7 @@ fn request() -> JobRequest {
         cache_key: None,
         pr: None,
         repo: None,
+        cache_reset: false,
         reserve_memory_bytes: None,
     }
 }
@@ -269,6 +270,7 @@ fn runner_protocol_and_snapshot() {
             message: None,
             collection_error: None,
             cache: None,
+            keep: None,
         },
     );
     let manifest = SnapshotManifest::new(vec![

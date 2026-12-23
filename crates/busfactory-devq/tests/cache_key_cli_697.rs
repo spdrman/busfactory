@@ -152,3 +152,15 @@ fn a_submit_without_the_flags_sends_no_key_697() {
     assert_eq!(submit(&rig, &[]), 0);
     assert!(requests(&rig)[0].get("cache_key").is_none());
 }
+
+#[test]
+fn cache_reset_goes_with_a_key_and_is_refused_without_one_697() {
+    let rig = rig();
+    assert_eq!(
+        submit(&rig, &["--cache-key", "feature-x", "--cache-reset"]),
+        0
+    );
+    assert_eq!(requests(&rig)[0]["cache_reset"], true);
+    assert_ne!(submit(&rig, &["--cache-reset"]), 0);
+    assert_eq!(requests(&rig).len(), 1);
+}

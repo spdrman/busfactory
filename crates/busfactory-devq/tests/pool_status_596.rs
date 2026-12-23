@@ -119,6 +119,7 @@ async fn the_peak_memory_a_job_reached_is_set_against_what_it_reserved_596() {
         oom_killed: false,
         peak_memory_bytes: Some(GIB / 2),
         cache: None,
+        keep: None,
         cpu_usec: None,
         memory_stall_percent: None,
         refault_bytes: None,

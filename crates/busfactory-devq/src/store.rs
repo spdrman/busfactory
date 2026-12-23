@@ -139,6 +139,8 @@ const MIGRATIONS: &[&str] = &["
         PRIMARY KEY (principal, platform, key, node),
         FOREIGN KEY (principal, platform, key) REFERENCES cache_keys (principal, platform, key) ON DELETE CASCADE
     );
+", "
+    ALTER TABLE cache_keys ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -656,6 +658,78 @@ pub fn note_cache_node(
          ON CONFLICT (principal, platform, key, node) DO UPDATE SET
             volume = excluded.volume, updated_ms = excluded.updated_ms",
         params![principal, platform, key, node, volume, int(now_ms)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn settle_cache_key(
+    db: &Connection,
+    attempt: &str,
+    next: JobState,
+    oomed: bool,
+) -> Result<(), DevqError> {
+    let found: Option<(String, String, String, bool, bool)> = db
+        .query_row(
+            "SELECT j.principal, j.cache_key, j.request, a.started_ms IS NOT NULL, a.report IS NOT NULL
+             FROM attempts a JOIN jobs j ON j.id = a.job_id
+             WHERE a.id = ?1 AND j.cache_key IS NOT NULL",
+            [attempt],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some((principal, key, request, ran, reported)) = found else {
+        return Ok(());
+    };
+    let dirty = oomed
+        || match next {
+            JobState::TimedOut | JobState::Cancelled => ran,
+            JobState::InfrastructureFailed | JobState::OutcomeUnknown => true,
+            JobState::Succeeded | JobState::Failed => !reported,
+            _ => return Ok(()),
+        };
+    let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+    let arch = request.platform.arch.as_str();
+    let sql = if dirty {
+        "UPDATE cache_keys SET state = 'dirty', strikes = strikes + 1
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3"
+    } else {
+        "UPDATE cache_keys SET state = 'clean', strikes = 0
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3"
+    };
+    db.execute(sql, params![principal, arch, key])
+        .map(drop)
+        .map_err(internal)
+}
+
+pub fn cache_key_start(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<Option<(String, u32, u32)>, DevqError> {
+    db.query_row(
+        "SELECT state, strikes, generation FROM cache_keys
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+pub fn note_generation(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    generation: u32,
+) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE cache_keys SET generation = MAX(generation, ?4)
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key, generation],
     )
     .map(drop)
     .map_err(internal)

@@ -3,12 +3,138 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use busfactory_devq_core::report::{KeepReport, KeepStart};
 use busfactory_devq_core::snapshot::{EntryKind, SnapshotManifest};
 use serde::{Deserialize, Serialize};
 
 pub const STATE_FILE: &str = ".devq/manifest.json";
 pub const SOURCE_DIR: &str = "src";
 pub const TARGET_DIR: &str = "target";
+const MARKER_FILE: &str = ".devq/state.json";
+const REPAIR_DEPTH: usize = 3;
+
+pub struct Settings {
+    pub attempt: String,
+    pub key: String,
+    pub image: String,
+    pub generation: u32,
+    pub dirty: bool,
+    pub strikes: u32,
+    pub reset: bool,
+}
+
+impl Settings {
+    pub fn from_env(attempt: &str) -> Self {
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        let number = |name: &str| var(name).parse().unwrap_or(0);
+        Self {
+            attempt: attempt.to_string(),
+            key: var("DEVQ_KEEP_KEY"),
+            image: var("DEVQ_KEEP_IMAGE"),
+            generation: number("DEVQ_KEEP_GENERATION").max(1),
+            dirty: std::env::var_os("DEVQ_KEEP_DIRTY").is_some(),
+            strikes: number("DEVQ_KEEP_STRIKES"),
+            reset: std::env::var_os("DEVQ_KEEP_RESET").is_some(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Marker {
+    state: String,
+    generation: u32,
+    image: String,
+    key: String,
+    attempt: String,
+    strikes: u32,
+}
+
+fn read_marker(work: &Path) -> Option<Marker> {
+    let bytes = fs::read(work.join(MARKER_FILE)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_marker(work: &Path, marker: &Marker) -> Result<(), String> {
+    let path = work.join(MARKER_FILE);
+    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    fs::create_dir_all(&parent).map_err(|e| io(&parent, e))?;
+    let partial = path.with_extension("json.partial");
+    let bytes = serde_json::to_vec(marker).map_err(|e| e.to_string())?;
+    fs::write(&partial, bytes).map_err(|e| io(&partial, e))?;
+    fs::rename(&partial, &path).map_err(|e| io(&path, e))
+}
+
+fn drop_incremental_state(dir: &Path, depth: usize) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if is_dir && entry.file_name() == "incremental" {
+            let _ = fs::remove_dir_all(&path);
+        } else if is_dir && depth < REPAIR_DEPTH {
+            drop_incremental_state(&path, depth + 1);
+        } else if !is_dir && entry.file_name() == ".cargo-lock" {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+pub fn begin(work: &Path, settings: &Settings) -> Result<KeepReport, String> {
+    let target = work.join(TARGET_DIR);
+    let marker = read_marker(work);
+    let busy = marker.as_ref().is_some_and(|m| m.state != "clean");
+    let (start, generation, strikes) = match &marker {
+        None => (KeepStart::Cold, settings.generation, 0),
+        Some(m) if settings.reset || m.image != settings.image => {
+            (KeepStart::Wiped, m.generation.max(settings.generation) + 1, 0)
+        }
+        Some(m) if settings.dirty || busy => {
+            if settings.strikes >= 2 || (busy && m.strikes >= 1) {
+                (KeepStart::Wiped, m.generation.max(settings.generation) + 1, 0)
+            } else {
+                (KeepStart::Repaired, m.generation, m.strikes + 1)
+            }
+        }
+        Some(m) => (KeepStart::Warm, m.generation, 0),
+    };
+    match start {
+        KeepStart::Wiped => {
+            if target.exists() {
+                fs::remove_dir_all(&target).map_err(|e| io(&target, e))?;
+            }
+        }
+        KeepStart::Repaired => drop_incremental_state(&target, 0),
+        KeepStart::Cold | KeepStart::Warm => {}
+    }
+    fs::create_dir_all(&target).map_err(|e| io(&target, e))?;
+    write_marker(
+        work,
+        &Marker {
+            state: "busy".into(),
+            generation,
+            image: settings.image.clone(),
+            key: settings.key.clone(),
+            attempt: settings.attempt.clone(),
+            strikes,
+        },
+    )?;
+    Ok(KeepReport { start, generation })
+}
+
+pub fn end(work: &Path, clean: bool) -> Result<(), String> {
+    let Some(mut marker) = read_marker(work) else {
+        return Ok(());
+    };
+    if clean {
+        marker.state = "clean".into();
+        marker.strikes = 0;
+    } else {
+        marker.state = "dirty".into();
+    }
+    write_marker(work, &marker)
+}
 
 #[derive(Serialize, Deserialize)]
 struct State {

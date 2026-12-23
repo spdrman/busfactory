@@ -266,6 +266,7 @@ impl Pool {
                     message: None,
                     collection_error: None,
                     cache: None,
+                    keep: None,
                 },
             )
             .unwrap();

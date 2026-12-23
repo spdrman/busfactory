@@ -749,6 +749,9 @@ impl Coordinator {
             .outcome
             .as_ref()
             .is_some_and(|o| o.error_code == Some(ErrorCode::ExecutionTimeout));
+        let oomed = change.outcome.as_ref().is_some_and(|o| {
+            o.oom != OomEvidence::None || o.error_code == Some(ErrorCode::OutOfMemory)
+        });
         let outcome = change
             .outcome
             .map(|o| serde_json::to_string(&o))
@@ -782,6 +785,9 @@ impl Coordinator {
                 params![AttemptId::new().to_string(), id, now, next.as_str(), change.reason],
             )
             .map_err(internal)?;
+        }
+        if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
+            store::settle_cache_key(db, &id, next, oomed)?;
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -3270,6 +3276,22 @@ impl Coordinator {
                 });
                 let volume = match (&kept, node) {
                     (Some((key, volume)), Some(id)) => {
+                        let started =
+                            store::cache_key_start(&lock(&self.db), &job.principal, arch, key)?;
+                        spec.env.insert("DEVQ_KEEP_KEY".into(), volume.clone());
+                        spec.env.insert("DEVQ_KEEP_IMAGE".into(), spec.image.clone());
+                        if let Some((state, strikes, generation)) = started {
+                            spec.env
+                                .insert("DEVQ_KEEP_GENERATION".into(), generation.to_string());
+                            if state == "dirty" {
+                                spec.env.insert("DEVQ_KEEP_DIRTY".into(), "1".into());
+                                spec.env
+                                    .insert("DEVQ_KEEP_STRIKES".into(), strikes.to_string());
+                            }
+                        }
+                        if request.cache_reset {
+                            spec.env.insert("DEVQ_KEEP_RESET".into(), "1".into());
+                        }
                         store::note_cache_node(
                             &lock(&self.db),
                             &job.principal,

@@ -102,6 +102,7 @@ mod tests {
                 memory_stall_percent: None,
                 refault_bytes: None,
                 cache: None,
+                keep: None,
                 message: None,
                 collection_error: None,
             },

@@ -87,6 +87,7 @@ fn input_schema(tool: &str) -> Value {
                 "cache_key": { "type": "string", "description": "Jobs with the same key share one saved build cache and run one at a time. Lower case letters, digits, . _ - up to 64." },
                 "pr": { "type": "integer", "minimum": 1, "description": "Pull request number, with repo: the cache key is made from both, and they are recorded so the cache is destroyed when the PR ends." },
                 "repo": { "type": "string", "description": "owner/name of the repository of pr." },
+                "cache_reset": { "type": "boolean", "description": "Throw the saved build cache of the key away before this job starts. Needs a cache key." },
             }),
             &["workspace", "argv"],
         ),
@@ -409,6 +410,7 @@ async fn answer(
                     "cache_key",
                     "pr",
                     "repo",
+                    "cache_reset",
                 ],
             )?;
             let owned = |key| Ok::<_, ErrorData>(string(name, m, key)?.map(str::to_owned));
@@ -476,6 +478,12 @@ async fn answer(
                     ),
                 },
                 repo: owned("repo")?,
+                cache_reset: match m.get("cache_reset") {
+                    None => false,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| bad(format!("{name}: cache_reset must be true or false")))?,
+                },
                 project: owned("project")?,
                 agent: owned("agent")?.or_else(|| Some(client.to_owned())),
                 ..JobSpec::default()

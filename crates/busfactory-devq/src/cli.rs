@@ -394,6 +394,8 @@ pub struct JobArgs {
     pub pr: Option<u64>,
     #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
     pub repo: Option<String>,
+    #[arg(long, help = "Throw the saved build cache of the key away before this job starts")]
+    pub cache_reset: bool,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]

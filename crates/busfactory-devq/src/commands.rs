@@ -1132,6 +1132,7 @@ async fn send_all(
         cache_key: job.cache_key,
         pr: job.pr,
         repo: job.repo,
+        cache_reset: job.cache_reset,
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()

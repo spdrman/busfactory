@@ -73,6 +73,10 @@ pub async fn attempt() -> Result<u8, String> {
     }
     private(&dir)?;
     private(&dir.join("tmp"))?;
+    let kept = keep
+        .as_ref()
+        .map(|work| crate::keep::begin(work, &crate::keep::Settings::from_env(&manifest.attempt_id.to_string())))
+        .transpose()?;
 
     let mut report = FinalReport {
         job_id: manifest.job_id,
@@ -99,6 +103,7 @@ pub async fn attempt() -> Result<u8, String> {
         message: None,
         collection_error: None,
         cache: None,
+        keep: None,
     };
 
     let retry = Duration::from_secs(manifest.report_retry_seconds);
@@ -313,6 +318,17 @@ pub async fn attempt() -> Result<u8, String> {
                 }
             }
         }
+    }
+    report.keep = kept;
+    if let Some(work) = &keep {
+        let clean = matches!(
+            report.termination,
+            Termination::Exited
+                | Termination::Signalled
+                | Termination::SpawnFailed
+                | Termination::SnapshotInvalid
+        ) && !report.oom_killed;
+        let _ = crate::keep::end(work, clean);
     }
     report.finished_at_ms = now_ms();
     let delivered = coordinator
