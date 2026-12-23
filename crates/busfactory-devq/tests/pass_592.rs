@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use busfactory_devq::auth::Principal;
@@ -88,18 +88,33 @@ impl Pool {
     }
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct Captured;
 
 impl Write for Captured {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        CAPTURED.with(|log| log.borrow_mut().extend_from_slice(buf));
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+fn capture_debug_logs() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(|| Captured)
+            .init();
+    });
+    CAPTURED.with(|log| log.borrow_mut().clear());
 }
 
 #[tokio::test]
@@ -167,16 +182,9 @@ async fn an_idle_pool_is_looked_at_rarely_and_a_busy_one_every_second() {
 #[tokio::test]
 async fn each_pass_logs_how_long_it_took_and_how_many_calls_it_made() {
     let pool = pool(4);
-    let captured = Captured::default();
-    let sink = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || sink.clone())
-        .finish();
-    let _installed = tracing::subscriber::set_default(subscriber);
+    capture_debug_logs();
     pool.tick().await;
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+    let log = CAPTURED.with(|log| String::from_utf8(log.borrow().clone()).unwrap());
     assert!(
         log.contains("duration_ms") && log.contains("backend_calls"),
         "{log}"
