@@ -111,15 +111,36 @@ fn pr_is_sugar_for_the_pr_key_and_records_the_number_and_repo_697() {
         0
     );
     let sent = &requests(&rig)[0];
-    assert_eq!(sent["cache_key"], "pr-12");
+    assert_eq!(
+        sent["cache_key"],
+        busfactory_devq_core::request::pr_key("spdrman/busfactory", 12)
+    );
     assert_eq!(sent["pr"], 12);
     assert_eq!(sent["repo"], "spdrman/busfactory");
 }
 
 #[test]
+fn a_pr_without_its_repo_does_not_parse_697() {
+    assert!(DevqCli::try_parse_from(["devq", "submit", "--pr", "12", "--", "true"]).is_err());
+}
+
+#[test]
 fn a_pr_with_a_different_key_or_a_repo_without_a_pr_is_refused_before_a_job_exists_697() {
     let rig = rig();
-    assert_ne!(submit(&rig, &["--pr", "12", "--cache-key", "other"]), 0);
+    assert_ne!(
+        submit(
+            &rig,
+            &[
+                "--pr",
+                "12",
+                "--repo",
+                "spdrman/busfactory",
+                "--cache-key",
+                "other"
+            ]
+        ),
+        0
+    );
     assert_ne!(submit(&rig, &["--repo", "spdrman/busfactory"]), 0);
     assert_ne!(submit(&rig, &["--cache-key", "Bad Key"]), 0);
     assert!(requests(&rig).is_empty());

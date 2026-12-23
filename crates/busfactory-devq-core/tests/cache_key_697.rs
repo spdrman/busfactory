@@ -60,12 +60,19 @@ fn a_key_that_is_not_a_plain_name_is_refused_697() {
 }
 
 #[test]
-fn a_pr_number_needs_the_matching_key_697() {
-    assert_eq!(verdict(json!({"cache_key": "pr-12", "pr": 12})), None);
+fn a_pr_number_needs_its_repo_and_the_matching_key_697() {
+    let key = busfactory_devq_core::request::pr_key("spdrman/busfactory", 12);
+    assert_eq!(
+        verdict(json!({"cache_key": key, "pr": 12, "repo": "spdrman/busfactory"})),
+        None
+    );
     for extra in [
-        json!({"cache_key": "pr-13", "pr": 12}),
-        json!({"pr": 12}),
-        json!({"cache_key": "pr-0", "pr": 0}),
+        json!({"cache_key": "pr-12", "pr": 12}),
+        json!({"cache_key": key, "pr": 12}),
+        json!({"pr": 12, "repo": "spdrman/busfactory"}),
+        json!({"cache_key": key, "pr": 13, "repo": "spdrman/busfactory"}),
+        json!({"cache_key": key, "pr": 12, "repo": "other/busfactory"}),
+        json!({"cache_key": "pr-0", "pr": 0, "repo": "spdrman/busfactory"}),
     ] {
         assert_eq!(
             verdict(extra.clone()),
@@ -76,14 +83,35 @@ fn a_pr_number_needs_the_matching_key_697() {
 }
 
 #[test]
+fn the_pr_key_names_the_repo_so_two_repos_never_share_one_697() {
+    use busfactory_devq_core::request::{is_name, pr_key};
+    let a = pr_key("acme/widgets", 12);
+    assert_ne!(a, pr_key("other/widgets", 12));
+    assert_ne!(a, pr_key("acme/widgets", 13));
+    assert_eq!(a, pr_key("ACME/Widgets", 12));
+    assert!(a.starts_with("widgets-pr-12-"), "{a}");
+    for repo in [
+        "a/b",
+        "o/.hidden",
+        "o/_x",
+        "o/Ünï",
+        &format!("o/{}", "n".repeat(100)),
+    ] {
+        let key = pr_key(repo, u64::MAX);
+        assert!(is_name(&key), "{repo:?} -> {key}");
+    }
+}
+
+#[test]
 fn a_repo_slug_goes_with_a_pr_and_is_owner_slash_name_697() {
+    let key = busfactory_devq_core::request::pr_key("spdrman/busfactory", 12);
     assert_eq!(
-        verdict(json!({"cache_key": "pr-12", "pr": 12, "repo": "spdrman/busfactory"})),
+        verdict(json!({"cache_key": key, "pr": 12, "repo": "spdrman/busfactory"})),
         None
     );
     for repo in ["busfactory", "a/b/c", "/b", "a/", "a b/c", ""] {
         assert_eq!(
-            verdict(json!({"cache_key": "pr-12", "pr": 12, "repo": repo})),
+            verdict(json!({"cache_key": "x", "pr": 12, "repo": repo})),
             Some(ErrorCode::InvalidArgument),
             "{repo:?}"
         );

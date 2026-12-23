@@ -631,7 +631,15 @@ fn submit_takes_a_cache_key_or_a_pr_and_the_status_shows_it_697() {
         json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "pr", "pr": 12, "repo": "spdrman/busfactory"}),
     );
     let status = r.ok("devq_status", json!({"job_id": pr["job_id"]}));
-    assert_eq!(status["request"]["cache_key"], "pr-12");
+    assert_eq!(
+        status["request"]["cache_key"],
+        busfactory_devq_core::request::pr_key("spdrman/busfactory", 12)
+    );
+    let no_repo = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "pr-no-repo", "pr": 12}),
+    );
+    assert!(no_repo.map_or(true, |res| res.is_error == Some(true)));
     assert_eq!(status["request"]["pr"], 12);
     assert_eq!(status["request"]["repo"], "spdrman/busfactory");
     let plain = r.ok(
