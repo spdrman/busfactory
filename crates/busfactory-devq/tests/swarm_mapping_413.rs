@@ -9,7 +9,7 @@ use busfactory_devq::swarm::SwarmBackend;
 use busfactory_devq_core::backend::{
     Backend, BackendErrorKind, PendingReason, SecretMount, ServiceSpec, TaskState,
 };
-use busfactory_devq_core::clock::SystemClock;
+use busfactory_devq_core::clock::{Clock, FakeClock, SystemClock};
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::{
@@ -451,7 +451,7 @@ async fn health_needs_a_reachable_swarm_manager() {
     }
 }
 
-async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
+async fn coordinated(dir: &std::path::Path, address: &str, clock: Arc<dyn Clock>) -> Arc<Coordinator> {
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.to_path_buf();
     config.limits.prepull_images = false;
@@ -464,7 +464,7 @@ async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
         },
     );
     let backend = SwarmBackend::new(Some(address.to_string()), "local", "devq.enabled=true");
-    Coordinator::open(config, None, Arc::new(backend), Arc::new(SystemClock)).unwrap()
+    Coordinator::open(config, None, Arc::new(backend), clock).unwrap()
 }
 
 fn alice() -> Principal {
@@ -502,12 +502,12 @@ async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays
     }));
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
-    let first = coordinated(dir.path(), &address).await;
+    let first = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     let job = first.submit(&alice(), &request()).unwrap().job_id;
     first.reconcile().await.unwrap();
     drop(first);
 
-    let second = coordinated(dir.path(), &address).await;
+    let second = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     schedule(&api, "running");
     second.reconcile().await.unwrap();
     let seen = second.status(&alice(), job).unwrap();
@@ -520,7 +520,7 @@ async fn a_lost_create_response_and_a_restart_make_one_service_and_history_stays
     assert_eq!(lock(&api).created.len(), 1);
     drop(second);
 
-    let third = coordinated(dir.path(), &address).await;
+    let third = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     assert_eq!(
         third.status(&alice(), job).unwrap().state,
         JobState::Succeeded
@@ -539,7 +539,7 @@ async fn a_cancel_stays_requested_until_the_task_record_is_gone() {
     }));
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
-    let coordinator = coordinated(dir.path(), &address).await;
+    let coordinator = coordinated(dir.path(), &address, Arc::new(SystemClock)).await;
     let job = coordinator.submit(&alice(), &request()).unwrap().job_id;
     coordinator.reconcile().await.unwrap();
     schedule(&api, "running");
@@ -567,7 +567,8 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     }));
     let address = docker_api::serve(api.clone()).await;
     let dir = tempfile::tempdir().unwrap();
-    let coordinator = coordinated(dir.path(), &address).await;
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let coordinator = coordinated(dir.path(), &address, clock.clone()).await;
     let mut wanted = request();
     wanted.queue_timeout_seconds = Some(1);
     let job = coordinator.submit(&alice(), &wanted).unwrap().job_id;
@@ -577,7 +578,7 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     let status = |c: &Coordinator| c.status(&alice(), job).unwrap();
     assert_eq!(status(&coordinator).state, JobState::Starting);
 
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    clock.advance(1100);
     for record in ["preparing", "preparing", "shutdown"] {
         lock(&api).tasks[0]["Status"] = json!({"State": record});
         coordinator.reconcile().await.unwrap();
@@ -586,6 +587,7 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     assert!(lock(&api).services.is_empty());
 
     lock(&api).tasks.clear();
+    clock.advance(1100);
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     coordinator.reconcile().await.unwrap();
     let ended = status(&coordinator);
