@@ -1,0 +1,150 @@
+07:20:27 build busfactory and devq-runner with rust:1.99.1-bookworm
+xdg-mac-slots: sbuild slot sbuild-1 after 0s: 3 cpu, 8g, no swap
+   Compiling busfactory-provider-gemini v0.3.0 (/tmp/src/crates/busfactory-provider-gemini)
+   Compiling busfactory-provider-anthropic v0.3.0 (/tmp/src/crates/busfactory-provider-anthropic)
+   Compiling busfactory-provider-openai v0.3.0 (/tmp/src/crates/busfactory-provider-openai)
+   Compiling busfactory-devq-runner v0.3.0 (/tmp/src/crates/busfactory-devq-runner)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 06s
+07:21:35 job image: rust:1.99.1-bookworm with devq-runner
+07:21:36 one node lab: registry, a Docker-in-Docker engine as swarm manager and worker
+07:21:38 engine 29.10.1 arm64, node bf-lab-c1k-node
+07:21:57 job image 10.231.97.10:5000/devq-lab/job@sha256:1d23fa8c10ed277bc21628a6d50ea16900b70a00300a77b2b508ebf50346b41d
+    Updating crates.io index
+     Locking 15 packages to highest compatible versions
+
+== 07:21:58 serve; doctor with the engine entry; doctor without it once a key exists
+NAME              HOSTNAME              ARCH    STATE      ELIGIBLE  CAPACITY                DISK            RESERVED
+bf-lab-c1k-node   bf-lab-c1k-node       arm64   ready      yes       4 cpu, 11GiB            -               0 cpu, 0GiB
+pool now 4 cpu, 11GiB, most in the last 24h 4 cpu, 11GiB
+no cache keys
+(no cache lines in doctor, as expected before any key exists)
+
+== 07:21:59 a keyed job makes its per-key named volume (cold start)
+engine volumes before: []
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107
+job      01a2a1c7-3fd3-7209-b1a9-a489df20806e
+state    succeeded
+reason   the container did not stop; check worker bf-lab-c1k-node for a leftover container of devq-local-01a2a1c73fd37209b1a9a489df20806e-a1
+command  sh -c echo "cwd $(pwd) target $CARGO_TARGET_DIR"; ls -d /work/.devq 2>&1; cargo build --locked 2>&1 | tail -2
+wants    1 cpu, 1GiB
+attempt  1
+peak     307576KiB
+cpu time 4.1s
+cache    cold
+worker   0fng49tnboyuq5s3sdqphstdz
+exit     0
+cwd /work/src target /work/target
+/work/.devq
+   Compiling proof v0.1.0 (/work/src)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.29s
+lab-k1  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f  142952908B
+engine volumes after: [devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f]
+OK a keyed job on lab-k1 took 4709 ms and left volume devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f
+
+== 07:22:05 a second job on the same key reuses it and is faster (warm start)
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+cwd /work/src target /work/target
+/work/.devq
+  Downloaded regex-automata v0.4.19
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.07s
+JOB                                   STATE                  BY            OUTCOME                            PEAK  CACHE     COMMAND
+01a2a1c7-57d7-7342-a0fc-84fd69011b6c  succeeded              alice         succeeded                      37284KiB  warm      sh -c echo "cwd $(pwd) target $CARGO_TARGET_DIR"; ls -d /work/.devq 2>&1; cargo build --locked 2>&1 | tail -2
+01a2a1c7-3fd3-7209-b1a9-a489df20806e  succeeded              alice         succeeded                     307576KiB  cold      sh -c echo "cwd $(pwd) target $CARGO_TARGET_DIR"; ls -d /work/.devq 2>&1; cargo build --locked 2>&1 | tail -2
+worker bf-lab-c1k-node: reserved 0 cpu, 0GiB of 4 cpu, 11GiB
+OK same volume, cold 4709 ms then warm 1398 ms
+
+== 07:22:08 an unkeyed job gets no volume
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+keep key: []
+ls: cannot access '/work/.devq': No such file or directory
+OK no cache line, no new volume, no new key
+unkeyed job's work volume right after it finished: [devq-work-01a2a1c7-62ff-747b-adaa-af8aefec32b6 ]
+reason   the container did not stop; check worker bf-lab-c1k-node for a leftover container of devq-local-01a2a1c762fe76a397938a26b4122bc2-a1
+work volumes still there after 120 s: [devq-work-01a2a1c7-62ff-747b-adaa-af8aefec32b6 ]
+
+== 07:24:15 different keys run in parallel, the same key serialises
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+01a2a1c9-5332-73a1-ac1a-daf7b7012547 started 1798010656861 finished 1798010671133
+01a2a1c9-5386-7716-b53f-972e26fb36f7 started 1798010656861 finished 1798010671144
+01a2a1c9-53ec-71e9-98b7-f19f815e1975 started 1798010656861 finished 1798010672177
+01a2a1c9-5435-70ac-a488-cbe5c2dc77f1 started 1798010673225 finished 1798010688554
+OK lab-k2 and lab-k3 overlapped, the two lab-k4 jobs did not
+
+== 07:24:48 cache list and cache status
+lab-k1  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f  142956704B
+lab-k2  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-3eeba0685271  4833B
+lab-k3  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-21b937bd1ecd  4829B
+lab-k4  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-213787e962b8  8631B
+lab-k4  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-213787e962b8  8631B
+engine volumes: [devq-keep-local-alice-fe8a67d0ac-213787e962b8 devq-keep-local-alice-fe8a67d0ac-21b937bd1ecd devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f devq-keep-local-alice-fe8a67d0ac-3eeba0685271 ]
+
+== 07:24:48 a merged pull request destroys its key: volume, rows, audit
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+busfactory-pr-78-111bc6c3  PR #78  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-920ea5a46882  142952899B
+lab-k1  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-26ad4cbc367f  142956704B
+lab-k2  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-3eeba0685271  4833B
+lab-k3  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-21b937bd1ecd  4829B
+lab-k4  clean  generation 1
+    0fng49tnboyuq5s3sdqphstdz  devq-keep-local-alice-fe8a67d0ac-213787e962b8  8631B
+dropped busfactory-pr-78-111bc6c3: 1 volumes, 142952899B freed
+2026-12-23T07:24:57Z  alice  cache_destroy_started  busfactory-pr-78-111bc6c3  {"bytes":142952899,"jobs_cancelled":[],"nodes":["0fng49tnboyuq5s3sdqphstdz"],"platform":"arm64","pr":78,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","trigger":"command","volumes":["devq-keep-local-alice-fe8a67d0ac-920ea5a46882"]}
+2026-12-23T07:24:59Z  coordinator  cache_destroyed  busfactory-pr-78-111bc6c3  {"finished_ms":1798010699305,"platform":"arm64","pr":78,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","started_ms":1798010697191}
+OK PR 78: cache drop --reason merged removed its volume from the engine
+
+== 07:24:59 restart the coordinator in the middle of a destroy
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+dropped busfactory-pr-77-111bc6c3: 1 volumes, 0B freed
+(the key shows as destroying)
+coordinator killed; the key is only in the journal now
+coordinator back
+2026-12-23T07:24:57Z  alice  cache_destroy_started  busfactory-pr-78-111bc6c3  {"bytes":142952899,"jobs_cancelled":[],"nodes":["0fng49tnboyuq5s3sdqphstdz"],"platform":"arm64","pr":78,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","trigger":"command","volumes":["devq-keep-local-alice-fe8a67d0ac-920ea5a46882"]}
+2026-12-23T07:24:59Z  coordinator  cache_destroyed  busfactory-pr-78-111bc6c3  {"finished_ms":1798010699305,"platform":"arm64","pr":78,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","started_ms":1798010697191}
+2026-12-23T07:25:00Z  alice  cache_destroy_started  busfactory-pr-77-111bc6c3  {"bytes":0,"jobs_cancelled":["01a2a1c9-fef7-7764-8df4-a034380f9645"],"nodes":["0fng49tnboyuq5s3sdqphstdz"],"platform":"arm64","pr":77,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","trigger":"command","volumes":["devq-keep-local-alice-fe8a67d0ac-079cdfde498b"]}
+2026-12-23T07:25:08Z  coordinator  cache_destroyed  busfactory-pr-77-111bc6c3  {"finished_ms":1798010708853,"platform":"arm64","pr":77,"principal":"alice","reason":"merged","repo":"spdrman/busfactory","started_ms":1798010700751}
+OK the restarted coordinator finished the destroy: job cancelled, volume gone, rows gone
+
+== 07:25:09 drop the rest by key
+dropped lab-k1: 1 volumes, 142956704B freed
+dropped lab-k2: 1 volumes, 4833B freed
+dropped lab-k3: 1 volumes, 4829B freed
+dropped lab-k4: 1 volumes, 8631B freed
+engine volumes: []
+no cache keys
+
+== 07:25:09 doctor warns when keyed jobs exist and the node has no engine entry
+devq: packed 4 files, 3798 bytes (limits.max_snapshot is 1073741824 bytes)
+devq: source: 4 files, snapshot 5ee480f1e2a89c1da8be6dc717b24cf84988a315321ae05636bd1ae8df7fb107 (already there)
+--- the same pool seen from a config without pool.node_engines
+warn  cache-no-engine  cache keys are in use, but node bf-lab-c1k-node has no pool.node_engines or cleanup.docker_hosts entry: its keyed jobs run without a saved cache volume
+      fix [cache-no-engine]: set [pool.node_engines] <node> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload
+dropped lab-k9: 1 volumes, 4833B freed
+work volumes before the plain restart: [devq-work-01a2a1c7-62ff-747b-adaa-af8aefec32b6 ]
+coordinator restarted with SIGTERM
+work volumes still there after 120 s: [devq-work-01a2a1c7-62ff-747b-adaa-af8aefec32b6 ]
+INSIDE PASSED
+OUTER PASSED the engine holds no devq-keep volume and no devq service
+OUTER engine volume list now: [devq-work-01a2a1c7-62ff-747b-adaa-af8aefec32b6 ]
+OUTER known: a devq-work-<attempt> volume of a finished job can stay, because its removal was refused while the task was not yet confirmed stopped and the pending removal is only in the coordinator's memory (see #697)
+07:27:29 lab c1k removed

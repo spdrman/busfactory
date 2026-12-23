@@ -73,7 +73,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
     ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
-    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload"),
+    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -207,13 +207,17 @@ fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[Worker
     }
     workers
         .iter()
-        .filter(|w| w.eligible && !config.pool.node_engines.contains_key(&w.hostname))
+        .filter(|w| {
+            w.eligible
+                && !config.pool.node_engines.contains_key(&w.hostname)
+                && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+        })
         .map(|w| {
             check(
                 "cache-no-engine",
                 Verdict::Warn,
                 format!(
-                    "cache keys are in use, but node {} has no pool.node_engines entry: its keyed jobs run without a saved cache volume",
+                    "cache keys are in use, but node {} has no pool.node_engines or cleanup.docker_hosts entry: its keyed jobs run without a saved cache volume",
                     w.hostname
                 ),
             )

@@ -61,6 +61,14 @@ serve() {
   fail "the coordinator did not come up"
 }
 api=http${DOCKER_HOST#tcp}
+workvols() { curl -sf "$api/volumes" | grep -o '"Name":"devq-work-[^"]*"' | cut -d'"' -f4 | sort; }
+await_work_volumes_gone() {
+  for waited in $(seq 0 5 120); do
+    [ -z "$(workvols)" ] && { echo "work volumes gone after $waited s"; return 0; }
+    sleep 5
+  done
+  echo "work volumes still there after 120 s: [$(workvols | tr '\n' ' ')]"
+}
 keepvols() { curl -sf "$api/volumes" | grep -o '"Name":"devq-keep-[^"]*"' | cut -d'"' -f4 | sort; }
 state() { alice status "$1" --json | sed 's/.*"state":"\([a-z_]*\)".*"attempt":{.*/\1/'; }
 num() { alice status "$1" --json | grep -o "\"$2\":[0-9]*" | head -1 | cut -d: -f2; }
@@ -73,7 +81,7 @@ until_state() {
 submit() { alice submit --cpu 1 --memory 1GiB --platform arm64 --image rust --timeout 20m "$@"; }
 finish() { alice wait "$1" --timeout 20m >/dev/null || { alice logs "$1" | tail -20; fail "job $1 did not succeed"; }; }
 build='echo "cwd $(pwd) target $CARGO_TARGET_DIR"; ls -d /work/.devq 2>&1; cargo build --locked 2>&1 | tail -2'
-cache_gone() { # args to cache drop; waits until the key is gone from cache list
+cache_gone() {
   for _ in $(seq 600); do alice cache list | grep -q "$1" || return 0; sleep 1; done
   alice cache list; fail "cache key $1 never went away"
 }
@@ -119,6 +127,9 @@ alice status "$u" | grep -q '^cache ' && fail "an unkeyed job shows a cache star
 [ "$(keepvols)" = "$vol" ] || fail "an unkeyed job changed the volumes"
 [ "$(alice cache list | grep -c 'generation')" -eq 1 ] || fail "an unkeyed job made a cache key"
 ok "no cache line, no new volume, no new key"
+echo "unkeyed job's work volume right after it finished: [$(workvols | tr '\n' ' ')]"
+alice status "$u" | grep '^reason' || true
+await_work_volumes_gone
 
 step "different keys run in parallel, the same key serialises"
 nap='sh -c "sleep 15"'
@@ -180,6 +191,12 @@ echo "--- the same pool seen from a config without pool.node_engines"
 $bf --config /tmp/noengine.toml doctor --devq 2>&1 | grep -i "cache-no-engine\|node_engines" || fail "doctor did not warn about the missing engine entry"
 alice cache drop lab-k9
 
+echo "work volumes before the plain restart: [$(workvols | tr '\n' ' ')]"
+kill -TERM $SERVE
+wait $SERVE || true
+serve
+echo "coordinator restarted with SIGTERM"
+await_work_volumes_gone
 kill -TERM $SERVE
 wait $SERVE || true
 echo "INSIDE PASSED"

@@ -90,6 +90,7 @@ EOF
   [ "$left" = 0 ] || { echo "OUTER FAILED $left devq services left on the engine"; return 1; }
   echo "OUTER PASSED the engine holds no devq-keep volume and no devq service"
   echo "OUTER engine volume list now: [$(na volume ls -q | tr -d '\r' | tr '\n' ' ')]"
+  echo "OUTER known: a devq-work-<attempt> volume of a finished job can stay, because its removal was refused while the task was not yet confirmed stopped and the pending removal is only in the coordinator's memory (see #697)"
 }
 main 2>&1 | tee "$log"
 echo "transcript: $log"

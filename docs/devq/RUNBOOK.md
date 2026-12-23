@@ -96,7 +96,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | a node holds more saved cache than cache.max_bytes_per_node | `cache-over-budget` | busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node |
 | a cache key has been destroying for a long time because a node does not answer | `cache-destroy-pending` | busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good |
 | a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache | `cache-shared-volume` | remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload |
-| keyed jobs are in use but a node has no pool.node_engines entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache | `cache-no-engine` | set [pool.node_engines] <node> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload |
+| keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache | `cache-no-engine` | set [pool.node_engines] <node> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload |
 <!-- doctor-checks:end -->
 
 ## Node maintenance
