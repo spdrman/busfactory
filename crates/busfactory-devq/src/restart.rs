@@ -8,11 +8,14 @@ use crate::audit::Posted;
 use crate::client::HttpClient;
 
 pub const CONTAINER: &str = "devq-coordinator";
-const CONTAINER_CONFIG: &str = "/devq/config.toml";
 
 pub fn config_command(path: Option<&Path>) -> Vec<String> {
-    let path = path.map_or_else(|| CONTAINER_CONFIG.to_owned(), |p| p.display().to_string());
-    ["exec", CONTAINER, "cat", &path].map(str::to_owned).to_vec()
+    let mut command = ["exec", CONTAINER].map(str::to_owned).to_vec();
+    match path {
+        Some(p) => command.extend(["cat".to_owned(), p.display().to_string()]),
+        None => command.extend(["sh", "-c", "cat \"${DEVQ_CONFIG:-/devq/config.toml}\""].map(str::to_owned)),
+    }
+    command
 }
 
 fn container_config(path: Option<&Path>) -> Result<DevqConfig, String> {
