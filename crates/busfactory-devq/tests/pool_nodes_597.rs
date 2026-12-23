@@ -38,6 +38,7 @@ const HOUR_MS: u64 = 3600 * 1000;
 #[tokio::test]
 async fn a_node_that_left_stays_listed_for_a_day_with_when_it_was_last_seen_597() {
     let pool = pool(&[("w1", size(4, 8)), ("w2", size(2, 4))]);
+    pool.tick().await;
     let first = pool.coordinator.workers().await;
     assert!(first.gone.is_empty());
     assert_eq!(first.pool_now, size(6, 12));
@@ -45,6 +46,7 @@ async fn a_node_that_left_stays_listed_for_a_day_with_when_it_was_last_seen_597(
 
     pool.backend.remove_worker("w2");
     pool.clock.advance(HOUR_MS);
+    pool.tick().await;
     let later = pool.coordinator.workers().await;
     assert_eq!(later.workers.len(), 1);
     assert_eq!(later.gone.len(), 1);
@@ -55,6 +57,7 @@ async fn a_node_that_left_stays_listed_for_a_day_with_when_it_was_last_seen_597(
     assert_eq!(later.pool_peak_24h, size(6, 12));
 
     pool.clock.advance(25 * HOUR_MS);
+    pool.tick().await;
     let much_later = pool.coordinator.workers().await;
     assert!(much_later.gone.is_empty());
     assert_eq!(much_later.pool_peak_24h, size(4, 8));
@@ -63,11 +66,14 @@ async fn a_node_that_left_stays_listed_for_a_day_with_when_it_was_last_seen_597(
 #[tokio::test]
 async fn a_node_that_comes_back_is_no_longer_gone_597() {
     let pool = pool(&[("w1", size(4, 8))]);
-    pool.coordinator.workers().await;
+    pool.tick().await;
     pool.backend.remove_worker("w1");
     pool.clock.advance(HOUR_MS);
+    pool.tick().await;
     assert_eq!(pool.coordinator.workers().await.gone.len(), 1);
     pool.backend.add_worker("w1", size(4, 8));
+    pool.clock.advance(60_000);
+    pool.tick().await;
     let back = pool.coordinator.workers().await;
     assert!(back.gone.is_empty());
     assert_eq!(back.workers.len(), 1);
