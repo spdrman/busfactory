@@ -106,6 +106,7 @@ pub struct Coordinator {
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
+    config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
@@ -429,6 +430,7 @@ impl Coordinator {
             loads: Mutex::default(),
             readers,
             janitor: Mutex::default(),
+            config_path: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
@@ -559,6 +561,10 @@ impl Coordinator {
 
     pub fn config(&self) -> Arc<DevqConfig> {
         self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_config_path(&self, path: Option<PathBuf>) {
+        *lock(&self.config_path) = path;
     }
 
     pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
