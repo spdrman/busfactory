@@ -316,12 +316,14 @@ echo DEVQ-UNPAUSE-REG
 echo DEVQ-HEAL-B
 until_attempt "$job" 2 180
 echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
-for _ in $(seq 240); do case $(state "$job") in collecting|succeeded) break ;; esac; sleep 0.5; done
-case $(state "$job") in
-  succeeded) once_in_logs "$job" requeued; ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded" ;;
-  collecting) ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran to its end (collecting: $(op status "$job" | grep -m1 '^reason' || true))" ;;
-  *) fail "attempt 2 of the requeued job reads $(state "$job")" ;;
-esac
+until_state "$job" succeeded 180
+if op logs "$job" | grep -qx requeued; then
+  once_in_logs "$job" requeued
+  ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded"
+else
+  op logs "$job" | grep -q "the manager ended the output with an error" || fail "attempt 2 succeeded with neither its output nor the note that it was lost: $(op logs "$job")"
+  ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded; the manager lost its output to an incomplete log stream and the logs say so"
+fi
 
 kill -TERM $SERVE
 wait $SERVE

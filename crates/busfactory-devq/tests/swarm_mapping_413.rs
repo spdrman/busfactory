@@ -418,9 +418,15 @@ async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_re
     ];
     let all = backend.logs("devq-local-x-a1", 1024).await.unwrap();
     let got: Vec<(LogStream, &str)> = all.iter().map(|c| (c.stream, c.data.as_str())).collect();
-    assert_eq!(got, [(LogStream::Stdout, "requeued\n")]);
+    assert_eq!(
+        got,
+        [
+            (LogStream::Stdout, "requeued\n"),
+            (LogStream::Stderr, "devq: the manager ended the output with an error, so the rest of it is lost\n"),
+        ]
+    );
     let last = backend.last_lines("devq-local-x-a1", 64).await.unwrap();
-    assert_eq!(last.len(), 1);
+    assert_eq!(last.len(), 2);
 }
 
 #[tokio::test]

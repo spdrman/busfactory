@@ -1021,6 +1021,12 @@ impl SwarmBackend {
                 let item = match item {
                     Err(e) if e.to_string().contains("invalid multiplexed frame header: [3,") => {
                         tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
+                        chunks.push(LogChunk {
+                            seq: chunks.len() as u64 + 1,
+                            stream: LogStream::Stderr,
+                            data: "devq: the manager ended the output with an error, so the rest of it is lost\n".into(),
+                            at_ms: SystemClock.now_ms(),
+                        });
                         break;
                     }
                     item => item.map_err(unavailable("read logs"))?,
