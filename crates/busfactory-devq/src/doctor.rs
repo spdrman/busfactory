@@ -56,7 +56,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("gone-nodes", "a node left the pool and nobody removed it", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible"),
+    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible, except that the fix sets a node the roster has in to out, so after the worker role run busfactory --devq node add <node>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason \"<why>\", and apply config changes with busfactory --devq reload instead of restarting"),
@@ -320,6 +320,7 @@ pub async fn fix_node(
 ) -> Result<(String, Option<DevqError>), DevqError> {
     let client = HttpClient::connect(config)?;
     let why = format!("busfactory doctor --devq --fix {id}");
+    let mut applied_node = node.to_owned();
     let fix = match id {
         "control-eligible" => {
             let change = crate::roster::RoleChange { role: busfactory_devq_core::config::Role::Control, why };
@@ -327,20 +328,21 @@ pub async fn fix_node(
             format!("busfactory --devq node role {node} control")
         }
         "label-drift" => {
-            let member = client.roster().await?.into_iter().find(|m| m.hostname == node);
-            if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
+            let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node));
+            let Some(node) = member.filter(|m| m.standing == crate::roster::Standing::In).map(|m| m.hostname) else {
                 return Err(DevqError::new(
                     ErrorCode::InvalidArgument,
                     format!("{node} is not in the roster as in, so its missing label may be on purpose; run busfactory --devq node add {node} yourself if it should take jobs"),
                 ));
-            }
+            };
             let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
-            client.set_node(node, &change).await?;
+            client.set_node(&node, &change).await?;
+            applied_node = node.clone();
             format!("busfactory --devq node add {node}")
         }
         _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
-    let audit = record_fix(config, id, &fix, serde_json::json!({"node": node})).await.err();
+    let audit = record_fix(config, id, &fix, serde_json::json!({"node": applied_node})).await.err();
     Ok((fix, audit))
 }
 
@@ -377,7 +379,7 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
         (_, []) => Err(format!("no check {id} is failing or warning")),
         (Some(node), _) => failing
             .iter()
-            .find(|c| node_of(c).as_deref() == Some(node))
+            .find(|c| node_of(c).is_some_and(|n| n.eq_ignore_ascii_case(node)))
             .copied()
             .ok_or_else(|| format!("no node {node} has {id} failing or warning")),
         (None, [only]) => Ok(only),
@@ -1155,6 +1157,12 @@ mod tests {
         let checks = [drift("MARS"), drift("NAS")];
         assert_eq!(node_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
         assert_eq!(node_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
+    }
+
+    #[test]
+    fn a_node_name_matches_without_regard_to_case_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        assert_eq!(node_of(choose(&checks, "label-drift=nas").unwrap()), Some("NAS"));
     }
 
     #[test]
