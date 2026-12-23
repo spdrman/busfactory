@@ -307,6 +307,10 @@ pub async fn record_fix(
         .await
 }
 
+pub async fn fix_node(_config: &DevqConfig, id: &str, _node: &str) -> Result<String, DevqError> {
+    Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix")))
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
