@@ -53,6 +53,23 @@ The image was `devq-gpu@sha256:705463c7ba8e1815b6f8ac58312b1e7dcceaa917e8920b33e
 * `issue_2179_atlas_charge` with `WGPU_BACKEND=vulkan` (job 01a2a170-d573-7026-a83b-a71366ed966f): 1 passed.
 * `render_issue_691_fidelity` (job 01a2a170-eaf1-745f-990e-fef7eb374f0f, `--features shell`): runs on the card but `render_issue_691_the_shell_does_not_drift_further_from_the_main_board_captures` fails, 12.00% of the chrome differs (limit 12.5%) and the top band is at 9.81% against its 8.5%. That is a pixel comparison inside planviewer's test, not the image or the runner, so the image needs no change for it.
 
+### Re-run on the new image, 2026-12-23 (not green)
+
+The alias then pointed at `devq-gpu@sha256:38b6d8197c3890e47b7e3f915f4db4debce2d401b470ce9d64e8ea49704d3461` (on `devq-rust:2`). The card is still handed to the job (`nvidia-smi -L` lists the RTX 4060, job 01a2a184-483d-7291-9f97-a0112d40e805), but the Vulkan driver refuses to start in it:
+
+* `vulkaninfo --summary` (job 01a2a189-6c40-7341-867b-d5550101723e): `Could not get 'vkCreateInstance' via 'vk_icdGetInstanceProcAddr' for ICD libGLX_nvidia.so.0`, then `ERROR_INCOMPATIBLE_DRIVER`.
+* Calling the driver's `vk_icdNegotiateLoaderICDInterfaceVersion` directly from Python (job 01a2a191-335e-735f-8403-c9ab7786f24d) returns -3 (incompatible driver), so it is not the loader or the manifest.
+* The same call in the plain `rust` image with `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics` (job 01a2a1a2-c4f3-744c-bed0-aab81d1b108d) also returns -3, so the Vulkan layer of the GPU image is not what differs.
+* wgpu enumeration finds no adapter at all, not even through GL (job 01a2a184-5d34-726f-8f69-9f8387f37218).
+* `issue_2179_atlas_charge` (job 01a2a197-1c13-7586-88f6-7f334b65111e) fails with `no wgpu adapter`, and `render_issue_691_fidelity` (job 01a2a197-3191-7732-84ac-30bfd837585e) fails with `NoSuitableAdapterFound`.
+* The driver libraries are mounted, the device nodes are there and readable, the ICD manifest is the runtime's, and `ldd` of the driver library resolves everything. The driver stops before it opens `/dev/nvidiactl`.
+
+The first image (`devq-gpu@sha256:705463c7...`) ran the same commands green the day before, so something that changed between the two is the cause: the base image, the runner, or the host. I have not found which.
+
+### What `render_issue_691_fidelity` compares
+
+`render_issue_691_the_shell_does_not_drift_further_from_the_main_board_captures` renders planviewer's egui shell with `egui_kittest` (wgpu) at the capture's frame size, pastes it into `design/derived/ref/main.{light,dark}@1x.png` (the design ingest's pictures of the derived Main board, not a render by any machine), and diffs the chrome pixels. The limits are written in the test itself: 12.5% of the chrome overall, and per band 8.5% top, 11% left, 13.5% right, 18% bottom, set in #1605 just above the reading of a shell render on x86. The ignored sibling test records 11.69% light and 11.96% dark. On the card the light theme read 12.00% overall and the top band 9.81%, so the overall figure is within the limit and the top band is over it by 1.3 points. That makes the failure the limit against a different rasteriser (the limits were fitted to one x86 render, not to a captured baseline from the card), not a fault in the baseline images or in the image. The 8.5% top limit is hard-coded in planviewer and has to move there, or the test has to run on the adapter it was fitted on.
+
 What the runs showed about the environment:
 
 * Set `WGPU_BACKEND=vulkan` (`--env WGPU_BACKEND=vulkan`), as planviewer's own gate image does, so the card is picked and not the GL path.
