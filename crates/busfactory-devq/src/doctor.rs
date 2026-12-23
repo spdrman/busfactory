@@ -19,7 +19,7 @@ use crate::swarm::{PoolService, SwarmBackend};
 
 const PROBE: Duration = Duration::from_secs(15);
 
-#[derive(Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Verdict {
     Ok,
@@ -27,7 +27,7 @@ enum Verdict {
     Fail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Check {
     id: String,
     check: String,
@@ -38,6 +38,7 @@ struct Check {
     auto: Option<Auto>,
 }
 
+#[derive(Debug)]
 enum Auto {
     Setting(String, String),
     Node(String),
@@ -312,7 +313,11 @@ pub async fn record_fix(
         .await
 }
 
-pub async fn fix_node(config: &DevqConfig, id: &str, node: &str) -> Result<String, DevqError> {
+pub async fn fix_node(
+    config: &DevqConfig,
+    id: &str,
+    node: &str,
+) -> Result<(String, Option<DevqError>), DevqError> {
     let client = HttpClient::connect(config)?;
     let why = format!("busfactory doctor --devq --fix {id}");
     let fix = match id {
@@ -328,8 +333,35 @@ pub async fn fix_node(config: &DevqConfig, id: &str, node: &str) -> Result<Strin
         }
         _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
-    record_fix(config, id, &fix, serde_json::json!({"node": node})).await?;
-    Ok(fix)
+    let audit = record_fix(config, id, &fix, serde_json::json!({"node": node})).await.err();
+    Ok((fix, audit))
+}
+
+fn label_drift_checks(workers: &[WorkerInfo], guards: &[String]) -> Vec<Check> {
+    busfactory_devq_core::pool_watch::guard_without_label(workers, guards)
+        .into_iter()
+        .map(|warning| {
+            let node = workers.iter().find(|w| warning.starts_with(&format!("{} ", w.hostname)));
+            let mut found = check("guard without label", Verdict::Fail, warning.clone());
+            found.auto = node.map(|w| Auto::Node(w.hostname.clone()));
+            found
+        })
+        .collect()
+}
+
+fn control_node(config: &DevqConfig, workers: &[WorkerInfo]) -> Option<String> {
+    workers
+        .iter()
+        .find(|n| n.eligible && n.hosts_coordinator && config.is_control(n))
+        .map(|n| n.hostname.clone())
+}
+
+fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
+    let id = request.split_once('=').map_or(request, |(id, _)| id);
+    checks
+        .iter()
+        .find(|c| c.id == id && c.verdict != Verdict::Ok)
+        .ok_or_else(|| format!("no check {id} is failing or warning"))
 }
 
 fn with_fix(mut c: Check, fix: String) -> Check {
@@ -661,14 +693,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
-    for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
-        let mut found = check("guard without label", Verdict::Fail, warning.clone());
-        found.auto = every_worker
-            .iter()
-            .find(|w| warning.starts_with(&format!("{} ", w.hostname)))
-            .map(|w| Auto::Node(w.hostname.clone()));
-        checks.push(found);
-    }
+    checks.extend(label_drift_checks(&every_worker, &guard_names));
     for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
         checks.push(check("load report", Verdict::Warn, warning));
     }
@@ -688,10 +713,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
         let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
         let mut found = check("control node", verdict, failure);
-        found.auto = seen_workers
-            .iter()
-            .find(|n| n.eligible && n.hosts_coordinator && config.is_control(n))
-            .map(|n| Auto::Node(n.hostname.clone()));
+        found.auto = control_node(config, &seen_workers).map(Auto::Node);
         checks.push(found);
     }
     let shape = config.profile_shape_warnings(&seen_workers);
@@ -953,12 +975,13 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
 
 fn apply_fix(
     report: &Report,
-    id: &str,
+    request: &str,
     config: Option<&Path>,
     json: bool,
     loaded: &DevqConfig,
     runtime: &tokio::runtime::Runtime,
 ) -> u8 {
+    let id = request.split_once('=').map_or(request, |(id, _)| id);
     let say = |applied: bool, fix: &str, message: String| {
         if json {
             println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
@@ -968,9 +991,12 @@ fn apply_fix(
             eprintln!("devq: {message}");
         }
     };
-    let Some(found) = report.checks.iter().find(|c| c.id == id && c.verdict != Verdict::Ok) else {
-        say(false, "", format!("no check {id} is failing or warning"));
-        return exit::VALIDATION;
+    let found = match choose(&report.checks, request) {
+        Ok(found) => found,
+        Err(message) => {
+            say(false, "", message);
+            return exit::VALIDATION;
+        }
     };
     let Some(auto) = &found.auto else {
         say(
@@ -984,8 +1010,11 @@ fn apply_fix(
         Auto::Setting(key, value) => (key, value),
         Auto::Node(node) => {
             return match runtime.block_on(fix_node(loaded, id, node)) {
-                Ok(ran) => {
+                Ok((ran, audit)) => {
                     say(true, &ran, format!("ran {ran}"));
+                    if let Some(e) = audit {
+                        eprintln!("devq: the fix is applied but the audit trail did not take it ({})", e.message);
+                    }
                     0
                 }
                 Err(e) => {
@@ -1067,6 +1096,63 @@ mod tests {
             disk: None,
             load: None,
         }
+    }
+
+    fn drift(node: &str) -> Check {
+        let mut c = check("guard without label", Verdict::Fail, format!("{node} has a guard service but no node label"));
+        c.auto = Some(Auto::Node(node.into()));
+        c
+    }
+
+    fn node_of(c: &Check) -> Option<&str> {
+        match &c.auto {
+            Some(Auto::Node(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_fix_with_several_nodes_failing_asks_which_one_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        let said = choose(&checks, "label-drift").unwrap_err();
+        assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
+    }
+
+    #[test]
+    fn a_named_node_picks_its_own_check_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        assert_eq!(node_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
+        assert_eq!(node_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
+    }
+
+    #[test]
+    fn an_unknown_node_is_refused_by_name_674() {
+        let said = choose(&[drift("MARS")], "label-drift=XYZ").unwrap_err();
+        assert!(said.contains("XYZ"), "{said}");
+        assert!(choose(&[drift("MARS")], "journal-slow").is_err());
+    }
+
+    #[test]
+    fn label_drift_checks_name_the_node_whose_label_is_gone_674() {
+        let mut lost = worker(false, &["no node label devq"]);
+        lost.hostname = "MARS".into();
+        let mut fine = worker(true, &[]);
+        fine.hostname = "NAS".into();
+        let guards = vec!["devq-guard-MARS".to_string(), "devq-guard-NAS".to_string()];
+        let found = label_drift_checks(&[lost, fine], &guards);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id.as_str(), node_of(&found[0])), ("label-drift", Some("MARS")));
+    }
+
+    #[test]
+    fn the_control_check_names_the_node_that_hosts_the_coordinator_674() {
+        let mut other = worker(true, &[]);
+        other.hostname = "NAS".into();
+        let mut host = worker(true, &[]);
+        host.hostname = "HIGARA".into();
+        host.hosts_coordinator = true;
+        assert_eq!(control_node(&DevqConfig::default(), &[other.clone(), host]), Some("HIGARA".into()));
+        assert_eq!(control_node(&DevqConfig::default(), &[other]), None);
     }
 
     #[test]

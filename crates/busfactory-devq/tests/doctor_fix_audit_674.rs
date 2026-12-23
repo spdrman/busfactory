@@ -92,18 +92,32 @@ async fn control_eligible_fix_sets_the_role_and_is_audited_674() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn label_drift_fix_puts_the_node_back_in_and_is_audited_674() {
+async fn label_drift_fix_is_refused_for_a_node_the_roster_has_out_674() {
     let pool = pool(&[]);
     let address = pool.serve().await;
     let config = config_for(&pool, address, "op");
-    let out = NodeChange { standing: Standing::Out, why: "test".into() };
+    let out = NodeChange { standing: Standing::Out, why: "maintenance".into() };
     HttpClient::connect(&config).unwrap().set_node("MARS", &out).await.unwrap();
-    fix_node(&config, "label-drift", "MARS").await.unwrap();
+    assert!(fix_node(&config, "label-drift", "MARS").await.is_err());
     let member = roster_of(&config).await.into_iter().find(|m| m.hostname == "MARS").unwrap();
-    assert_eq!(member.standing, Standing::In);
+    assert_eq!(member.standing, Standing::Out);
+    assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
+    assert!(fix_node(&config, "label-drift", "UNKNOWN").await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn label_drift_fix_runs_for_a_node_the_roster_has_in_and_is_audited_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let member = NodeChange { standing: Standing::In, why: "joined".into() };
+    HttpClient::connect(&config).unwrap().set_node("MARS", &member).await.unwrap();
+    let (fix, audit) = fix_node(&config, "label-drift", "MARS").await.unwrap();
+    assert!(audit.is_none());
+    assert!(fix.contains("node add MARS"), "{fix}");
     let all = audit_of(&config).await;
-    let fix = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
-    assert_eq!((fix.subject.as_str(), fix.detail["node"].as_str()), ("label-drift", Some("MARS")));
+    let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
+    assert_eq!((entry.subject.as_str(), entry.detail["node"].as_str()), ("label-drift", Some("MARS")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
