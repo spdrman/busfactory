@@ -40,6 +40,8 @@ struct State {
     keys: BTreeMap<String, JobId>,
     snapshots: Vec<String>,
     workers: Vec<WorkerInfo>,
+    cache: Option<crate::api::CacheStatus>,
+    dropped: Vec<crate::api::CacheDrop>,
     down: bool,
 }
 
@@ -100,6 +102,14 @@ impl FakeClient {
         let mut state = self.lock();
         let j = state.jobs.get_mut(&job).ok_or_else(|| not_found(job))?;
         Ok(f(j, now))
+    }
+
+    pub fn set_cache(&self, status: crate::api::CacheStatus) {
+        self.lock().cache = Some(status);
+    }
+
+    pub fn dropped(&self) -> Vec<crate::api::CacheDrop> {
+        self.lock().dropped.clone()
     }
 
     /// Makes every call fail as an unreachable coordinator would.
@@ -454,6 +464,28 @@ impl DevqClient for FakeClient {
             observed_at_ms: self.clock.now_ms(),
             ..PoolStatus::default()
         })
+    }
+
+    async fn cache_status(&self) -> Result<crate::api::CacheStatus, DevqError> {
+        Ok(self.up()?.cache.clone().unwrap_or(crate::api::CacheStatus {
+            keys: Vec::new(),
+            leftovers: Vec::new(),
+            over_budget: Vec::new(),
+            idle_days: 7,
+            max_bytes_per_node: 0,
+        }))
+    }
+
+    async fn cache_drop(&self, drop: &crate::api::CacheDrop) -> Result<crate::api::CacheDropped, DevqError> {
+        let mut state = self.up()?;
+        let known = state.cache.as_ref().is_some_and(|c| {
+            c.keys.iter().any(|k| drop.key.as_ref().is_none_or(|key| &k.key == key) && drop.pr.is_none_or(|pr| k.pr == Some(pr)))
+        });
+        if !known {
+            return Err(DevqError::new(ErrorCode::NotFound, "no such cache key"));
+        }
+        state.dropped.push(drop.clone());
+        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0 })
     }
 
     async fn queue(&self) -> Result<QueueResponse, DevqError> {

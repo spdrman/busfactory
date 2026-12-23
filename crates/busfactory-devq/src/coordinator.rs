@@ -49,6 +49,7 @@ use crate::tuning;
 use budget::{elapsed_ms, Phase};
 
 mod budget;
+mod cache;
 mod cleaning;
 mod gc;
 mod pool;
@@ -111,6 +112,7 @@ pub struct Coordinator {
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
+    cache_swept_ms: AtomicU64,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
@@ -354,6 +356,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let opened_ms = clock.now_ms();
         let commits = Arc::new(AtomicU64::new(0));
         let counted = commits.clone();
         db.commit_hook(Some(move || {
@@ -403,6 +406,7 @@ impl Coordinator {
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
+            cache_swept_ms: AtomicU64::new(opened_ms),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
@@ -1998,6 +2002,9 @@ impl Coordinator {
         let dispatched = std::time::Instant::now();
         let placed = self.dispatch(&workers).await;
         timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
+        if let Err(e) = self.cache_sweep().await {
+            tracing::warn!(error = %e, "cache sweep failed");
+        }
         let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
             .iter()
             .map(|(phase, at)| (*phase, *at))

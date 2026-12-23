@@ -678,6 +678,7 @@ The devq config needs `client.url` and `client.token_file`, the same as the comm
 | `devq_cancel` (`--allow devq-control`) | `job_id` | the cancellation state |
 | `devq_retry` (`--allow devq-control`) | `job_id`, `acknowledge_unknown` | the new attempt |
 | `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability and its reason, the host label, when seen |
+| `devq_cache_list` | | `keys` (pull request, state, generation, busy, copies per node with size), `leftovers`, `over_budget` (the last two for operators), `idle_days`, `max_bytes_per_node` |
 | `devq_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the pool can start in time |
 | `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
 | `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |

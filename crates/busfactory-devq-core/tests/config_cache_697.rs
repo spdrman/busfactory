@@ -26,10 +26,5 @@ fn the_budget_defaults_to_seven_idle_days_and_a_byte_cap_per_node_697() {
     let set =
         DevqConfig::parse("[cache]\nidle_days = 2\nmax_bytes_per_node = \"10GiB\"\n").unwrap();
     assert_eq!(serde_json::to_value(&set).unwrap()["cache"]["idle_days"], 2);
-    assert!(
-        DevqConfig::parse("[cache]\nmax_bytes_per_node = \"lots\"\n")
-            .unwrap()
-            .validate()
-            .is_err()
-    );
+    assert!(DevqConfig::parse("[cache]\nmax_bytes_per_node = \"lots\"\n").is_err());
 }

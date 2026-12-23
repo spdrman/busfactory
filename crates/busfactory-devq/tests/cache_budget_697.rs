@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource};
 use busfactory_devq_core::api::CacheDrop;
+use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::{ErrorCode, JobRequest};
 use rig::{request, rig_with, Attempt, Rig};
 use rusqlite::Connection;

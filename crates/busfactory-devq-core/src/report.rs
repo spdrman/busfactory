@@ -194,6 +194,8 @@ pub enum KeepStart {
 pub struct KeepReport {
     pub start: KeepStart,
     pub generation: u32,
+    #[serde(default)]
+    pub bytes: u64,
 }
 
 /// Whether a file, named relative to the job's working directory with `/`, matches an artifact

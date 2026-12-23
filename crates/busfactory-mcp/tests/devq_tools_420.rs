@@ -20,7 +20,7 @@ use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 12] = [
     "devq_submit",
     "devq_status",
     "devq_list",
@@ -30,6 +30,7 @@ const TOOLS: [&str; 11] = [
     "devq_retry",
     "devq_workers",
     "devq_queue",
+    "devq_cache_list",
     "devq_artifacts",
     "devq_fetch_artifact",
 ];
@@ -499,6 +500,36 @@ fn the_queue_tool_reports_depth_and_takes_no_arguments() {
         r.raw("devq_queue", json!({"x": 1})).unwrap_err().code.0,
         -32602
     );
+}
+
+#[test]
+fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
+    use busfactory_devq_core::api::{CacheCopy, CacheKeyInfo, CacheStatus};
+    let r = rig_with(&[]);
+    r.pool.set_cache(CacheStatus {
+        keys: vec![CacheKeyInfo {
+            principal: "local".into(),
+            key: "pr-42".into(),
+            platform: "arm64".into(),
+            pr: Some(42),
+            repo: Some("acme/widgets".into()),
+            state: "clean".into(),
+            generation: 2,
+            last_used_ms: 5,
+            busy: false,
+            copies: vec![CacheCopy { node: "mars".into(), volume: "devq-keep-x".into(), bytes: 9, doomed: false, last_used_ms: 5 }],
+        }],
+        leftovers: Vec::new(),
+        over_budget: Vec::new(),
+        idle_days: 7,
+        max_bytes_per_node: 100,
+    });
+    let listed = r.ok("devq_cache_list", json!({}));
+    assert_eq!(listed["keys"][0]["key"], "pr-42", "{listed}");
+    assert_eq!(listed["keys"][0]["copies"][0]["bytes"], 9, "{listed}");
+    let tool = r.server.tools().into_iter().find(|t| t.name == "devq_cache_list").unwrap();
+    assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+    assert_eq!(r.raw("devq_cache_list", json!({"x": 1})).unwrap_err().code.0, -32602);
 }
 
 #[test]

@@ -120,12 +120,26 @@ pub fn begin(work: &Path, settings: &Settings) -> Result<KeepReport, String> {
             strikes,
         },
     )?;
-    Ok(KeepReport { start, generation })
+    Ok(KeepReport { start, generation, bytes: 0 })
 }
 
-pub fn end(work: &Path, clean: bool) -> Result<(), String> {
+fn size_of(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => size_of(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+pub fn end(work: &Path, clean: bool) -> Result<u64, String> {
     let Some(mut marker) = read_marker(work) else {
-        return Ok(());
+        return Ok(0);
     };
     if clean {
         marker.state = "clean".into();
@@ -133,7 +147,8 @@ pub fn end(work: &Path, clean: bool) -> Result<(), String> {
     } else {
         marker.state = "dirty".into();
     }
-    write_marker(work, &marker)
+    write_marker(work, &marker)?;
+    Ok(size_of(work))
 }
 
 #[derive(Serialize, Deserialize)]

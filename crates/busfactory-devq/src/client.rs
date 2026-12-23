@@ -447,6 +447,19 @@ impl DevqClient for HttpClient {
         Self::json(self.call(Method::GET, &["queue"])).await
     }
 
+    async fn cache_status(&self) -> Result<busfactory_devq_core::api::CacheStatus, DevqError> {
+        Self::json(self.call(Method::GET, &["cache"])).await
+    }
+
+    async fn cache_drop(
+        &self,
+        drop: &busfactory_devq_core::api::CacheDrop,
+    ) -> Result<busfactory_devq_core::api::CacheDropped, DevqError> {
+        let body = serde_json::to_vec(drop)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cache drop: {e}")))?;
+        Self::json(self.call(Method::POST, &["cache", "drop"]).body(body)).await
+    }
+
     async fn images(&self) -> Result<ImagesResponse, DevqError> {
         Self::json(self.call(Method::GET, &["images"])).await
     }

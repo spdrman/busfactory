@@ -354,6 +354,16 @@ impl Coordinator {
                 key,
                 keep.generation,
             )?;
+            if let Some(node) = &job.attempt.worker_id {
+                store::note_cache_bytes(
+                    &tx,
+                    &job.principal,
+                    job.request.platform.arch.as_str(),
+                    key,
+                    node,
+                    keep.bytes,
+                )?;
+            }
         }
         tx.commit().map_err(internal)?;
         drop(db);

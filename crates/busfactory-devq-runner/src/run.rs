@@ -328,7 +328,10 @@ pub async fn attempt() -> Result<u8, String> {
                 | Termination::SpawnFailed
                 | Termination::SnapshotInvalid
         ) && !report.oom_killed;
-        let _ = crate::keep::end(work, clean);
+        let bytes = crate::keep::end(work, clean).unwrap_or(0);
+        if let Some(kept) = report.keep.as_mut() {
+            kept.bytes = bytes;
+        }
     }
     report.finished_at_ms = now_ms();
     let delivered = coordinator
