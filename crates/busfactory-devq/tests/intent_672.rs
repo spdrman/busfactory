@@ -12,7 +12,9 @@ use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
 
 const GIB: u64 = 1 << 30;
 const PAST_START_TIMEOUT: u64 = 601_000;
-const PAST_QUEUE_TIMEOUT: u64 = 14_401_000;
+const QUEUE_TIMEOUT: u64 = 14_400;
+const SHORT_QUEUE_TIMEOUT: u64 = 300;
+const PAST_SHORT_QUEUE_TIMEOUT: u64 = 301_000;
 const PAST_EXECUTION_TIMEOUT: u64 = 4_000_000;
 
 struct Pool {
@@ -61,11 +63,16 @@ impl Pool {
     }
 
     fn submit_as(&self, key: &str) -> JobId {
+        self.submit_waiting_at_most(key, QUEUE_TIMEOUT)
+    }
+
+    fn submit_waiting_at_most(&self, key: &str, queue_timeout_seconds: u64) -> JobId {
         let request: JobRequest = serde_json::from_value(serde_json::json!({
             "argv": ["cargo", "test"],
             "image": "rust",
             "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
             "execution_timeout_seconds": 3600,
+            "queue_timeout_seconds": queue_timeout_seconds,
             "idempotency_key": key,
         }))
         .unwrap();
@@ -150,12 +157,12 @@ async fn running(workers: &[&str]) -> (Pool, JobId, String) {
     (pool, job, name)
 }
 
-async fn starting(workers: &[&str], task: TaskState) -> (Pool, JobId, String) {
+async fn starting(workers: &[&str], queue_timeout_seconds: u64) -> (Pool, JobId, String) {
     let pool = pool(workers);
-    let job = pool.submit();
+    let job = pool.submit_waiting_at_most("k", queue_timeout_seconds);
     pool.tick().await;
     let name = pool.name(job);
-    pool.backend.set_task(&name, task, None);
+    pool.backend.set_task(&name, TaskState::Starting, None);
     pool.tick().await;
     assert_eq!(pool.status(job).state, JobState::Starting);
     (pool, job, name)
@@ -186,19 +193,20 @@ async fn a_requeue_decided_before_a_restart_is_finished_after_it() {
 #[tokio::test]
 async fn a_queue_timeout_decided_before_a_restart_is_finished_after_it() {
     let mut pool = pool(&["w1"]);
-    let job = pool.submit();
+    let job = pool.submit_waiting_at_most("k", SHORT_QUEUE_TIMEOUT);
     pool.tick().await;
-    pool.backend
-        .set_task(&pool.name(job), TaskState::Pending(PendingReason::ImagePull), None);
+    pool.backend.set_task(&pool.name(job), TaskState::Starting, None);
     pool.tick().await;
+    assert_eq!(pool.status(job).state, JobState::Starting);
     let name = pool.name(job);
     pool.backend.stick_removal(&name);
-    pool.clock.advance(PAST_QUEUE_TIMEOUT);
+    pool.clock.advance(PAST_SHORT_QUEUE_TIMEOUT);
     pool.ticks().await;
     pool.restart_after_the_service_was_removed(&name).await;
     pool.ticks().await;
     let now = pool.status(job);
     assert_eq!(now.state, JobState::TimedOut, "{:?}", now.reason);
+    assert_eq!(now.reason.as_deref(), Some("did not start within its queue timeout"));
 }
 
 #[tokio::test]
@@ -261,7 +269,7 @@ async fn a_removal_that_was_doubtful_stays_open_after_a_restart_until_the_node_a
 #[tokio::test]
 async fn a_requeue_killed_at_any_point_of_its_stop_is_finished_after_the_restart() {
     for kill in KILLS {
-        let (mut pool, job, name) = starting(&["w1", "w2"], TaskState::Starting).await;
+        let (mut pool, job, name) = starting(&["w1", "w2"], QUEUE_TIMEOUT).await;
         pool.clock.advance(PAST_START_TIMEOUT);
         pool.killed(&name, kill).await;
         pool.clock.advance(61_000);
@@ -276,12 +284,13 @@ async fn a_requeue_killed_at_any_point_of_its_stop_is_finished_after_the_restart
 #[tokio::test]
 async fn a_queue_timeout_killed_at_any_point_of_its_stop_is_finished_after_the_restart() {
     for kill in KILLS {
-        let (mut pool, job, name) = starting(&["w1"], TaskState::Pending(PendingReason::ImagePull)).await;
-        pool.clock.advance(PAST_QUEUE_TIMEOUT);
+        let (mut pool, job, name) = starting(&["w1"], SHORT_QUEUE_TIMEOUT).await;
+        pool.clock.advance(PAST_SHORT_QUEUE_TIMEOUT);
         pool.killed(&name, kill).await;
         pool.ticks().await;
         let now = pool.status(job);
         assert_eq!(now.state, JobState::TimedOut, "{kill:?}: {:?}", now.reason);
+        assert_eq!(now.reason.as_deref(), Some("did not start within its queue timeout"), "{kill:?}");
         assert_eq!(now.attempt.number, 1, "{kill:?}");
     }
 }
@@ -301,7 +310,10 @@ async fn an_execution_timeout_killed_at_any_point_of_its_stop_is_finished_after_
 #[tokio::test]
 async fn an_unschedulable_stop_killed_at_any_point_is_finished_after_the_restart() {
     for kill in KILLS {
-        let (mut pool, job, name) = running(&["w1"]).await;
+        let mut pool = pool(&["w1"]);
+        let job = pool.submit();
+        pool.tick().await;
+        let name = pool.name(job);
         pool.backend.remove_worker("w1");
         pool.backend.add_worker(
             "w1",
