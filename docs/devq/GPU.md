@@ -42,7 +42,23 @@ The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` 
 
 Build it natively on an amd64 host, from the repository root: `docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:1 -t 192.168.0.10:5000/devq-gpu:1 .` (the base also defaults to that reference, since setup passes none; change both if your devq-rust image has another tag). Then push it to the registry, approve it by digest in the pool config like the others, and hand the same reference to the probe as `--gpu-image`, so the probe and the jobs run one image.
 
-Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list should show the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. None of this has been run on MARS: the image has not been built, pushed or pinned, and the two tests have not been run through it.
+Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list shows the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter.
+
+### Run on MARS, 2026-12-23
+
+The image was `devq-gpu@sha256:705463c7ba8e1815b6f8ac58312b1e7dcceaa917e8920b33ec3acfbd24dd7c54` (built on `devq-rust:1`), jobs submitted with `--gpus 1 --image gpu-amd64`.
+
+* `nvidia-smi -L` and `vulkaninfo --summary` (job 01a2a166-b0a9-7529-b53c-d204b5655ca8): `GPU 0: NVIDIA GeForce RTX 4060`, Vulkan 1.3.277, `DRIVER_ID_NVIDIA_PROPRIETARY`, `/etc/vulkan/icd.d/nvidia_icd.json` present.
+* A wgpu 24 enumeration inside the job (job 01a2a16f-bb7f-74fe-be97-045b4d83b525): `ADAPTER name="NVIDIA GeForce RTX 4060" backend=Vulkan type=DiscreteGpu driver="NVIDIA"`, plus the same card through GL.
+* `issue_2179_atlas_charge` with `WGPU_BACKEND=vulkan` (job 01a2a170-d573-7026-a83b-a71366ed966f): 1 passed.
+* `render_issue_691_fidelity` (job 01a2a170-eaf1-745f-990e-fef7eb374f0f, `--features shell`): runs on the card but `render_issue_691_the_shell_does_not_drift_further_from_the_main_board_captures` fails, 12.00% of the chrome differs (limit 12.5%) and the top band is at 9.81% against its 8.5%. That is a pixel comparison inside planviewer's test, not the image or the runner, so the image needs no change for it.
+
+What the runs showed about the environment:
+
+* Set `WGPU_BACKEND=vulkan` (`--env WGPU_BACKEND=vulkan`), as planviewer's own gate image does, so the card is picked and not the GL path.
+* `error: XDG_RUNTIME_DIR is invalid or not set in the environment.` is printed by the Vulkan loader and is harmless.
+* planviewer pins Rust 1.100.0, which `devq-rust:1` does not carry (it has 1.89). The job has network, so `rustup toolchain install 1.100.0 --profile minimal` works, but the job's home is a per-job directory, so the `rustup`/`cargo` proxies fail with "rustup is not installed at '/home/devq/.cargo'". Put the toolchain's own bin directory first instead: `export PATH=$(dirname $(rustup which --toolchain 1.100.0 rustc)):$PATH RUSTUP_TOOLCHAIN=1.100.0`.
+* A cold build of planviewer's two test targets took about 20 seconds (render) and 3 minutes (egui app) on 4 cpus.
 
 ## Rolling back
 

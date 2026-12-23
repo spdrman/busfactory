@@ -129,7 +129,13 @@ ca_file = "/etc/devq/tls/ca.crt"
 
 [images.rust]
 reference = "manager.lan:5000/devq-rust@sha256:<digest>"
+
+[images.gpu-amd64]
+reference = "manager.lan:5000/devq-gpu@sha256:<digest>"
+platform = { arch = "amd64" }
 ```
+
+`gpu-amd64` is the image for jobs that ask for `--gpus`, and the one to hand to `probe --gpu-image`. How to build it and what it needs on the node is in docs/devq/GPU.md.
 
 `worker_url` is what makes workers fetch your source and report results. Leave it out and a job runs its command on the bare image.
 
