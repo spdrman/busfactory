@@ -222,7 +222,7 @@ pub enum Command {
             long,
             value_name = "ID",
             requires = "devq",
-            help = "With --devq: run the fix of the check with this id, when doctor may (a reversible change that touches no job); otherwise print it"
+            help = "With --devq: run the fix of the check with this id, when doctor may (a change that touches no job); otherwise print it. ID=NODE names the node when several fail the same check"
         )]
         fix: Option<String>,
     },

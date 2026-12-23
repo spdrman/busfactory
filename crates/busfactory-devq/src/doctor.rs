@@ -19,7 +19,7 @@ use crate::swarm::{PoolService, SwarmBackend};
 
 const PROBE: Duration = Duration::from_secs(15);
 
-#[derive(Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Verdict {
     Ok,
@@ -27,7 +27,7 @@ enum Verdict {
     Fail,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct Check {
     id: String,
     check: String,
@@ -35,7 +35,13 @@ struct Check {
     detail: String,
     fix: String,
     #[serde(skip)]
-    auto: Option<(String, String)>,
+    auto: Option<Auto>,
+}
+
+#[derive(Debug)]
+enum Auto {
+    Setting(String, String),
+    Node(String),
 }
 
 const CHECKS: &[(&str, &str, &str)] = &[
@@ -49,8 +55,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("gpu", "a node lists fewer cards than it should or a card probe fails", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
     ("gone-nodes", "a node left the pool and nobody removed it", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
-    ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs"),
+    ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory --devq node maintain <node> keeps the node out on purpose"),
+    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible, except that the fix sets a node the roster has in to out, so after the worker role run busfactory --devq node add <node>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason \"<why>\", and apply config changes with busfactory --devq reload instead of restarting"),
@@ -307,6 +313,89 @@ pub async fn record_fix(
         .await
 }
 
+pub async fn fix_node(
+    config: &DevqConfig,
+    id: &str,
+    node: &str,
+) -> Result<(String, Option<DevqError>), DevqError> {
+    let client = HttpClient::connect(config)?;
+    let why = format!("busfactory doctor --devq --fix {id}");
+    let fix = match id {
+        "control-eligible" => {
+            let change = crate::roster::RoleChange { role: busfactory_devq_core::config::Role::Control, why };
+            client.set_role(node, &change).await?;
+            format!("busfactory --devq node role {node} control")
+        }
+        "label-drift" => {
+            let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node));
+            if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{node} is not in the roster as in, so its missing label may be on purpose; run busfactory --devq node add {node} yourself if it should take jobs"),
+                ));
+            }
+            let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
+            client.set_node(node, &change).await?;
+            format!("busfactory --devq node add {node}")
+        }
+        _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
+    };
+    let audit = record_fix(config, id, &fix, serde_json::json!({"node": node})).await.err();
+    Ok((fix, audit))
+}
+
+fn label_drift_checks(workers: &[WorkerInfo], guards: &[String]) -> Vec<Check> {
+    busfactory_devq_core::pool_watch::guard_without_label(workers, guards)
+        .into_iter()
+        .map(|warning| {
+            let node = workers.iter().find(|w| warning.starts_with(&format!("{} ", w.hostname)));
+            let mut found = check("guard without label", Verdict::Fail, warning.clone());
+            found.auto = node.map(|w| Auto::Node(w.hostname.clone()));
+            found
+        })
+        .collect()
+}
+
+fn control_node(config: &DevqConfig, workers: &[WorkerInfo]) -> Option<String> {
+    workers
+        .iter()
+        .find(|n| n.eligible && n.hosts_coordinator && config.is_control(n))
+        .map(|n| n.hostname.clone())
+}
+
+fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
+    let (id, node) = match request.split_once('=') {
+        Some((id, node)) => (id, Some(node)),
+        None => (request, None),
+    };
+    let failing: Vec<&Check> = checks.iter().filter(|c| c.id == id && c.verdict != Verdict::Ok).collect();
+    let node_of = |c: &Check| match &c.auto {
+        Some(Auto::Node(n)) => Some(n.clone()),
+        _ => None,
+    };
+    match (node, failing.as_slice()) {
+        (_, []) => Err(format!("no check {id} is failing or warning")),
+        (Some(node), _) => failing
+            .iter()
+            .find(|c| node_of(c).is_some_and(|n| n.eq_ignore_ascii_case(node)))
+            .copied()
+            .ok_or_else(|| format!("no node {node} has {id} failing or warning")),
+        (None, [only]) => Ok(only),
+        (None, many) => {
+            let names: Vec<String> = many.iter().filter_map(|c| node_of(c)).collect();
+            if names.is_empty() {
+                Ok(many[0])
+            } else {
+                Err(format!(
+                    "{id} fails on {}: name one with --fix {id}={}",
+                    names.join(", "),
+                    names[0]
+                ))
+            }
+        }
+    }
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
@@ -491,7 +580,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                                 ),
                                 format!("busfactory doctor --devq --fix discovery (runs: busfactory --devq config set client.url {moved})"),
                             );
-                            found.auto = Some(("client.url".into(), moved.clone()));
+                            found.auto = Some(Auto::Setting("client.url".into(), moved.clone()));
                             checks.push(found);
                         }
                     }
@@ -636,9 +725,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
-    for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
-        checks.push(check("guard without label", Verdict::Fail, warning));
-    }
+    checks.extend(label_drift_checks(&every_worker, &guard_names));
     for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
         checks.push(check("load report", Verdict::Warn, warning));
     }
@@ -657,7 +744,9 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
         let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
-        checks.push(check("control node", verdict, failure));
+        let mut found = check("control node", verdict, failure);
+        found.auto = control_node(config, &seen_workers).map(Auto::Node);
+        checks.push(found);
     }
     let shape = config.profile_shape_warnings(&seen_workers);
     if !shape.is_empty() {
@@ -918,12 +1007,13 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
 
 fn apply_fix(
     report: &Report,
-    id: &str,
+    request: &str,
     config: Option<&Path>,
     json: bool,
     loaded: &DevqConfig,
     runtime: &tokio::runtime::Runtime,
 ) -> u8 {
+    let id = request.split_once('=').map_or(request, |(id, _)| id);
     let say = |applied: bool, fix: &str, message: String| {
         if json {
             println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
@@ -933,17 +1023,38 @@ fn apply_fix(
             eprintln!("devq: {message}");
         }
     };
-    let Some(found) = report.checks.iter().find(|c| c.id == id && c.verdict != Verdict::Ok) else {
-        say(false, "", format!("no check {id} is failing or warning"));
-        return exit::VALIDATION;
+    let found = match choose(&report.checks, request) {
+        Ok(found) => found,
+        Err(message) => {
+            say(false, "", message);
+            return exit::VALIDATION;
+        }
     };
-    let Some((key, value)) = &found.auto else {
+    let Some(auto) = &found.auto else {
         say(
             false,
             &found.fix,
             format!("{id} is not fixed by doctor, run this yourself: {}", found.fix),
         );
         return exit::VALIDATION;
+    };
+    let (key, value) = match auto {
+        Auto::Setting(key, value) => (key, value),
+        Auto::Node(node) => {
+            return match runtime.block_on(fix_node(loaded, id, node)) {
+                Ok((ran, audit)) => {
+                    say(true, &ran, format!("ran {ran}"));
+                    if let Some(e) = audit {
+                        eprintln!("devq: the fix is applied but the audit trail did not take it ({})", e.message);
+                    }
+                    0
+                }
+                Err(e) => {
+                    say(false, &found.fix, e.message);
+                    exit::VALIDATION
+                }
+            };
+        }
     };
     match crate::cli::set_client_setting(config, key, value) {
         Ok(path) => {
@@ -1017,6 +1128,69 @@ mod tests {
             disk: None,
             load: None,
         }
+    }
+
+    fn drift(node: &str) -> Check {
+        let mut c = check("guard without label", Verdict::Fail, format!("{node} has a guard service but no node label"));
+        c.auto = Some(Auto::Node(node.into()));
+        c
+    }
+
+    fn node_of(c: &Check) -> Option<&str> {
+        match &c.auto {
+            Some(Auto::Node(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_fix_with_several_nodes_failing_asks_which_one_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        let said = choose(&checks, "label-drift").unwrap_err();
+        assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
+    }
+
+    #[test]
+    fn a_named_node_picks_its_own_check_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        assert_eq!(node_of(choose(&checks, "label-drift=NAS").unwrap()), Some("NAS"));
+        assert_eq!(node_of(choose(&[drift("MARS")], "label-drift").unwrap()), Some("MARS"));
+    }
+
+    #[test]
+    fn a_node_name_matches_without_regard_to_case_674() {
+        let checks = [drift("MARS"), drift("NAS")];
+        assert_eq!(node_of(choose(&checks, "label-drift=nas").unwrap()), Some("NAS"));
+    }
+
+    #[test]
+    fn an_unknown_node_is_refused_by_name_674() {
+        let said = choose(&[drift("MARS")], "label-drift=XYZ").unwrap_err();
+        assert!(said.contains("XYZ"), "{said}");
+        assert!(choose(&[drift("MARS")], "journal-slow").is_err());
+    }
+
+    #[test]
+    fn label_drift_checks_name_the_node_whose_label_is_gone_674() {
+        let mut lost = worker(false, &["no node label devq"]);
+        lost.hostname = "MARS".into();
+        let mut fine = worker(true, &[]);
+        fine.hostname = "NAS".into();
+        let guards = vec!["devq-guard-MARS".to_string(), "devq-guard-NAS".to_string()];
+        let found = label_drift_checks(&[lost, fine], &guards);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].id.as_str(), node_of(&found[0])), ("label-drift", Some("MARS")));
+    }
+
+    #[test]
+    fn the_control_check_names_the_node_that_hosts_the_coordinator_674() {
+        let mut other = worker(true, &[]);
+        other.hostname = "NAS".into();
+        let mut host = worker(true, &[]);
+        host.hostname = "HIGARA".into();
+        host.hosts_coordinator = true;
+        assert_eq!(control_node(&DevqConfig::default(), &[other.clone(), host]), Some("HIGARA".into()));
+        assert_eq!(control_node(&DevqConfig::default(), &[other]), None);
     }
 
     #[test]

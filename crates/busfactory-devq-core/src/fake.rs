@@ -367,8 +367,28 @@ impl FakeBackend {
     }
 }
 
+impl FakeBackend {
+    fn exact_node(&self, name: &str) -> Result<(), BackendError> {
+        let state = self.lock();
+        let near = state.workers.iter().any(|w| w.hostname.eq_ignore_ascii_case(name));
+        let exact = state.workers.iter().any(|w| w.hostname == name);
+        if near && !exact {
+            return Err(BackendError::new(BackendErrorKind::Rejected, format!("no node named {name}")));
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl Backend for FakeBackend {
+    async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+        self.exact_node(hostname)
+    }
+
+    async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
+        self.exact_node(hostname)
+    }
+
     async fn health(&self) -> Result<String, BackendError> {
         self.up().map(|_| "fake backend".to_string())
     }
