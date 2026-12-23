@@ -191,11 +191,26 @@ echo "--- the same pool seen from a config without pool.node_engines"
 $bf --config /tmp/noengine.toml doctor --devq 2>&1 | grep -i "cache-no-engine\|node_engines" || fail "doctor did not warn about the missing engine entry"
 alice cache drop lab-k9
 
-echo "work volumes before the plain restart: [$(workvols | tr '\n' ' ')]"
-kill -TERM $SERVE
+step "a work volume left behind while the coordinator is killed is found and removed after the restart"
+leftover=devq-work-01a2a1ff-0000-7000-8000-000000000001
+foreign=devq-work-01a2a1ff-0000-7000-8000-000000000002
+curl -sf -X POST -H 'Content-Type: application/json' "$api/volumes/create" \
+  -d "{\"Name\":\"$leftover\",\"Labels\":{\"devq.work\":\"true\",\"devq.managed\":\"true\",\"devq.pool\":\"local\"}}" >/dev/null
+curl -sf -X POST -H 'Content-Type: application/json' "$api/volumes/create" \
+  -d "{\"Name\":\"$foreign\",\"Labels\":{\"devq.work\":\"true\",\"devq.managed\":\"true\",\"devq.pool\":\"another\"}}" >/dev/null
+echo "work volumes before the kill: [$(workvols | tr '\n' ' ')]"
+kill -KILL $SERVE
 wait $SERVE || true
 serve
-echo "coordinator restarted with SIGTERM"
+echo "coordinator restarted after SIGKILL"
+for waited in $(seq 0 5 120); do
+  workvols | grep -q "^$leftover$" || break
+  sleep 5
+done
+workvols | grep -q "^$leftover$" && fail "the leftover work volume was not swept after the restart"
+workvols | grep -q "^$foreign$" || fail "a work volume of another pool was removed"
+echo "OK the restarted coordinator swept the leftover work volume after $waited s and left the other pool's volume"
+curl -sf -X DELETE "$api/volumes/$foreign"
 await_work_volumes_gone
 kill -TERM $SERVE
 wait $SERVE || true

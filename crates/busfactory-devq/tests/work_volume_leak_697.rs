@@ -17,11 +17,14 @@ use serde_json::{json, Value};
 const NAME: &str = "devq-local-job-1";
 
 fn work_volume(attempt: &str) -> Value {
-    volume(&format!("devq-work-{attempt}"), "devq.work")
+    pool_volume(&format!("devq-work-{attempt}"), "devq.work", "local")
 }
 
-fn volume(name: &str, label: &str) -> Value {
-    json!({"Name": name, "Driver": "local", "Mountpoint": "/", "Scope": "local", "Labels": {label: "true"}, "Options": {}})
+fn pool_volume(name: &str, label: &str, pool: &str) -> Value {
+    json!({
+        "Name": name, "Driver": "local", "Mountpoint": "/", "Scope": "local", "Options": {},
+        "Labels": {label: "true", "devq.managed": "true", "devq.pool": pool},
+    })
 }
 
 fn labels(attempt: AttemptId) -> Value {
@@ -68,7 +71,7 @@ async fn a_restarted_coordinator_finds_the_work_volume_of_a_finished_job_and_dro
     let (engine, engine_address) = engine_with(vec![
         work_volume(&gone),
         work_volume(&running.to_string()),
-        volume("devq-keep-local-alice-x", "devq.keep"),
+        pool_volume("devq-keep-local-alice-x", "devq.keep", "local"),
     ])
     .await;
     let api: Shared = Arc::new(Mutex::new(Api {
@@ -82,6 +85,68 @@ async fn a_restarted_coordinator_finds_the_work_volume_of_a_finished_job_and_dro
         .with_node_engines([("n1".to_string(), engine_address)]);
     backend.settle_work_volumes().await.unwrap();
     assert_eq!(engine.lock().unwrap().removed_volumes, [format!("devq-work-{gone}")]);
+}
+
+#[tokio::test]
+async fn a_finished_volume_of_another_pool_is_left_alone_697() {
+    let ours = AttemptId::new().to_string();
+    let theirs = AttemptId::new().to_string();
+    let (engine, engine_address) = engine_with(vec![
+        work_volume(&ours),
+        pool_volume(&format!("devq-work-{theirs}"), "devq.work", "other"),
+        json!({"Name": "devq-work-unlabelled", "Driver": "local", "Mountpoint": "/", "Scope": "local", "Options": {}, "Labels": {"devq.work": "true"}}),
+    ])
+    .await;
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api).await;
+    let backend = SwarmBackend::new(Some(address), "local", "devq.enabled=true")
+        .with_node_engines([("n1".to_string(), engine_address)]);
+    backend.settle_work_volumes().await.unwrap();
+    assert_eq!(engine.lock().unwrap().removed_volumes, [format!("devq-work-{ours}")]);
+}
+
+#[tokio::test]
+async fn the_volumes_are_listed_before_the_services_so_a_job_starting_in_between_is_seen_697() {
+    let gone = AttemptId::new().to_string();
+    let both: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        volumes: vec![work_volume(&gone)],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(both.clone()).await;
+    let backend = SwarmBackend::new(Some(address.clone()), "local", "devq.enabled=true")
+        .with_node_engines([("n1".to_string(), address)]);
+    backend.settle_work_volumes().await.unwrap();
+    let calls = both.lock().unwrap().calls.clone();
+    let volumes = calls.iter().position(|c| c.starts_with("GET /volumes")).expect("volumes were listed");
+    let services = calls.iter().position(|c| c.starts_with("GET /services")).expect("services were listed");
+    assert!(volumes < services, "{calls:?}");
+}
+
+#[tokio::test]
+async fn an_engine_that_is_down_is_not_asked_again_on_every_pass_697() {
+    let (engine, engine_address) = engine_with(vec![work_volume(&AttemptId::new().to_string())]).await;
+    engine.lock().unwrap().volumes_down = true;
+    let api: Shared = Arc::new(Mutex::new(Api {
+        swarm_active: true,
+        nodes: vec![node("n1", 4, 8)],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api).await;
+    let backend = SwarmBackend::new(Some(address), "local", "devq.enabled=true")
+        .with_node_engines([("n1".to_string(), engine_address)]);
+    backend.settle_work_volumes().await.unwrap();
+    let asked = engine.lock().unwrap().calls.len();
+    assert_eq!(asked, 1);
+    for _ in 0..5 {
+        backend.settle_work_volumes().await.unwrap();
+    }
+    assert_eq!(engine.lock().unwrap().calls.len(), asked);
 }
 
 #[tokio::test]

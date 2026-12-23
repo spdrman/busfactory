@@ -38,6 +38,9 @@ use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
 const WORK_VOLUME_PREFIX: &str = "devq-work-";
+const ENGINE_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+const ENGINE_BACKOFF_BASE: Duration = Duration::from_secs(5);
+const ENGINE_BACKOFF_CAP: Duration = Duration::from_secs(300);
 const KEEP_VOLUME_PREFIX: &str = "devq-keep-";
 
 /// Also on the container spec, which task records keep after their service is gone.
@@ -55,7 +58,8 @@ pub struct SwarmBackend {
     /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
-    work_volumes_rederived: std::sync::atomic::AtomicBool,
+    work_volumes_scanned: Mutex<HashSet<String>>,
+    engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
     reserve: ResourceRequest,
@@ -321,7 +325,8 @@ impl SwarmBackend {
             docker: OnceCell::new(),
             doubtful: Mutex::default(),
             work_volumes: Mutex::default(),
-            work_volumes_rederived: std::sync::atomic::AtomicBool::new(false),
+            work_volumes_scanned: Mutex::default(),
+            engine_backoff: Mutex::default(),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
@@ -585,6 +590,27 @@ impl SwarmBackend {
         Ok(())
     }
 
+    fn engine_backed_off(&self, hostname: &str) -> bool {
+        self.engine_backoff
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(hostname)
+            .is_some_and(|(_, until)| std::time::Instant::now() < *until)
+    }
+
+    fn engine_answered(&self, hostname: &str, answered: bool) {
+        let mut backoff = self.engine_backoff.lock().unwrap_or_else(PoisonError::into_inner);
+        if answered {
+            backoff.remove(hostname);
+            return;
+        }
+        let failures = backoff.get(hostname).map_or(0, |(n, _)| *n).saturating_add(1);
+        let wait = ENGINE_BACKOFF_BASE
+            .saturating_mul(1 << failures.min(10))
+            .min(ENGINE_BACKOFF_CAP);
+        backoff.insert(hostname.to_string(), (failures, std::time::Instant::now() + wait));
+    }
+
     async fn drop_work_volume(&self, name: &str) -> Result<(), BackendError> {
         let pending = self
             .work_volumes
@@ -610,12 +636,25 @@ impl SwarmBackend {
                 tracing::warn!(service = %name, node = %hostname, volume = %volume, "pool.node_engines has no address for the node, so its work volume stays");
                 continue;
             };
+            if self.engine_backed_off(hostname) {
+                return Ok(());
+            }
             let engine = Docker::connect_with_host(host).map_err(unavailable("connect to the node's engine"))?;
             let options = RemoveVolumeOptionsBuilder::new().force(true).build();
-            match engine.remove_volume(&volume, Some(options)).await {
-                Ok(()) => {}
-                Err(e) if status_code(&e) == Some(404) => {}
-                Err(e) => return Err(failed(BackendErrorKind::Unavailable, "remove the work volume", &e)),
+            match tokio::time::timeout(ENGINE_CALL_TIMEOUT, engine.remove_volume(&volume, Some(options))).await {
+                Err(_) => {
+                    self.engine_answered(hostname, false);
+                    return Err(BackendError::new(
+                        BackendErrorKind::Unavailable,
+                        format!("{hostname}'s engine did not answer in time"),
+                    ));
+                }
+                Ok(Ok(())) => self.engine_answered(hostname, true),
+                Ok(Err(e)) if status_code(&e) == Some(404) => self.engine_answered(hostname, true),
+                Ok(Err(e)) => {
+                    self.engine_answered(hostname, status_code(&e).is_some());
+                    return Err(failed(BackendErrorKind::Unavailable, "remove the work volume", &e));
+                }
             }
         }
         self.work_volumes
@@ -1433,48 +1472,77 @@ impl Backend for SwarmBackend {
     }
 
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
-        if self.engines.is_empty() {
-            return Ok(());
-        }
-        if !self.work_volumes_rederived.load(Ordering::Relaxed) {
-            let live: HashSet<String> = self
-                .docker()
-                .await?
-                .list_services(None)
-                .await
-                .map_err(unavailable("list services"))?
-                .iter()
-                .filter_map(|s| labels_of(s)?.get(LABEL_ATTEMPT).cloned())
+        for (hostname, host) in &self.engines {
+            if self
+                .work_volumes_scanned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(hostname)
+                || self.engine_backed_off(hostname)
+            {
+                continue;
+            }
+            let filters = HashMap::from([(
+                "label",
+                vec![
+                    "devq.work=true".to_string(),
+                    format!("{LABEL_MANAGED}=true"),
+                    format!("{LABEL_POOL}={}", self.pool),
+                ],
+            )]);
+            let listed = match Docker::connect_with_host(host) {
+                Ok(engine) => {
+                    tokio::time::timeout(
+                        ENGINE_CALL_TIMEOUT,
+                        engine.list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build())),
+                    )
+                    .await
+                }
+                Err(e) => Ok(Err(e)),
+            };
+            let Ok(Ok(listed)) = listed else {
+                self.engine_answered(hostname, false);
+                continue;
+            };
+            self.engine_answered(hostname, true);
+            let known: HashSet<String> = self
+                .work_volumes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .map(|(volume, _)| volume.clone())
                 .collect();
-            let filters = HashMap::from([("label", vec!["devq.work=true"])]);
-            let mut complete = true;
-            for (hostname, host) in &self.engines {
-                let listed = match Docker::connect_with_host(host) {
-                    Ok(engine) => {
-                        engine
-                            .list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build()))
-                            .await
-                    }
-                    Err(e) => Err(e),
-                };
-                let Ok(listed) = listed else {
-                    complete = false;
-                    continue;
-                };
-                for volume in listed.volumes.unwrap_or_default() {
-                    let Some(attempt) = volume.name.strip_prefix(WORK_VOLUME_PREFIX) else {
-                        continue;
-                    };
-                    if !live.contains(attempt) {
-                        self.work_volumes
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .entry(format!("{WORK_VOLUME_PREFIX}{attempt}@{hostname}"))
-                            .or_insert_with(|| (volume.name.clone(), vec![hostname.clone()]));
-                    }
+            let ours = |labels: &HashMap<String, String>| {
+                labels.get(LABEL_MANAGED).is_some_and(|v| v == "true") && labels.get(LABEL_POOL) == Some(&self.pool)
+            };
+            let candidates: Vec<(String, String)> = listed
+                .volumes
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|v| ours(&v.labels) && !known.contains(&v.name))
+                .filter_map(|v| Some((v.name.strip_prefix(WORK_VOLUME_PREFIX)?.to_string(), v.name)))
+                .collect();
+            if !candidates.is_empty() {
+                let live: HashSet<String> = self
+                    .docker()
+                    .await?
+                    .list_services(None)
+                    .await
+                    .map_err(unavailable("list services"))?
+                    .iter()
+                    .filter_map(|s| labels_of(s)?.get(LABEL_ATTEMPT).cloned())
+                    .collect();
+                for (attempt, volume) in candidates.into_iter().filter(|(a, _)| !live.contains(a)) {
+                    self.work_volumes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(format!("{WORK_VOLUME_PREFIX}{attempt}@{hostname}"), (volume, vec![hostname.clone()]));
                 }
             }
-            self.work_volumes_rederived.store(complete, Ordering::Relaxed);
+            self.work_volumes_scanned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(hostname.clone());
         }
         let pending: Vec<String> = self
             .work_volumes
