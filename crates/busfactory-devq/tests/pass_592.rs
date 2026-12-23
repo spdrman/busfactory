@@ -39,6 +39,7 @@ fn pool(cpus: u64) -> Pool {
     );
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
+    config.limits.pass_budget_ms = 600_000;
     config.images.insert(
         "rust".into(),
         Image {
