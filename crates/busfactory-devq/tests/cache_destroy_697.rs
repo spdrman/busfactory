@@ -216,7 +216,11 @@ fn journal(rig: &Rig) -> Connection {
 }
 
 fn rows(rig: &Rig) -> (i64, i64) {
-    let db = journal(rig);
+    counts(rig.dir.path())
+}
+
+fn counts(dir: &std::path::Path) -> (i64, i64) {
+    let db = Connection::open(dir.join("state").join("journal.sqlite")).unwrap();
     let count = |table: &str| {
         db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
@@ -519,6 +523,17 @@ async fn reopened(
     rig: Rig,
     engine: &Arc<Engine>,
 ) -> (Rig2, Arc<busfactory_devq::coordinator::Coordinator>) {
+    reopened_with(
+        rig,
+        BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
+    )
+    .await
+}
+
+async fn reopened_with(
+    rig: Rig,
+    nodes: BTreeMap<String, Arc<dyn NodeDocker>>,
+) -> (Rig2, Arc<busfactory_devq::coordinator::Coordinator>) {
     let config = rig.coordinator.config().as_ref().clone();
     let Rig {
         dir,
@@ -548,7 +563,7 @@ async fn reopened(
         }
     };
     coordinator.set_janitor(Janitor {
-        nodes: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
+        nodes,
         policy: Policy {
             approved: Vec::new(),
             keep_last: 1,
@@ -810,4 +825,122 @@ async fn a_node_that_stays_down_past_the_grace_ends_the_destroy_with_an_unverifi
     assert_eq!(unverified.len(), 1, "{unverified:?}");
     assert_eq!(unverified[0]["detail"]["nodes"][0], "w2");
     assert_eq!(audit_of(&rig, "cache_destroyed").len(), 1);
+}
+
+fn both(engine: &Arc<Engine>, dead: &Arc<Engine>) -> BTreeMap<String, Arc<dyn NodeDocker>> {
+    BTreeMap::from([
+        ("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>),
+        ("w2".to_string(), dead.clone() as Arc<dyn NodeDocker>),
+    ])
+}
+
+fn audits(again: &busfactory_devq::coordinator::Coordinator, kind: &str) -> Vec<Value> {
+    again
+        .audit_since(0)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == kind)
+        .map(|e| serde_json::to_value(e).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_restart_after_forgetting_a_down_node_still_finishes_the_destroy_697() {
+    let (rig, engine, dead) = with_a_dead_second_node().await;
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    assert_eq!(rows(&rig).0, 1);
+    let forget = CacheDrop {
+        forget_node: Some("w2".into()),
+        ..CacheDrop::default()
+    };
+    rig.coordinator
+        .cache_drop(&person("root", true), &forget)
+        .await
+        .unwrap();
+    let ((dir, _backend), again) = reopened_with(rig, both(&engine, &dead)).await;
+    again.reconcile().await.unwrap();
+    again.cache_upkeep().await.unwrap();
+    assert_eq!(counts(dir.path()), (0, 0));
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    assert_eq!(audits(&again, "cache_destroyed").len(), 1);
+    assert!(audits(&again, "cache_destroy_unverified").is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_inside_the_grace_keeps_the_destroy_open_697() {
+    let (rig, engine, dead) = with_a_dead_second_node().await;
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    rig.clock.advance(60_000);
+    let ((dir, _backend), again) = reopened_with(rig, both(&engine, &dead)).await;
+    again.reconcile().await.unwrap();
+    again.cache_upkeep().await.unwrap();
+    assert_eq!(counts(dir.path()).0, 1);
+    assert!(audits(&again, "cache_destroy_unverified").is_empty());
+    assert!(audits(&again, "cache_destroyed").is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_past_the_grace_ends_the_destroy_with_an_unverified_audit_697() {
+    let (rig, engine, dead) = with_a_dead_second_node().await;
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    rig.clock.advance(11 * 60_000);
+    let ((dir, _backend), again) = reopened_with(rig, both(&engine, &dead)).await;
+    again.reconcile().await.unwrap();
+    again.cache_upkeep().await.unwrap();
+    assert_eq!(counts(dir.path()), (0, 0));
+    let unverified = audits(&again, "cache_destroy_unverified");
+    assert_eq!(unverified.len(), 1, "{unverified:?}");
+    assert_eq!(unverified[0]["detail"]["nodes"][0], "w2");
+    assert_eq!(audits(&again, "cache_destroyed").len(), 1);
+}
+
+#[tokio::test]
+async fn a_node_forgotten_by_name_that_comes_back_is_checked_on_later_destroys_697() {
+    let (rig, engine, dead) = with_a_dead_second_node().await;
+    let closed = |pr| CacheDrop {
+        reason: Some("closed".into()),
+        ..merged(pr)
+    };
+    rig.coordinator
+        .cache_drop(&person("local", false), &closed(42))
+        .await
+        .unwrap();
+    let forget = CacheDrop {
+        forget_node: Some("w2".into()),
+        ..CacheDrop::default()
+    };
+    rig.coordinator
+        .cache_drop(&person("root", true), &forget)
+        .await
+        .unwrap();
+    rig.tick().await;
+    assert_eq!(rows(&rig), (0, 0));
+    held(&rig, &engine, "two").await;
+    let volume = engine.volumes.lock().unwrap()[0].clone();
+    rig.backend.add_worker(
+        "w2",
+        busfactory_devq_core::ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 16 << 30,
+        },
+    );
+    dead.unlistable.store(false, Ordering::SeqCst);
+    dead.volumes.lock().unwrap().push(volume.clone());
+    rig.coordinator
+        .cache_drop(&person("local", false), &closed(42))
+        .await
+        .unwrap();
+    rig.tick().await;
+    rig.tick().await;
+    assert!(dead.removed.lock().unwrap().contains(&volume), "the returned node was never listed");
+    assert_eq!(audit_of(&rig, "cache_destroy_leftover").len(), 1);
 }
