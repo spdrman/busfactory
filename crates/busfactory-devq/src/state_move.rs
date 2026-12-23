@@ -101,7 +101,12 @@ enum BlobSetting<'a> {
     Set(&'a Path),
 }
 
-fn point_config(config: &Path, state_dir: &Path, blob_dir: BlobSetting) -> Result<(), DevqError> {
+fn point_config(
+    config: &Path,
+    state_dir: &Path,
+    blob_dir: BlobSetting,
+    sync_dir: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> Result<(), DevqError> {
     let text = std::fs::read_to_string(config).map_err(|e| io(&config.display().to_string(), e))?;
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| io("config", e))?;
     let server = doc
@@ -129,9 +134,7 @@ fn point_config(config: &Path, state_dir: &Path, blob_dir: BlobSetting) -> Resul
         .map_err(|e| io(&what, e))?;
     std::fs::rename(&staged, config).map_err(|e| io(&config.display().to_string(), e))?;
     if let Some(parent) = config.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::File::open(parent)
-            .and_then(|d| d.sync_all())
-            .map_err(|e| io(&parent.display().to_string(), e))?;
+        sync_dir(parent).map_err(|e| io(&parent.display().to_string(), e))?;
     }
     Ok(())
 }
@@ -153,6 +156,19 @@ pub fn move_state(
     blobs: Option<&Path>,
     now_ms: u64,
     actor: &str,
+) -> Result<Moved, DevqError> {
+    move_state_with(config_path, to, blobs, now_ms, actor, &|dir| {
+        std::fs::File::open(dir).and_then(|d| d.sync_all())
+    })
+}
+
+fn move_state_with(
+    config_path: &Path,
+    to: &Path,
+    blobs: Option<&Path>,
+    now_ms: u64,
+    actor: &str,
+    sync_dir: &dyn Fn(&Path) -> std::io::Result<()>,
 ) -> Result<Moved, DevqError> {
     let config = DevqConfig::load(Some(config_path))?;
     let old_state = config.server.state_dir.clone();
@@ -277,7 +293,7 @@ pub fn move_state(
         db.pragma_update(None, "wal_checkpoint", "TRUNCATE").map_err(|e| io("journal", e))?;
         drop(db);
         sync_tree(&to)?;
-        point_config(config_path, &to, blob_setting)
+        point_config(config_path, &to, blob_setting, sync_dir)
     })();
     if let Err(e) = copied {
         for (dir, existed) in &targets {
@@ -524,6 +540,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
         move_state(&config, &to, Some(&root.path().join("big")), 6_000, "rom").unwrap();
         assert!(to.join("journal.sqlite").is_file());
+    }
+
+    #[test]
+    fn a_failed_folder_sync_after_the_config_switched_keeps_the_new_state_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let config = config_file(root.path(), &old, "");
+        let to = root.path().join("fast");
+        let refuse = |_: &Path| Err(std::io::Error::other("sync refused"));
+        let err = move_state_with(&config, &to, None, 5_000, "rom", &refuse).unwrap_err();
+        assert!(err.message.contains("sync refused"), "{}", err.message);
+        assert_eq!(DevqConfig::load(Some(&config)).unwrap().server.state_dir, to);
+        assert_eq!(counts(&to), (3, 3));
+        assert!(to.join("runner.key").is_file());
     }
 
     #[test]
