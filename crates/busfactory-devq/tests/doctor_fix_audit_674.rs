@@ -112,7 +112,7 @@ async fn label_drift_fix_runs_for_a_node_the_roster_has_in_and_is_audited_674() 
     let config = config_for(&pool, address, "op");
     let member = NodeChange { standing: Standing::In, why: "joined".into() };
     HttpClient::connect(&config).unwrap().set_node("MARS", &member).await.unwrap();
-    let (fix, audit) = fix_node(&config, "label-drift", "mars").await.unwrap();
+    let (fix, audit) = fix_node(&config, "label-drift", "MARS").await.unwrap();
     assert!(audit.is_none());
     assert!(fix.contains("node add MARS"), "{fix}");
     let all = audit_of(&config).await;
