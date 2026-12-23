@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::api::ListQuery;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
@@ -124,4 +125,95 @@ async fn the_queue_position_stays_current_without_being_journalled_666() {
     pool.commits_in_a_pass().await;
     pool.commits_in_a_pass().await;
     assert!(reason(jobs[3]).contains("number 2 in the queue"), "{}", reason(jobs[3]));
+}
+
+#[tokio::test]
+async fn ten_placements_in_one_pass_cost_at_most_three_commits_666() {
+    let pool = pool(32);
+    for i in 0..10 {
+        pool.submit(&format!("j{i}"));
+    }
+    let commits = pool.commits_in_a_pass().await;
+    assert!(commits <= 3, "{commits} commits to place 10 jobs");
+}
+
+#[tokio::test]
+async fn list_shows_the_live_queue_position_666() {
+    let pool = pool(1);
+    let jobs: Vec<JobId> = (0..4).map(|i| pool.submit(&format!("j{i}"))).collect();
+    pool.commits_in_a_pass().await;
+    pool.commits_in_a_pass().await;
+    pool.coordinator.cancel(&alice(), jobs[0]).unwrap();
+    for _ in 0..3 {
+        pool.commits_in_a_pass().await;
+    }
+    let listed = pool
+        .coordinator
+        .list(&alice(), &ListQuery::default())
+        .unwrap()
+        .jobs
+        .into_iter()
+        .find(|job| job.id == jobs[3])
+        .unwrap();
+    let status = pool.coordinator.status(&alice(), jobs[3]).unwrap();
+    assert_eq!(listed.reason, status.reason);
+    assert!(
+        listed.reason.unwrap_or_default().contains("number 2 in the queue"),
+        "list shows a stale position"
+    );
+}
+
+#[tokio::test]
+async fn a_job_whose_confirm_was_lost_is_not_created_twice_after_a_restart_666() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 8_000_000_000,
+            memory_bytes: 64 * GIB,
+        },
+    );
+    let state = dir.path().join("state");
+    let open = || {
+        let mut config = DevqConfig::default();
+        config.server.state_dir = state.clone();
+        config.images.insert(
+            "rust".into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Default::default(),
+                toolchains: Vec::new(),
+            },
+        );
+        Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap()
+    };
+    let coordinator = open();
+    let request: JobRequest = serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 86_400,
+        "idempotency_key": "lost",
+    }))
+    .unwrap();
+    let job = coordinator.submit(&alice(), &request).unwrap().job_id;
+    coordinator.reconcile().await.unwrap();
+    drop(coordinator);
+    let journal = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
+    journal.execute("UPDATE attempts SET confirmed = 0", []).unwrap();
+    drop(journal);
+    let coordinator = open();
+    for _ in 0..3 {
+        coordinator.reconcile().await.unwrap();
+    }
+    let status = coordinator.status(&alice(), job).unwrap();
+    assert_eq!(status.state, JobState::Running, "{:?}", status.reason);
+    assert_eq!(status.attempt.number, 1);
+    let journal = rusqlite::Connection::open(state.join("journal.sqlite")).unwrap();
+    let confirmed: i64 = journal
+        .query_row("SELECT confirmed FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(confirmed, 1);
 }
