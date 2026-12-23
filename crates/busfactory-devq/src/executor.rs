@@ -278,6 +278,10 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         gpus: 0,
         retries: 0,
         retry_on_timeout: false,
+        cache_key: None,
+        pr: None,
+        repo: None,
+        cache_reset: false,
         reserve_memory_bytes: None,
     }
 }

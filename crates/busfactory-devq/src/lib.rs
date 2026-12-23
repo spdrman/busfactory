@@ -33,6 +33,7 @@ pub mod serve;
 pub mod server;
 pub mod setup;
 pub mod setup_config;
+mod state_move;
 mod store;
 pub mod swarm;
 mod tuning;

@@ -1,6 +1,6 @@
 # devq troubleshooting (#423)
 
-Start with these two. Every check in `doctor --devq` has a stable id and prints the command that fixes it under the line (`fix [id]: ...`, and in the JSON as `id` and `fix`). `busfactory doctor --devq --fix <id>` runs the fix when it is a reversible change that touches no job (today `discovery`, which sets `client.url` to the published address and notes it in `doctor-fixes.log` next to the config); for any other id it prints the command and exits non-zero. `doctor` says more on the manager (there, run it as in [DEPLOY.md](DEPLOY.md) step 7).
+Start with these two. Every check in `doctor --devq` has a stable id and prints the command that fixes it under the line (`fix [id]: ...`, and in the JSON as `id` and `fix`). `busfactory doctor --devq --fix <id>` runs the fix when it is a reversible change that touches no job (today `discovery`, which sets `client.url` to the published address and records it in the audit trail as `doctor_fix`, or in `doctor-fixes.log` next to the config when the coordinator cannot take the entry); for any other id it prints the command and exits non-zero. `doctor` says more on the manager (there, run it as in [DEPLOY.md](DEPLOY.md) step 7).
 
 ```sh
 busfactory doctor --devq

@@ -33,6 +33,7 @@ pub struct DevqConfig {
     pub client: Client,
     pub limits: Limits,
     pub cleanup: Cleanup,
+    pub cache: Cache,
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
@@ -273,6 +274,34 @@ impl Default for Cleanup {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cache {
+    pub affinity_wait_seconds: u64,
+    pub idle_days: u32,
+    pub max_bytes_per_node: String,
+    pub forge: Option<Forge>,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_node: "50GiB".into(), forge: None }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forge {
+    pub api_url: String,
+    pub token_file: PathBuf,
+    #[serde(default = "forge_interval")]
+    pub interval_seconds: u64,
+}
+
+fn forge_interval() -> u64 {
+    120
+}
+
 fn loopback_or_socket(url: &str) -> bool {
     if url.starts_with("unix://") {
         return true;
@@ -439,6 +468,10 @@ pub struct JobSpec {
     pub gpus: u32,
     pub retries: Option<u32>,
     pub retry_on_timeout: bool,
+    pub cache_key: Option<String>,
+    pub pr: Option<u64>,
+    pub repo: Option<String>,
+    pub cache_reset: bool,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -735,6 +768,8 @@ impl DevqConfig {
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
+        parse_bytes(&self.cache.max_bytes_per_node)
+            .map_err(|e| invalid(format!("cache.max_bytes_per_node: {e}")))?;
         if self.limits.pass_budget_ms == 0 {
             return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }
@@ -1043,6 +1078,14 @@ impl DevqConfig {
                 .retries
                 .unwrap_or_else(|| profile.as_ref().map_or(0, |p| p.retries)),
             retry_on_timeout: spec.retry_on_timeout,
+            cache_key: spec.cache_key.or_else(|| {
+                spec.pr
+                    .zip(spec.repo.as_deref())
+                    .map(|(n, repo)| crate::request::pr_key(repo, n))
+            }),
+            pr: spec.pr,
+            repo: spec.repo,
+            cache_reset: spec.cache_reset,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

@@ -67,8 +67,16 @@ pub async fn attempt() -> Result<u8, String> {
             .create(path)
             .map_err(|e| format!("cannot create {}: {e}", path.display()))
     };
+    let keep = std::env::var_os("DEVQ_KEEP_WORK").map(|_| work.clone());
+    if keep.is_some() {
+        crate::keep::clear_scratch(&work)?;
+    }
     private(&dir)?;
     private(&dir.join("tmp"))?;
+    let kept = keep
+        .as_ref()
+        .map(|work| crate::keep::begin(work, &crate::keep::Settings::from_env(&manifest.attempt_id.to_string())))
+        .transpose()?;
 
     let mut report = FinalReport {
         job_id: manifest.job_id,
@@ -95,15 +103,21 @@ pub async fn attempt() -> Result<u8, String> {
         message: None,
         collection_error: None,
         cache: None,
+        keep: None,
     };
 
     let retry = Duration::from_secs(manifest.report_retry_seconds);
     let mut ended_at: Option<Instant> = None;
     let mut mid_line = false;
     let mut stopping = false;
-    let source = dir.join("src");
+    let source = keep
+        .as_ref()
+        .map_or_else(|| dir.join("src"), |work| work.join(crate::keep::SOURCE_DIR));
+    let target = keep
+        .as_ref()
+        .map_or_else(|| dir.join("target"), |work| work.join(crate::keep::TARGET_DIR));
     let prepared = tokio::select! {
-        prepared = fetch_source(&coordinator, &manifest, &dir, &source, startup) => Some(prepared),
+        prepared = fetch_source(&coordinator, &manifest, &dir, &source, keep.as_deref(), startup) => Some(prepared),
         _ = term.recv() => None,
         _ = int.recv() => None,
     };
@@ -120,7 +134,7 @@ pub async fn attempt() -> Result<u8, String> {
             let stall_before = memory_stall_usec();
             let refaults_before = refault_pages();
             let command_began = Instant::now();
-            match spawn(&manifest, &dir, &source) {
+            match spawn(&manifest, &dir, &source, &target) {
                 Err(message) => {
                     report.termination = Termination::SpawnFailed;
                     report.message = Some(message);
@@ -305,6 +319,20 @@ pub async fn attempt() -> Result<u8, String> {
             }
         }
     }
+    report.keep = kept;
+    if let Some(work) = &keep {
+        let clean = matches!(
+            report.termination,
+            Termination::Exited
+                | Termination::Signalled
+                | Termination::SpawnFailed
+                | Termination::SnapshotInvalid
+        ) && !report.oom_killed;
+        let bytes = crate::keep::end(work, clean).unwrap_or(0);
+        if let Some(kept) = report.keep.as_mut() {
+            kept.bytes = bytes;
+        }
+    }
     report.finished_at_ms = now_ms();
     let delivered = coordinator
         .report(
@@ -313,7 +341,7 @@ pub async fn attempt() -> Result<u8, String> {
             mid_line,
         )
         .await;
-    if std::env::var_os("DEVQ_WORK_OWNED").is_none() {
+    if keep.is_some() || std::env::var_os("DEVQ_WORK_OWNED").is_none() {
         let _ = std::fs::remove_dir_all(&dir);
     }
     if let Err(error) = delivered {
@@ -378,11 +406,22 @@ async fn fetch_source(
     manifest: &RunnerManifest,
     dir: &Path,
     source: &Path,
+    keep: Option<&Path>,
     until: Instant,
 ) -> Result<(), Unready> {
-    match manifest.snapshot.clone() {
-        Some(digest) => fetch_tree(coordinator, "snapshot", digest, dir, source, until).await?,
-        None => std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?,
+    match (manifest.snapshot.clone(), keep) {
+        (Some(digest), _) => {
+            fetch_tree(coordinator, "snapshot", digest, dir, source, keep, until).await?
+        }
+        (None, Some(work)) => crate::keep::sync(
+            &dir.join("staged"),
+            &SnapshotManifest::new(Vec::new()),
+            work,
+        )
+        .map_err(Unready::Unavailable)?,
+        (None, None) => {
+            std::fs::create_dir(source).map_err(|e| Unready::Unavailable(e.to_string()))?
+        }
     }
     for (name, digest) in &manifest.extra_snapshots {
         if !is_env_name(name) {
@@ -393,7 +432,7 @@ async fn fetch_source(
             std::fs::create_dir_all(parent).map_err(|e| Unready::Unavailable(e.to_string()))?;
         }
         let path = format!("snapshot/extra/{name}");
-        fetch_tree(coordinator, &path, digest.clone(), dir, &target, until).await?;
+        fetch_tree(coordinator, &path, digest.clone(), dir, &target, None, until).await?;
     }
     Ok(())
 }
@@ -408,6 +447,7 @@ async fn fetch_tree(
     digest: String,
     dir: &Path,
     target: &Path,
+    keep: Option<&Path>,
     until: Instant,
 ) -> Result<(), Unready> {
     let limits = SnapshotLimits::default();
@@ -425,15 +465,24 @@ async fn fetch_tree(
         )
         .await
         .map_err(Unready::Unavailable)?;
-    let target = target.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    let target = keep.map_or_else(|| target.to_path_buf(), |_| dir.join("staged"));
+    let unpacked = tokio::task::spawn_blocking(move || {
         let result = unpack(&archive, &files, &digest, Some(&target), &limits);
         let _ = std::fs::remove_file(&archive);
-        result
+        result.map(|()| (files, target))
     })
     .await
     .map_err(|e| Unready::Unavailable(e.to_string()))?
-    .map_err(|e| Unready::Invalid(e.message))
+    .map_err(|e| Unready::Invalid(e.message))?;
+    if let Some(work) = keep {
+        let (files, staged) = unpacked;
+        let work = work.to_path_buf();
+        tokio::task::spawn_blocking(move || crate::keep::sync(&staged, &files, &work))
+            .await
+            .map_err(|e| Unready::Unavailable(e.to_string()))?
+            .map_err(Unready::Unavailable)?;
+    }
+    Ok(())
 }
 
 fn assigned_gpus(vars: impl Iterator<Item = (String, String)>) -> Option<String> {
@@ -446,7 +495,12 @@ fn assigned_gpus(vars: impl Iterator<Item = (String, String)>) -> Option<String>
 }
 
 /// The argv as it was given, with no shell, in its own process group.
-fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, String> {
+fn spawn(
+    manifest: &RunnerManifest,
+    dir: &Path,
+    source: &Path,
+    target: &Path,
+) -> Result<Child, String> {
     let root = source.canonicalize().map_err(|e| e.to_string())?;
     let cwd = root
         .join(&manifest.cwd)
@@ -466,7 +520,7 @@ fn spawn(manifest: &RunnerManifest, dir: &Path, source: &Path) -> Result<Child, 
     command
         .env("HOME", dir)
         .env("TMPDIR", dir.join("tmp"))
-        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("CARGO_TARGET_DIR", target)
         .envs(manifest.env.iter().filter(|(k, _)| !k.starts_with("DEVQ_")))
         .envs(
             manifest

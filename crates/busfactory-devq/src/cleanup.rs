@@ -56,6 +56,9 @@ pub trait NodeDocker: Send + Sync {
     async fn remove_container(&self, id: &str) -> Result<(), String>;
     async fn remove_volume(&self, id: &str) -> Result<(), String>;
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String>;
+    async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
 }
 
 pub fn pool_repos<'a>(references: impl IntoIterator<Item = &'a str>) -> Vec<String> {

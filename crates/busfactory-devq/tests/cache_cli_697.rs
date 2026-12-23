@@ -1,0 +1,132 @@
+use std::path::Path;
+
+use busfactory_devq::cli::{Action, DevqCli};
+use busfactory_devq::commands::{cache_lines, run_with};
+use busfactory_devq_core::api::{CacheCopy, CacheKeyInfo, CacheStatus};
+use busfactory_devq_core::config::DevqConfig;
+use busfactory_devq_core::fake_client::FakeClient;
+use clap::Parser;
+
+fn status() -> CacheStatus {
+    CacheStatus {
+        keys: vec![CacheKeyInfo {
+            principal: "local".into(),
+            key: "pr-42".into(),
+            platform: "arm64".into(),
+            pr: Some(42),
+            repo: Some("acme/widgets".into()),
+            state: "dirty".into(),
+            generation: 3,
+            last_used_ms: 5,
+            busy: true,
+            destroy_started_ms: None,
+            copies: vec![CacheCopy {
+                node: "mars".into(),
+                volume: "devq-keep-local-0123456789ab".into(),
+                bytes: 2048,
+                doomed: false,
+                last_used_ms: 5,
+            }],
+        }],
+        leftovers: Vec::new(),
+        over_budget: Vec::new(),
+        idle_days: 7,
+        max_bytes_per_node: 100,
+    }
+}
+
+fn run(fake: &FakeClient, args: &[&str]) -> u8 {
+    let cli = DevqCli::try_parse_from(["devq"].into_iter().chain(args.iter().copied()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let action: Action = cli.action.unwrap();
+    let sessions = tempfile::tempdir().unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(run_with(
+            action,
+            &DevqConfig::default(),
+            fake,
+            false,
+            Path::new(sessions.path()),
+        ))
+}
+
+#[test]
+fn the_lines_name_the_key_pull_request_state_generation_and_each_copy_697() {
+    let lines = cache_lines(&status()).join("\n");
+    assert!(
+        lines.contains("pr-42") && lines.contains("PR #42") && lines.contains("dirty"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("generation 3") && lines.contains("busy"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("mars") && lines.contains("devq-keep-local-0123456789ab"),
+        "{lines}"
+    );
+}
+
+#[test]
+fn an_empty_pool_says_so_697() {
+    let empty = CacheStatus {
+        keys: Vec::new(),
+        ..status()
+    };
+    assert_eq!(cache_lines(&empty), ["no cache keys"]);
+}
+
+#[test]
+fn cache_list_and_status_succeed_and_status_of_a_stranger_is_not_found_697() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(run(&fake, &["cache", "list"]), 0);
+    assert_eq!(run(&fake, &["cache", "status", "pr-42"]), 0);
+    assert_ne!(run(&fake, &["cache", "status", "pr-99"]), 0);
+}
+
+#[test]
+fn cache_drop_sends_the_key_or_the_pull_request_and_the_reason_697() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(&fake, &["cache", "drop", "pr-42", "--reason", "merged"]),
+        0
+    );
+    assert_eq!(
+        run(
+            &fake,
+            &["cache", "drop", "--pr", "42", "--repo", "acme/widgets"]
+        ),
+        0
+    );
+    let sent = fake.dropped();
+    assert_eq!(sent[0].key.as_deref(), Some("pr-42"));
+    assert_eq!(sent[0].reason.as_deref(), Some("merged"));
+    assert_eq!(
+        (sent[1].key.clone(), sent[1].pr, sent[1].repo.as_deref()),
+        (None, Some(42), Some("acme/widgets"))
+    );
+    assert_eq!(sent[1].reason.as_deref(), Some("by hand"));
+}
+
+#[test]
+fn dropping_a_key_nobody_holds_fails_697() {
+    let fake = FakeClient::default();
+    assert_ne!(run(&fake, &["cache", "drop", "pr-1"]), 0);
+    assert!(fake.dropped().is_empty());
+}
+
+#[test]
+fn cache_drop_can_forget_a_node_697() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(&fake, &["cache", "drop", "--forget-node", "mars", "pr-42"]),
+        0
+    );
+    assert_eq!(fake.dropped()[0].forget_node.as_deref(), Some("mars"));
+}

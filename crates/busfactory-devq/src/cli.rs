@@ -125,6 +125,10 @@ pub enum Action {
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "The saved build caches per cache key", subcommand)]
+    Cache(CacheAction),
+    #[command(about = "The coordinator's state directory", subcommand)]
+    State(StateAction),
     #[command(about = "A node's guard service", subcommand)]
     Guard(GuardAction),
     #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
@@ -221,12 +225,48 @@ pub enum Action {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum StateAction {
+    #[command(about = "Copy the journal and its files to another directory, check the counts, point the config at it and keep the old one as .superseded (stop the coordinator first)")]
+    Move {
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        #[arg(long, value_name = "DIR", help = "Put snapshots, artifacts, staging and job output here, apart from the journal")]
+        blobs: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub enum GuardAction {
     #[command(about = "Update a node's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
     Update {
         node: String,
         #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
         image: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CacheAction {
+    #[command(about = "Every cache key you can see: pull request, state, generation, nodes and sizes")]
+    List,
+    #[command(about = "One cache key in detail")]
+    Status { key: String },
+    #[command(about = "Remove a key's volumes on every node, by key or by pull request (refused while a job holds the key)")]
+    Drop {
+        key: Option<String>,
+        #[arg(long, value_name = "N", help = "The pull request number instead of the key")]
+        pr: Option<u64>,
+        #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the pool")]
+        repo: Option<String>,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the audit; merged or closed destroys the key at once, cancelling its jobs"
+        )]
+        reason: String,
+        #[arg(long, value_name = "NODE", help = "Forget the cache copies a node held without asking it (operators; for a node gone for good)")]
+        forget_node: Option<String>,
     },
 }
 
@@ -366,6 +406,23 @@ pub struct JobArgs {
     /// Submitting again with the same key returns the same job
     #[arg(long, value_name = "KEY")]
     pub idempotency_key: Option<String>,
+    #[arg(
+        long,
+        value_name = "KEY",
+        help = "Keep the build cache of jobs with this key together (lower case letters, digits, . _ -)"
+    )]
+    pub cache_key: Option<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        requires = "repo",
+        help = "Pull request number: keeps the cache under a key made from --repo and N, and records both for the merge"
+    )]
+    pub pr: Option<u64>,
+    #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Throw the saved build cache of the key away before this job starts")]
+    pub cache_reset: bool,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]
@@ -474,6 +531,9 @@ pub fn run(cli: DevqCli) -> u8 {
             | Action::BackupStatus
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::State(StateAction::Move { to, blobs })) => {
+            crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
+        }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
@@ -508,4 +568,33 @@ pub fn run(cli: DevqCli) -> u8 {
 /// `busfactory doctor --devq`.
 pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
     crate::doctor::run(config, coordinator, json, fix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_move_runs_through_the_cli_and_leaves_the_old_directory_aside_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        std::fs::create_dir_all(&old).unwrap();
+        crate::store::open(&old.join("journal.sqlite"), "lab").unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, format!("[server]\nstate_dir = {old:?}\n")).unwrap();
+        let to = root.path().join("fast");
+        let code = run(parse([
+            "--config".into(),
+            config.clone().into_os_string(),
+            "state".into(),
+            "move".into(),
+            "--to".into(),
+            to.clone().into_os_string(),
+        ]));
+        assert_eq!(code, 0);
+        assert!(to.join("journal.sqlite").is_file());
+        assert!(root.path().join("state.superseded").is_dir());
+        let loaded = DevqConfig::load(Some(&config)).unwrap();
+        assert_eq!(loaded.server.state_dir, to);
+    }
 }

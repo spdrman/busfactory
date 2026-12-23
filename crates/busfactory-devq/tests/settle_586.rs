@@ -134,6 +134,17 @@ async fn a_cancel_whose_stop_never_confirms_settles_as_cancelled_when_nothing_st
 }
 
 #[tokio::test]
+async fn a_cancel_whose_stop_is_not_confirmed_keeps_that_reason_on_the_job_674() {
+    let pool = pool();
+    let job = pool.stuck_cancel("a", false).await;
+    pool.tick().await;
+    let status = pool.coordinator.status(&alice(), job).unwrap();
+    assert_eq!(status.state, JobState::CancelRequested);
+    let reason = status.reason.expect("a reason");
+    assert!(reason.contains("not confirmed"), "{reason}");
+}
+
+#[tokio::test]
 async fn a_cancel_whose_stop_never_confirms_settles_as_unknown_when_the_command_started() {
     let pool = pool();
     let job = pool.stuck_cancel("a", true).await;

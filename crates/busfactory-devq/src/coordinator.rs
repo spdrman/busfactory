@@ -49,6 +49,7 @@ use crate::tuning;
 use budget::{elapsed_ms, Phase};
 
 mod budget;
+mod cache;
 mod cleaning;
 mod gc;
 mod pool;
@@ -111,6 +112,9 @@ pub struct Coordinator {
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
+    cache_swept_ms: AtomicU64,
+    cache_forge_ms: AtomicU64,
+    upkeep: tokio::sync::Mutex<()>,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
@@ -354,6 +358,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let opened_ms = clock.now_ms();
         let commits = Arc::new(AtomicU64::new(0));
         let counted = commits.clone();
         db.commit_hook(Some(move || {
@@ -403,6 +408,9 @@ impl Coordinator {
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
+            cache_swept_ms: AtomicU64::new(opened_ms),
+            cache_forge_ms: AtomicU64::new(opened_ms),
+            upkeep: tokio::sync::Mutex::new(()),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
@@ -433,10 +441,10 @@ impl Coordinator {
             let reason = posted.detail["reason"].as_str().unwrap_or("no reason given");
             return audit::record_intent(&db, now, &who.name, reason);
         }
-        if !posted.kind.starts_with("node_") {
+        if !posted.kind.starts_with("node_") && posted.kind != "doctor_fix" {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
-                format!("{:?} is not a kind a client may post: node_* or restart_intent", posted.kind),
+                format!("{:?} is not a kind a client may post: node_*, doctor_fix or restart_intent", posted.kind),
             ));
         }
         audit::record(&db, now, &who.name, &posted.kind, &posted.subject, posted.detail.clone())
@@ -550,6 +558,19 @@ impl Coordinator {
 
     /// Reconciles until the future is dropped.
     pub async fn run(&self) {
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+    }
+
+    async fn upkeep_loop(&self) {
+        loop {
+            if let Err(e) = self.cache_upkeep().await {
+                tracing::warn!(error = %e, "cache upkeep failed");
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    async fn dispatch_loop(&self) {
         const IDLE_TICK: Duration = Duration::from_secs(10);
         const BUSY_FOR: Duration = Duration::from_secs(10);
         let working: Vec<JobState> = JobState::ALL
@@ -749,6 +770,9 @@ impl Coordinator {
             .outcome
             .as_ref()
             .is_some_and(|o| o.error_code == Some(ErrorCode::ExecutionTimeout));
+        let oomed = change.outcome.as_ref().is_some_and(|o| {
+            o.oom != OomEvidence::None || o.error_code == Some(ErrorCode::OutOfMemory)
+        });
         let outcome = change
             .outcome
             .map(|o| serde_json::to_string(&o))
@@ -782,6 +806,9 @@ impl Coordinator {
                 params![AttemptId::new().to_string(), id, now, next.as_str(), change.reason],
             )
             .map_err(internal)?;
+        }
+        if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
+            store::settle_cache_key(db, &id, next, oomed)?;
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -1033,17 +1060,38 @@ impl Coordinator {
         let job = JobId::new();
         // The job row first, for the foreign key; its attempt id follows in the same transaction.
         tx.execute(
-            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms)
-             VALUES (?1, ?2, ?3, ?4, '', ?5)",
+            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms, cache_key)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
             params![
                 job.to_string(),
                 who.name,
                 request.idempotency_key,
                 serde_json::to_string(request).map_err(internal)?,
                 int(self.clock.now_ms()),
+                request.cache_key,
             ],
         )
         .map_err(internal)?;
+        if let Some(key) = &request.cache_key {
+            store::check_key_may_run(&tx, &who.name, request.platform.arch.as_str(), key)?;
+            tx.execute(
+                "INSERT INTO cache_keys (principal, platform, key, pr, repo, created_ms, last_used_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                 ON CONFLICT (principal, platform, key) DO UPDATE SET
+                    last_used_ms = excluded.last_used_ms,
+                    pr = COALESCE(excluded.pr, pr),
+                    repo = COALESCE(excluded.repo, repo)",
+                params![
+                    who.name,
+                    request.platform.arch.as_str(),
+                    key,
+                    request.pr.map(int),
+                    request.repo,
+                    int(self.clock.now_ms()),
+                ],
+            )
+            .map_err(internal)?;
+        }
         let attempt = self.insert_attempt(&tx, job, 1)?;
         tx.execute(
             "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
@@ -1446,16 +1494,33 @@ impl Coordinator {
     /// A queued job is cancelled on the spot; anything that may hold a service stays
     /// `cancel_requested` until the backend confirms it is gone.
     pub fn cancel(&self, who: &Principal, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel_with(who, job, None)
+    }
+
+    pub(crate) fn cancel_with(
+        &self,
+        who: &Principal,
+        job: JobId,
+        reason: Option<&str>,
+    ) -> Result<CancelResponse, DevqError> {
         let db = lock(&self.db);
         let record = owned(&db, who, job)?;
         let attempt = record.job.attempt.id;
         let queued = record.job.state == JobState::Queued;
-        self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
+        self.advance(
+            &db,
+            attempt,
+            JobState::CancelRequested,
+            Change {
+                reason,
+                ..Change::default()
+            },
+        )?;
         if queued {
             let outcome = ended(
                 OutcomeKind::Cancelled,
                 None,
-                "cancelled before it was submitted",
+                reason.unwrap_or("cancelled before it was submitted"),
             );
             self.advance(
                 &db,
@@ -1463,6 +1528,7 @@ impl Coordinator {
                 JobState::Cancelled,
                 Change {
                     outcome: Some(outcome),
+                    reason,
                     ..Change::default()
                 },
             )?;
@@ -2511,6 +2577,9 @@ impl Coordinator {
             )?;
             let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
             if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
+                if e.message.contains("not confirmed") {
+                    store::note_reason(&lock(&self.db), &attempt.to_string(), &e.message)?;
+                }
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
@@ -2888,6 +2957,16 @@ impl Coordinator {
             return Ok(());
         }
         queued.retain(|r| !self.queue_expired(&r.job));
+        let destroying = store::destroying_keys(&lock(&self.db))?;
+        queued.retain(|r| {
+            r.job.request.cache_key.as_ref().is_none_or(|key| {
+                !destroying.iter().any(|(principal, platform, k, _)| {
+                    *principal == r.job.principal
+                        && platform == r.job.request.platform.arch.as_str()
+                        && k == key
+                })
+            })
+        });
         if queued.is_empty() {
             return Ok(());
         }
@@ -2968,6 +3047,19 @@ impl Coordinator {
         let ceiling = self.config().pool.max_outstanding_services as usize;
         let mut outstanding = placed.len();
         let mut waiting = 0;
+        let key_of = |job: &JobStatus| {
+            job.request.cache_key.as_ref().map(|key| {
+                (
+                    job.principal.clone(),
+                    job.request.platform.arch.as_str(),
+                    key.clone(),
+                )
+            })
+        };
+        let mut key_holder: HashMap<_, JobId> = placed
+            .iter()
+            .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
+            .collect();
         for Record { job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
                 .query_row(
@@ -2977,6 +3069,9 @@ impl Coordinator {
                 )
                 .map_err(internal)?;
             if not_before.is_some_and(|until| until > int(now)) {
+                if let Some(key) = key_of(&job) {
+                    key_holder.entry(key).or_insert(job.id);
+                }
                 continue;
             }
             if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
@@ -2988,6 +3083,19 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
+            if let Some((holder, key)) = key_of(&job).and_then(|key| {
+                key_holder.get(&key).map(|holder| (*holder, key.2))
+            }) {
+                let reason = format!(
+                    "waits for job {holder} on cache key {key}; submit without the key to run now"
+                );
+                let change = Change {
+                    reason: Some(&reason),
+                    ..Change::default()
+                };
+                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                continue;
+            }
             let want = job.request.reservation();
             let platform = job.request.platform;
             let requires = &job.request.requires;
@@ -2996,6 +3104,13 @@ impl Coordinator {
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
+            let holder = match key_of(&job) {
+                Some((principal, arch, key)) => {
+                    store::cache_holder(&lock(&self.db), &principal, arch, &key)?
+                }
+                None => None,
+            }
+            .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
             let chosen = nodes
                 .iter()
                 .enumerate()
@@ -3010,6 +3125,7 @@ impl Coordinator {
                 .min_by_key(|(_, n)| {
                     (
                         avoid.as_deref() == Some(n.id.as_str()),
+                        holder.as_deref() != Some(n.id.as_str()),
                         Reverse(
                         placement_score(&self.config().pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
@@ -3017,7 +3133,18 @@ impl Coordinator {
                     )
                 })
                 .map(|(i, _)| i);
+            let holder_waited_for = holder.as_ref().filter(|holder| {
+                let young = now.saturating_sub(job.created_at_ms)
+                    < self.config().cache.affinity_wait_seconds * 1000;
+                young
+                    && chosen.is_some_and(|i| nodes[i].id != **holder)
+                    && nodes.iter().any(|n| n.id == **holder)
+            });
+            let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
+                if let Some(key) = key_of(&job) {
+                    key_holder.entry(key).or_insert(job.id);
+                }
                 if waiting == 0 {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
@@ -3068,6 +3195,13 @@ impl Coordinator {
                         ));
                     }
                 }
+                if let Some(holder) = holder_waited_for {
+                    reason.push_str(&format!(
+                        "; waits up to {}s for {holder}, which holds the cache volume of key {}",
+                        self.config().cache.affinity_wait_seconds,
+                        job.request.cache_key.as_deref().unwrap_or_default()
+                    ));
+                }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
                 }
@@ -3103,6 +3237,9 @@ impl Coordinator {
             }
             node.held.push((want, ends_at));
             outstanding += 1;
+            if let Some(key) = key_of(&job) {
+                key_holder.insert(key, job.id);
+            }
             let id = node.id.clone();
             self.create(&job, Some(&id)).await?;
         }
@@ -3194,13 +3331,63 @@ impl Coordinator {
                 Some(id) => self.work_volume_options(id).await,
                 None => None,
             } {
+                let arch = request.platform.arch.as_str();
+                let per_key = options.as_ref().is_none_or(|o| !o.contains_key("device"));
+                if request.cache_key.is_some() && !per_key {
+                    tracing::warn!(job = %job.id, "the node's work_volume is a device, so the job gets no saved cache volume");
+                }
+                let kept = request.cache_key.as_ref().filter(|_| per_key).map(|key| {
+                    (
+                        key,
+                        busfactory_devq_core::cache::keep_volume(
+                            &self.config().pool.name,
+                            &job.principal,
+                            arch,
+                            key,
+                        ),
+                    )
+                });
+                let volume = match (&kept, node) {
+                    (Some((key, volume)), Some(id)) => {
+                        let started =
+                            store::cache_key_start(&lock(&self.db), &job.principal, arch, key)?;
+                        spec.env.insert("DEVQ_KEEP_KEY".into(), volume.clone());
+                        spec.env.insert("DEVQ_KEEP_IMAGE".into(), spec.image.clone());
+                        if let Some((state, strikes, generation)) = started {
+                            spec.env
+                                .insert("DEVQ_KEEP_GENERATION".into(), generation.to_string());
+                            if state == "dirty" {
+                                spec.env.insert("DEVQ_KEEP_DIRTY".into(), "1".into());
+                                spec.env
+                                    .insert("DEVQ_KEEP_STRIKES".into(), strikes.to_string());
+                            }
+                        }
+                        if request.cache_reset {
+                            spec.env.insert("DEVQ_KEEP_RESET".into(), "1".into());
+                        }
+                        store::note_cache_node(
+                            &lock(&self.db),
+                            &job.principal,
+                            arch,
+                            key,
+                            id,
+                            volume,
+                            self.clock.now_ms(),
+                        )?;
+                        spec.env.insert("DEVQ_KEEP_WORK".into(), "1".into());
+                        volume.clone()
+                    }
+                    _ => {
+                        spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
+                        format!("devq-work-{attempt}")
+                    }
+                };
                 spec.caches.push(CacheMount {
-                    volume: format!("devq-work-{attempt}"),
+                    volume,
                     target: "/work".into(),
                     options,
                 });
                 spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
-                spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
             }
         }
         match self.backend.create(&spec).await {

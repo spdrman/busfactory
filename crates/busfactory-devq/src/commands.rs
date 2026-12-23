@@ -599,6 +599,47 @@ async fn act(
         Action::Node(_) | Action::Guard(_) => {
             return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
         }
+        Action::Cache(action) => {
+            use crate::cli::CacheAction;
+            match &action {
+                CacheAction::List | CacheAction::Status { .. } => {
+                    let mut reply = client.cache_status().await?;
+                    if let CacheAction::Status { key } = &action {
+                        reply.keys.retain(|k| &k.key == key);
+                        if reply.keys.is_empty() {
+                            return Err(DevqError::new(ErrorCode::NotFound, format!("no cache key {key}; nothing is held for it")));
+                        }
+                    }
+                    if json {
+                        say_json(&reply);
+                    } else {
+                        for line in cache_lines(&reply) {
+                            say(&line);
+                        }
+                    }
+                }
+                CacheAction::Drop { key, pr, repo, reason, forget_node } => {
+                    let drop = busfactory_devq_core::api::CacheDrop {
+                        key: key.clone(),
+                        pr: *pr,
+                        repo: repo.clone(),
+                        reason: Some(reason.clone()),
+                        forget_node: forget_node.clone(),
+                    };
+                    let done = client.cache_drop(&drop).await?;
+                    if json {
+                        say_json(&done);
+                    } else {
+                        say(&format!(
+                            "dropped {}: {} volumes, {} freed",
+                            done.keys.join(", "),
+                            done.volumes,
+                            format_bytes(done.bytes)
+                        ));
+                    }
+                }
+            }
+        }
         Action::Workers => {
             let reply = client.workers().await?;
             if !reply.backend_healthy {
@@ -650,6 +691,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::State(_)
         | Action::Config(_)
         | Action::Tune
         | Action::LabHost { .. }
@@ -801,6 +843,29 @@ fn size(r: &ResourceRequest) -> String {
         r.nano_cpus as f64 / 1e9,
         format_memory(r.memory_bytes)
     )
+}
+
+pub fn cache_lines(status: &busfactory_devq_core::api::CacheStatus) -> Vec<String> {
+    let mut lines = Vec::new();
+    for key in &status.keys {
+        let pr = key.pr.map_or(String::new(), |pr| format!("  PR #{pr}"));
+        let busy = if key.busy { "  busy" } else { "" };
+        lines.push(format!("{}{pr}  {}  generation {}{busy}", plain(&key.key), key.state, key.generation));
+        for copy in &key.copies {
+            let doomed = if copy.doomed { "  going" } else { "" };
+            lines.push(format!("    {}  {}  {}{doomed}", plain(&copy.node), plain(&copy.volume), format_bytes(copy.bytes)));
+        }
+    }
+    if status.keys.is_empty() {
+        lines.push("no cache keys".to_string());
+    }
+    for left in &status.leftovers {
+        lines.push(format!("leftover: {} on {} has no key", plain(&left.volume), plain(&left.node)));
+    }
+    for over in &status.over_budget {
+        lines.push(format!("over budget: {} holds {} of {}", plain(&over.node), format_bytes(over.bytes), format_bytes(over.max_bytes)));
+    }
+    lines
 }
 
 fn say_nodes(placement: &Placement) {
@@ -1128,6 +1193,10 @@ async fn send_all(
             .chain(job.required_artifacts.into_iter().map(pattern(true)))
             .collect(),
         idempotency_key: job.idempotency_key,
+        cache_key: job.cache_key,
+        pr: job.pr,
+        repo: job.repo,
+        cache_reset: job.cache_reset,
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()

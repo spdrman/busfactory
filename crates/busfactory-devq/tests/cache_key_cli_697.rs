@@ -1,0 +1,166 @@
+use std::path::Path;
+
+use busfactory_devq::cli::{Action, DevqCli};
+use busfactory_devq::commands::run_with;
+use busfactory_devq_core::api::ListQuery;
+use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake_client::FakeClient;
+use clap::Parser;
+
+const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+struct Rig {
+    source: tempfile::TempDir,
+    sessions: tempfile::TempDir,
+    fake: FakeClient,
+    config: DevqConfig,
+}
+
+fn rig() -> Rig {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("main.rs"), "fn main() {}").unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(source.path())
+        .status()
+        .unwrap()
+        .success());
+    let mut config = DevqConfig::default();
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{DIGEST}"),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    config.client.workspace_roots = vec![source.path().to_path_buf()];
+    Rig {
+        source,
+        sessions: tempfile::tempdir().unwrap(),
+        fake: FakeClient::new(config.clone()),
+        config,
+    }
+}
+
+fn submit(rig: &Rig, flags: &[&str]) -> u8 {
+    let workspace = rig.source.path().display().to_string();
+    let cli = DevqCli::try_parse_from(
+        [
+            "devq",
+            "submit",
+            "--image",
+            "rust",
+            "--cpu",
+            "1",
+            "--memory",
+            "1GiB",
+            "--workspace",
+        ]
+        .into_iter()
+        .chain([workspace.as_str()])
+        .chain(flags.iter().copied())
+        .chain(["--", "cargo", "test"]),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let action: Action = cli.action.unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let run = run_with(
+                action,
+                &rig.config,
+                &rig.fake,
+                false,
+                Path::new(rig.sessions.path()),
+            );
+            tokio::time::timeout(std::time::Duration::from_secs(20), run)
+                .await
+                .unwrap_or(250)
+        })
+}
+
+fn requests(rig: &Rig) -> Vec<serde_json::Value> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(rig.fake.list(&ListQuery::default()))
+        .unwrap()
+        .jobs
+        .into_iter()
+        .map(|j| serde_json::to_value(j.request).unwrap())
+        .collect()
+}
+
+#[test]
+fn cache_key_names_the_key_697() {
+    let rig = rig();
+    assert_eq!(submit(&rig, &["--cache-key", "feature-x"]), 0);
+    assert_eq!(requests(&rig)[0]["cache_key"], "feature-x");
+}
+
+#[test]
+fn pr_is_sugar_for_the_pr_key_and_records_the_number_and_repo_697() {
+    let rig = rig();
+    assert_eq!(
+        submit(&rig, &["--pr", "12", "--repo", "spdrman/busfactory"]),
+        0
+    );
+    let sent = &requests(&rig)[0];
+    assert_eq!(
+        sent["cache_key"],
+        busfactory_devq_core::request::pr_key("spdrman/busfactory", 12)
+    );
+    assert_eq!(sent["pr"], 12);
+    assert_eq!(sent["repo"], "spdrman/busfactory");
+}
+
+#[test]
+fn a_pr_without_its_repo_does_not_parse_697() {
+    assert!(DevqCli::try_parse_from(["devq", "submit", "--pr", "12", "--", "true"]).is_err());
+}
+
+#[test]
+fn a_pr_with_a_different_key_or_a_repo_without_a_pr_is_refused_before_a_job_exists_697() {
+    let rig = rig();
+    assert_ne!(
+        submit(
+            &rig,
+            &[
+                "--pr",
+                "12",
+                "--repo",
+                "spdrman/busfactory",
+                "--cache-key",
+                "other"
+            ]
+        ),
+        0
+    );
+    assert_ne!(submit(&rig, &["--repo", "spdrman/busfactory"]), 0);
+    assert_ne!(submit(&rig, &["--cache-key", "Bad Key"]), 0);
+    assert!(requests(&rig).is_empty());
+}
+
+#[test]
+fn a_submit_without_the_flags_sends_no_key_697() {
+    let rig = rig();
+    assert_eq!(submit(&rig, &[]), 0);
+    assert!(requests(&rig)[0].get("cache_key").is_none());
+}
+
+#[test]
+fn cache_reset_goes_with_a_key_and_is_refused_without_one_697() {
+    let rig = rig();
+    assert_eq!(
+        submit(&rig, &["--cache-key", "feature-x", "--cache-reset"]),
+        0
+    );
+    assert_eq!(requests(&rig)[0]["cache_reset"], true);
+    assert_ne!(submit(&rig, &["--cache-reset"]), 0);
+    assert_eq!(requests(&rig).len(), 1);
+}

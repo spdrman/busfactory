@@ -20,7 +20,7 @@ use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
 use serde_json::{json, Value};
 
-const TOOLS: [&str; 11] = [
+const TOOLS: [&str; 12] = [
     "devq_submit",
     "devq_status",
     "devq_list",
@@ -30,6 +30,7 @@ const TOOLS: [&str; 11] = [
     "devq_retry",
     "devq_workers",
     "devq_queue",
+    "devq_cache_list",
     "devq_artifacts",
     "devq_fetch_artifact",
 ];
@@ -502,6 +503,37 @@ fn the_queue_tool_reports_depth_and_takes_no_arguments() {
 }
 
 #[test]
+fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
+    use busfactory_devq_core::api::{CacheCopy, CacheKeyInfo, CacheStatus};
+    let r = rig_with(&[]);
+    r.pool.set_cache(CacheStatus {
+        keys: vec![CacheKeyInfo {
+            principal: "local".into(),
+            key: "pr-42".into(),
+            platform: "arm64".into(),
+            pr: Some(42),
+            repo: Some("acme/widgets".into()),
+            state: "clean".into(),
+            generation: 2,
+            last_used_ms: 5,
+            busy: false,
+            destroy_started_ms: None,
+            copies: vec![CacheCopy { node: "mars".into(), volume: "devq-keep-x".into(), bytes: 9, doomed: false, last_used_ms: 5 }],
+        }],
+        leftovers: Vec::new(),
+        over_budget: Vec::new(),
+        idle_days: 7,
+        max_bytes_per_node: 100,
+    });
+    let listed = r.ok("devq_cache_list", json!({}));
+    assert_eq!(listed["keys"][0]["key"], "pr-42", "{listed}");
+    assert_eq!(listed["keys"][0]["copies"][0]["bytes"], 9, "{listed}");
+    let tool = r.server.tools().into_iter().find(|t| t.name == "devq_cache_list").unwrap();
+    assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+    assert_eq!(r.raw("devq_cache_list", json!({"x": 1})).unwrap_err().code.0, -32602);
+}
+
+#[test]
 fn an_artifact_lands_only_in_an_allowed_new_file() {
     let r = rig();
     let job = r.job("k");
@@ -613,6 +645,80 @@ fn submit_passes_retries_and_retry_on_on_to_the_pool_662() {
     let refused = r.raw(
         "devq_submit",
         json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "retry_on": "failed"}),
+    );
+    assert!(refused.map_or(true, |res| res.is_error == Some(true)));
+}
+
+#[test]
+fn submit_takes_a_cache_key_or_a_pr_and_the_status_shows_it_697() {
+    let r = rig();
+    let keyed = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "keyed", "cache_key": "feature-x"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": keyed["job_id"]}));
+    assert_eq!(status["request"]["cache_key"], "feature-x");
+    let pr = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "pr", "pr": 12, "repo": "spdrman/busfactory"}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": pr["job_id"]}));
+    assert_eq!(
+        status["request"]["cache_key"],
+        busfactory_devq_core::request::pr_key("spdrman/busfactory", 12)
+    );
+    let no_repo = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "pr-no-repo", "pr": 12}),
+    );
+    assert!(no_repo.map_or(true, |res| res.is_error == Some(true)));
+    assert_eq!(status["request"]["pr"], 12);
+    assert_eq!(status["request"]["repo"], "spdrman/busfactory");
+    let plain = r.ok(
+        "devq_status",
+        json!({"job_id": r.submit("plain-key")["job_id"]}),
+    );
+    assert!(plain["request"].get("cache_key").is_none());
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    for field in ["cache_key", "pr", "repo"] {
+        assert!(submit.input_schema["properties"].get(field).is_some(), "{field}");
+    }
+    assert_eq!(submit.input_schema["properties"]["pr"]["type"], "integer");
+}
+
+#[test]
+fn submit_refuses_a_bad_cache_key_or_a_pr_that_clashes_with_it_697() {
+    let r = rig();
+    for extra in [
+        json!({"cache_key": "Not Valid"}),
+        json!({"pr": 12, "cache_key": "other"}),
+        json!({"pr": 0}),
+        json!({"pr": "twelve"}),
+        json!({"repo": "spdrman/busfactory"}),
+    ] {
+        let mut args = json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust"});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let refused = r.raw("devq_submit", args);
+        assert!(refused.map_or(true, |res| res.is_error == Some(true)), "{extra}");
+    }
+}
+
+#[test]
+fn submit_takes_a_cache_reset_with_a_key_697() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "reset", "cache_key": "feature-x", "cache_reset": true}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["cache_reset"], true);
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    assert_eq!(submit.input_schema["properties"]["cache_reset"]["type"], "boolean");
+    let refused = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust", "cache_reset": true}),
     );
     assert!(refused.map_or(true, |res| res.is_error == Some(true)));
 }

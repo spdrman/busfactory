@@ -144,6 +144,15 @@ impl DevqClient for ReloadingClient {
     async fn queue(&self) -> Result<QueueResponse, DevqError> {
         through!(self, queue())
     }
+    async fn cache_status(&self) -> Result<busfactory_devq_core::api::CacheStatus, DevqError> {
+        through!(self, cache_status())
+    }
+    async fn cache_drop(
+        &self,
+        drop: &busfactory_devq_core::api::CacheDrop,
+    ) -> Result<busfactory_devq_core::api::CacheDropped, DevqError> {
+        through!(self, cache_drop(drop))
+    }
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {
         through!(self, artifacts(job))
     }

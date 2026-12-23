@@ -217,6 +217,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
                 message: None,
                 collection_error: None,
                 cache: None,
+                keep: None,
             },
         )
         .unwrap();
@@ -299,7 +300,7 @@ fn both_protocols_list_the_tools_and_an_unreachable_pool_is_said_so() {
         );
         assert_eq!(
             names.iter().filter(|n| n.starts_with("devq_")).count(),
-            9,
+            11,
             "{names:?}"
         );
 
@@ -367,10 +368,10 @@ fn devq_control_adds_cancel_and_retry_and_the_instructions_say_what_is_on() {
     )
     .unwrap();
     for (extra, tools, said) in [
-        (&[][..], 9, "devq_cancel and devq_retry are off"),
+        (&[][..], 11, "devq_cancel and devq_retry are off"),
         (
             &["--allow", "devq-control"][..],
-            11,
+            13,
             "devq_cancel and devq_retry are on",
         ),
     ] {

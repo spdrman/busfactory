@@ -502,3 +502,73 @@ impl PoolStatus {
         out.join("\n")
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheCopy {
+    pub node: String,
+    pub volume: String,
+    pub bytes: u64,
+    pub doomed: bool,
+    pub last_used_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheKeyInfo {
+    pub principal: String,
+    pub key: String,
+    pub platform: String,
+    pub pr: Option<u64>,
+    pub repo: Option<String>,
+    pub state: String,
+    pub generation: u32,
+    pub last_used_ms: u64,
+    pub busy: bool,
+    #[serde(default)]
+    pub destroy_started_ms: Option<u64>,
+    pub copies: Vec<CacheCopy>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheLeftover {
+    pub node: String,
+    pub volume: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheOverBudget {
+    pub node: String,
+    pub bytes: u64,
+    pub max_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheStatus {
+    pub keys: Vec<CacheKeyInfo>,
+    pub leftovers: Vec<CacheLeftover>,
+    pub over_budget: Vec<CacheOverBudget>,
+    pub idle_days: u32,
+    pub max_bytes_per_node: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheDrop {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forget_node: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheDropped {
+    pub keys: Vec<String>,
+    pub volumes: u32,
+    pub bytes: u64,
+    #[serde(default)]
+    pub jobs_cancelled: u32,
+}

@@ -15,6 +15,7 @@ What the pool guarantees, and what happens when parts of it break, is in [OPERAT
 * A job that has been `starting` on a node for longer than `limits.start_timeout_seconds` (10 minutes) has its service removed. Once the removal is confirmed and nothing ran, it goes back in the queue as a new attempt (at most three attempts), and the node it failed on takes no new job for the same time.
 * Every approved image is pulled ahead on every ready node of its architecture, one image at a time per node, by a one-shot service named `devq-<pool>-pull-<digest>-<node>` (label `devq.prepull=true`) that runs `true`. A pull the registry refuses is logged once and left to the first job on that node. `limits.prepull_images = false` turns it off.
 * `doctor --devq` run on the manager lists a container that is still running after its service was removed, with the `ssh <node> docker rm -f <container>` that clears it. A forced cancel also removes that container itself when `[pool.node_engines]` gives the node's engine address (hostname to Docker host, for example `"mars" = "tcp://10.0.0.5:2375"`); without an address, or when the engine refuses, the settled reason names the worker and the doctor line above is what is left to run.
+* The devq screen lists jobs newest first. That order is the job id order and relies on the ids being UUID v7, which start with their creation time. The `dur` column is how long the job ran (start to finish; start to now while it runs; `-` if it never started). Click a heading, or pick it with Left/Right and press `s`: first descending, then ascending, then back to newest first.
 * `busfactory --devq cancel --force <job>` settles one job when the manager cannot confirm its stop (`cancelled` if the command never started, `outcome_unknown` if it had) and says which worker may hold a leftover container. `busfactory --devq retry <job>` works for any finished job and for one stuck in `cancel_requested`; `doctor --devq` lists jobs stuck in a transitional state for over ten minutes with the command that clears each.
 * A cancel whose stop the manager still hasn't confirmed after `limits.cancel_confirm_seconds` (2 minutes) settles on its own: `cancelled` if the command never started, `outcome_unknown` if it had. The attempt is then no longer followed, and the log says so once.
 * devq never reruns a job by itself, and never runs one on the client.
@@ -50,6 +51,49 @@ devq is for code you'd run on a build machine anyway. It isn't a sandbox for hos
 * A job can read its own token, which opens that attempt only.
 * Snapshots leave out ignored files and things that look like secrets. Patterns miss things, so don't keep secrets in a worktree.
 * Client tokens are per principal. Treat the state directory (journal, source snapshots, tokens, `runner.key`) as sensitive.
+
+## Doctor checks
+
+Every `busfactory doctor --devq` check has a stable id and prints its fix under the line. This table is generated from the same list the checks read their fix text from, and a test fails when the two differ, so when a check changes, the failing test prints the table to paste between the markers. `doctor --devq --fix <id>` runs only a fix that is reversible and touches no job (today `discovery`); each one it runs is recorded in the audit trail as `doctor_fix` (`busfactory --devq audit`). Anything that moves data or needs root is printed, never run.
+
+<!-- doctor-checks:begin -->
+| Symptom | Check | Fix |
+|---|---|---|
+| every devq command fails to find the coordinator or its token | `client` | busfactory --devq config set client.url <coordinator url>, and client.token_file <path> |
+| the coordinator does not answer | `coordinator` | busfactory --devq serve on the coordinator's host, or busfactory --devq config set client.url <url> if it moved |
+| the coordinator moved and clients still use the old address | `discovery` | busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url> |
+| jobs wait so long they time out in the queue | `queue` | busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds |
+| a job sits in submitted, starting or collecting | `stuck` | busfactory --devq cancel --force <job>, then busfactory --devq retry <job> |
+| a container is still running after its job was removed | `leftover` | ssh <worker> docker rm -f <container> |
+| the registry or guard service is down or failing | `pool-services` | docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack |
+| a node lists fewer cards than it should or a card probe fails | `gpu` | busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image |
+| a node left the pool and nobody removed it | `gone-nodes` | busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it |
+| a node in the expected list is not taking jobs | `expected-workers` | busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose |
+| a guard runs on a node that has lost its devq label | `label-drift` | busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose |
+| the coordinator's own node takes jobs | `control-eligible` | busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs |
+| a guard does not report load, so placement is blind | `no-load-report` | on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column |
+| jobs retry again and again, or the retry brake holds them | `automatic-retries` | busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back |
+| the coordinator restarted and nobody knows why | `restart-unexplained` | busfactory --devq audit --since 1h to see what started and stopped the coordinator |
+| the roster and pool.expected_workers disagree | `roster-config-diff` | make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name> |
+| a node is not taking jobs | `nodes` | busfactory --devq workers for the reason per node |
+| the coordinator's node is not a Swarm manager | `manager` | on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager |
+| a profile asks for more than any node has | `profiles` | edit [profiles.<name>] in the coordinator's config so each fits a node |
+| the client config lists images that differ from the pool's | `images-drift` | remove [images] from this config, the coordinator's list is used |
+| no image is approved | `images` | add [images.<alias>] to the coordinator's config |
+| an approved image is missing or does not fit any node | `image` | docker pull the image into the registry on the manager, or label a node of the image's arch |
+| a profile names an image the pool does not approve | `profile` | set the profile's image to one the pool approves, or approve it in the coordinator's config |
+| journal writes are slow and every handler lags | `journal-slow` | busfactory --devq disk-probe, then busfactory --devq state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer) |
+| job output and snapshots share the journal's slow volume | `blob-on-journal` | busfactory --devq state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart |
+| reconcile passes keep running past limits.pass_budget_ms | `pass-over-budget` | busfactory --devq queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --devq, journal-slow) |
+| a cancelled job stays cancel_requested because the node never confirms the stop | `stop-unconfirmed` | busfactory --devq workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory --devq cancel --force <job> |
+| Docker's data root sits on a network mount and jobs crawl | `docker-root-network` | set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first |
+| timeouts are shorter than the durations the journal holds | `timeouts` | busfactory --devq tune, then set the timeouts it names |
+| the last backup or restore drill is overdue | `backup` | busfactory --devq backup-status, then busfactory --devq backup-drill <dir> |
+| a saved cache volume sits on a node with no cache key behind it | `cache-leftovers` | busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it |
+| a node holds more saved cache than cache.max_bytes_per_node | `cache-over-budget` | busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node |
+| a cache key has been destroying for a long time because a node does not answer | `cache-destroy-pending` | busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good |
+| a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache | `cache-shared-volume` | remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload |
+<!-- doctor-checks:end -->
 
 ## Node maintenance
 
@@ -93,7 +137,7 @@ The journal syncs to disk on every write, so a slow disk under `server.state_dir
 
 With `[server.backup]` set (`to`, `every` 15m, `keep` 96, optional `drill_image`), the coordinator takes an online copy of the journal and its keys on that schedule, prunes the old ones, and once a day restores the newest one in a throw-away place and counts the jobs (in a container with no network and no Docker socket when `drill_image` is set). `busfactory --devq backup-status` says what is late, `backup-drill DIR` and `backup-restore DIR STATE_DIR` do it by hand, and `failover --target-host H ...` lists then runs the move to another host from the newest backup (`--dry-run` only prints it). `doctor --devq` fails when the last backup or the last passing drill is overdue.
 
-To move the directory: wait until nothing is running, stop the coordinator, `mv` the old directory aside (`state.superseded`), copy it to the new volume with `cp -a`, point `server.state_dir` at the copy and start. Then run doctor again and compare the numbers with the old volume. The backup and restore steps above cover the copy itself.
+To move the directory: wait until nothing is running, stop the coordinator and run `busfactory --devq state move --to DIR [--blobs DIR]`. It refuses while an attempt is running or when the target holds files, copies the journal (a consistent copy, not the live file) and the keys, copies the blob directories to `--blobs` (or to `DIR` when `server.blob_dir` is unset; an explicit `blob_dir` stays put unless `--blobs` is given), checks that the job and attempt counts and the file counts match, records a `state-move` event in the new journal's audit trail, points `server.state_dir` (and `server.blob_dir`) in the config at the copy, and sets the old directory aside as `state.superseded`. The move takes the state directory's `coordinator.lock`, so it is refused while a coordinator runs. A `blob_dir` inside the state directory moves with it, and one equal to it follows it. A move that fails before the switch clears what it copied, so the same command can be run again. For the bootstrapped coordinator, whose config is `/devq/config.toml` with `state_dir = "/devq/state"` inside the container: `docker stop devq-coordinator`, then run the move in a throw-away container of the same image with the same `-v <scratch>:/devq -e DEVQ_CONFIG=/devq/config.toml` plus the new volume (`-v /volume2/devq:/new`) and `busfactory --devq state move --to /new/state`. The config now says `state_dir = "/new/state"`, and a stopped container cannot take a new mount, so re-create it: `docker rm devq-coordinator`, then the same `docker run` as the bootstrap one with `-v /volume2/devq:/new` added. The old directory stays as `/devq/state.superseded` on the old volume. Then start the coordinator and run doctor again to compare the numbers with the old volume. `doctor --devq` raises `blob-on-journal` when the blob directory shares the journal's volume and the journal is slow. A backup taken with `blob_dir` set holds the blob files too, and `backup-restore` puts them back under the target state directory.
 
 ## Install and upgrade
 

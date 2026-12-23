@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use busfactory_devq_core::api::ArtifactInfo;
+use busfactory_devq_core::api::{ArtifactInfo, CacheCopy, CacheKeyInfo};
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_devq_core::{
     AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
@@ -114,6 +114,51 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
 ", "
     ALTER TABLE roster ADD COLUMN role TEXT;
+", "
+    ALTER TABLE jobs ADD COLUMN cache_key TEXT;
+    CREATE TABLE cache_keys (
+        principal TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        key TEXT NOT NULL,
+        pr INTEGER,
+        repo TEXT,
+        state TEXT NOT NULL DEFAULT 'clean',
+        generation INTEGER NOT NULL DEFAULT 1,
+        created_ms INTEGER NOT NULL,
+        last_used_ms INTEGER NOT NULL,
+        PRIMARY KEY (principal, platform, key)
+    );
+    CREATE TABLE cache_key_nodes (
+        principal TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        key TEXT NOT NULL,
+        node TEXT NOT NULL,
+        volume TEXT NOT NULL,
+        bytes INTEGER,
+        updated_ms INTEGER NOT NULL,
+        PRIMARY KEY (principal, platform, key, node),
+        FOREIGN KEY (principal, platform, key) REFERENCES cache_keys (principal, platform, key) ON DELETE CASCADE
+    );
+", "
+    ALTER TABLE cache_keys ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
+", "
+    ALTER TABLE cache_key_nodes ADD COLUMN doomed INTEGER NOT NULL DEFAULT 0;
+", "
+    ALTER TABLE cache_keys ADD COLUMN destroy_reason TEXT;
+    ALTER TABLE cache_keys ADD COLUMN destroy_started_ms INTEGER;
+    CREATE TABLE cache_destroyed (
+        principal TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        key TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        destroyed_ms INTEGER NOT NULL,
+        PRIMARY KEY (principal, platform, key)
+    );
+", "
+    CREATE TABLE cache_forgotten_nodes (
+        node TEXT PRIMARY KEY,
+        forgotten_ms INTEGER NOT NULL
+    );
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -574,6 +619,15 @@ pub fn add_log(
     Ok(())
 }
 
+pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested' AND reason IS NOT ?2",
+        params![attempt, reason],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqError> {
     db.execute(
         "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
@@ -602,6 +656,335 @@ pub fn note_doubtful(db: &Connection, attempt: &str, node: &str) -> Result<(), D
         "UPDATE attempts SET intent = intent || '|doubtful:' || ?2
          WHERE id = ?1 AND intent IS NOT NULL AND instr(intent, '|') = 0",
         params![attempt, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn note_cache_node(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+    volume: &str,
+    now_ms: u64,
+) -> Result<(), DevqError> {
+    db.execute(
+        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (principal, platform, key, node) DO UPDATE SET
+            volume = excluded.volume, updated_ms = excluded.updated_ms, doomed = 0",
+        params![principal, platform, key, node, volume, int(now_ms)],
+    )
+    .map_err(internal)?;
+    db.execute("DELETE FROM cache_forgotten_nodes WHERE node = ?1", [node])
+        .map_err(internal)?;
+    db.execute(
+        "UPDATE cache_keys SET last_used_ms = ?4 WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key, int(now_ms)],
+    )
+    .map_err(internal)?;
+    db.execute(
+        "UPDATE cache_key_nodes SET doomed = 1
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node != ?4",
+        params![principal, platform, key, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn note_cache_bytes(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+    bytes: u64,
+) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE cache_key_nodes SET bytes = ?5
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
+        params![principal, platform, key, node, int(bytes)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn cache_overview(db: &Connection) -> Result<Vec<CacheKeyInfo>, DevqError> {
+    let mut keys: Vec<CacheKeyInfo> = db
+        .prepare(
+            "SELECT principal, key, platform, pr, repo, state, generation, last_used_ms, destroy_started_ms
+             FROM cache_keys ORDER BY principal, key, platform",
+        )
+        .map_err(internal)?
+        .query_map([], |r| {
+            Ok(CacheKeyInfo {
+                principal: r.get(0)?,
+                key: r.get(1)?,
+                platform: r.get(2)?,
+                pr: r.get::<_, Option<i64>>(3)?.map(|pr| pr.max(0) as u64),
+                repo: r.get(4)?,
+                state: r.get(5)?,
+                generation: r.get(6)?,
+                last_used_ms: r.get::<_, i64>(7)?.max(0) as u64,
+                busy: false,
+                destroy_started_ms: r.get::<_, Option<i64>>(8)?.map(|ms| ms.max(0) as u64),
+                copies: Vec::new(),
+            })
+        })
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    let mut statement = db
+        .prepare(
+            "SELECT node, volume, bytes, doomed, updated_ms FROM cache_key_nodes
+             WHERE principal = ?1 AND platform = ?2 AND key = ?3 ORDER BY updated_ms, node",
+        )
+        .map_err(internal)?;
+    for key in &mut keys {
+        key.copies = statement
+            .query_map(params![key.principal, key.platform, key.key], |r| {
+                Ok(CacheCopy {
+                    node: r.get(0)?,
+                    volume: r.get(1)?,
+                    bytes: r.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64,
+                    doomed: r.get(3)?,
+                    last_used_ms: r.get::<_, i64>(4)?.max(0) as u64,
+                })
+            })
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?;
+    }
+    Ok(keys)
+}
+
+pub fn begin_destroy(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    reason: &str,
+    now_ms: u64,
+) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE cache_keys SET state = 'destroying', destroy_reason = ?4, destroy_started_ms = ?5
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND state != 'destroying'",
+        params![principal, platform, key, reason, int(now_ms)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn destroying_keys(db: &Connection) -> Result<Vec<(String, String, String, String)>, DevqError> {
+    db.prepare(
+        "SELECT principal, platform, key, COALESCE(destroy_reason, '') FROM cache_keys WHERE state = 'destroying'",
+    )
+    .map_err(internal)?
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    .map_err(internal)?
+    .collect::<Result<_, _>>()
+    .map_err(internal)
+}
+
+pub fn finish_destroy(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    reason: &str,
+    now_ms: u64,
+) -> Result<(), DevqError> {
+    forget_cache_key(db, principal, platform, key)?;
+    db.execute(
+        "INSERT OR REPLACE INTO cache_destroyed (principal, platform, key, reason, destroyed_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![principal, platform, key, reason, int(now_ms)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn check_key_may_run(db: &Connection, principal: &str, platform: &str, key: &str) -> Result<(), DevqError> {
+    let state: Option<String> = db
+        .query_row(
+            "SELECT state FROM cache_keys WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+            params![principal, platform, key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    if state.as_deref() == Some("destroying") {
+        return Err(DevqError::new(
+            busfactory_devq_core::ErrorCode::InvalidState,
+            format!("cache key {key} is being destroyed because its pull request ended; retry in a minute or submit without the key"),
+        ));
+    }
+    let gone: Option<String> = db
+        .query_row(
+            "SELECT reason FROM cache_destroyed WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+            params![principal, platform, key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(internal)?;
+    match gone.as_deref() {
+        Some("merged") => Err(DevqError::new(
+            busfactory_devq_core::ErrorCode::InvalidState,
+            format!("the pull request behind cache key {key} was merged and its cache destroyed; submit without the key"),
+        )),
+        Some(_) => db
+            .execute(
+                "DELETE FROM cache_destroyed WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+                params![principal, platform, key],
+            )
+            .map(drop)
+            .map_err(internal),
+        None => Ok(()),
+    }
+}
+
+pub fn forget_node_copies(db: &Connection, node: &str) -> Result<Vec<(String, String)>, DevqError> {
+    let gone: Vec<(String, String)> = db
+        .prepare("SELECT key, volume FROM cache_key_nodes WHERE node = ?1")
+        .map_err(internal)?
+        .query_map([node], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    db.execute("DELETE FROM cache_key_nodes WHERE node = ?1", [node]).map_err(internal)?;
+    Ok(gone)
+}
+
+pub fn mark_nodes_forgotten(db: &Connection, nodes: &[String], now_ms: u64) -> Result<(), DevqError> {
+    for node in nodes {
+        db.execute(
+            "INSERT OR REPLACE INTO cache_forgotten_nodes (node, forgotten_ms) VALUES (?1, ?2)",
+            params![node, int(now_ms)],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+pub fn forgotten_nodes(db: &Connection) -> Result<std::collections::HashSet<String>, DevqError> {
+    db.prepare("SELECT node FROM cache_forgotten_nodes")
+        .map_err(internal)?
+        .query_map([], |r| r.get(0))
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)
+}
+
+pub fn forget_cache_copy(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+) -> Result<(), DevqError> {
+    db.execute(
+        "DELETE FROM cache_key_nodes WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
+        params![principal, platform, key, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn forget_cache_key(db: &Connection, principal: &str, platform: &str, key: &str) -> Result<(), DevqError> {
+    db.execute(
+        "DELETE FROM cache_keys WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn cache_holder(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<Option<String>, DevqError> {
+    db.query_row(
+        "SELECT node FROM cache_key_nodes
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND doomed = 0
+         ORDER BY updated_ms DESC LIMIT 1",
+        params![principal, platform, key],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+pub fn settle_cache_key(
+    db: &Connection,
+    attempt: &str,
+    next: JobState,
+    oomed: bool,
+) -> Result<(), DevqError> {
+    let found: Option<(String, String, String, bool, bool)> = db
+        .query_row(
+            "SELECT j.principal, j.cache_key, j.request, a.started_ms IS NOT NULL, a.report IS NOT NULL
+             FROM attempts a JOIN jobs j ON j.id = a.job_id
+             WHERE a.id = ?1 AND j.cache_key IS NOT NULL",
+            [attempt],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(internal)?;
+    let Some((principal, key, request, ran, reported)) = found else {
+        return Ok(());
+    };
+    let dirty = oomed
+        || match next {
+            JobState::TimedOut | JobState::Cancelled => ran,
+            JobState::InfrastructureFailed | JobState::OutcomeUnknown => true,
+            JobState::Succeeded | JobState::Failed => !reported,
+            _ => return Ok(()),
+        };
+    let request: JobRequest = serde_json::from_str(&request).map_err(internal)?;
+    let arch = request.platform.arch.as_str();
+    let sql = if dirty {
+        "UPDATE cache_keys SET state = 'dirty', strikes = strikes + 1
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND state != 'destroying'"
+    } else {
+        "UPDATE cache_keys SET state = 'clean', strikes = 0
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND state != 'destroying'"
+    };
+    db.execute(sql, params![principal, arch, key])
+        .map(drop)
+        .map_err(internal)
+}
+
+pub fn cache_key_start(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<Option<(String, u32, u32)>, DevqError> {
+    db.query_row(
+        "SELECT state, strikes, generation FROM cache_keys
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(internal)
+}
+
+pub fn note_generation(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    generation: u32,
+) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE cache_keys SET generation = MAX(generation, ?4)
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key, generation],
     )
     .map(drop)
     .map_err(internal)
@@ -743,6 +1126,28 @@ mod tests {
         let held: Vec<_> = (0..IDLE_READERS + 3).map(|_| readers.get().unwrap()).collect();
         drop(held);
         assert_eq!(readers.idle.lock().unwrap().len(), IDLE_READERS);
+    }
+
+    #[test]
+    fn an_unchanged_reason_is_not_written_again_674() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        db.execute(
+            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES ('a', 'j', 1, 'cancel_requested', 1, 1)",
+            [],
+        )
+        .unwrap();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        let before = db.total_changes();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        assert_eq!(db.total_changes(), before);
+        note_reason(&db, "a", "stop not confirmed on another node").unwrap();
+        assert_eq!(db.total_changes(), before + 1);
     }
 
     #[test]

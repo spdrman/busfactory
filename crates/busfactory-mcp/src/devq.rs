@@ -50,7 +50,7 @@ pub struct Devq {
 }
 
 /// Name, whether it only reads, whether it stops work, and what it says it does.
-const TOOLS: [(&str, bool, bool, &str); 11] = [
+const TOOLS: [(&str, bool, bool, &str); 12] = [
     ("devq_submit", false, false, "Snapshot a workspace, uncommitted changes included, and queue a command on the devq pool. Give a profile, or cpu and memory. Returns at once with the job id; send the same idempotency_key to retry a submission safely."),
     ("devq_status", true, false, "One job: state, reason, attempt, worker, resource request, timestamps and outcome."),
     ("devq_list", true, false, "Jobs of the pool, newest first, a page at a time."),
@@ -60,6 +60,7 @@ const TOOLS: [(&str, bool, bool, &str); 11] = [
     ("devq_retry", false, false, "A new attempt of a settled job. When the previous outcome is unknown the command may already have had effects, so acknowledge_unknown has to be true."),
     ("devq_workers", true, false, "The pool's workers: capacity, declared reservations (not measured use), availability and when they were seen."),
     ("devq_queue", true, false, "The queue: how many jobs wait and run, the oldest wait per profile, why the head of the queue waits, the pool's limits, and a warning when more jobs wait than the pool can start before the queue timeout."),
+    ("devq_cache_list", true, false, "The saved build caches: per cache key its pull request, state, generation, nodes and sizes, plus leftovers and nodes over budget (operators only)."),
     ("devq_artifacts", true, false, "The files a job saved: ids, names, sizes and sha256."),
     ("devq_fetch_artifact", false, false, "Save one artifact into a new file inside the workspace roots and check its sha256."),
 ];
@@ -84,6 +85,10 @@ fn input_schema(tool: &str) -> Value {
                 "retry_on": { "type": "string", "enum": ["timed_out"], "description": "Also retry after an execution timeout. Without it only an ending caused by the pool is retried." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
+                "cache_key": { "type": "string", "description": "Jobs with the same key share one saved build cache and run one at a time. Lower case letters, digits, . _ - up to 64." },
+                "pr": { "type": "integer", "minimum": 1, "description": "Pull request number, with repo: the cache key is made from both, and they are recorded so the cache is destroyed when the PR ends." },
+                "repo": { "type": "string", "description": "owner/name of the repository of pr." },
+                "cache_reset": { "type": "boolean", "description": "Throw the saved build cache of the key away before this job starts. Needs a cache key." },
             }),
             &["workspace", "argv"],
         ),
@@ -110,7 +115,7 @@ fn input_schema(tool: &str) -> Value {
             json!({ "job_id": string, "acknowledge_unknown": boolean }),
             &["job_id"],
         ),
-        "devq_queue" => (json!({}), &[]),
+        "devq_queue" | "devq_cache_list" => (json!({}), &[]),
         "devq_workers" => (
             json!({ "eligible_only": boolean, "arch": { "type": "string", "enum": ["amd64", "arm64"] } }),
             &[],
@@ -403,6 +408,10 @@ async fn answer(
                     "idempotency_key",
                     "project",
                     "agent",
+                    "cache_key",
+                    "pr",
+                    "repo",
+                    "cache_reset",
                 ],
             )?;
             let owned = |key| Ok::<_, ErrorData>(string(name, m, key)?.map(str::to_owned));
@@ -461,6 +470,21 @@ async fn answer(
                 },
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,
+                cache_key: owned("cache_key")?,
+                pr: match m.get("pr") {
+                    None => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .ok_or_else(|| bad(format!("{name}: pr must be a whole number")))?,
+                    ),
+                },
+                repo: owned("repo")?,
+                cache_reset: match m.get("cache_reset") {
+                    None => false,
+                    Some(v) => v
+                        .as_bool()
+                        .ok_or_else(|| bad(format!("{name}: cache_reset must be true or false")))?,
+                },
                 project: owned("project")?,
                 agent: owned("agent")?.or_else(|| Some(client.to_owned())),
                 ..JobSpec::default()
@@ -548,6 +572,10 @@ async fn answer(
             let mut answer = json!(queue);
             answer["warning"] = json!(queue.warning());
             answer
+        }
+        "devq_cache_list" => {
+            arguments(name, args, &[], &[])?;
+            json!(devq.client.cache_status().await?)
         }
         "devq_artifacts" => {
             let m = arguments(name, args, &["job_id"], &[])?;
