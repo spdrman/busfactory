@@ -2988,6 +2988,19 @@ impl Coordinator {
         let ceiling = self.config().pool.max_outstanding_services as usize;
         let mut outstanding = placed.len();
         let mut waiting = 0;
+        let key_of = |job: &JobStatus| {
+            job.request.cache_key.as_ref().map(|key| {
+                (
+                    job.principal.clone(),
+                    job.request.platform.arch.as_str(),
+                    key.clone(),
+                )
+            })
+        };
+        let mut key_holder: HashMap<_, JobId> = placed
+            .iter()
+            .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
+            .collect();
         for Record { job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
                 .query_row(
@@ -2997,6 +3010,9 @@ impl Coordinator {
                 )
                 .map_err(internal)?;
             if not_before.is_some_and(|until| until > int(now)) {
+                if let Some(key) = key_of(&job) {
+                    key_holder.entry(key).or_insert(job.id);
+                }
                 continue;
             }
             if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
@@ -3006,6 +3022,19 @@ impl Coordinator {
                     &message,
                 );
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
+                continue;
+            }
+            if let Some((holder, key)) = key_of(&job).and_then(|key| {
+                key_holder.get(&key).map(|holder| (*holder, key.2))
+            }) {
+                let reason = format!(
+                    "waits for job {holder} on cache key {key}; submit without the key to run now"
+                );
+                let change = Change {
+                    reason: Some(&reason),
+                    ..Change::default()
+                };
+                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
                 continue;
             }
             let want = job.request.reservation();
@@ -3038,6 +3067,9 @@ impl Coordinator {
                 })
                 .map(|(i, _)| i);
             let Some(i) = chosen else {
+                if let Some(key) = key_of(&job) {
+                    key_holder.entry(key).or_insert(job.id);
+                }
                 if waiting == 0 {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
@@ -3123,6 +3155,9 @@ impl Coordinator {
             }
             node.held.push((want, ends_at));
             outstanding += 1;
+            if let Some(key) = key_of(&job) {
+                key_holder.insert(key, job.id);
+            }
             let id = node.id.clone();
             self.create(&job, Some(&id)).await?;
         }

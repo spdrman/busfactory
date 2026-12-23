@@ -142,17 +142,19 @@ async fn the_next_job_starts_only_after_the_removal_of_the_first_is_confirmed_69
     pool.ticks().await;
     let name = pool.name(first);
     pool.backend.stick_removal(&name);
-    pool.backend.finish(&name, 0);
+    pool.clock.advance(601_000);
     pool.ticks().await;
+    assert_eq!(pool.state(first), JobState::Running);
     assert!(
         pool.waits_for(second, first, "feature-x"),
         "{:?}",
-        pool.status(second)
+        pool.status(second).reason
     );
     assert_eq!(pool.backend.creates(), 1);
     pool.backend.unstick_removal(&name);
+    pool.clock.advance(120_000);
     pool.ticks().await;
-    assert_eq!(pool.state(first), JobState::Succeeded);
+    assert_eq!(pool.state(first), JobState::TimedOut);
     assert_ne!(pool.state(second), JobState::Queued);
     assert_eq!(pool.backend.creates(), 2);
 }
