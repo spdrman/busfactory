@@ -254,14 +254,11 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
     if let Action::Node(node) = &action {
         use crate::cli::NodeAction;
         use crate::roster::Standing;
-        if let NodeAction::Role { name, role, why } = node {
-            return change_role(name, *role, why, config, json);
-        }
         let (name, standing, why) = match node {
+            NodeAction::Role { name, role, why } => return change_role(name, *role, why, config, json),
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),
-            NodeAction::Role { .. } => return 2,
         };
         return change_node(name, standing, why, config, json);
     }

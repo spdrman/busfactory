@@ -133,17 +133,21 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
         Role::Control => "control",
         Role::Worker => "worker",
     };
-    db.execute(
+    let tx = db.unchecked_transaction().map_err(internal)?;
+    let was_in = tx
+        .query_row("SELECT standing = 'in' FROM roster WHERE hostname = ?1", [hostname], |r| r.get::<_, bool>(0))
+        .unwrap_or(false);
+    tx.execute(
         "INSERT INTO roster (hostname, standing, why, actor, at_ms, role) VALUES (?1, 'out', ?2, ?3, ?4, ?5)
          ON CONFLICT(hostname) DO UPDATE SET role = excluded.role",
         params![hostname, change.why, actor, int(now_ms), role],
     )
     .map_err(internal)?;
-    audit::record(db, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))
-}
-
-pub fn roles(members: &[Member]) -> impl Iterator<Item = (String, Role)> + '_ {
-    members.iter().filter_map(|m| Some((m.hostname.clone(), m.role?)))
+    audit::record(&tx, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
+    if change.role == Role::Control && was_in {
+        set(&tx, now_ms, hostname, Standing::Out, &format!("became a control node: {}", change.why), actor)?;
+    }
+    tx.commit().map_err(internal)
 }
 
 pub fn config_differences(members: &[Member], expected: &[String]) -> Vec<String> {
@@ -250,5 +254,14 @@ mod tests {
         assert!(added[0].contains("NAS"), "{added:?}");
     }
 
-
+    #[test]
+    fn a_role_change_that_cannot_be_audited_leaves_the_roster_as_it_was() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["HIGARA"]), &[]).unwrap();
+        db.execute("DROP TABLE audit", []).unwrap();
+        let change = RoleChange { role: Role::Control, why: "registry".into() };
+        assert!(set_role(&db, 2_000, "HIGARA", &change, "rom").is_err());
+        let members = all(&db).unwrap();
+        assert_eq!((members[0].role, members[0].standing), (None, Standing::In));
+    }
 }
