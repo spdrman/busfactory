@@ -240,10 +240,12 @@ impl PoolExecutor {
     }
 }
 
+type Connect = Box<dyn Fn(&DevqConfig) -> Result<Arc<dyn DevqClient>, DevqError> + Send + Sync>;
+
 pub struct ClientCheck {
     pub config: PathBuf,
     pub images: std::collections::BTreeMap<String, busfactory_devq_core::defaults::ImageAlias>,
-    pub connect: Box<dyn Fn(&DevqConfig) -> Result<Arc<dyn DevqClient>, DevqError> + Send + Sync>,
+    pub connect: Connect,
 }
 
 impl ClientCheck {

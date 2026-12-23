@@ -136,6 +136,13 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
+fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+    busfactory_devq_core::pool_watch::silent_nodes(workers)
+        .into_iter()
+        .map(|why| check("load report", Verdict::Fail, why))
+        .collect()
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     let check = name.into();
     let id = slug(&check);
@@ -559,16 +566,19 @@ fn services_check(services: &[PoolService]) -> Check {
 }
 
 pub(crate) async fn passes(config: &DevqConfig) -> Result<(), String> {
-    let report = examine(config).await;
-    if report.ok {
-        return Ok(());
-    }
+    gate(&examine(config).await)
+}
+
+fn gate(report: &Report) -> Result<(), String> {
     let failed: Vec<String> = report
         .checks
         .iter()
-        .filter(|c| c.verdict == Verdict::Fail)
+        .filter(|c| c.verdict == Verdict::Fail && c.id != "no-load-report")
         .map(|c| format!("{}: {}", c.check, c.detail))
         .collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
     Err(failed.join("; "))
 }
 
@@ -754,9 +764,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(cache_node_checks(config));
     checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
-    for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
-        checks.push(check("load report", Verdict::Warn, warning));
-    }
+    checks.extend(load_report_checks(&every_worker));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -1237,6 +1245,35 @@ mod tests {
         assert!(checks[0].detail.contains("Driver/library version mismatch"), "{}", checks[0].detail);
         assert_eq!(checks[1].check, "gpu OTHER");
         assert!(checks[1].detail.contains("declared 1"), "{}", checks[1].detail);
+    }
+
+    #[test]
+    fn an_eligible_node_with_no_load_report_fails_and_names_the_guard_update_command_667() {
+        let mut silent = worker(true, &[]);
+        silent.hostname = "MARS".into();
+        let mut reporting = worker(true, &[]);
+        reporting.hostname = "HIGARA".into();
+        reporting.load = Some(Default::default());
+        let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
+        ineligible.hostname = "OLD".into();
+        let checks = load_report_checks(&[silent, reporting, ineligible]);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].id, "no-load-report");
+        assert!(checks[0].verdict == Verdict::Fail);
+        assert!(checks[0].detail.contains("busfactory --devq guard update MARS"), "{}", checks[0].detail);
+        assert!(checks[0].fix.contains("busfactory --devq guard update <node>"), "{}", checks[0].fix);
+    }
+
+    #[test]
+    fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
+        let mut silent = worker(true, &[]);
+        silent.hostname = "MARS".into();
+        let checks = load_report_checks(&[silent]);
+        let report = Report { ok: false, checks, nodes: Vec::new() };
+        assert!(gate(&report).is_ok());
+        let mut broken = report;
+        broken.checks.push(check("nodes", Verdict::Fail, "0 of 1 take jobs"));
+        assert!(gate(&broken).unwrap_err().contains("0 of 1 take jobs"));
     }
 
     #[test]

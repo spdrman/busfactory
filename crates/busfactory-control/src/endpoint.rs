@@ -388,12 +388,12 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 token: field("token")?,
                 status: field("status")?,
                 summary: field("summary")?,
-                usage: reported(&v),
+                usage: reported(v),
             },
             true,
             false,
         ),
-        "step_ack" => (Ask::StepAck { token: field("token")?, usage: reported(&v) }, false, false),
+        "step_ack" => (Ask::StepAck { token: field("token")?, usage: reported(v) }, false, false),
         "step_tool_call" => (
             Ask::StepToolCall {
                 token: field("token")?,

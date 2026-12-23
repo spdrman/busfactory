@@ -114,8 +114,8 @@ pub fn silent_nodes(workers: &[WorkerInfo]) -> Vec<String> {
         .filter(|w| w.eligible && w.availability == Availability::Ready && w.load.is_none())
         .map(|w| {
             format!(
-                "{} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it: run busfactory --devq join for it again with guard_image set",
-                w.hostname
+                "{} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it: on the manager run busfactory --devq guard update {}",
+                w.hostname, w.hostname
             )
         })
         .collect()
