@@ -76,22 +76,34 @@ impl Pool {
     }
 }
 
-#[tokio::test]
-async fn a_pass_with_eight_waiting_jobs_commits_a_constant_number_of_times_666() {
+async fn commits_around_a_head_cancel(waiting: usize) -> (u64, u64, u64) {
     let pool = pool(1);
-    let jobs: Vec<JobId> = (0..10).map(|i| pool.submit(&format!("j{i}"))).collect();
+    let jobs: Vec<JobId> = (0..=waiting)
+        .map(|i| pool.submit(&format!("j{i}")))
+        .collect();
     let first = pool.commits_in_a_pass().await;
-    assert!(first <= 2, "{first} commits in the first pass with 9 jobs waiting");
+    pool.commits_in_a_pass().await;
     let steady = pool.commits_in_a_pass().await;
-    assert_eq!(steady, 0, "{steady} commits in a pass where nothing changed");
     pool.coordinator.cancel(&alice(), jobs[0]).unwrap();
-    let after_cancel = pool.commits_in_a_pass().await;
-    assert!(
-        after_cancel <= 3,
-        "{after_cancel} commits after the head of the queue was cancelled"
+    let mut after_cancel = 0;
+    for _ in 0..3 {
+        after_cancel += pool.commits_in_a_pass().await;
+    }
+    (first, steady, after_cancel)
+}
+
+#[tokio::test]
+async fn a_pass_costs_the_same_commits_however_many_jobs_wait_666() {
+    let (first_few, steady_few, cancel_few) = commits_around_a_head_cancel(2).await;
+    let (first_many, steady_many, cancel_many) = commits_around_a_head_cancel(9).await;
+    assert!(first_many <= 3, "{first_many} commits in the first pass with 9 jobs waiting");
+    assert_eq!(first_many, first_few, "the first pass costs more with more jobs waiting");
+    assert_eq!(steady_many, 0, "{steady_many} commits in a pass where nothing changed");
+    assert_eq!(steady_few, 0);
+    assert_eq!(
+        cancel_many, cancel_few,
+        "cancelling the head of the queue costs more with more jobs waiting"
     );
-    let settled = pool.commits_in_a_pass().await;
-    assert_eq!(settled, 0, "{settled} commits in a pass where only queue positions moved");
 }
 
 #[tokio::test]

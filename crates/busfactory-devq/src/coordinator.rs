@@ -1179,6 +1179,9 @@ impl Coordinator {
                 None
             };
             status.placement = Some(self.placement_of(&status.request, queue_position));
+            if let (Some(position), Some(reason)) = (queue_position, status.reason.as_mut()) {
+                *reason = with_position(reason, position);
+            }
             if status.state == JobState::Queued {
                 if let Some(why) = self.degraded() {
                     status.reason = Some(match status.reason.take() {
@@ -2964,7 +2967,6 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Whether the service carries an attempt this journal made for the job it names.
     fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DevqError> {
         self.readers.get()?
             .query_row(
@@ -3175,6 +3177,8 @@ impl Coordinator {
             .iter()
             .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
             .collect();
+        let mut waits: Vec<(AttemptId, String)> = Vec::new();
+        let mut places: Vec<(JobStatus, String)> = Vec::new();
         for Record { job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
@@ -3204,11 +3208,9 @@ impl Coordinator {
                 let reason = format!(
                     "waits for job {holder} on cache key {key}; submit without the key to run now"
                 );
-                let change = Change {
-                    reason: Some(&reason),
-                    ..Change::default()
-                };
-                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((job.attempt.id, reason));
+                }
                 continue;
             }
             let want = job.request.reservation();
@@ -3352,21 +3354,12 @@ impl Coordinator {
                 ) {
                     reason.push_str(&format!("; waits for {name} (out: {why})"));
                 }
-                let change = Change {
-                    reason: Some(&reason),
-                    ..Change::default()
-                };
-                self.advance(&lock(&self.db), job.attempt.id, JobState::Queued, change)?;
+                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((job.attempt.id, reason));
+                }
                 continue;
             };
             let node = &mut nodes[i];
-            let change = Change {
-                worker: Some(&node.id),
-                ..Change::default()
-            };
-            if !self.advance(&lock(&self.db), job.attempt.id, JobState::Submitted, change)? {
-                continue;
-            }
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
@@ -3385,10 +3378,50 @@ impl Coordinator {
             if let Some(key) = key_of(&job) {
                 key_holder.insert(key, job.id);
             }
-            let id = node.id.clone();
-            self.create(&job, Some(&id)).await?;
+            places.push((job, node.id.clone()));
         }
-        Ok(())
+        let moved = self.journal_dispatch(&waits, &places)?;
+        let mut failed = None;
+        for ((job, node), moved) in places.iter().zip(moved) {
+            if moved {
+                if let Err(e) = self.create(job, Some(node)).await {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+
+    fn journal_dispatch(
+        &self,
+        waits: &[(AttemptId, String)],
+        places: &[(JobStatus, String)],
+    ) -> Result<Vec<bool>, DevqError> {
+        if waits.is_empty() && places.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
+        for (attempt, reason) in waits {
+            let change = Change {
+                reason: Some(reason),
+                ..Change::default()
+            };
+            self.advance(&tx, *attempt, JobState::Queued, change)?;
+        }
+        let mut moved = Vec::with_capacity(places.len());
+        for (job, node) in places {
+            let change = Change {
+                worker: Some(node),
+                ..Change::default()
+            };
+            moved.push(self.advance(&tx, job.attempt.id, JobState::Submitted, change)?);
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(moved)
     }
 
     fn runner_grace_seconds(&self) -> u64 {
@@ -3614,6 +3647,33 @@ fn disk_wait_words(
     }
     words.push(')');
     words
+}
+
+fn steady_reason(reason: &str) -> String {
+    let rest = reason
+        .strip_prefix("number ")
+        .and_then(|r| r.split_once(" in the queue, "))
+        .map_or(reason, |(_, rest)| rest);
+    let marker = "io pressure ";
+    let mut steady = String::new();
+    let mut tail = rest;
+    while let Some(at) = tail.find(marker) {
+        let (head, after) = tail.split_at(at + marker.len());
+        steady.push_str(head);
+        tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    steady.push_str(tail);
+    steady
+}
+
+fn with_position(reason: &str, position: u32) -> String {
+    match reason
+        .strip_prefix("number ")
+        .and_then(|r| r.split_once(" in the queue, "))
+    {
+        Some((_, rest)) => format!("number {position} in the queue, {rest}"),
+        None => reason.to_string(),
+    }
 }
 
 fn backend_error(e: BackendError) -> DevqError {

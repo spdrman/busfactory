@@ -435,7 +435,6 @@ impl Coordinator {
         Ok((state, outcome))
     }
 
-    /// Uploads no report listed are nobody's.
     pub(super) fn drop_unlisted_blobs(&self, attempt: &str) -> Result<(), DevqError> {
         let listed: HashSet<String> = store::artifacts(&*self.readers.get()?, attempt)?
             .into_iter()
@@ -459,7 +458,6 @@ impl Coordinator {
         Ok(())
     }
 
-    /// The artifacts of the latest attempt.
     pub fn artifacts(&self, who: &Principal, job: JobId) -> Result<ArtifactList, DevqError> {
         let db = self.readers.get()?;
         let record = owned(&db, who, job)?;
@@ -468,8 +466,6 @@ impl Coordinator {
         })
     }
 
-    /// One artifact of the latest attempt and where its bytes are. The id is looked up, never used
-    /// as a path.
     pub fn artifact(
         &self,
         who: &Principal,
