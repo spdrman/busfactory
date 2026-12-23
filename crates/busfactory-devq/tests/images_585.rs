@@ -38,6 +38,7 @@ fn profile_using(alias: &str) -> Profile {
         disk: None,
         gpus: 0,
         retries: 0,
+        cache_key: None,
         disk_use: Default::default(),
     }
 }

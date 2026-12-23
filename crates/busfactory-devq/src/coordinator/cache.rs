@@ -5,6 +5,7 @@ use busfactory_devq_core::api::{
     CacheDrop, CacheDropped, CacheKeyInfo, CacheLeftover, CacheOverBudget, CacheStatus,
 };
 use busfactory_devq_core::resources::parse_bytes;
+use busfactory_devq_core::worker::Availability;
 use busfactory_devq_core::{DevqError, ErrorCode, JobState};
 
 use std::sync::Arc;
@@ -488,7 +489,14 @@ impl Coordinator {
                         .iter()
                         .find(|w| w.hostname == hostname)
                         .map_or(hostname.clone(), |w| w.id.clone());
-                    if forgotten.contains(&id) || forgotten.contains(&hostname) {
+                    let marked = forgotten.contains(&id) || forgotten.contains(&hostname);
+                    let back = workers.iter().any(|w| {
+                        w.hostname == hostname
+                            && matches!(w.availability, Availability::Ready | Availability::Draining)
+                    });
+                    if marked && back {
+                        store::unforget_nodes(&lock(&self.db), &[id.clone(), hostname.clone()])?;
+                    } else if marked {
                         continue;
                     }
                     let Some(engine) = self.engine_for(&hostname) else {

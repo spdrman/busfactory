@@ -56,6 +56,7 @@ fn job(s: &Spec) -> JobStatus {
             outcome: None,
             freed_bytes: None,
             leftover_note: None,
+            cache_start: None,
             cpu_usec: None,
             peak_memory_bytes: None,
         },

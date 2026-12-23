@@ -38,6 +38,7 @@ struct State {
     removed_containers: Vec<(String, String)>,
     container_removal_refused: bool,
     removals_fail: bool,
+    work_settles: usize,
 }
 
 struct Service {
@@ -269,6 +270,10 @@ impl FakeBackend {
 
     pub fn api_calls(&self) -> u64 {
         self.lock().calls
+    }
+
+    pub fn work_settles(&self) -> usize {
+        self.lock().work_settles
     }
 
     pub fn removals(&self) -> usize {
@@ -516,6 +521,11 @@ impl Backend for FakeBackend {
 
     fn calls(&self) -> u64 {
         self.api_calls()
+    }
+
+    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+        self.lock().work_settles += 1;
+        Ok(())
     }
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {

@@ -164,3 +164,52 @@ fn cache_reset_goes_with_a_key_and_is_refused_without_one_697() {
     assert_ne!(submit(&rig, &["--cache-reset"]), 0);
     assert_eq!(requests(&rig).len(), 1);
 }
+
+fn on_branch(rig: &Rig, branch: &str) {
+    assert!(std::process::Command::new("git")
+        .args(["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])
+        .current_dir(rig.source.path())
+        .status()
+        .unwrap()
+        .success());
+}
+
+fn with_branch_profile(rig: &mut Rig) {
+    rig.config.profiles.insert(
+        "ci".into(),
+        serde_json::from_value(serde_json::json!({
+            "cpu": "1",
+            "memory": "1GiB",
+            "execution_timeout_seconds": 600,
+            "cache_key": "branch",
+        }))
+        .unwrap(),
+    );
+}
+
+#[test]
+fn a_branch_profile_keys_the_job_by_the_checked_out_branch_697() {
+    let mut rig = rig();
+    with_branch_profile(&mut rig);
+    on_branch(&rig, "feature/x");
+    assert_eq!(submit(&rig, &["--profile", "ci"]), 0);
+    on_branch(&rig, "feature/y");
+    assert_eq!(submit(&rig, &["--profile", "ci"]), 0);
+    on_branch(&rig, "feature/x");
+    assert_eq!(submit(&rig, &["--profile", "ci"]), 0);
+    let sent = requests(&rig);
+    let keys: Vec<_> = sent.iter().map(|r| r["cache_key"].as_str().unwrap().to_string()).collect();
+    assert_eq!(keys.len(), 3, "{sent:?}");
+    assert!(keys.iter().all(|k| k.contains("feature-")));
+    assert_eq!(keys[0], keys[2]);
+    assert_ne!(keys[0], keys[1]);
+}
+
+#[test]
+fn a_branch_profile_gives_way_to_an_explicit_key_697() {
+    let mut rig = rig();
+    with_branch_profile(&mut rig);
+    on_branch(&rig, "feature/x");
+    assert_eq!(submit(&rig, &["--profile", "ci", "--cache-key", "mine"]), 0);
+    assert_eq!(requests(&rig)[0]["cache_key"], "mine");
+}

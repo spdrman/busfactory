@@ -335,6 +335,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
+                cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
             },
             request,
             principal: r.get(1)?,
@@ -873,6 +874,14 @@ pub fn mark_nodes_forgotten(db: &Connection, nodes: &[String], now_ms: u64) -> R
             params![node, int(now_ms)],
         )
         .map_err(internal)?;
+    }
+    Ok(())
+}
+
+pub fn unforget_nodes(db: &Connection, nodes: &[String]) -> Result<(), DevqError> {
+    for node in nodes {
+        db.execute("DELETE FROM cache_forgotten_nodes WHERE node = ?1", [node])
+            .map_err(internal)?;
     }
     Ok(())
 }
