@@ -258,8 +258,15 @@ pub enum CacheAction {
         pr: Option<u64>,
         #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the pool")]
         repo: Option<String>,
-        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the audit")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            default_value = "by hand",
+            help = "Why, kept in the audit; merged or closed destroys the key at once, cancelling its jobs"
+        )]
         reason: String,
+        #[arg(long, value_name = "NODE", help = "Forget the cache copies a node held without asking it (operators; for a node gone for good)")]
+        forget_node: Option<String>,
     },
 }
 

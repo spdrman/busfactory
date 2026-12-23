@@ -113,6 +113,7 @@ pub struct Coordinator {
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
     cache_swept_ms: AtomicU64,
+    cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
@@ -408,6 +409,7 @@ impl Coordinator {
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
             cache_swept_ms: AtomicU64::new(opened_ms),
+            cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
@@ -1071,6 +1073,7 @@ impl Coordinator {
         )
         .map_err(internal)?;
         if let Some(key) = &request.cache_key {
+            store::check_key_may_run(&tx, &who.name, request.platform.arch.as_str(), key)?;
             tx.execute(
                 "INSERT INTO cache_keys (principal, platform, key, pr, repo, created_ms, last_used_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -1491,16 +1494,33 @@ impl Coordinator {
     /// A queued job is cancelled on the spot; anything that may hold a service stays
     /// `cancel_requested` until the backend confirms it is gone.
     pub fn cancel(&self, who: &Principal, job: JobId) -> Result<CancelResponse, DevqError> {
+        self.cancel_with(who, job, None)
+    }
+
+    pub(crate) fn cancel_with(
+        &self,
+        who: &Principal,
+        job: JobId,
+        reason: Option<&str>,
+    ) -> Result<CancelResponse, DevqError> {
         let db = lock(&self.db);
         let record = owned(&db, who, job)?;
         let attempt = record.job.attempt.id;
         let queued = record.job.state == JobState::Queued;
-        self.advance(&db, attempt, JobState::CancelRequested, Change::default())?;
+        self.advance(
+            &db,
+            attempt,
+            JobState::CancelRequested,
+            Change {
+                reason,
+                ..Change::default()
+            },
+        )?;
         if queued {
             let outcome = ended(
                 OutcomeKind::Cancelled,
                 None,
-                "cancelled before it was submitted",
+                reason.unwrap_or("cancelled before it was submitted"),
             );
             self.advance(
                 &db,
@@ -1508,6 +1528,7 @@ impl Coordinator {
                 JobState::Cancelled,
                 Change {
                     outcome: Some(outcome),
+                    reason,
                     ..Change::default()
                 },
             )?;
@@ -2936,6 +2957,16 @@ impl Coordinator {
             return Ok(());
         }
         queued.retain(|r| !self.queue_expired(&r.job));
+        let destroying = store::destroying_keys(&lock(&self.db))?;
+        queued.retain(|r| {
+            r.job.request.cache_key.as_ref().is_none_or(|key| {
+                !destroying.iter().any(|(principal, platform, k, _)| {
+                    *principal == r.job.principal
+                        && platform == r.job.request.platform.arch.as_str()
+                        && k == key
+                })
+            })
+        });
         if queued.is_empty() {
             return Ok(());
         }

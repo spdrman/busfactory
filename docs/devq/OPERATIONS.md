@@ -88,3 +88,30 @@ The jobs stayed under their limits here because the lab caps each node container
 * An `outcome_unknown` job can't be cancelled: `cancelled` would read as "it stopped" and let a retry run it again without asking. Once the manager has nothing of it (no service, no task record) it stops counting against `pool.max_outstanding_services` and `pool.max_accepted_jobs`, and stays listed as unknown. While the manager still holds its service, say because the worker is unreachable, it keeps its slot. If that worker is never coming back, retry the job, or `docker service rm` its service yourself.
 * The memory that an unreachable worker made a removal doubtful is lost with the coordinator process (see SWARM.md).
 * Only tried on a lab of two Docker-in-Docker nodes on one x86_64 host, Engine 29.10.1. No physical multi-host network, no arm64.
+
+
+## Saved build caches per pull request
+
+A job that carries a cache key (`--cache-key KEY`, or `--pr N --repo OWNER/NAME`, which makes a key from the repository name, N and a short hash of the full repository, so the same number in two repositories never shares a cache) mounts one Docker volume per node, `devq-keep-<owner>-<hash>`, at `/work`. The source and `target/` stay there between jobs, so cargo builds only what changed. Only one job runs per key at a time, the others wait in the queue and say which job they wait for.
+
+The runner keeps a marker in `/work/.devq/state.json`. A job that ends cleanly leaves it clean. A job that is stopped, runs out of memory or loses its runner leaves it dirty, and the next job drops cargo's `incremental` directories and stale locks first; a second dirty end in a row, or a different image, wipes `target/` and raises the generation. `--cache-reset` wipes on purpose.
+
+A keyed job prefers the node that holds its volume. If that node is full it waits up to `[cache] affinity_wait_seconds` (120) and then starts cold elsewhere, and the old copy is removed. A node that is out, draining or cooling never holds a job back.
+
+```toml
+[cache]
+affinity_wait_seconds = 120
+idle_days = 7
+max_bytes_per_node = "50GiB"
+
+[cache.forge]
+api_url = "https://api.github.com"
+token_file = "/etc/devq/forge.token"
+interval_seconds = 120
+```
+
+Every minute the coordinator removes copies idle longer than `idle_days`, and the least recently used idle copies of a node that is over `max_bytes_per_node`. A key with a job queued or running is never evicted. Removal needs the node in `[cleanup] docker_hosts`.
+
+When the pull request ends, its whole cache goes. `busfactory --devq cache drop --pr N --repo OWNER/NAME --reason merged` (or `closed`) cancels the key's queued and running jobs, removes the volume on every node, retrying each pass until the node answers, and writes `cache_destroy_started` and `cache_destroyed` to the audit. Finished jobs and their logs stay under the normal retention. Submits on a key that is being destroyed are refused with a hint to retry, and a merged pull request cannot be submitted again. With `[cache.forge]` set, the coordinator asks the forge every `interval_seconds` with a read-only token and does the same; an error or an unclear answer never destroys anything.
+
+`cache list`, `cache status KEY` and `cache drop KEY` show and remove keys by hand (a plain drop is refused while a job holds the key). `cache drop --forget-node NAME` (operators; the node's name or its swarm id, and it fails when nothing matched) forgets the copies of a node that is gone for good without asking it. A destroy lists every node's volumes for the key before it finishes and keeps going while one is left. Saved caches need a per-key named volume, so a node whose `work_volume` has a `device` runs keyed jobs without one and the doctor check `cache-shared-volume` says so. Labelled volumes with no key behind them are removed by the sweep; the doctor checks `cache-leftovers`, `cache-over-budget` and `cache-destroy-pending` say when something needs a hand.

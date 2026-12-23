@@ -280,12 +280,26 @@ pub struct Cache {
     pub affinity_wait_seconds: u64,
     pub idle_days: u32,
     pub max_bytes_per_node: String,
+    pub forge: Option<Forge>,
 }
 
 impl Default for Cache {
     fn default() -> Self {
-        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_node: "50GiB".into() }
+        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_node: "50GiB".into(), forge: None }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forge {
+    pub api_url: String,
+    pub token_file: PathBuf,
+    #[serde(default = "forge_interval")]
+    pub interval_seconds: u64,
+}
+
+fn forge_interval() -> u64 {
+    120
 }
 
 fn loopback_or_socket(url: &str) -> bool {

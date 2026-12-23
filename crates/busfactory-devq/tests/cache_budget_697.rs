@@ -381,6 +381,7 @@ async fn a_key_is_dropped_by_pr_number_697() {
     assert_eq!(copies(&rig).len(), 1);
     let nothing = CacheDrop {
         pr: Some(99),
+        repo: Some("acme/widgets".into()),
         ..CacheDrop::default()
     };
     assert_eq!(

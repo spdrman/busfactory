@@ -28,3 +28,20 @@ fn the_budget_defaults_to_seven_idle_days_and_a_byte_cap_per_node_697() {
     assert_eq!(serde_json::to_value(&set).unwrap()["cache"]["idle_days"], 2);
     assert!(DevqConfig::parse("[cache]\nmax_bytes_per_node = \"lots\"\n").is_err());
 }
+
+#[test]
+fn the_forge_poller_is_off_unless_configured_and_reads_a_token_file_697() {
+    let off = serde_json::to_value(DevqConfig::default()).unwrap();
+    assert!(off["cache"]["forge"].is_null());
+    let on = DevqConfig::parse(
+        "[cache.forge]\napi_url = \"https://api.github.com\"\ntoken_file = \"/etc/devq/forge.token\"\n",
+    )
+    .unwrap();
+    let value = serde_json::to_value(&on).unwrap();
+    assert_eq!(value["cache"]["forge"]["interval_seconds"], 120);
+    assert_eq!(
+        value["cache"]["forge"]["token_file"],
+        "/etc/devq/forge.token"
+    );
+    assert!(DevqConfig::parse("[cache.forge]\napi_url = \"https://api.github.com\"\n").is_err());
+}
