@@ -76,7 +76,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | the coordinator's own node takes jobs | `control-eligible` | busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible |
 | a guard does not report load, so placement is blind | `no-load-report` | on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column |
 | jobs retry again and again, or the retry brake holds them | `automatic-retries` | busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back |
-| the coordinator restarted and nobody knows why | `restart-unexplained` | busfactory --devq audit --since 1h to see what started and stopped the coordinator |
+| the coordinator restarted and nobody knows why | `restart-unexplained` | busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason "<why>", and apply config changes with busfactory --devq reload instead of restarting |
 | the roster and pool.expected_workers disagree | `roster-config-diff` | make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name> |
 | a node is not taking jobs | `nodes` | busfactory --devq workers for the reason per node |
 | the coordinator's node is not a Swarm manager | `manager` | on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager |
