@@ -50,8 +50,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("gone-nodes", "a node left the pool and nobody removed it", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "the coordinator's own node takes jobs", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then busfactory --devq reload"),
-    ("no-load-report", "a guard does not report load, so placement is blind", "restart the guard service on that node with a guard image set so it reports load, and watch busfactory --devq workers for its load column"),
+    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs"),
+    ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
     ("roster-config-diff", "the roster and pool.expected_workers disagree", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
@@ -1178,18 +1178,17 @@ mod tests {
     }
 
     #[test]
-    fn the_control_node_fix_names_reload_and_is_not_the_manager_fix_674() {
+    fn the_control_node_fix_names_node_role_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
-        assert!(fix.contains("--devq reload"), "{fix}");
+        assert!(fix.contains("--devq node role <node> control"), "{fix}");
+        assert!(fix.contains("--devq node role <node> worker"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 
     #[test]
     fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
-        for id in ["control-eligible", "no-load-report"] {
-            let fix = fix_text(id);
-            assert!(!fix.contains("node role") && !fix.contains("guard update"), "{id}: {fix}");
-        }
+        let fix = fix_text("no-load-report");
+        assert!(fix.contains("busfactory --devq guard update <node>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
         assert_eq!(c.id, "automatic-retries");
         assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);

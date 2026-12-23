@@ -45,7 +45,7 @@ The guard reports with a token that can post a node's load and do nothing else. 
 {"principal": "guard", "token": "<random token>", "load_only": true}
 ```
 
-Create the secret and the two configs once, on the manager, before you run `join` with `guard_image`. The first command reads the token from that file, and the config file names the coordinator address the nodes can reach:
+`devq-setup` makes the secret and the two configs for you on the manager, each only when it is missing, before it creates a guard with an image, so for a pool set up that way the commands below are only what it runs. If you set up by hand, create the secret and the two configs once, on the manager, before you run `join` with `guard_image`. The first command reads the token from that file, and the config file names the coordinator address the nodes can reach:
 
 ```sh
 docker secret create devq-guard-token <server.state_dir>/guard.token
@@ -60,6 +60,27 @@ docker config create devq-guard-config guard-config.toml
 ```
 
 `join` mounts them as `/run/secrets/devq-guard-token`, `/etc/devq/ca.pem` and `/etc/devq/config.toml` and sets `DEVQ_CONFIG=/etc/devq/config.toml`.
+
+One guard image is built per architecture, on a machine of that architecture or with `--platform`, and approved by digest the way a runner image is. The recipe builds and tags it, and only pushes when you ask:
+
+```sh
+tools/devq-guard-image.sh --push amd64 registry.example:5000
+tools/devq-guard-image.sh --push arm64 registry.example:5000
+```
+
+`--push` prints the digest. Put each one in `setup.toml` (a bare tag is refused), and `guard_image` stays as the fallback for an architecture with no entry:
+
+```toml
+[guard_images]
+amd64 = "registry.example:5000/devq-guard@sha256:<64 hex>"
+arm64 = "registry.example:5000/devq-guard@sha256:<64 hex>"
+```
+
+To move a node's running guard onto the image without a coordinator restart or a join, run this on the manager (the image defaults to the node's architecture in `setup.toml` next to the config, or pass `--image`):
+
+```sh
+busfactory --devq guard update <node>
+```
 ## An image
 
 Push it to your registry and take the digest:

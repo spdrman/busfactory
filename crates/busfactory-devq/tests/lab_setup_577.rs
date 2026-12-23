@@ -85,6 +85,7 @@ async fn the_guided_setup_turns_two_bare_nodes_into_a_pool_that_ran_a_job_on_eac
         node_label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
         guard_image: None,
+        guard_images: Default::default(),
         hook_path: "/root/.busfactory/devq-bench-hook.sh".into(),
         files: Files { devq: files.devq.clone(), busfactory: files.busfactory.clone() },
         client: ClientSetup { url: client.url.clone(), token_file: client.token_file.clone(), ca_file: client.ca_file.clone() },
