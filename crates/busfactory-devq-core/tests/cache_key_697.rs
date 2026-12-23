@@ -93,3 +93,21 @@ fn a_repo_slug_goes_with_a_pr_and_is_owner_slash_name_697() {
         Some(ErrorCode::InvalidArgument)
     );
 }
+
+#[test]
+fn a_reset_needs_a_key_and_is_left_out_when_not_asked_697() {
+    assert_eq!(
+        verdict(json!({"cache_key": "feature-x", "cache_reset": true})),
+        None
+    );
+    assert_eq!(
+        verdict(json!({"cache_reset": true})),
+        Some(ErrorCode::InvalidArgument)
+    );
+    let request: JobRequest =
+        serde_json::from_value(body(json!({"cache_key": "feature-x"}))).unwrap();
+    assert!(serde_json::to_value(&request)
+        .unwrap()
+        .get("cache_reset")
+        .is_none());
+}

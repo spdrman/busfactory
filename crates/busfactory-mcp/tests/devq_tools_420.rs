@@ -663,3 +663,22 @@ fn submit_refuses_a_bad_cache_key_or_a_pr_that_clashes_with_it_697() {
         assert!(refused.map_or(true, |res| res.is_error == Some(true)), "{extra}");
     }
 }
+
+#[test]
+fn submit_takes_a_cache_reset_with_a_key_697() {
+    let r = rig();
+    let made = r.ok(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["cargo", "test"], "profile": "unit-test", "image": "rust", "idempotency_key": "reset", "cache_key": "feature-x", "cache_reset": true}),
+    );
+    let status = r.ok("devq_status", json!({"job_id": made["job_id"]}));
+    assert_eq!(status["request"]["cache_reset"], true);
+    let tools = r.server.tools();
+    let submit = tools.iter().find(|t| t.name == "devq_submit").unwrap();
+    assert_eq!(submit.input_schema["properties"]["cache_reset"]["type"], "boolean");
+    let refused = r.raw(
+        "devq_submit",
+        json!({"workspace": ".", "argv": ["true"], "profile": "unit-test", "image": "rust", "cache_reset": true}),
+    );
+    assert!(refused.map_or(true, |res| res.is_error == Some(true)));
+}
