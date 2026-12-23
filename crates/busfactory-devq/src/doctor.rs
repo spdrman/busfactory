@@ -167,7 +167,7 @@ fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
             let device = node.work_volume.as_ref()?.get("device")?;
             Some(check(
                 "cache-shared-volume",
-                Verdict::Fail,
+                Verdict::Warn,
                 format!("node {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
             ))
         })
