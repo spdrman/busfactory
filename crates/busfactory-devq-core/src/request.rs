@@ -160,6 +160,36 @@ pub fn is_name(s: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
 }
 
+pub fn pr_key(repo: &str, pr: u64) -> String {
+    use sha2::{Digest, Sha256};
+    let lower = repo.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or_default();
+    let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let readable: String = name
+        .chars()
+        .map(|c| {
+            if alnum(c) || "._-".contains(c) {
+                c
+            } else {
+                '-'
+            }
+        })
+        .skip_while(|c| !alnum(*c))
+        .take(28)
+        .collect();
+    let readable = if readable.is_empty() {
+        "repo".to_string()
+    } else {
+        readable
+    };
+    let short: String = Sha256::digest(lower.as_bytes())
+        .iter()
+        .take(4)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{readable}-pr-{pr}-{short}")
+}
+
 pub fn is_env_name(name: &str) -> bool {
     name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -185,27 +215,37 @@ impl JobRequest {
                 ));
             }
         }
-        if let Some(n) = self.pr {
-            let want = format!("pr-{n}");
-            if n == 0 {
-                return invalid("the pull request number starts at 1".into());
-            }
-            if self.cache_key.as_deref() != Some(want.as_str()) {
-                return invalid(format!(
-                    "pr {n} keeps its cache under the key {want}, not {:?}",
-                    self.cache_key
-                ));
-            }
-        }
         if let Some(repo) = &self.repo {
             let slug = |s: &str| {
-                !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
             };
             if self.pr.is_none() {
                 return invalid("a repository goes with a pull request number".into());
             }
-            if !repo.split_once('/').is_some_and(|(o, n)| slug(o) && slug(n)) {
+            if !repo
+                .split_once('/')
+                .is_some_and(|(o, n)| slug(o) && slug(n))
+            {
                 return invalid(format!("repository {repo:?} is not owner/name"));
+            }
+        }
+        if let Some(n) = self.pr {
+            if n == 0 {
+                return invalid("the pull request number starts at 1".into());
+            }
+            let Some(repo) = &self.repo else {
+                return invalid(format!(
+                    "pr {n} needs its repository too: repo OWNER/NAME (--repo)"
+                ));
+            };
+            let want = pr_key(repo, n);
+            if self.cache_key.as_deref() != Some(want.as_str()) {
+                return invalid(format!(
+                    "pr {n} of {repo} keeps its cache under the key {want}, not {:?}",
+                    self.cache_key
+                ));
             }
         }
         Ok(())
@@ -259,7 +299,10 @@ impl JobRequest {
             }
         }
         if self.gpus > MAX_GPUS {
-            return invalid(format!("gpus {} is over the limit of {MAX_GPUS}", self.gpus));
+            return invalid(format!(
+                "gpus {} is over the limit of {MAX_GPUS}",
+                self.gpus
+            ));
         }
         if self.requires.len() > MAX_REQUIRES {
             return invalid(format!("at most {MAX_REQUIRES} required labels"));
