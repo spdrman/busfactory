@@ -320,7 +320,6 @@ pub async fn fix_node(
 ) -> Result<(String, Option<DevqError>), DevqError> {
     let client = HttpClient::connect(config)?;
     let why = format!("busfactory doctor --devq --fix {id}");
-    let mut applied_node = node.to_owned();
     let fix = match id {
         "control-eligible" => {
             let change = crate::roster::RoleChange { role: busfactory_devq_core::config::Role::Control, why };
@@ -329,20 +328,19 @@ pub async fn fix_node(
         }
         "label-drift" => {
             let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node));
-            let Some(node) = member.filter(|m| m.standing == crate::roster::Standing::In).map(|m| m.hostname) else {
+            if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
                 return Err(DevqError::new(
                     ErrorCode::InvalidArgument,
                     format!("{node} is not in the roster as in, so its missing label may be on purpose; run busfactory --devq node add {node} yourself if it should take jobs"),
                 ));
-            };
+            }
             let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
-            client.set_node(&node, &change).await?;
-            applied_node = node.clone();
+            client.set_node(node, &change).await?;
             format!("busfactory --devq node add {node}")
         }
         _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
-    let audit = record_fix(config, id, &fix, serde_json::json!({"node": applied_node})).await.err();
+    let audit = record_fix(config, id, &fix, serde_json::json!({"node": node})).await.err();
     Ok((fix, audit))
 }
 
