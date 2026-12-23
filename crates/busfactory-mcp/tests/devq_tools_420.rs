@@ -517,6 +517,7 @@ fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
             generation: 2,
             last_used_ms: 5,
             busy: false,
+            destroy_started_ms: None,
             copies: vec![CacheCopy { node: "mars".into(), volume: "devq-keep-x".into(), bytes: 9, doomed: false, last_used_ms: 5 }],
         }],
         leftovers: Vec::new(),

@@ -65,6 +65,37 @@ impl Coordinator {
         }
     }
 
+    async fn leftover_volumes(&self, keys: &[CacheKeyInfo]) -> Vec<(String, String)> {
+        let known: HashSet<(&str, &str)> = keys
+            .iter()
+            .flat_map(|k| &k.copies)
+            .map(|c| (c.node.as_str(), c.volume.as_str()))
+            .collect();
+        let engines: Vec<_> = lock(&self.janitor)
+            .as_ref()
+            .map(|j| {
+                j.nodes
+                    .iter()
+                    .map(|(n, e)| (n.clone(), e.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let workers = self.backend.workers().await.unwrap_or_default();
+        let mut found = Vec::new();
+        for (hostname, engine) in engines {
+            let id = workers
+                .iter()
+                .find(|w| w.hostname == hostname)
+                .map_or(hostname.clone(), |w| w.id.clone());
+            for volume in engine.keep_volumes().await.unwrap_or_default() {
+                if !known.contains(&(id.as_str(), volume.name.as_str())) {
+                    found.push((id.clone(), volume.name));
+                }
+            }
+        }
+        found
+    }
+
     pub async fn cache_status(&self, who: &Principal) -> Result<CacheStatus, DevqError> {
         let busy = self.busy_keys()?;
         let mut keys = store::cache_overview(&lock(&self.db))?;
@@ -73,38 +104,18 @@ impl Coordinator {
         }
         let (idle_ms, max_bytes) = self.cache_budget();
         let mut per_node: BTreeMap<String, u64> = BTreeMap::new();
-        let mut known: HashSet<(String, String)> = HashSet::new();
         for copy in keys.iter().flat_map(|k| &k.copies) {
             *per_node.entry(copy.node.clone()).or_default() += copy.bytes;
-            known.insert((copy.node.clone(), copy.volume.clone()));
         }
-        let mut leftovers = Vec::new();
-        if who.operator {
-            let engines: Vec<_> = lock(&self.janitor)
-                .as_ref()
-                .map(|j| {
-                    j.nodes
-                        .iter()
-                        .map(|(n, e)| (n.clone(), e.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let workers = self.backend.workers().await.unwrap_or_default();
-            for (hostname, engine) in engines {
-                let id = workers
-                    .iter()
-                    .find(|w| w.hostname == hostname)
-                    .map_or(hostname.clone(), |w| w.id.clone());
-                for volume in engine.keep_volumes().await.unwrap_or_default() {
-                    if !known.contains(&(id.clone(), volume.name.clone())) {
-                        leftovers.push(CacheLeftover {
-                            node: id.clone(),
-                            volume: volume.name,
-                        });
-                    }
-                }
-            }
-        }
+        let leftovers = if who.operator {
+            self.leftover_volumes(&keys)
+                .await
+                .into_iter()
+                .map(|(node, volume)| CacheLeftover { node, volume })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let over_budget = if who.operator {
             per_node
                 .into_iter()
@@ -133,6 +144,9 @@ impl Coordinator {
         who: &Principal,
         drop: &CacheDrop,
     ) -> Result<CacheDropped, DevqError> {
+        if let Some(node) = &drop.forget_node {
+            return self.forget_node(who, node);
+        }
         if drop.key.is_none() && drop.pr.is_none() {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
@@ -153,6 +167,16 @@ impl Coordinator {
             .collect();
         if matching.is_empty() {
             return Err(DevqError::new(ErrorCode::NotFound, "no such cache key"));
+        }
+        if let Some(reason @ ("merged" | "closed")) = drop.reason.as_deref() {
+            let actor = if who.operator {
+                who.name.as_str()
+            } else {
+                &who.name
+            };
+            return self
+                .start_destroy(&matching, reason, "command", actor)
+                .await;
         }
         if let Some(key) = matching.iter().find(|k| busy.contains(&identity(k))) {
             return Err(DevqError::new(
@@ -199,7 +223,232 @@ impl Coordinator {
             keys: matching.into_iter().map(|k| k.key).collect(),
             volumes,
             bytes,
+            jobs_cancelled: 0,
         })
+    }
+
+    fn forget_node(&self, who: &Principal, node: &str) -> Result<CacheDropped, DevqError> {
+        if !who.operator {
+            return Err(DevqError::new(
+                ErrorCode::PermissionDenied,
+                "only an operator forgets the cache copies of a node",
+            ));
+        }
+        let gone = store::forget_node_copies(&lock(&self.db), node)?;
+        self.audit(
+            &who.name,
+            "cache_forget_node",
+            node,
+            serde_json::json!({
+                "copies": gone.iter().map(|(key, volume)| format!("{key}:{volume}")).collect::<Vec<_>>(),
+            }),
+        );
+        Ok(CacheDropped {
+            keys: gone.iter().map(|(key, _)| key.clone()).collect(),
+            volumes: u32::try_from(gone.len()).unwrap_or(u32::MAX),
+            bytes: 0,
+            jobs_cancelled: 0,
+        })
+    }
+
+    fn jobs_on(&self, key: &CacheKeyInfo) -> Result<Vec<busfactory_devq_core::JobId>, DevqError> {
+        let states: Vec<JobState> = JobState::ALL
+            .into_iter()
+            .filter(|s| s.is_outstanding() || *s == JobState::Queued)
+            .collect();
+        Ok(store::in_states(&lock(&self.db), &states)?
+            .into_iter()
+            .filter(|r| {
+                r.job.principal == key.principal
+                    && r.job.request.cache_key.as_deref() == Some(key.key.as_str())
+                    && r.job.request.platform.arch.as_str() == key.platform
+            })
+            .map(|r| r.job.id)
+            .collect())
+    }
+
+    async fn start_destroy(
+        &self,
+        keys: &[CacheKeyInfo],
+        reason: &str,
+        trigger: &str,
+        actor: &str,
+    ) -> Result<CacheDropped, DevqError> {
+        let now = self.clock.now_ms();
+        let (mut volumes, mut bytes, mut cancelled) = (0u32, 0u64, 0u32);
+        let mut named = Vec::new();
+        for key in keys.iter().filter(|k| k.state != "destroying") {
+            let message = format!(
+                "cache key destroyed: PR #{} {reason}",
+                key.pr.map_or_else(|| key.key.clone(), |pr| pr.to_string())
+            );
+            store::begin_destroy(
+                &lock(&self.db),
+                &key.principal,
+                &key.platform,
+                &key.key,
+                reason,
+                now,
+            )?;
+            let owner = Principal {
+                name: key.principal.clone(),
+                operator: true,
+            };
+            let jobs = self.jobs_on(key)?;
+            for job in &jobs {
+                self.cancel_with(&owner, *job, Some(&message))?;
+            }
+            volumes += u32::try_from(key.copies.len()).unwrap_or(u32::MAX);
+            bytes += key.copies.iter().map(|c| c.bytes).sum::<u64>();
+            cancelled += u32::try_from(jobs.len()).unwrap_or(u32::MAX);
+            named.push(key.key.clone());
+            self.audit(
+                actor,
+                "cache_destroy_started",
+                &key.key,
+                serde_json::json!({
+                    "principal": key.principal,
+                    "platform": key.platform,
+                    "pr": key.pr,
+                    "repo": key.repo,
+                    "reason": reason,
+                    "trigger": trigger,
+                    "volumes": key.copies.iter().map(|c| c.volume.clone()).collect::<Vec<_>>(),
+                    "nodes": key.copies.iter().map(|c| c.node.clone()).collect::<Vec<_>>(),
+                    "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
+                    "jobs_cancelled": jobs.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                }),
+            );
+        }
+        self.wake.notify_one();
+        self.destroy_step().await?;
+        Ok(CacheDropped {
+            keys: named,
+            volumes,
+            bytes,
+            jobs_cancelled: cancelled,
+        })
+    }
+
+    pub(super) async fn destroy_step(&self) -> Result<(), DevqError> {
+        let pending = store::destroying_keys(&lock(&self.db))?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let busy = self.busy_keys()?;
+        let overview = store::cache_overview(&lock(&self.db))?;
+        for (principal, platform, key, reason) in pending {
+            if busy.contains(&(principal.clone(), platform.clone(), key.clone())) {
+                continue;
+            }
+            let Some(info) = overview
+                .iter()
+                .find(|k| k.principal == principal && k.platform == platform && k.key == key)
+            else {
+                continue;
+            };
+            let mut left = 0;
+            for copy in &info.copies {
+                match self.remove_copy(&copy.node, &copy.volume).await {
+                    Ok(()) => {
+                        store::forget_cache_copy(
+                            &lock(&self.db),
+                            &principal,
+                            &platform,
+                            &key,
+                            &copy.node,
+                        )?;
+                    }
+                    Err(why) => {
+                        left += 1;
+                        tracing::warn!(key = %key, node = %copy.node, volume = %copy.volume, "cache copy not destroyed yet: {why}");
+                    }
+                }
+            }
+            if left == 0 {
+                let now = self.clock.now_ms();
+                store::finish_destroy(&lock(&self.db), &principal, &platform, &key, &reason, now)?;
+                self.audit(
+                    "coordinator",
+                    "cache_destroyed",
+                    &key,
+                    serde_json::json!({
+                        "principal": principal,
+                        "platform": platform,
+                        "pr": info.pr,
+                        "repo": info.repo,
+                        "reason": reason,
+                        "started_ms": info.destroy_started_ms,
+                        "finished_ms": now,
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn forge_poll(&self) -> Result<(), DevqError> {
+        let config = self.config();
+        let Some(forge) = config.cache.forge.clone() else {
+            return Ok(());
+        };
+        let now = self.clock.now_ms();
+        if now.saturating_sub(self.cache_forge_ms.load(Ordering::Relaxed))
+            < forge.interval_seconds * 1000
+        {
+            return Ok(());
+        }
+        self.cache_forge_ms.store(now, Ordering::Relaxed);
+        let token = match std::fs::read_to_string(&forge.token_file) {
+            Ok(text) => text.trim().to_string(),
+            Err(e) => {
+                tracing::warn!(error = %e, "the forge token file cannot be read, so no cache key is checked");
+                return Ok(());
+            }
+        };
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(store::internal)?;
+        let keys = store::cache_overview(&lock(&self.db))?;
+        for key in keys.iter().filter(|k| k.state != "destroying") {
+            let (Some(pr), Some(repo)) = (key.pr, &key.repo) else {
+                continue;
+            };
+            let url = format!(
+                "{}/repos/{repo}/pulls/{pr}",
+                forge.api_url.trim_end_matches('/')
+            );
+            let answer = http
+                .get(url)
+                .bearer_auth(&token)
+                .header("accept", "application/vnd.github+json")
+                .header("user-agent", "devq")
+                .send()
+                .await;
+            let body: serde_json::Value = match answer {
+                Ok(reply) if reply.status().is_success() => match reply.text().await {
+                    Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+                    Err(_) => continue,
+                },
+                Ok(reply) => {
+                    tracing::warn!(repo = %repo, pr, status = %reply.status(), "the forge did not say whether the pull request ended");
+                    continue;
+                }
+                Err(e) => {
+                    tracing::warn!(repo = %repo, pr, error = %e, "the forge could not be asked");
+                    continue;
+                }
+            };
+            let reason = match (body["state"].as_str(), body["merged"].as_bool()) {
+                (Some("closed"), Some(true)) => "merged",
+                (Some("closed"), Some(false)) => "closed",
+                _ => continue,
+            };
+            self.start_destroy(std::slice::from_ref(key), reason, "forge", "coordinator")
+                .await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn cache_sweep(&self) -> Result<(), DevqError> {
@@ -211,7 +460,12 @@ impl Coordinator {
         self.cache_swept_ms.store(now, Ordering::Relaxed);
         let (idle_ms, max_bytes) = self.cache_budget();
         let busy = self.busy_keys()?;
-        let keys = store::cache_overview(&lock(&self.db))?;
+        let all = store::cache_overview(&lock(&self.db))?;
+        let keys: Vec<CacheKeyInfo> = all
+            .iter()
+            .filter(|k| k.state != "destroying")
+            .cloned()
+            .collect();
         let mut going: Vec<(&CacheKeyInfo, usize)> = Vec::new();
         let mut per_node: HashMap<&str, u64> = HashMap::new();
         for key in &keys {
@@ -266,6 +520,19 @@ impl Coordinator {
                 }
                 Err(why) => {
                     tracing::warn!(key = %key.key, node = %copy.node, volume = %copy.volume, "cache copy not removed: {why}");
+                }
+            }
+        }
+        for (node, volume) in self.leftover_volumes(&all).await {
+            match self.remove_copy(&node, &volume).await {
+                Ok(()) => self.audit(
+                    "coordinator",
+                    "cache_orphan_removed",
+                    &volume,
+                    serde_json::json!({ "node": node, "volume": volume }),
+                ),
+                Err(why) => {
+                    tracing::warn!(node = %node, volume = %volume, "cache volume with no key not removed: {why}");
                 }
             }
         }

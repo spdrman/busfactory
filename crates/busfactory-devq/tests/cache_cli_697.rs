@@ -19,6 +19,7 @@ fn status() -> CacheStatus {
             generation: 3,
             last_used_ms: 5,
             busy: true,
+            destroy_started_ms: None,
             copies: vec![CacheCopy {
                 node: "mars".into(),
                 volume: "devq-keep-local-0123456789ab".into(),
@@ -117,4 +118,15 @@ fn dropping_a_key_nobody_holds_fails_697() {
     let fake = FakeClient::default();
     assert_ne!(run(&fake, &["cache", "drop", "pr-1"]), 0);
     assert!(fake.dropped().is_empty());
+}
+
+#[test]
+fn cache_drop_can_forget_a_node_697() {
+    let fake = FakeClient::default();
+    fake.set_cache(status());
+    assert_eq!(
+        run(&fake, &["cache", "drop", "--forget-node", "mars", "pr-42"]),
+        0
+    );
+    assert_eq!(fake.dropped()[0].forget_node.as_deref(), Some("mars"));
 }

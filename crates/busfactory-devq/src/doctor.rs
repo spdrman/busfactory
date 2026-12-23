@@ -71,6 +71,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
     ("cache-leftovers", "a saved cache volume sits on a node with no cache key behind it", "busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it"),
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
+    ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -160,8 +161,26 @@ fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     })
 }
 
-fn cache_checks(status: &busfactory_devq_core::api::CacheStatus) -> Vec<Check> {
+const DESTROY_PENDING_MS: u64 = 600_000;
+
+fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) -> Vec<Check> {
     let mut found = Vec::new();
+    for key in &status.keys {
+        let Some(since) = key.destroy_started_ms.filter(|since| now_ms.saturating_sub(*since) > DESTROY_PENDING_MS) else {
+            continue;
+        };
+        let nodes: Vec<&str> = key.copies.iter().map(|c| c.node.as_str()).collect();
+        found.push(check(
+            "cache-destroy-pending",
+            Verdict::Warn,
+            format!(
+                "cache key {} has been destroying for {} minutes; still on {}",
+                key.key,
+                now_ms.saturating_sub(since) / 60_000,
+                nodes.join(", ")
+            ),
+        ));
+    }
     if !status.leftovers.is_empty() {
         let named: Vec<String> = status.leftovers.iter().take(3).map(|l| format!("{} on {}", l.volume, l.node)).collect();
         found.push(check(
@@ -465,7 +484,12 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         checks.extend(queue_checks(&queue));
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
-                        checks.extend(cache_checks(&cache));
+                        checks.extend(cache_checks(
+                            &cache,
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0)),
+                        ));
                     }
                     pool_images = tokio::time::timeout(PROBE, client.images())
                         .await
@@ -1343,7 +1367,7 @@ mod tests {
 
     #[test]
     fn a_cache_volume_with_no_key_is_a_leftover_check_with_its_fix_697() {
-        let found = cache_checks(&cache_status(&[("mars", "devq-keep-alice-0123456789ab")], &[]));
+        let found = cache_checks(&cache_status(&[("mars", "devq-keep-alice-0123456789ab")], &[]), 0);
         let left = found.iter().find(|c| c.id == "cache-leftovers").expect("cache-leftovers");
         assert!(left.verdict == Verdict::Warn);
         assert!(left.detail.contains("devq-keep-alice-0123456789ab") && left.detail.contains("mars"), "{}", left.detail);
@@ -1352,11 +1376,44 @@ mod tests {
 
     #[test]
     fn a_node_over_its_cache_budget_is_its_own_check_and_a_quiet_pool_has_none_697() {
-        let found = cache_checks(&cache_status(&[], &[("mars", 5000)]));
+        let found = cache_checks(&cache_status(&[], &[("mars", 5000)]), 0);
         let over = found.iter().find(|c| c.id == "cache-over-budget").expect("cache-over-budget");
         assert!(over.detail.contains("mars") && over.detail.contains("5000"), "{}", over.detail);
         assert!(over.fix.contains("max_bytes_per_node"), "{}", over.fix);
-        assert!(cache_checks(&cache_status(&[], &[])).is_empty());
+        assert!(cache_checks(&cache_status(&[], &[]), 0).is_empty());
+    }
+
+    #[test]
+    fn a_key_destroying_for_a_long_time_is_its_own_check_and_a_fresh_one_is_not_697() {
+        let key = |started: Option<u64>| busfactory_devq_core::api::CacheKeyInfo {
+            principal: "alice".into(),
+            key: "pr-42".into(),
+            platform: "arm64".into(),
+            pr: Some(42),
+            repo: None,
+            state: "destroying".into(),
+            generation: 1,
+            last_used_ms: 0,
+            busy: false,
+            destroy_started_ms: started,
+            copies: vec![busfactory_devq_core::api::CacheCopy {
+                node: "mars".into(),
+                volume: "devq-keep-alice-0123456789ab".into(),
+                bytes: 1,
+                doomed: false,
+                last_used_ms: 0,
+            }],
+        };
+        let mut status = cache_status(&[], &[]);
+        status.keys = vec![key(Some(1_000))];
+        let found = cache_checks(&status, 1_000 + 20 * 60_000);
+        let pending = found.iter().find(|c| c.id == "cache-destroy-pending").expect("cache-destroy-pending");
+        assert!(pending.verdict == Verdict::Warn);
+        assert!(pending.detail.contains("pr-42") && pending.detail.contains("mars") && pending.detail.contains("20 minutes"), "{}", pending.detail);
+        assert!(pending.fix.contains("--forget-node"), "{}", pending.fix);
+        assert!(cache_checks(&status, 1_000 + 60_000).is_empty());
+        status.keys = vec![key(None)];
+        assert!(cache_checks(&status, u64::MAX).is_empty());
     }
 
     #[test]

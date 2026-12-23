@@ -618,12 +618,13 @@ async fn act(
                         }
                     }
                 }
-                CacheAction::Drop { key, pr, repo, reason } => {
+                CacheAction::Drop { key, pr, repo, reason, forget_node } => {
                     let drop = busfactory_devq_core::api::CacheDrop {
                         key: key.clone(),
                         pr: *pr,
                         repo: repo.clone(),
                         reason: Some(reason.clone()),
+                        forget_node: forget_node.clone(),
                     };
                     let done = client.cache_drop(&drop).await?;
                     if json {

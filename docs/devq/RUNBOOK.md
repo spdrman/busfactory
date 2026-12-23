@@ -91,6 +91,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | the last backup or restore drill is overdue | `backup` | busfactory --devq backup-status, then busfactory --devq backup-drill <dir> |
 | a saved cache volume sits on a node with no cache key behind it | `cache-leftovers` | busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it |
 | a node holds more saved cache than cache.max_bytes_per_node | `cache-over-budget` | busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node |
+| a cache key has been destroying for a long time because a node does not answer | `cache-destroy-pending` | busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good |
 <!-- doctor-checks:end -->
 
 ## Node maintenance

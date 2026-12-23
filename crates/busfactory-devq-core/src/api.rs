@@ -523,6 +523,8 @@ pub struct CacheKeyInfo {
     pub generation: u32,
     pub last_used_ms: u64,
     pub busy: bool,
+    #[serde(default)]
+    pub destroy_started_ms: Option<u64>,
     pub copies: Vec<CacheCopy>,
 }
 
@@ -558,6 +560,8 @@ pub struct CacheDrop {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forget_node: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -565,4 +569,6 @@ pub struct CacheDropped {
     pub keys: Vec<String>,
     pub volumes: u32,
     pub bytes: u64,
+    #[serde(default)]
+    pub jobs_cancelled: u32,
 }
