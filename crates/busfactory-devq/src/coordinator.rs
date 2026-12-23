@@ -2354,6 +2354,9 @@ impl Coordinator {
             )?;
             let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
             if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
+                if e.message.contains("not confirmed") {
+                    store::note_reason(&lock(&self.db), &attempt.to_string(), &e.message)?;
+                }
                 return Err(e);
             }
             tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");

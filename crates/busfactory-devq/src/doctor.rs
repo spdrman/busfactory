@@ -231,7 +231,13 @@ pub async fn record_fix(
     mut detail: serde_json::Value,
 ) -> Result<(), DevqError> {
     detail["fix"] = fix.into();
-    HttpClient::connect(config)?
+    let mut config = config.clone();
+    if detail["key"] == "client.url" {
+        if let Some(url) = detail["value"].as_str() {
+            config.client.url = url.to_string();
+        }
+    }
+    HttpClient::connect(&config)?
         .post_audit(&crate::audit::Posted {
             kind: "doctor_fix".into(),
             subject: id.into(),

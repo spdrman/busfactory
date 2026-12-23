@@ -28,14 +28,14 @@ async fn a_fix_doctor_applied_is_in_the_audit_trail_with_who_and_what_674() {
         &config,
         "discovery",
         "busfactory --devq config set client.url https://new",
-        json!({"key": "client.url", "value": "https://new"}),
+        json!({"key": "client.token_file", "value": "/x"}),
     )
     .await
     .unwrap();
     let all: Vec<Entry> = HttpClient::connect(&config).unwrap().audit(0).await.unwrap();
     let last = all.last().unwrap();
     assert_eq!((last.kind.as_str(), last.subject.as_str(), last.actor.as_str()), ("doctor_fix", "discovery", "op"));
-    assert_eq!(last.detail["key"], "client.url");
+    assert_eq!(last.detail["key"], "client.token_file");
     assert!(last.detail["fix"].as_str().unwrap().contains("config set client.url"));
 }
 

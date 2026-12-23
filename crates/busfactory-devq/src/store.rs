@@ -512,6 +512,15 @@ pub fn add_log(
     Ok(())
 }
 
+pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND state = 'cancel_requested'",
+        params![attempt, reason],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn set_freed(db: &Connection, attempt: &str, bytes: u64) -> Result<(), DevqError> {
     db.execute(
         "UPDATE attempts SET freed_bytes = ?2 WHERE id = ?1",
