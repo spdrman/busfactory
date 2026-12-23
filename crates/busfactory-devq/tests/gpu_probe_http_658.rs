@@ -177,10 +177,10 @@ async fn one_card_query_timeout_is_not_reported_but_two_in_a_row_are_658() {
     rig.tick().await;
     let proc = proc_with_calm_load();
     let client = rig.client();
-    let _ = tokio::time::timeout(Duration::from_millis(1500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    let _ = tokio::time::timeout(Duration::from_millis(500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
     rig.tick().await;
     assert_eq!(rig.coordinator.workers().await.workers[0].gpus.unhealthy, None);
-    let _ = tokio::time::timeout(Duration::from_millis(3500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
+    let _ = tokio::time::timeout(Duration::from_millis(2500), probe(&client, "w1", proc.path(), 1, false, Some((&TimesOut, 1)))).await;
     rig.tick().await;
     let said = rig.coordinator.workers().await.workers[0].gpus.unhealthy.clone().unwrap();
     assert!(said.contains("no answer in"), "{said}");
