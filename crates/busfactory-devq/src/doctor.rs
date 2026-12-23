@@ -1483,6 +1483,9 @@ mod tests {
         assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
         bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
         assert!(cache_engine_checks(&bare, true, &[worker(true, &[])]).is_empty());
+        let mut cleaned = DevqConfig::default();
+        cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
+        assert!(cache_engine_checks(&cleaned, true, &[worker(true, &[])]).is_empty());
     }
 
     #[test]
