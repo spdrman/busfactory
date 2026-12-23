@@ -3054,6 +3054,13 @@ impl Coordinator {
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
+            let holder = match key_of(&job) {
+                Some((principal, arch, key)) => {
+                    store::cache_holder(&lock(&self.db), &principal, arch, &key)?
+                }
+                None => None,
+            }
+            .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
             let chosen = nodes
                 .iter()
                 .enumerate()
@@ -3068,6 +3075,7 @@ impl Coordinator {
                 .min_by_key(|(_, n)| {
                     (
                         avoid.as_deref() == Some(n.id.as_str()),
+                        holder.as_deref() != Some(n.id.as_str()),
                         Reverse(
                         placement_score(&self.config().pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
@@ -3075,6 +3083,14 @@ impl Coordinator {
                     )
                 })
                 .map(|(i, _)| i);
+            let holder_waited_for = holder.as_ref().filter(|holder| {
+                let young = now.saturating_sub(job.created_at_ms)
+                    < self.config().cache.affinity_wait_seconds * 1000;
+                young
+                    && chosen.is_some_and(|i| nodes[i].id != **holder)
+                    && nodes.iter().any(|n| n.id == **holder)
+            });
+            let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
                 if let Some(key) = key_of(&job) {
                     key_holder.entry(key).or_insert(job.id);
@@ -3128,6 +3144,13 @@ impl Coordinator {
                             n.name, n.gpus_free, n.gpus
                         ));
                     }
+                }
+                if let Some(holder) = holder_waited_for {
+                    reason.push_str(&format!(
+                        "; waits up to {}s for {holder}, which holds the cache volume of key {}",
+                        self.config().cache.affinity_wait_seconds,
+                        job.request.cache_key.as_deref().unwrap_or_default()
+                    ));
                 }
                 if !held_back.is_empty() {
                     reason.push_str(&format!(" (held back: {})", held_back.join(", ")));
