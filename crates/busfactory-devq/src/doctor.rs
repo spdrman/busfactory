@@ -129,6 +129,13 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
+fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+    busfactory_devq_core::pool_watch::silent_nodes(workers)
+        .into_iter()
+        .map(|why| check("load report", Verdict::Warn, why))
+        .collect()
+}
+
 fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -> Check {
     let check = name.into();
     let id = slug(&check);
@@ -639,9 +646,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
-    for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
-        checks.push(check("load report", Verdict::Warn, warning));
-    }
+    checks.extend(load_report_checks(&every_worker));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -1035,6 +1040,23 @@ mod tests {
         assert!(checks[0].detail.contains("Driver/library version mismatch"), "{}", checks[0].detail);
         assert_eq!(checks[1].check, "gpu OTHER");
         assert!(checks[1].detail.contains("declared 1"), "{}", checks[1].detail);
+    }
+
+    #[test]
+    fn an_eligible_node_with_no_load_report_fails_and_names_the_guard_update_command_667() {
+        let mut silent = worker(true, &[]);
+        silent.hostname = "MARS".into();
+        let mut reporting = worker(true, &[]);
+        reporting.hostname = "HIGARA".into();
+        reporting.load = Some(Default::default());
+        let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
+        ineligible.hostname = "OLD".into();
+        let checks = load_report_checks(&[silent, reporting, ineligible]);
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].id, "no-load-report");
+        assert!(checks[0].verdict == Verdict::Fail);
+        assert!(checks[0].detail.contains("busfactory --devq guard update MARS"), "{}", checks[0].detail);
+        assert!(checks[0].fix.contains("busfactory --devq guard update <node>"), "{}", checks[0].fix);
     }
 
     #[test]

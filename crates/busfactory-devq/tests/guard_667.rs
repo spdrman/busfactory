@@ -22,7 +22,7 @@ fn guard_update_is_a_devq_action_with_a_node_and_an_optional_image_667() {
     use clap::Parser;
     let cli = DevqCli::try_parse_from(["devq", "guard", "update", "mars", "--image", AMD64]).unwrap();
     match cli.action {
-        Some(Action::Guard(GuardAction::Update { node, image })) => assert_eq!((node.as_str(), image.as_deref()), ("mars", Some(AMD64))),
+        Some(Action::Guard(GuardAction::Update { node, image, .. })) => assert_eq!((node.as_str(), image.as_deref()), ("mars", Some(AMD64))),
         other => panic!("{other:?}"),
     }
     let cli = DevqCli::try_parse_from(["devq", "guard", "update", "mars"]).unwrap();
@@ -34,7 +34,7 @@ fn guard_update_is_a_devq_action_with_a_node_and_an_optional_image_667() {
 
 #[test]
 fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touching_the_reservation_667() {
-    let command = update_command("devq-guard-mars", "", AMD64, false);
+    let command = update_command("devq-guard-mars", "", AMD64, false, None);
     assert!(command.contains(&format!("--image {AMD64}")), "{command}");
     assert!(command.contains("busfactory --devq probe --node"), "{command}");
     assert!(command.contains("--env-add NODE_ID={{.Node.ID}}"), "{command}");
@@ -48,7 +48,7 @@ fn the_in_place_update_swaps_image_command_env_secret_and_configs_without_touchi
 
 #[test]
 fn the_update_join_runs_keeps_its_reservation_and_stays_quiet_667() {
-    let command = update_command("devq-guard-mars", "--reserve-cpu 1 --reserve-memory 4GiB", AMD64, true);
+    let command = update_command("devq-guard-mars", "--reserve-cpu 1 --reserve-memory 4GiB", AMD64, true, None);
     assert!(command.contains("--reserve-cpu 1 --reserve-memory 4GiB --image"), "{command}");
     assert!(command.trim_end().ends_with(">/dev/null 2>&1"), "{command}");
 }
@@ -154,7 +154,7 @@ fn run_with_fake_docker(command: &str, missing: &str) -> (bool, String) {
 
 #[test]
 fn guard_update_changes_nothing_when_the_secret_or_a_config_is_missing_667() {
-    let command = busfactory_devq::guard::update_node("mars", AMD64).unwrap();
+    let command = busfactory_devq::guard::update_node("mars", AMD64, None).unwrap();
     for (missing, name) in [("secret inspect devq-guard-token", "devq-guard-token"), ("config inspect devq-ca", "devq-ca"), ("config inspect devq-guard-config", "devq-guard-config")] {
         let (ok, said) = run_with_fake_docker(&command, missing);
         assert!(!ok, "{said}");
@@ -164,4 +164,14 @@ fn guard_update_changes_nothing_when_the_secret_or_a_config_is_missing_667() {
     let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
     assert!(ok, "{said}");
     assert!(said.contains("service update"), "{said}");
+}
+
+#[test]
+fn a_guard_that_runs_the_card_probe_gets_root_the_engine_socket_and_the_probe_flags_658() {
+    let command = update_command("devq-guard-mars", "", AMD64, false, Some(("192.168.0.10:5000/devq-gpu@sha256:aa", 1)));
+    assert!(command.contains("--user 0 --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock --image"), "{command}");
+    assert!(command.contains("--node \\\"\\$NODE_ID\\\" --gpu-image 192.168.0.10:5000/devq-gpu@sha256:aa --gpu-expect 1'"), "{command}");
+    let plain = update_command("devq-guard-mars", "", AMD64, false, None);
+    assert!(!plain.contains("docker.sock") && !plain.contains("--gpu-image") && !plain.contains("--user"), "{plain}");
+    assert!(busfactory_devq::guard::update_node("mars", AMD64, Some(("bad image;rm", 1))).is_err());
 }

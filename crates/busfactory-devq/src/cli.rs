@@ -242,6 +242,10 @@ pub enum GuardAction {
         node: String,
         #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
         image: Option<String>,
+        #[arg(long, value_name = "IMAGE", help = "Also run the card probe from this guard: an image on the node with nvidia-smi (gives the guard the engine socket and root)")]
+        gpu_image: Option<String>,
+        #[arg(long, value_name = "N", default_value_t = 1, help = "With --gpu-image, how many cards the node should list")]
+        gpu_expect: u32,
     },
 }
 

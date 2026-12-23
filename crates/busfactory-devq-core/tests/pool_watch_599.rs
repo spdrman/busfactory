@@ -178,5 +178,5 @@ fn a_node_that_takes_jobs_but_sends_no_load_report_is_named_with_the_fix_667() {
     let out = silent_nodes(&[reporting, silent, down, unlabelled]);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].contains("MARS"), "{out:?}");
-    assert!(out[0].contains("busfactory --devq join"), "{out:?}");
+    assert!(out[0].contains("busfactory --devq guard update MARS"), "{out:?}");
 }
