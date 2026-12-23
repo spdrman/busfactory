@@ -379,6 +379,21 @@ pub struct JobArgs {
     /// Submitting again with the same key returns the same job
     #[arg(long, value_name = "KEY")]
     pub idempotency_key: Option<String>,
+    #[arg(
+        long,
+        value_name = "KEY",
+        help = "Keep the build cache of jobs with this key together (lower case letters, digits, . _ -)"
+    )]
+    pub cache_key: Option<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        requires = "repo",
+        help = "Pull request number: keeps the cache under a key made from --repo and N, and records both for the merge"
+    )]
+    pub pr: Option<u64>,
+    #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
+    pub repo: Option<String>,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]

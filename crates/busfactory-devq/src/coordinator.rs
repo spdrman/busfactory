@@ -1033,17 +1033,37 @@ impl Coordinator {
         let job = JobId::new();
         // The job row first, for the foreign key; its attempt id follows in the same transaction.
         tx.execute(
-            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms)
-             VALUES (?1, ?2, ?3, ?4, '', ?5)",
+            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms, cache_key)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
             params![
                 job.to_string(),
                 who.name,
                 request.idempotency_key,
                 serde_json::to_string(request).map_err(internal)?,
                 int(self.clock.now_ms()),
+                request.cache_key,
             ],
         )
         .map_err(internal)?;
+        if let Some(key) = &request.cache_key {
+            tx.execute(
+                "INSERT INTO cache_keys (principal, platform, key, pr, repo, created_ms, last_used_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                 ON CONFLICT (principal, platform, key) DO UPDATE SET
+                    last_used_ms = excluded.last_used_ms,
+                    pr = COALESCE(excluded.pr, pr),
+                    repo = COALESCE(excluded.repo, repo)",
+                params![
+                    who.name,
+                    request.platform.arch.as_str(),
+                    key,
+                    request.pr.map(int),
+                    request.repo,
+                    int(self.clock.now_ms()),
+                ],
+            )
+            .map_err(internal)?;
+        }
         let attempt = self.insert_attempt(&tx, job, 1)?;
         tx.execute(
             "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",

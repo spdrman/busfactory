@@ -114,6 +114,31 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
 ", "
     ALTER TABLE roster ADD COLUMN role TEXT;
+", "
+    ALTER TABLE jobs ADD COLUMN cache_key TEXT;
+    CREATE TABLE cache_keys (
+        principal TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        key TEXT NOT NULL,
+        pr INTEGER,
+        repo TEXT,
+        state TEXT NOT NULL DEFAULT 'clean',
+        generation INTEGER NOT NULL DEFAULT 1,
+        created_ms INTEGER NOT NULL,
+        last_used_ms INTEGER NOT NULL,
+        PRIMARY KEY (principal, platform, key)
+    );
+    CREATE TABLE cache_key_nodes (
+        principal TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        key TEXT NOT NULL,
+        node TEXT NOT NULL,
+        volume TEXT NOT NULL,
+        bytes INTEGER,
+        updated_ms INTEGER NOT NULL,
+        PRIMARY KEY (principal, platform, key, node),
+        FOREIGN KEY (principal, platform, key) REFERENCES cache_keys (principal, platform, key) ON DELETE CASCADE
+    );
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
