@@ -198,6 +198,23 @@ fn observation(
     }
 }
 
+const CARD_READ_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn reserves_a_card(task: &Task) -> bool {
+    task.spec
+        .as_ref()
+        .and_then(|s| s.resources.as_ref())
+        .and_then(|r| r.reservations.as_ref())
+        .and_then(|r| r.generic_resources.as_ref())
+        .is_some_and(|g| {
+            g.iter().any(|r| {
+                r.discrete_resource_spec
+                    .as_ref()
+                    .is_some_and(|d| d.kind.as_deref() == Some(GPU_RESOURCE))
+            })
+        })
+}
+
 #[derive(serde::Deserialize)]
 struct RawTask {
     #[serde(rename = "ID")]
@@ -388,8 +405,15 @@ impl SwarmBackend {
             .list_tasks(options)
             .await
             .map_err(unavailable("list tasks"))?;
-        if tasks.iter().any(|t| t.assigned_generic_resources.is_none()) {
-            match self.assigned_cards(service_id).await {
+        if tasks
+            .iter()
+            .any(|t| t.assigned_generic_resources.is_none() && reserves_a_card(t))
+        {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let read = tokio::time::timeout(CARD_READ_TIMEOUT, self.assigned_cards(service_id))
+                .await
+                .unwrap_or_else(|_| Err("timed out".into()));
+            match read {
                 Ok(mut cards) => {
                     for task in &mut tasks {
                         if let Some(cards) = task.id.as_ref().and_then(|id| cards.remove(id)) {
