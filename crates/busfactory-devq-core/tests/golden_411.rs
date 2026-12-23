@@ -75,6 +75,9 @@ fn request() -> JobRequest {
         gpus: 0,
         retries: 0,
         retry_on_timeout: false,
+        cache_key: None,
+        pr: None,
+        repo: None,
         reserve_memory_bytes: None,
     }
 }

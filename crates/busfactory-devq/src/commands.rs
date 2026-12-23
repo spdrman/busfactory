@@ -1046,6 +1046,9 @@ async fn send_all(
             .chain(job.required_artifacts.into_iter().map(pattern(true)))
             .collect(),
         idempotency_key: job.idempotency_key,
+        cache_key: job.cache_key,
+        pr: job.pr,
+        repo: job.repo,
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()

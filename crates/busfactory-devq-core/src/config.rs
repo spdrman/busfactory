@@ -439,6 +439,9 @@ pub struct JobSpec {
     pub gpus: u32,
     pub retries: Option<u32>,
     pub retry_on_timeout: bool,
+    pub cache_key: Option<String>,
+    pub pr: Option<u64>,
+    pub repo: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1038,6 +1041,11 @@ impl DevqConfig {
                 .retries
                 .unwrap_or_else(|| profile.as_ref().map_or(0, |p| p.retries)),
             retry_on_timeout: spec.retry_on_timeout,
+            cache_key: spec
+                .cache_key
+                .or_else(|| spec.pr.map(|n| format!("pr-{n}"))),
+            pr: spec.pr,
+            repo: spec.repo,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

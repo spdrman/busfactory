@@ -124,6 +124,12 @@ pub struct JobRequest {
     pub retries: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retry_on_timeout: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 pub fn is_zero(n: &u32) -> bool {
@@ -168,6 +174,41 @@ impl JobRequest {
                 .reserve_memory_bytes
                 .unwrap_or(self.resources.memory_bytes),
         }
+    }
+
+    fn check_cache_key(&self) -> Result<(), DevqError> {
+        let invalid = |m: String| Err(DevqError::new(ErrorCode::InvalidArgument, m));
+        if let Some(key) = &self.cache_key {
+            if !is_name(key) {
+                return invalid(format!(
+                    "cache key {key:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
+        if let Some(n) = self.pr {
+            let want = format!("pr-{n}");
+            if n == 0 {
+                return invalid("the pull request number starts at 1".into());
+            }
+            if self.cache_key.as_deref() != Some(want.as_str()) {
+                return invalid(format!(
+                    "pr {n} keeps its cache under the key {want}, not {:?}",
+                    self.cache_key
+                ));
+            }
+        }
+        if let Some(repo) = &self.repo {
+            let slug = |s: &str| {
+                !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            };
+            if self.pr.is_none() {
+                return invalid("a repository goes with a pull request number".into());
+            }
+            if !repo.split_once('/').is_some_and(|(o, n)| slug(o) && slug(n)) {
+                return invalid(format!("repository {repo:?} is not owner/name"));
+            }
+        }
+        Ok(())
     }
 
     pub fn check(&self) -> Result<(), DevqError> {
@@ -267,6 +308,7 @@ impl JobRequest {
                 ));
             }
         }
+        self.check_cache_key()?;
         Ok(())
     }
 }

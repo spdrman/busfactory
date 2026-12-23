@@ -84,6 +84,9 @@ fn input_schema(tool: &str) -> Value {
                 "retry_on": { "type": "string", "enum": ["timed_out"], "description": "Also retry after an execution timeout. Without it only an ending caused by the pool is retried." },
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
+                "cache_key": { "type": "string", "description": "Jobs with the same key share one saved build cache and run one at a time. Lower case letters, digits, . _ - up to 64." },
+                "pr": { "type": "integer", "minimum": 1, "description": "Pull request number: the same as cache_key pr-N, and records the number so the cache is destroyed when the PR ends." },
+                "repo": { "type": "string", "description": "owner/name of the repository of pr." },
             }),
             &["workspace", "argv"],
         ),
@@ -403,6 +406,9 @@ async fn answer(
                     "idempotency_key",
                     "project",
                     "agent",
+                    "cache_key",
+                    "pr",
+                    "repo",
                 ],
             )?;
             let owned = |key| Ok::<_, ErrorData>(string(name, m, key)?.map(str::to_owned));
@@ -461,6 +467,15 @@ async fn answer(
                 },
                 artifacts: patterns,
                 idempotency_key: owned("idempotency_key")?,
+                cache_key: owned("cache_key")?,
+                pr: match m.get("pr") {
+                    None => None,
+                    Some(v) => Some(
+                        v.as_u64()
+                            .ok_or_else(|| bad(format!("{name}: pr must be a whole number")))?,
+                    ),
+                },
+                repo: owned("repo")?,
                 project: owned("project")?,
                 agent: owned("agent")?.or_else(|| Some(client.to_owned())),
                 ..JobSpec::default()
