@@ -1318,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_node_work_volume_on_a_device_is_an_error_for_cache_keys_697() {
+    fn a_node_work_volume_on_a_device_is_a_warning_for_cache_keys_697() {
         let config = DevqConfig::parse(
             "[nodes.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[nodes.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[nodes.plain]\ndisk = \"1GiB\"\n",
         )
@@ -1326,7 +1326,7 @@ mod tests {
         let found = cache_node_checks(&config);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
         assert_eq!(found[0].id, "cache-shared-volume");
-        assert!(found[0].verdict == Verdict::Fail);
+        assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
         assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
     }
