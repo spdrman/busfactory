@@ -135,3 +135,33 @@ fn the_recipe_refuses_an_architecture_it_does_not_know_667() {
     assert!(!ok, "{said}");
     assert!(said.contains("amd64") && said.contains("arm64"), "{said}");
 }
+
+fn run_with_fake_docker(command: &str, missing: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let docker = dir.path().join("docker");
+    std::fs::write(
+        &docker,
+        format!("#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in *\"{missing}\"*) exit 1;; esac\nexit 0\n", log = dir.path().join("calls").display()),
+    )
+    .unwrap();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&docker).unwrap().permissions(), 0o755);
+    std::fs::set_permissions(&docker, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap());
+    let out = Command::new("sh").args(["-c", command]).env("PATH", path).output().unwrap();
+    let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+    (out.status.success(), format!("{}{}\n{calls}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+#[test]
+fn guard_update_changes_nothing_when_the_secret_or_a_config_is_missing_667() {
+    let command = busfactory_devq::guard::update_node("mars", AMD64).unwrap();
+    for (missing, name) in [("secret inspect devq-guard-token", "devq-guard-token"), ("config inspect devq-ca", "devq-ca"), ("config inspect devq-guard-config", "devq-guard-config")] {
+        let (ok, said) = run_with_fake_docker(&command, missing);
+        assert!(!ok, "{said}");
+        assert!(said.contains(name) && said.contains("setup"), "{said}");
+        assert!(!said.contains("service update"), "the guard was touched: {said}");
+    }
+    let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
+    assert!(ok, "{said}");
+    assert!(said.contains("service update"), "{said}");
+}
