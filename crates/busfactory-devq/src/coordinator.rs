@@ -76,6 +76,7 @@ pub struct Coordinator {
     journal_micros: AtomicU64,
     commits: Arc<AtomicU64>,
     observed: Mutex<Observed>,
+    held_touches: Mutex<Option<Vec<JobId>>>,
     last_heartbeat_ms: Mutex<Option<u64>>,
     recent_passes_ms: Mutex<VecDeque<u64>>,
     pass_seq: AtomicU64,
@@ -118,6 +119,24 @@ pub struct Coordinator {
     host_named: std::sync::atomic::AtomicBool,
     /// Held for the life of the coordinator; the locks go when the files close.
     _locks: Vec<File>,
+}
+
+struct TouchHold<'a>(&'a Coordinator);
+
+impl<'a> TouchHold<'a> {
+    fn hold(coordinator: &'a Coordinator) -> Self {
+        *lock(&coordinator.held_touches) = Some(Vec::new());
+        Self(coordinator)
+    }
+}
+
+impl Drop for TouchHold<'_> {
+    fn drop(&mut self) {
+        let held = lock(&self.0.held_touches).take().unwrap_or_default();
+        for job in held {
+            self.0.touch(job);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -352,6 +371,7 @@ impl Coordinator {
             journal_micros: AtomicU64::new(0),
             commits,
             observed: Mutex::default(),
+            held_touches: Mutex::default(),
             last_heartbeat_ms: Mutex::new(None),
             recent_passes_ms: Mutex::default(),
             pass_seq: AtomicU64::new(0),
@@ -635,6 +655,10 @@ impl Coordinator {
     }
 
     fn touch(&self, job: JobId) {
+        if let Some(held) = lock(&self.held_touches).as_mut() {
+            held.push(job);
+            return;
+        }
         self.activity.fetch_add(1, Ordering::Relaxed);
         if let Some(channel) = lock(&self.changed).get(&job) {
             channel.send_modify(|n| *n += 1);
@@ -742,6 +766,7 @@ impl Coordinator {
         }
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
         for attempt in observed.confirmed {
             tx.execute(
                 "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
@@ -2050,6 +2075,7 @@ impl Coordinator {
     fn expire_queued(&self) -> Result<(), DevqError> {
         let mut db = lock(&self.db);
         let tx = db.transaction().map_err(internal)?;
+        let _held = TouchHold::hold(self);
         for Record { job, .. } in store::in_states(&tx, &[JobState::Queued])? {
             if self.queue_expired(&job) {
                 let message = "waited longer than its queue timeout";
