@@ -1,6 +1,6 @@
 # GPU workers
 
-A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. I have now run this on MARS (one RTX 4060, driver 550.163.01), and the section "What ran on MARS" below has the job ids. The probe and the status line naming the card are the two parts I have not seen working on the real machine (both are called out where they come up).
+A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. I have now run this on MARS (one RTX 4060, driver 550.163.01), and the section "What ran on MARS" below has the job ids. The health probe and the `status` line naming the card are the two parts I have not seen working on the real machine (both are called out where they come up).
 
 ## What devq expects
 
