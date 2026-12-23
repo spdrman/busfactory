@@ -1,6 +1,6 @@
 # GPU workers
 
-A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. I haven't done this on a real machine yet, so every step below is the plan to follow and check, not something I've seen run.
+A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. I have now run this on MARS (one RTX 4060, driver 550.163.01), and the section "What ran on MARS" below has the job ids. The probe and the status line naming the card are the two parts I have not seen working on the real machine (both are called out where they come up).
 
 ## What devq expects
 
@@ -28,7 +28,7 @@ Steps 4 to 6 are scripted in `tools/devq-lab/mars-gpu-swarm.sh`, in the same sha
 * `sudo bash tools/devq-lab/mars-gpu-swarm.sh apply` refuses while pool jobs (containers labelled `devq.managed=true`) run on the host (drain first, or `ALLOW_BUSY=1`), keeps `daemon.json.before-gpu` and `config.toml.before-gpu`, advertises every card `nvidia-smi -L` lists as `NVIDIA-GPU=<uuid>`, sets `swarm-resource`, restarts Docker and runs `nvidia-smi -L` in `GPU_PROBE_IMAGE` (default `192.168.0.10:5000/devq-rust:1`) with `--gpus all`. `GPU_DEFAULT_RUNTIME=0` leaves `default-runtime` out, for trying whether it is needed.
 * `sudo bash tools/devq-lab/mars-gpu-swarm.sh rollback` puts both files back from the backups and restarts Docker.
 
-The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` against a fake host (fake `docker`, `systemctl` and `nvidia-smi`, copies of both files), so what it writes is checked. What Docker and Swarm do with it on MARS has not been run.
+The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` against a fake host (fake `docker`, `systemctl` and `nvidia-smi`, copies of both files), so what it writes is checked. On MARS the same edits were made by hand with the node paused (not drained), so the script itself has not been run there, only its tests. What Docker and Swarm did with those edits is under "What ran on MARS".
 
 ## Checking it
 
@@ -42,7 +42,18 @@ The script is exercised by `crates/busfactory-devq/tests/mars_gpu_swarm_657.rs` 
 
 Build it natively on an amd64 host, from the repository root: `docker build -f docker/devq-gpu/Dockerfile --build-arg BASE=192.168.0.10:5000/devq-rust:1 -t 192.168.0.10:5000/devq-gpu:1 .` (the base also defaults to that reference, since setup passes none; change both if your devq-rust image has another tag). Then push it to the registry, approve it by digest in the pool config like the others, and hand the same reference to the probe as `--gpu-image`, so the probe and the jobs run one image.
 
-Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list should show the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. None of this has been run on MARS: the image has not been built, pushed or pinned, and the two tests have not been run through it.
+Run it with `busfactory --devq run --gpus 1 --image gpu-amd64 -- sh -c 'nvidia-smi -L && vulkaninfo --summary'`. The adapter list should show the RTX 4060 on the Vulkan backend. planviewer's `issue_2179_atlas_charge` and `render_issue_691_fidelity` are the tests that need that adapter. On MARS the image is built, pushed and pinned as `gpu-amd64`, and `vulkaninfo --summary` through the pool lists the card as a discrete NVIDIA GPU (job `01a2a16f-7f52-7168-ba35-b50b61613bc3`). An earlier build of the image failed with `Could not get 'vkCreateInstance' via 'vk_icdGetInstanceProcAddr' for ICD libGLX_nvidia.so.0`, so the ICD file matters. The two planviewer tests have not been run through it.
+
+## What ran on MARS
+
+Swarm shows `NVIDIA-GPU` on MARS and `busfactory --devq workers` prints `gpus 0/1  [gpu,wgpu]` with no problem text. The resource name is `NVIDIA-GPU` and the value is the card's `GPU-<uuid>`, as above. `daemon.json` there has `"default-runtime": "nvidia"` as well; I did not try it without, so I can't say it is needed (`GPU_DEFAULT_RUNTIME=0` is the way to try).
+
+Through the pool, with `--gpus 1 --image gpu-amd64`:
+
+* `nvidia-smi -L` lists `GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-80c831e6-d88b-c06e-4ca3-bbc28775618f)` (job `01a2a166-4d71-7576-8190-ef3406d71209`).
+* Two such jobs serialise: the second (`01a2a166-518c-73d7-929e-ee091b915281`) sat `queued` with `MARS has 0 of 1 GPUs free` while the first ran, and started about 27 seconds after it ended.
+* The container has `DOCKER_RESOURCE_NVIDIA-GPU=GPU-80c8...` and `NVIDIA_VISIBLE_DEVICES=void` (job `01a2a167-c0b6-75ff-9e6d-7dde59098d5f`), and so does the runner process (the parent of the command).
+* Without `--gpus`, the same image sees no card (job `01a2a167-9877-700d-a360-d722843606bc`): `NVIDIA_VISIBLE_DEVICES` is empty, there is no `/dev/nvidia*`, and `nvidia-smi` is not found.
 
 ## Rolling back
 
@@ -78,4 +89,4 @@ Running the probe from the guard service (today a plain `alpine` `sleep infinity
 
 The parsing of the card list, the doctor warning for a failed or short card, the operator-only report over HTTP (a runner token is refused and nothing changes), the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
 
-The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.
+The job log starts with `devq: GPU <value>` when the runner sees a `DOCKER_RESOURCE_*` variable (the one Swarm sets and step 5 above turns on). The variable is there on MARS (`DOCKER_RESOURCE_NVIDIA-GPU=GPU-80c8...`, see below), but the line is not in the logs yet: the `devq-rust:1` image's runner was built before that line existed, so it needs the next runner image. `status` does not name the card either: Docker 29.6.2 returns the task's cards under `GenericResources`, while `status` reads `AssignedGenericResources`, so the field comes back empty. That is still open.
