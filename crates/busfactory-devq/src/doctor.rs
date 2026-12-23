@@ -69,6 +69,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("docker-root-network", "Docker's data root sits on a network mount and jobs crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first"),
     ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory --devq tune, then set the timeouts it names"),
     ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
+    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -156,6 +157,21 @@ fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     (same_volume && journal_slow).then(|| {
         "job output, snapshots and artifacts (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
     })
+}
+
+fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
+    config
+        .nodes
+        .iter()
+        .filter_map(|(name, node)| {
+            let device = node.work_volume.as_ref()?.get("device")?;
+            Some(check(
+                "cache-shared-volume",
+                Verdict::Warn,
+                format!("node {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
+            ))
+        })
+        .collect()
 }
 
 fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> {
@@ -570,6 +586,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         (None, None) => {}
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
+    checks.extend(cache_node_checks(config));
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
@@ -1298,6 +1315,20 @@ mod tests {
         let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
         assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
+    }
+
+    #[test]
+    fn a_node_work_volume_on_a_device_is_a_warning_for_cache_keys_697() {
+        let config = DevqConfig::parse(
+            "[nodes.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[nodes.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[nodes.plain]\ndisk = \"1GiB\"\n",
+        )
+        .unwrap();
+        let found = cache_node_checks(&config);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(found[0].id, "cache-shared-volume");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
     }
 
     #[test]

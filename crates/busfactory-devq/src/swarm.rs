@@ -38,6 +38,7 @@ use futures_util::StreamExt;
 use tokio::sync::OnceCell;
 
 const WORK_VOLUME_PREFIX: &str = "devq-work-";
+const KEEP_VOLUME_PREFIX: &str = "devq-keep-";
 
 /// Also on the container spec, which task records keep after their service is gone.
 const LABEL_SERVICE: &str = "devq.service";
@@ -1089,6 +1090,8 @@ impl Backend for SwarmBackend {
                                         (
                                             if cache.volume.starts_with(WORK_VOLUME_PREFIX) {
                                                 "devq.work"
+                                            } else if cache.volume.starts_with(KEEP_VOLUME_PREFIX) {
+                                                "devq.keep"
                                             } else {
                                                 "devq.cache"
                                             }

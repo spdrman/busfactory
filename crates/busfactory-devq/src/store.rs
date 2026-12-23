@@ -641,6 +641,26 @@ pub fn note_doubtful(db: &Connection, attempt: &str, node: &str) -> Result<(), D
     .map_err(internal)
 }
 
+pub fn note_cache_node(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+    volume: &str,
+    now_ms: u64,
+) -> Result<(), DevqError> {
+    db.execute(
+        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, updated_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (principal, platform, key, node) DO UPDATE SET
+            volume = excluded.volume, updated_ms = excluded.updated_ms",
+        params![principal, platform, key, node, volume, int(now_ms)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 pub fn set_cooling(db: &Connection, worker: &str, until_ms: u64) -> Result<(), DevqError> {
     db.execute(
         "INSERT INTO cooling (worker, until_ms) VALUES (?1, ?2)
