@@ -418,6 +418,8 @@ pub struct Profile {
     pub gpus: u32,
     #[serde(default)]
     pub retries: u32,
+    #[serde(default)]
+    pub cache_key: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -493,6 +495,7 @@ pub struct JobSpec {
     pub pr: Option<u64>,
     pub repo: Option<String>,
     pub cache_reset: bool,
+    pub branch: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -895,6 +898,12 @@ impl DevqConfig {
                 let reserve = parse_bytes(reserve).map_err(at)?;
                 check_reserve(r.memory_bytes, reserve, overcommit).map_err(at)?;
             }
+            if profile.cache_key.as_deref().is_some_and(|k| k != "branch") {
+                return Err(invalid(format!(
+                    "profiles.{name}: cache_key can only be \"branch\", got {:?}",
+                    profile.cache_key.as_deref().unwrap_or_default()
+                )));
+            }
             if !is_name(name) || profile.execution_timeout_seconds == 0 {
                 return Err(invalid(format!(
                     "profiles.{name}: needs a lower case name and a positive timeout"
@@ -945,6 +954,7 @@ impl DevqConfig {
                 requires: Vec::new(),
                 gpus: 0,
                 retries: 0,
+                cache_key: None,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -1123,11 +1133,20 @@ impl DevqConfig {
                 .retries
                 .unwrap_or_else(|| profile.as_ref().map_or(0, |p| p.retries)),
             retry_on_timeout: spec.retry_on_timeout,
-            cache_key: spec.cache_key.or_else(|| {
-                spec.pr
-                    .zip(spec.repo.as_deref())
-                    .map(|(n, repo)| crate::request::pr_key(repo, n))
-            }),
+            cache_key: spec
+                .cache_key
+                .or_else(|| {
+                    spec.pr
+                        .zip(spec.repo.as_deref())
+                        .map(|(n, repo)| crate::request::pr_key(repo, n))
+                })
+                .or_else(|| {
+                    profile
+                        .as_ref()
+                        .is_some_and(|p| p.cache_key.as_deref() == Some("branch"))
+                        .then(|| spec.branch.clone())
+                        .flatten()
+                }),
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,

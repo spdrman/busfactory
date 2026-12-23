@@ -190,6 +190,17 @@ pub enum KeepStart {
     Wiped,
 }
 
+impl KeepStart {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeepStart::Cold => "cold",
+            KeepStart::Warm => "warm",
+            KeepStart::Repaired => "repaired",
+            KeepStart::Wiped => "wiped",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KeepReport {
     pub start: KeepStart,

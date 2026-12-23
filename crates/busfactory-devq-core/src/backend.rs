@@ -257,6 +257,10 @@ pub trait Backend: Send + Sync {
         0
     }
 
+    async fn settle_work_volumes(&self) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     async fn prepull(&self, _image: &str, _worker_id: &str) -> Result<Pull, BackendError> {
         Ok(Pull::Pulled)
     }

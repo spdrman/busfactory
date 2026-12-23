@@ -2140,7 +2140,13 @@ impl Coordinator {
                 self.watch_membership().await;
                 Ok(())
             }
-            Phase::Sweep => self.sweep(services.values().cloned().collect()).await,
+            Phase::Sweep => {
+                let swept = self.sweep(services.values().cloned().collect()).await;
+                if let Err(e) = self.backend.settle_work_volumes().await {
+                    tracing::warn!(error = %e, "work volumes of finished jobs are still waiting to be removed");
+                }
+                swept
+            }
             Phase::Cleanup => {
                 self.cleanup_pass().await;
                 Ok(())

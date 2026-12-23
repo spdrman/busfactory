@@ -467,38 +467,11 @@ async fn act(
             if json {
                 say_json(&page);
             } else {
-                say(&format!(
-                    "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  COMMAND",
-                    "JOB", "STATE", "BY", "OUTCOME", "PEAK"
-                ));
-                for job in &page.jobs {
-                    say(&format!(
-                        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {}",
-                        job.id.to_string(),
-                        job.state.as_str(),
-                        plain(&job.principal),
-                        plain(
-                            &job.attempt
-                                .outcome
-                                .as_ref()
-                                .map_or_else(String::new, |o| o.summary())
-                        ),
-                        job.attempt
-                            .peak_memory_bytes
-                            .map_or_else(|| "-".into(), format_bytes),
-                        plain(&job.request.argv.join(" "))
-                    ));
+                for line in list_lines(&page) {
+                    say(&line);
                 }
                 if let Some(next) = page.next_cursor {
                     eprintln!("devq: more jobs: --cursor {next}");
-                }
-                for w in &page.workers {
-                    say(&format!(
-                        "worker {}: reserved {} of {}",
-                        plain(&w.hostname),
-                        w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
-                        size(&w.total)
-                    ));
                 }
             }
         }
@@ -683,7 +656,9 @@ async fn act(
                 }
                 if let Some(head) = &reply.head {
                     say("head of the queue:");
-                    say_nodes(head);
+                    for line in node_lines(head) {
+                        say(&line);
+                    }
                 }
                 if let Some(warning) = reply.warning() {
                     say(&format!("warning: {warning}"));
@@ -868,8 +843,11 @@ pub fn cache_lines(status: &busfactory_devq_core::api::CacheStatus) -> Vec<Strin
     lines
 }
 
-fn say_nodes(placement: &Placement) {
-    for node in &placement.nodes {
+fn node_lines(placement: &Placement) -> Vec<String> {
+    placement
+        .nodes
+        .iter()
+        .map(|node| {
         let why = if node.blockers.is_empty() {
             "has room now".to_string()
         } else {
@@ -885,8 +863,9 @@ fn say_nodes(placement: &Placement) {
             parts.extend(s.cpu_pct.map(|p| format!("cpu {p}%")));
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
-        say(&format!("node     {}: {why}{scored}", plain(&node.worker)));
-    }
+        format!("node     {}: {why}{scored}", plain(&node.worker))
+        })
+        .collect()
 }
 
 fn blocker(b: &Blocker) -> String {
@@ -927,7 +906,50 @@ fn blocker(b: &Blocker) -> String {
     }
 }
 
+pub fn list_lines(page: &busfactory_devq_core::api::ListPage) -> Vec<String> {
+    let mut lines = vec![format!(
+        "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  COMMAND",
+        "JOB", "STATE", "BY", "OUTCOME", "PEAK", "CACHE"
+    )];
+    for job in &page.jobs {
+        lines.push(format!(
+            "{:<36}  {:<21}  {:<12}  {:<28}  {:>9}  {:<8}  {}",
+            job.id.to_string(),
+            job.state.as_str(),
+            plain(&job.principal),
+            plain(
+                &job.attempt
+                    .outcome
+                    .as_ref()
+                    .map_or_else(String::new, |o| o.summary())
+            ),
+            job.attempt
+                .peak_memory_bytes
+                .map_or_else(|| "-".into(), format_bytes),
+            job.attempt.cache_start.map_or("-", |s| s.as_str()),
+            plain(&job.request.argv.join(" "))
+        ));
+    }
+    for w in &page.workers {
+        lines.push(format!(
+            "worker {}: reserved {} of {}",
+            plain(&w.hostname),
+            w.reserved.as_ref().map_or_else(|| "unknown".into(), size),
+            size(&w.total)
+        ));
+    }
+    lines
+}
+
 fn describe(job: &JobStatus) {
+    for line in describe_lines(job) {
+        say(&line);
+    }
+}
+
+pub fn describe_lines(job: &JobStatus) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut say = |line: &str| lines.push(line.to_string());
     say(&format!("job      {}", job.id));
     say(&format!("state    {}", job.state.as_str()));
     if let Some(reason) = &job.reason {
@@ -942,6 +964,9 @@ fn describe(job: &JobStatus) {
     if let Some(usec) = job.attempt.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
     }
+    if let Some(start) = job.attempt.cache_start {
+        say(&format!("cache    {}", start.as_str()));
+    }
     if let Some(hint) = &job.hint {
         say(&format!("hint     {}", plain(hint)));
     }
@@ -949,7 +974,9 @@ fn describe(job: &JobStatus) {
         if let Some(position) = placement.queue_position {
             say(&format!("queue    number {position}"));
         }
-        say_nodes(placement);
+        for line in node_lines(placement) {
+            say(&line);
+        }
     }
     if let Some(worker) = &job.attempt.worker_id {
         say(&format!("worker   {}", plain(worker)));
@@ -962,6 +989,7 @@ fn describe(job: &JobStatus) {
             say(&format!("ended    {}", plain(message)));
         }
     }
+    lines
 }
 
 fn worktree(dir: &Path) -> Option<PathBuf> {
@@ -1168,7 +1196,33 @@ async fn send_all(
         Some(PlatformChoice::Arm64) => Some(Platform { arch: Arch::Arm64 }),
         _ => None,
     };
-    // Checked before anything is packed, so a typo costs nothing.
+    let branch = root
+        .as_deref()
+        .filter(|_| {
+            job.profile
+                .as_deref()
+                .and_then(|name| config.profile(name).ok())
+                .is_some_and(|p| p.cache_key.as_deref() == Some("branch"))
+        })
+        .and_then(|root| {
+            let git = |args: &[&str]| {
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .filter(|s| !s.is_empty())
+            };
+            let branch = git(&["symbolic-ref", "--short", "-q", "HEAD"])?;
+            let repo_id = git(&["config", "--get", "remote.origin.url"]).unwrap_or_else(|| {
+                root.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+            Some(busfactory_devq_core::request::branch_key(&repo_id, &branch))
+        });
     let spec = JobSpec {
         argv: job.argv,
         profile: job.profile,
@@ -1197,6 +1251,7 @@ async fn send_all(
         pr: job.pr,
         repo: job.repo,
         cache_reset: job.cache_reset,
+        branch,
         project: job.project,
         agent: job.agent,
         ..JobSpec::default()

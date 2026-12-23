@@ -79,6 +79,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
     ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
+    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -204,6 +205,30 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) ->
         ));
     }
     found
+}
+
+fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[WorkerInfo]) -> Vec<Check> {
+    if !keys_in_use {
+        return Vec::new();
+    }
+    workers
+        .iter()
+        .filter(|w| {
+            w.eligible
+                && !config.pool.node_engines.contains_key(&w.hostname)
+                && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+        })
+        .map(|w| {
+            check(
+                "cache-no-engine",
+                Verdict::Warn,
+                format!(
+                    "cache keys are in use, but node {} has no pool.node_engines or cleanup.docker_hosts entry: its keyed jobs run without a saved cache volume",
+                    w.hostname
+                ),
+            )
+        })
+        .collect()
 }
 
 fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
@@ -552,6 +577,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     let mut seen = None;
     let mut pool_images = None;
+    let mut cache_in_use = false;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
@@ -589,6 +615,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         checks.extend(queue_checks(&queue));
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
+                        cache_in_use = !cache.keys.is_empty();
                         checks.extend(cache_checks(
                             &cache,
                             std::time::SystemTime::now()
@@ -725,6 +752,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
+    checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
     for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
         checks.push(check("load report", Verdict::Warn, warning));
@@ -1307,6 +1335,7 @@ mod tests {
                 cpu_usec: None,
                 freed_bytes: None,
                 leftover_note: None,
+                cache_start: None,
             },
             request,
             principal: "alice".into(),
@@ -1619,6 +1648,29 @@ mod tests {
         assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
         assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
+    }
+
+    #[test]
+    fn keyed_jobs_on_a_node_with_no_engine_entry_are_a_warning_that_names_the_node_697() {
+        let mut bare = DevqConfig::default();
+        let found = cache_engine_checks(&bare, true, &[worker(true, &[])]);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(found[0].id, "cache-no-engine");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
+        bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
+        assert!(cache_engine_checks(&bare, true, &[worker(true, &[])]).is_empty());
+        let mut cleaned = DevqConfig::default();
+        cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
+        assert!(cache_engine_checks(&cleaned, true, &[worker(true, &[])]).is_empty());
+    }
+
+    #[test]
+    fn no_keys_in_use_or_a_node_that_takes_no_jobs_is_not_an_engine_warning_697() {
+        let bare = DevqConfig::default();
+        assert!(cache_engine_checks(&bare, false, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, &[worker(false, &["no label"])]).is_empty());
     }
 
     #[test]
