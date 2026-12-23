@@ -198,6 +198,51 @@ fn observation(
     }
 }
 
+const CARD_READ_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn reserves_a_card(task: &Task) -> bool {
+    task.spec
+        .as_ref()
+        .and_then(|s| s.resources.as_ref())
+        .and_then(|r| r.reservations.as_ref())
+        .and_then(|r| r.generic_resources.as_ref())
+        .is_some_and(|g| {
+            g.iter().any(|r| {
+                r.discrete_resource_spec
+                    .as_ref()
+                    .is_some_and(|d| d.kind.as_deref() == Some(GPU_RESOURCE))
+            })
+        })
+}
+
+#[derive(serde::Deserialize)]
+struct RawTask {
+    #[serde(rename = "ID")]
+    id: String,
+    #[serde(rename = "GenericResources")]
+    generic_resources: Option<models::GenericResources>,
+}
+
+async fn engine_get<S>(stream: S, target: &str) -> Result<bytes::Bytes, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use http_body_util::BodyExt;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::spawn(connection);
+    let request = hyper::Request::get(target)
+        .header("host", "docker")
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
+        .map_err(|e| e.to_string())?;
+    let response = sender.send_request(request).await.map_err(|e| e.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("the engine answered {}", response.status()));
+    }
+    Ok(response.into_body().collect().await.map_err(|e| e.to_string())?.to_bytes())
+}
+
 /// The one task of a job service; the newest if there were ever more.
 fn latest(tasks: &[Task]) -> Option<&Task> {
     tasks
@@ -356,10 +401,59 @@ impl SwarmBackend {
             let filters = HashMap::from([("service", vec![id])]);
             ListTasksOptionsBuilder::new().filters(&filters).build()
         });
-        docker
+        let mut tasks = docker
             .list_tasks(options)
             .await
-            .map_err(unavailable("list tasks"))
+            .map_err(unavailable("list tasks"))?;
+        if tasks
+            .iter()
+            .any(|t| t.assigned_generic_resources.is_none() && reserves_a_card(t))
+        {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let read = tokio::time::timeout(CARD_READ_TIMEOUT, self.assigned_cards(service_id))
+                .await
+                .unwrap_or_else(|_| Err("timed out".into()));
+            match read {
+                Ok(mut cards) => {
+                    for task in &mut tasks {
+                        if let Some(cards) = task.id.as_ref().and_then(|id| cards.remove(id)) {
+                            task.assigned_generic_resources.get_or_insert(cards);
+                        }
+                    }
+                }
+                Err(why) => tracing::debug!(%why, "could not read the cards assigned to tasks"),
+            }
+        }
+        Ok(tasks)
+    }
+
+    async fn assigned_cards(
+        &self,
+        service_id: Option<&str>,
+    ) -> Result<HashMap<String, models::GenericResources>, String> {
+        let host = self
+            .host
+            .clone()
+            .or_else(|| std::env::var("DOCKER_HOST").ok())
+            .unwrap_or_else(|| "unix:///var/run/docker.sock".into());
+        let target = match service_id {
+            Some(id) => format!("/tasks?filters=%7B%22service%22%3A%5B%22{id}%22%5D%7D"),
+            None => "/tasks".to_string(),
+        };
+        let body = if let Some(path) = host.strip_prefix("unix://") {
+            let stream = tokio::net::UnixStream::connect(path).await.map_err(|e| e.to_string())?;
+            engine_get(stream, &target).await?
+        } else if let Some(address) = host.strip_prefix("tcp://").or_else(|| host.strip_prefix("http://")) {
+            let stream = tokio::net::TcpStream::connect(address).await.map_err(|e| e.to_string())?;
+            engine_get(stream, &target).await?
+        } else {
+            return Err(format!("no plain engine address in {host}"));
+        };
+        let tasks: Vec<RawTask> = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+        Ok(tasks
+            .into_iter()
+            .filter_map(|t| Some((t.id, t.generic_resources?)))
+            .collect())
     }
 
     /// This pool's task records for a service name, which outlive the service until the
