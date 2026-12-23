@@ -2,6 +2,8 @@ use busfactory_devq_core::DevqError;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
+use busfactory_devq_core::config::Role;
+
 use crate::audit;
 use crate::store::{int, internal};
 
@@ -38,6 +40,7 @@ pub struct Member {
     pub why: String,
     pub actor: String,
     pub at_ms: u64,
+    pub role: Option<Role>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -46,9 +49,15 @@ pub struct NodeChange {
     pub why: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RoleChange {
+    pub role: Role,
+    pub why: String,
+}
+
 pub fn all(db: &Connection) -> Result<Vec<Member>, DevqError> {
     let mut statement = db
-        .prepare("SELECT hostname, standing, why, actor, at_ms FROM roster ORDER BY hostname")
+        .prepare("SELECT hostname, standing, why, actor, at_ms, role FROM roster ORDER BY hostname")
         .map_err(internal)?;
     let rows = statement
         .query_map([], |r| {
@@ -62,6 +71,11 @@ pub fn all(db: &Connection) -> Result<Vec<Member>, DevqError> {
                 why: r.get(2)?,
                 actor: r.get(3)?,
                 at_ms: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+                role: match r.get::<_, Option<String>>(5)?.as_deref() {
+                    Some("control") => Some(Role::Control),
+                    Some("worker") => Some(Role::Worker),
+                    _ => None,
+                },
             })
         })
         .map_err(internal)?;
@@ -112,6 +126,28 @@ pub fn set(
         hostname,
         serde_json::json!({ "standing": standing.as_str(), "why": why }),
     )
+}
+
+pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChange, actor: &str) -> Result<(), DevqError> {
+    let role = match change.role {
+        Role::Control => "control",
+        Role::Worker => "worker",
+    };
+    let tx = db.unchecked_transaction().map_err(internal)?;
+    let was_in = tx
+        .query_row("SELECT standing = 'in' FROM roster WHERE hostname = ?1", [hostname], |r| r.get::<_, bool>(0))
+        .unwrap_or(false);
+    tx.execute(
+        "INSERT INTO roster (hostname, standing, why, actor, at_ms, role) VALUES (?1, 'out', ?2, ?3, ?4, ?5)
+         ON CONFLICT(hostname) DO UPDATE SET role = excluded.role",
+        params![hostname, change.why, actor, int(now_ms), role],
+    )
+    .map_err(internal)?;
+    audit::record(&tx, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
+    if change.role == Role::Control && was_in {
+        set(&tx, now_ms, hostname, Standing::Out, &format!("became a control node: {}", change.why), actor)?;
+    }
+    tx.commit().map_err(internal)
 }
 
 pub fn config_differences(members: &[Member], expected: &[String]) -> Vec<String> {
@@ -218,5 +254,14 @@ mod tests {
         assert!(added[0].contains("NAS"), "{added:?}");
     }
 
-
+    #[test]
+    fn a_role_change_that_cannot_be_audited_leaves_the_roster_as_it_was() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["HIGARA"]), &[]).unwrap();
+        db.execute("DROP TABLE audit", []).unwrap();
+        let change = RoleChange { role: Role::Control, why: "registry".into() };
+        assert!(set_role(&db, 2_000, "HIGARA", &change, "rom").is_err());
+        let members = all(&db).unwrap();
+        assert_eq!((members[0].role, members[0].standing), (None, Standing::In));
+    }
 }

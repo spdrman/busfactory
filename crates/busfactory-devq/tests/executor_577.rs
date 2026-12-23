@@ -166,6 +166,7 @@ fn rig(verify_ref: Option<&str>) -> Rig {
         node_label: "devq.enabled=true".into(),
         helper_image: "alpine:3.20".into(),
         guard_image: None,
+        guard_images: Default::default(),
         hook_path: "/home/rom/.busfactory/devq-bench-hook.sh".into(),
         files: Files { devq: dir.path().join("client/devq.toml"), busfactory: dir.path().join("client/busfactory.toml") },
         client: ClientSetup { url: "https://higara:8787".into(), token_file: dir.path().join("material/token"), ca_file: Some(dir.path().join("material/ca.crt")) },
@@ -332,4 +333,31 @@ async fn a_step_it_does_not_know_and_a_host_it_was_not_given_are_refused_in_word
     let stranger = PlannedStep { id: "trust:venus".into(), host: "venus".into(), summary: String::new() };
     assert!(rig.executor.execute(&stranger).await.unwrap_err().contains("venus"));
     assert!(rig.lab.ran.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn each_node_gets_the_guard_image_of_its_own_architecture_after_the_manager_made_the_guard_material_667() {
+    let mut rig = rig(None);
+    let amd64 = format!("higara:5000/devq-guard@sha256:{}", "a".repeat(64));
+    let arm64 = format!("higara:5000/devq-guard@sha256:{}", "b".repeat(64));
+    rig.executor.guard_images = [("amd64".to_owned(), amd64.clone()), ("arm64".to_owned(), arm64.clone())].into();
+    let plan = plan(&reports(), &defaults()).unwrap();
+    apply(&plan, &rig.dir.path().join("setup.json"), &rig.executor).await.unwrap();
+    let guard_for = |node: &str| rig.lab.on("higara").into_iter().find(|c| c.contains("service create") && c.contains(&format!("devq-guard-{node}"))).unwrap();
+    assert!(guard_for("mars").contains(&amd64) && !guard_for("mars").contains(&arm64));
+    assert!(guard_for("mercury").contains(&arm64) && !guard_for("mercury").contains(&amd64));
+    let ran = rig.lab.ran.lock().unwrap().clone();
+    let material = ran.iter().position(|(h, c)| h == "higara" && c.contains("docker secret create devq-guard-token")).expect("secret created on the manager");
+    let first_guard = ran.iter().position(|(_, c)| c.contains("service create") && c.contains("devq-guard-")).unwrap();
+    assert!(material < first_guard);
+    assert_eq!(rig.lab.count("docker secret create devq-guard-token"), 3, "once per join, each guarded by an inspect");
+}
+
+#[tokio::test]
+async fn without_a_guard_image_setup_makes_no_guard_secret_and_keeps_the_sleeping_guard_667() {
+    let rig = rig(None);
+    let plan = plan(&reports(), &defaults()).unwrap();
+    apply(&plan, &rig.dir.path().join("setup.json"), &rig.executor).await.unwrap();
+    assert_eq!(rig.lab.count("docker secret"), 0);
+    assert!(rig.lab.count("sleep infinity") >= 3);
 }
