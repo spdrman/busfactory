@@ -1,7 +1,7 @@
-#[path = "common/runner_rig.rs"]
-mod rig;
 #[path = "common/docker_api.rs"]
 mod docker_api;
+#[path = "common/runner_rig.rs"]
+mod rig;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use busfactory_devq::auth::Principal;
-use docker_api::Shared;
 use busfactory_devq::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource};
 use busfactory_devq_core::api::CacheDrop;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::{ErrorCode, JobRequest};
+use docker_api::Shared;
 use rig::{request, rig_with, Attempt, Rig};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -472,10 +472,24 @@ async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_e
     })
     .await;
     let a = rig.start(keyed("one", "feature-x", json!({}))).await;
-    let volume = a.spec.caches.iter().find(|m| m.target == "/work").unwrap().volume.clone();
+    let volume = a
+        .spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .unwrap()
+        .volume
+        .clone();
     ended(&rig, &a, 5000).await;
-    let drop = CacheDrop { key: Some("feature-x".into()), ..CacheDrop::default() };
-    let dropped = rig.coordinator.cache_drop(&person("local", false), &drop).await.unwrap();
+    let drop = CacheDrop {
+        key: Some("feature-x".into()),
+        ..CacheDrop::default()
+    };
+    let dropped = rig
+        .coordinator
+        .cache_drop(&person("local", false), &drop)
+        .await
+        .unwrap();
     assert_eq!(dropped.volumes, 1);
     assert_eq!(api.lock().unwrap().removed_volumes, [volume]);
     assert!(copies(&rig).is_empty());
@@ -485,13 +499,18 @@ async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_e
 async fn a_node_that_never_answers_does_not_stall_the_dispatch_pass_706() {
     let (rig, engine) = budget_rig(|_| {}).await;
     held(&rig, &engine, "one", "feature-x", 5000).await;
-    journal(&rig).execute("UPDATE cache_key_nodes SET doomed = 1", []).unwrap();
+    journal(&rig)
+        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .unwrap();
     engine.hang.store(true, Ordering::SeqCst);
     rig.clock.advance(120_000);
-    tokio::time::timeout(std::time::Duration::from_secs(5), rig.coordinator.reconcile())
-        .await
-        .expect("the pass finished while the node hangs")
-        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        rig.coordinator.reconcile(),
+    )
+    .await
+    .expect("the pass finished while the node hangs")
+    .unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -510,9 +529,12 @@ async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
     .unwrap();
     engine.hang.store(true, Ordering::SeqCst);
     rig.clock.advance(120_000);
-    tokio::time::timeout(std::time::Duration::from_secs(600), rig.coordinator.cache_upkeep())
-        .await
-        .expect("the upkeep gives up on a node that does not answer")
-        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        rig.coordinator.cache_upkeep(),
+    )
+    .await
+    .expect("the upkeep gives up on a node that does not answer")
+    .unwrap();
     assert_eq!(copies(&rig).len(), 1);
 }
