@@ -377,7 +377,7 @@ async fn a_key_is_dropped_by_pr_number_697() {
         .cache_drop(&person("local", false), &by_pr)
         .await
         .unwrap();
-    assert_eq!(dropped.keys, [key42.clone()]);
+    assert_eq!(dropped.keys, [key42]);
     assert_eq!(copies(&rig).len(), 1);
     let nothing = CacheDrop {
         pr: Some(99),
