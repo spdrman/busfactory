@@ -755,6 +755,28 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_reason_is_not_written_again_674() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("journal.sqlite"), "p").unwrap();
+        db.execute(
+            "INSERT INTO jobs (id, principal, idempotency_key, request, attempt_id, created_ms) VALUES ('j', 'ci', 'k', '{}', 'a', 1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO attempts (id, job_id, number, state, created_ms, updated_ms) VALUES ('a', 'j', 1, 'cancel_requested', 1, 1)",
+            [],
+        )
+        .unwrap();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        let before = db.total_changes();
+        note_reason(&db, "a", "stop not confirmed").unwrap();
+        assert_eq!(db.total_changes(), before);
+        note_reason(&db, "a", "stop not confirmed on another node").unwrap();
+        assert_eq!(db.total_changes(), before + 1);
+    }
+
+    #[test]
     fn a_stored_sequence_is_clamped_to_the_last_complete_line_in_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let db = Connection::open_in_memory().unwrap();

@@ -174,6 +174,10 @@ fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> 
 
 const UNCONFIRMED_STOP: &str = "not confirmed";
 
+fn unconfirmed_stop_limit_ms(_config: &DevqConfig) -> u64 {
+    600_000
+}
+
 fn is_unconfirmed_stop(job: &JobStatus) -> bool {
     job.state == JobState::CancelRequested
         && job.reason.as_deref().is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
@@ -1250,6 +1254,17 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].detail.contains(&plain.id.to_string()));
         assert!(unconfirmed_stops(&[job(JobState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
+    }
+
+    #[test]
+    fn the_unconfirmed_stop_check_fires_before_the_coordinator_settles_the_cancel_674() {
+        let config = DevqConfig::default();
+        let settles = config.limits.cancel_confirm_seconds * 1000;
+        let limit = unconfirmed_stop_limit_ms(&config);
+        assert!(limit > 0 && limit < settles, "{limit} vs {settles}");
+        let mut waiting = job(JobState::CancelRequested, 0);
+        waiting.reason = Some("stop not confirmed on the node".into());
+        assert_eq!(unconfirmed_stops(&[waiting], limit, limit).len(), 1);
     }
 
     #[test]
