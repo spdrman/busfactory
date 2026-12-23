@@ -101,7 +101,10 @@ fn a_submit_stores_the_key_on_the_job_and_records_the_key_697() {
         )
         .unwrap()
         .job_id;
-    assert_eq!(stored_key(&pool, job), Some(pr_key("spdrman/busfactory", 12)));
+    assert_eq!(
+        stored_key(&pool, job),
+        Some(pr_key("spdrman/busfactory", 12))
+    );
     let row: (String, String, String, Option<i64>, Option<String>) = journal(&pool)
         .query_row(
             "SELECT principal, platform, key, pr, repo FROM cache_keys",
@@ -123,7 +126,10 @@ fn the_same_pr_number_in_two_repos_is_two_keys_with_their_own_repo_697() {
         pool.coordinator
             .submit(
                 &alice(),
-                &request(id, json!({"cache_key": pr_key(repo, 12), "pr": 12, "repo": repo})),
+                &request(
+                    id,
+                    json!({"cache_key": pr_key(repo, 12), "pr": 12, "repo": repo}),
+                ),
             )
             .unwrap();
     }

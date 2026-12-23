@@ -90,7 +90,13 @@ fn the_pr_key_names_the_repo_so_two_repos_never_share_one_697() {
     assert_ne!(a, pr_key("acme/widgets", 13));
     assert_eq!(a, pr_key("ACME/Widgets", 12));
     assert!(a.starts_with("widgets-pr-12-"), "{a}");
-    for repo in ["a/b", "o/.hidden", "o/_x", "o/Ünï", &format!("o/{}", "n".repeat(100))] {
+    for repo in [
+        "a/b",
+        "o/.hidden",
+        "o/_x",
+        "o/Ünï",
+        &format!("o/{}", "n".repeat(100)),
+    ] {
         let key = pr_key(repo, u64::MAX);
         assert!(is_name(&key), "{repo:?} -> {key}");
     }
