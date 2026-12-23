@@ -101,6 +101,8 @@ async fn the_cards_a_task_was_given_show_in_what_is_observed() {
         );
         s["ID"] = json!("id-devq-local-x-a1");
         let mut t: Value = task(&s, "running", "n1", "");
+        t["Spec"]["Resources"]["Reservations"]["GenericResources"] =
+            json!([{"DiscreteResourceSpec": {"Kind": "NVIDIA-GPU", "Value": 1}}]);
         t["GenericResources"] =
             json!([{"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-4f2a"}}]);
         api.services = vec![s];
