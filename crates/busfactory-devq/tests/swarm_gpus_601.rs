@@ -101,11 +101,31 @@ async fn the_cards_a_task_was_given_show_in_what_is_observed() {
         );
         s["ID"] = json!("id-devq-local-x-a1");
         let mut t: Value = task(&s, "running", "n1", "");
-        t["AssignedGenericResources"] =
+        t["GenericResources"] =
             json!([{"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-4f2a"}}]);
         api.services = vec![s];
         api.tasks = vec![t];
     }
     let seen = backend.list_owned().await.unwrap();
     assert_eq!(seen[0].gpus, ["GPU-4f2a"]);
+}
+
+#[tokio::test]
+async fn an_engine_that_names_the_field_assigned_generic_resources_works_too() {
+    let (backend, api) = rig().await;
+    {
+        let mut api = lock(&api);
+        let mut s = service(
+            "devq-local-x-a1",
+            json!({"devq.managed": "true", "devq.pool": "local"}),
+        );
+        s["ID"] = json!("id-devq-local-x-a1");
+        let mut t: Value = task(&s, "running", "n1", "");
+        t["AssignedGenericResources"] =
+            json!([{"NamedResourceSpec": {"Kind": "NVIDIA-GPU", "Value": "GPU-9c1d"}}]);
+        api.services = vec![s];
+        api.tasks = vec![t];
+    }
+    let seen = backend.list_owned().await.unwrap();
+    assert_eq!(seen[0].gpus, ["GPU-9c1d"]);
 }
