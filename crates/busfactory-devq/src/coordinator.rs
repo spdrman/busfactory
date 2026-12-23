@@ -474,8 +474,9 @@ impl Coordinator {
                 ));
             }
         }
-        roster::set_role(&lock(&self.db), self.clock.now_ms(), name, change, &who.name)?;
         {
+            let db = lock(&self.db);
+            roster::set_role(&db, self.clock.now_ms(), name, change, &who.name)?;
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let mut next = (**current).clone();
             next.set_node_role(name, change.role);
@@ -527,10 +528,14 @@ impl Coordinator {
 
     pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
         let next = DevqConfig::load(discover(path).as_deref())?;
-        let reloaded = self.config().reloaded(next);
-        let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
-        *lock(&self.janitor) = janitor.map(Arc::new);
-        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(reloaded.config.clone());
+        let reloaded = {
+            let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+            let reloaded = current.reloaded(next);
+            let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
+            *lock(&self.janitor) = janitor.map(Arc::new);
+            *current = Arc::new(reloaded.config.clone());
+            reloaded
+        };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
             self.audit(
                 "coordinator",
