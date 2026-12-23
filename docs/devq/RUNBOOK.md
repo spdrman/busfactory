@@ -57,7 +57,7 @@ devq is for code you'd run on a build machine anyway. It isn't a sandbox for hos
 
 ## Doctor checks
 
-Every `busfactory doctor --devq` check has a stable id and prints its fix under the line. This table is generated from the same list the checks read their fix text from, and a test fails when the two differ, so when a check changes, the failing test prints the table to paste between the markers. `doctor --devq --fix <id>` runs only a fix that is reversible and touches no job (today `discovery`); each one it runs is recorded in the audit trail as `doctor_fix` (`busfactory --devq audit`). Anything that moves data or needs root is printed, never run.
+Every `busfactory doctor --devq` check has a stable id and prints its fix under the line. This table is generated from the same list the checks read their fix text from, and a test fails when the two differ, so when a check changes, the failing test prints the table to paste between the markers. `doctor --devq --fix <id>` runs only a fix that is reversible and touches no job (today `discovery`, and `control-eligible` and `label-drift`, which change the roster for the named node through the coordinator); each one it runs is recorded in the audit trail as `doctor_fix` (`busfactory --devq audit`). Anything that moves data or needs root is printed, never run.
 
 <!-- doctor-checks:begin -->
 | Symptom | Check | Fix |

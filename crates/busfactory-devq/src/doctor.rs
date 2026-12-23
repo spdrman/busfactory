@@ -35,7 +35,12 @@ struct Check {
     detail: String,
     fix: String,
     #[serde(skip)]
-    auto: Option<(String, String)>,
+    auto: Option<Auto>,
+}
+
+enum Auto {
+    Setting(String, String),
+    Node(String),
 }
 
 const CHECKS: &[(&str, &str, &str)] = &[
@@ -307,8 +312,24 @@ pub async fn record_fix(
         .await
 }
 
-pub async fn fix_node(_config: &DevqConfig, id: &str, _node: &str) -> Result<String, DevqError> {
-    Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix")))
+pub async fn fix_node(config: &DevqConfig, id: &str, node: &str) -> Result<String, DevqError> {
+    let client = HttpClient::connect(config)?;
+    let why = format!("busfactory doctor --devq --fix {id}");
+    let fix = match id {
+        "control-eligible" => {
+            let change = crate::roster::RoleChange { role: busfactory_devq_core::config::Role::Control, why };
+            client.set_role(node, &change).await?;
+            format!("busfactory --devq node role {node} control")
+        }
+        "label-drift" => {
+            let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
+            client.set_node(node, &change).await?;
+            format!("busfactory --devq node add {node}")
+        }
+        _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
+    };
+    record_fix(config, id, &fix, serde_json::json!({"node": node})).await?;
+    Ok(fix)
 }
 
 fn with_fix(mut c: Check, fix: String) -> Check {
@@ -495,7 +516,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                                 ),
                                 format!("busfactory doctor --devq --fix discovery (runs: busfactory --devq config set client.url {moved})"),
                             );
-                            found.auto = Some(("client.url".into(), moved.clone()));
+                            found.auto = Some(Auto::Setting("client.url".into(), moved.clone()));
                             checks.push(found);
                         }
                     }
@@ -641,7 +662,12 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
-        checks.push(check("guard without label", Verdict::Fail, warning));
+        let mut found = check("guard without label", Verdict::Fail, warning.clone());
+        found.auto = every_worker
+            .iter()
+            .find(|w| warning.starts_with(&format!("{} ", w.hostname)))
+            .map(|w| Auto::Node(w.hostname.clone()));
+        checks.push(found);
     }
     for warning in busfactory_devq_core::pool_watch::silent_nodes(&every_worker) {
         checks.push(check("load report", Verdict::Warn, warning));
@@ -661,7 +687,12 @@ pub async fn examine(config: &DevqConfig) -> Report {
 
     if let Some(failure) = config.coordinator_eligible_failure(&seen_workers) {
         let verdict = if local.is_ok() { Verdict::Fail } else { Verdict::Warn };
-        checks.push(check("control node", verdict, failure));
+        let mut found = check("control node", verdict, failure);
+        found.auto = seen_workers
+            .iter()
+            .find(|n| n.eligible && n.hosts_coordinator && config.is_control(n))
+            .map(|n| Auto::Node(n.hostname.clone()));
+        checks.push(found);
     }
     let shape = config.profile_shape_warnings(&seen_workers);
     if !shape.is_empty() {
@@ -941,13 +972,28 @@ fn apply_fix(
         say(false, "", format!("no check {id} is failing or warning"));
         return exit::VALIDATION;
     };
-    let Some((key, value)) = &found.auto else {
+    let Some(auto) = &found.auto else {
         say(
             false,
             &found.fix,
             format!("{id} is not fixed by doctor, run this yourself: {}", found.fix),
         );
         return exit::VALIDATION;
+    };
+    let (key, value) = match auto {
+        Auto::Setting(key, value) => (key, value),
+        Auto::Node(node) => {
+            return match runtime.block_on(fix_node(loaded, id, node)) {
+                Ok(ran) => {
+                    say(true, &ran, format!("ran {ran}"));
+                    0
+                }
+                Err(e) => {
+                    say(false, &found.fix, e.message);
+                    exit::VALIDATION
+                }
+            };
+        }
     };
     match crate::cli::set_client_setting(config, key, value) {
         Ok(path) => {
