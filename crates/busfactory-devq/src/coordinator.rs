@@ -3252,13 +3252,43 @@ impl Coordinator {
                 Some(id) => self.work_volume_options(id).await,
                 None => None,
             } {
+                let arch = request.platform.arch.as_str();
+                let kept = request.cache_key.as_ref().map(|key| {
+                    (
+                        key,
+                        busfactory_devq_core::cache::keep_volume(
+                            &self.config().pool.name,
+                            &job.principal,
+                            arch,
+                            key,
+                        ),
+                    )
+                });
+                let volume = match (&kept, node) {
+                    (Some((key, volume)), Some(id)) => {
+                        store::note_cache_node(
+                            &lock(&self.db),
+                            &job.principal,
+                            arch,
+                            key,
+                            id,
+                            volume,
+                            self.clock.now_ms(),
+                        )?;
+                        spec.env.insert("DEVQ_KEEP_WORK".into(), "1".into());
+                        volume.clone()
+                    }
+                    _ => {
+                        spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
+                        format!("devq-work-{attempt}")
+                    }
+                };
                 spec.caches.push(CacheMount {
-                    volume: format!("devq-work-{attempt}"),
+                    volume,
                     target: "/work".into(),
                     options,
                 });
                 spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
-                spec.env.insert("DEVQ_WORK_OWNED".into(), "1".into());
             }
         }
         match self.backend.create(&spec).await {

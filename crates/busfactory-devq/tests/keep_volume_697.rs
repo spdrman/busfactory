@@ -20,7 +20,6 @@ const ENGINE: &str = "[pool]\nnode_engines = { w1 = \"tcp://127.0.0.1:1\" }\n";
 
 struct Pool {
     dir: tempfile::TempDir,
-    clock: Arc<FakeClock>,
     backend: Arc<FakeBackend>,
     coordinator: Arc<Coordinator>,
 }
@@ -50,7 +49,6 @@ fn pool(worker_url: Option<&str>, nodes: &str) -> Pool {
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     Pool {
         dir,
-        clock,
         backend,
         coordinator,
     }
@@ -78,7 +76,7 @@ fn request(id: &str, extra: Value) -> JobRequest {
 }
 
 impl Pool {
-    async fn run(&self, who: &str, id: &str, extra: Value) -> ServiceSpec {
+    async fn start(&self, who: &str, id: &str, extra: Value) -> (JobId, ServiceSpec) {
         let job = self
             .coordinator
             .submit(&person(who), &request(id, extra))
@@ -87,13 +85,19 @@ impl Pool {
         for _ in 0..4 {
             self.coordinator.reconcile().await.unwrap();
         }
-        self.backend
+        let spec = self
+            .backend
             .spec(&service_name("local", job, 1))
-            .expect("the job was handed over")
+            .expect("the job was handed over");
+        (job, spec)
     }
 
-    async fn time_out(&self) {
-        self.clock.advance(601_000);
+    async fn run(&self, who: &str, id: &str, extra: Value) -> ServiceSpec {
+        self.start(who, id, extra).await.1
+    }
+
+    async fn cancel(&self, who: &str, job: JobId) {
+        self.coordinator.cancel(&person(who), job).unwrap();
         for _ in 0..4 {
             self.coordinator.reconcile().await.unwrap();
         }
@@ -152,10 +156,10 @@ async fn an_unkeyed_job_still_gets_its_own_work_volume_697() {
 #[tokio::test]
 async fn two_jobs_on_a_key_get_the_same_volume_and_other_keys_and_principals_get_their_own_697() {
     let pool = pool(Some(URL), ENGINE);
-    let first = pool
-        .run("alice", "a", json!({"cache_key": "feature-x"}))
+    let (job, first) = pool
+        .start("alice", "a", json!({"cache_key": "feature-x"}))
         .await;
-    pool.time_out().await;
+    pool.cancel("alice", job).await;
     let second = pool
         .run("alice", "b", json!({"cache_key": "feature-x"}))
         .await;
@@ -298,4 +302,31 @@ async fn removing_a_keyed_service_leaves_the_kept_volume_on_the_node_697() {
         removed.iter().all(|v| !v.starts_with("devq-keep-")),
         "{removed:?}"
     );
+}
+
+#[tokio::test]
+async fn the_clean_up_after_a_task_leaves_the_kept_volume_its_container_mounted_697() {
+    use busfactory_devq::cleanup::after_task;
+    use busfactory_devq::cleanup_docker::connect;
+    let service = "devq-local-j1-1";
+    let api: Shared = Arc::new(Mutex::new(Api {
+        containers: vec![json!({
+            "Id": "c1",
+            "Names": ["/c1"],
+            "Labels": {"com.docker.swarm.service.name": service},
+            "Mounts": [{"Name": "devq-keep-local-alice-0123456789ab", "Type": "volume"}],
+            "SizeRw": 0
+        })],
+        ..Api::default()
+    }));
+    let address = docker_api::serve(api.clone()).await;
+    let node = connect(
+        &std::collections::BTreeMap::from([("n1".to_string(), address)]),
+        "local",
+    )
+    .unwrap()
+    .remove("n1")
+    .unwrap();
+    after_task(node.as_ref(), service).await.unwrap();
+    assert!(api.lock().unwrap().removed_volumes.is_empty());
 }

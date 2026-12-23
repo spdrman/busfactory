@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod coordinator;
 #[cfg(unix)]
+mod keep;
+#[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod spool;

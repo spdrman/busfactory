@@ -53,6 +53,12 @@ fn owner_slug(pool: &str, principal: &str) -> String {
     format!("{pool}-{readable}-{short}")
 }
 
+pub fn keep_volume(pool: &str, principal: &str, arch: &str, key: &str) -> String {
+    let digest = Sha256::digest(format!("{pool}\0{principal}\0{arch}\0{key}"));
+    let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("devq-keep-{}-{short}", owner_slug(pool, principal))
+}
+
 pub fn plan(
     pool: &str,
     principal: &str,
