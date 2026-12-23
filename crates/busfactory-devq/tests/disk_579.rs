@@ -245,6 +245,7 @@ fn a_profile_or_a_flag_carries_the_disk_and_the_pool_can_cap_it() {
             caches: Vec::new(),
             gpus: 0,
         retries: 0,
+        disk_use: Default::default(),
         },
     );
     config.images.insert(

@@ -43,6 +43,21 @@ pub struct DevqConfig {
     #[serde(skip)]
     pub chosen: Option<String>,
     pub nodes: BTreeMap<String, Node>,
+    pub disk_groups: BTreeMap<String, DiskGroup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiskGroup {
+    pub disk_slots: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiskUse {
+    #[default]
+    Heavy,
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +101,8 @@ pub struct Node {
     pub disk: Option<String>,
     pub gpus: u32,
     pub work_volume: Option<BTreeMap<String, String>>,
+    pub disk_slots: Option<u32>,
+    pub disk_group: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -338,6 +355,7 @@ pub struct Limits {
     /// How long one artifact upload from a runner may take, start to end.
     pub artifact_upload_timeout_seconds: u64,
     pub report_retry_seconds: u64,
+    pub report_settle_seconds: u64,
     pub report_grace_seconds: u64,
     pub max_disk: Option<String>,
     pub disk_floor_percent: u8,
@@ -365,6 +383,7 @@ impl Default for Limits {
             retention_days: 7,
             artifact_upload_timeout_seconds: 900,
             report_retry_seconds: 1800,
+            report_settle_seconds: 120,
             report_grace_seconds: 21_600,
             max_disk: None,
             disk_floor_percent: 10,
@@ -389,6 +408,8 @@ pub struct Profile {
     pub image: Option<String>,
     #[serde(default)]
     pub disk: Option<String>,
+    #[serde(default)]
+    pub disk_use: DiskUse,
     #[serde(default)]
     pub caches: Vec<String>,
     #[serde(default)]
@@ -779,6 +800,7 @@ impl DevqConfig {
             || self.limits.max_execution_timeout_seconds == 0
             || self.limits.max_concurrent_staging == 0
             || self.limits.artifact_upload_timeout_seconds == 0
+            || self.limits.report_settle_seconds == 0
         {
             return Err(invalid(
                 "limits: timeouts and max_concurrent_staging must be at least 1".into(),
@@ -896,6 +918,7 @@ impl DevqConfig {
                 execution_timeout_seconds: minutes * 60,
                 image: None,
                 disk: None,
+                disk_use: DiskUse::Heavy,
                 caches: Vec::new(),
                 requires: Vec::new(),
                 gpus: 0,
