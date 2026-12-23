@@ -38,3 +38,12 @@ fn the_gpu_guide_records_the_run_on_the_card_and_what_is_left() {
     assert!(text.contains("1.100.0"));
     assert!(!text.contains("None of this has been run on MARS"));
 }
+
+#[test]
+fn the_dockerfile_installs_the_libraries_the_nvidia_vulkan_driver_loads() {
+    let text = doc("docker/devq-gpu/Dockerfile");
+    let install = text.lines().find(|l| l.contains("apt-get install")).unwrap();
+    for package in ["libvulkan1", "vulkan-tools", "libegl1"] {
+        assert!(install.contains(package), "the driver refuses to start without {package}: {install}");
+    }
+}
