@@ -52,6 +52,45 @@ devq is for code you'd run on a build machine anyway. It isn't a sandbox for hos
 * Snapshots leave out ignored files and things that look like secrets. Patterns miss things, so don't keep secrets in a worktree.
 * Client tokens are per principal. Treat the state directory (journal, source snapshots, tokens, `runner.key`) as sensitive.
 
+## Doctor checks
+
+Every `busfactory doctor --devq` check has a stable id and prints its fix under the line. This table is generated from the same list the checks read their fix text from, and a test fails when the two differ, so when a check changes, the failing test prints the table to paste between the markers. `doctor --devq --fix <id>` runs only a fix that is reversible and touches no job (today `discovery`); each one it runs is recorded in the audit trail as `doctor_fix` (`busfactory --devq audit`). Anything that moves data or needs root is printed, never run.
+
+<!-- doctor-checks:begin -->
+| Symptom | Check | Fix |
+|---|---|---|
+| every devq command fails to find the coordinator or its token | `client` | busfactory --devq config set client.url <coordinator url>, and client.token_file <path> |
+| the coordinator does not answer | `coordinator` | busfactory --devq serve on the coordinator's host, or busfactory --devq config set client.url <url> if it moved |
+| the coordinator moved and clients still use the old address | `discovery` | busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url> |
+| jobs wait so long they time out in the queue | `queue` | busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds |
+| a job sits in submitted, starting or collecting | `stuck` | busfactory --devq cancel --force <job>, then busfactory --devq retry <job> |
+| a container is still running after its job was removed | `leftover` | ssh <worker> docker rm -f <container> |
+| the registry or guard service is down or failing | `pool-services` | docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack |
+| a node lists fewer cards than it should or a card probe fails | `gpu` | busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image |
+| a node left the pool and nobody removed it | `gone-nodes` | busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it |
+| a node in the expected list is not taking jobs | `expected-workers` | busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose |
+| a guard runs on a node that has lost its devq label | `label-drift` | busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose |
+| the coordinator's own node takes jobs | `control-eligible` | busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs |
+| a guard does not report load, so placement is blind | `no-load-report` | on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column |
+| jobs retry again and again, or the retry brake holds them | `automatic-retries` | busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back |
+| the coordinator restarted and nobody knows why | `restart-unexplained` | busfactory --devq audit --since 1h to see what started and stopped the coordinator |
+| the roster and pool.expected_workers disagree | `roster-config-diff` | make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name> |
+| a node is not taking jobs | `nodes` | busfactory --devq workers for the reason per node |
+| the coordinator's node is not a Swarm manager | `manager` | on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager |
+| a profile asks for more than any node has | `profiles` | edit [profiles.<name>] in the coordinator's config so each fits a node |
+| the client config lists images that differ from the pool's | `images-drift` | remove [images] from this config, the coordinator's list is used |
+| no image is approved | `images` | add [images.<alias>] to the coordinator's config |
+| an approved image is missing or does not fit any node | `image` | docker pull the image into the registry on the manager, or label a node of the image's arch |
+| a profile names an image the pool does not approve | `profile` | set the profile's image to one the pool approves, or approve it in the coordinator's config |
+| journal writes are slow and every handler lags | `journal-slow` | busfactory --devq disk-probe, then busfactory --devq state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer) |
+| job output and snapshots share the journal's slow volume | `blob-on-journal` | busfactory --devq state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart |
+| reconcile passes keep running past limits.pass_budget_ms | `pass-over-budget` | busfactory --devq queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --devq, journal-slow) |
+| a cancelled job stays cancel_requested because the node never confirms the stop | `stop-unconfirmed` | busfactory --devq workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory --devq cancel --force <job> |
+| Docker's data root sits on a network mount and jobs crawl | `docker-root-network` | set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first |
+| timeouts are shorter than the durations the journal holds | `timeouts` | busfactory --devq tune, then set the timeouts it names |
+| the last backup or restore drill is overdue | `backup` | busfactory --devq backup-status, then busfactory --devq backup-drill <dir> |
+<!-- doctor-checks:end -->
+
 ## Node maintenance
 
 ```sh
