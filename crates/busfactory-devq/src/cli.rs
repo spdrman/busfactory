@@ -125,6 +125,8 @@ pub enum Action {
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "A node's guard service", subcommand)]
+    Guard(GuardAction),
     #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
     Audit {
         #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
@@ -215,6 +217,16 @@ pub enum Action {
         gpu_image: Option<String>,
         #[arg(long, value_name = "N", default_value_t = 1, help = "How many cards the node should list")]
         gpu_expect: u32,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum GuardAction {
+    #[command(about = "Update a node's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
+    Update {
+        node: String,
+        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
+        image: Option<String>,
     },
 }
 
