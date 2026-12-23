@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, Pool, Reloaded, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -97,6 +97,7 @@ pub struct Coordinator {
     gpu_reports: Mutex<HashMap<String, (GpuProbe, u64)>>,
     warned: Mutex<HashMap<String, String>>,
     cooling: Mutex<HashMap<String, u64>>,
+    disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     readers: store::Readers,
@@ -397,6 +398,7 @@ impl Coordinator {
             gpu_reports: Mutex::default(),
             warned: Mutex::default(),
             cooling: Mutex::new(cooling),
+            disk_placed: Mutex::default(),
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
@@ -1761,16 +1763,20 @@ impl Coordinator {
             HashMap::new()
         });
         let reports = lock(&self.gpu_reports).clone();
+        let heavy_used = self.heavy_in_use(&self.placed(), &workers);
         let loads = lock(&self.loads);
         for worker in &mut workers {
             let fresh = loads
                 .get(&worker.id)
                 .filter(|(_, at)| now.saturating_sub(*at) <= LOAD_TTL_MS);
             worker.load = fresh.map(|(load, _)| *load);
-            worker.held_back = worker
-                .load
-                .as_ref()
-                .and_then(|load| self.config().pool.holds_back(load));
+            worker.held_back = self.pressure_held(worker.load.as_ref()).or_else(|| {
+                let (key, slots, group) = self.disk_seat(worker);
+                let used = heavy_used.get(&key).copied().unwrap_or(0);
+                slots.filter(|slots| used >= *slots).map(|slots| {
+                    disk_wait_words(&worker.hostname, used, slots, group.as_deref(), worker.load.map(|l| l.io_pct))
+                })
+            });
             let config = self.config();
             let declared = config
                 .nodes
@@ -1806,6 +1812,58 @@ impl Coordinator {
 
     pub fn report_gpu(&self, node: &str, probe: GpuProbe) {
         lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
+    }
+
+    fn pressure_held(&self, load: Option<&NodeLoad>) -> Option<String> {
+        load.and_then(|load| self.config().pool.holds_back(load))
+            .map(|why| {
+                if why.starts_with("io ") {
+                    format!("waits for disk ({why})")
+                } else {
+                    why
+                }
+            })
+    }
+
+    fn disk_seat(&self, worker: &WorkerInfo) -> (String, Option<u32>, Option<String>) {
+        let config = self.config();
+        let declared = config
+            .nodes
+            .get(&worker.hostname)
+            .or_else(|| config.nodes.get(&worker.id));
+        match declared.and_then(|n| n.disk_group.clone()) {
+            Some(group) => {
+                let slots = config.disk_groups.get(&group).map(|g| g.disk_slots);
+                (format!("group {group}"), slots, Some(group))
+            }
+            None => (worker.id.clone(), declared.and_then(|n| n.disk_slots), None),
+        }
+    }
+
+    fn is_heavy(&self, job: &JobStatus) -> bool {
+        job.request
+            .profile
+            .as_deref()
+            .and_then(|name| self.config().profile(name).ok())
+            .is_none_or(|profile| profile.disk_use == DiskUse::Heavy)
+    }
+
+    fn heavy_in_use(&self, placed: &[Record], workers: &[WorkerInfo]) -> HashMap<String, u32> {
+        let mut used = HashMap::new();
+        for Record { job, .. } in placed {
+            let Some(worker) = job
+                .attempt
+                .worker_id
+                .as_deref()
+                .and_then(|id| workers.iter().find(|w| w.id == id))
+            else {
+                continue;
+            };
+            if self.is_heavy(job) {
+                *used.entry(self.disk_seat(worker).0).or_insert(0) += 1;
+            }
+        }
+        used
     }
 
     fn gpus_held(&self) -> Result<HashMap<String, u32>, DevqError> {
@@ -2670,6 +2728,33 @@ impl Coordinator {
             return self.collect(job, &name, Some(&seen)).await;
         }
 
+        if command_ended
+            && !finished
+            && matches!(state, JobState::Starting | JobState::Running | JobState::Collecting)
+        {
+            if state != JobState::Collecting {
+                let change = Change {
+                    reason: Some("the command ended; waiting for its container to stop"),
+                    ..Change::default()
+                };
+                if self.advance(&lock(&self.db), attempt, JobState::Collecting, change)? {
+                    self.touch(job.id);
+                    return Ok(());
+                }
+            } else {
+                let noticed = store::entered_ms(
+                    &*self.readers.get()?,
+                    &attempt.to_string(),
+                    JobState::Collecting,
+                )?;
+                let settle = self.config().limits.report_settle_seconds.saturating_mul(1000);
+                if noticed.is_some_and(|at| self.clock.now_ms().saturating_sub(at) < settle) {
+                    return Ok(());
+                }
+                return self.collect(job, &name, Some(&seen)).await;
+            }
+        }
+
         if !finished {
             let started = job.attempt.started_at_ms;
             let grace = self.runner_grace_seconds();
@@ -2863,8 +2948,21 @@ impl Coordinator {
             self.drop_unlisted_blobs(&id)?;
         }
         self.touch(job.id);
-        self.remove(name).await.map_err(backend_error)?;
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
+        if let Err(e) = self.remove(name).await {
+            if let Some(worker) = &worker {
+                let worker = lock(&self.seen_workers)
+                    .iter()
+                    .find(|w| &w.id == worker)
+                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
+                let reason = format!(
+                    "the container did not stop; check worker {worker} for a leftover container of {name}"
+                );
+                store::note_leftover(&lock(&self.db), &id, &reason)?;
+                self.touch(job.id);
+            }
+            return Err(backend_error(e));
+        }
         self.clean_after(name, attempt, worker.as_deref()).await;
         Ok(())
     }
@@ -2929,7 +3027,12 @@ impl Coordinator {
             disk_free: Option<u64>,
             load: Option<NodeLoad>,
             barrier: Option<(u64, ResourceRequest)>,
+            disk_key: String,
+            disk_slots: Option<u32>,
+            disk_group: Option<String>,
+            awaiting_reading: bool,
         }
+        const DISK_SETTLE_MS: u64 = 10_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
             nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
             memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
@@ -2984,15 +3087,19 @@ impl Coordinator {
             .iter()
             .filter(|w| w.eligible)
             .filter_map(|w| {
-                w.held_back
-                    .as_ref()
-                    .map(|why| format!("{} {why}", w.hostname))
+                self.pressure_held(w.load.as_ref()).map(|why| match why.strip_prefix("waits for disk") {
+                    Some(rest) => format!("waits for disk on {}{rest}", w.hostname),
+                    None => format!("{} {why}", w.hostname),
+                })
             })
             .collect();
+        let mut heavy_used = self.heavy_in_use(&placed, workers);
         let mut nodes: Vec<Node> = workers
             .iter()
             .filter(|w| {
-                w.eligible && w.availability == Availability::Ready && w.held_back.is_none()
+                w.eligible
+                    && w.availability == Availability::Ready
+                    && self.pressure_held(w.load.as_ref()).is_none()
             })
             .filter(|w| {
                 lock(&self.cooling)
@@ -3019,7 +3126,18 @@ impl Coordinator {
                         plus(sum, job.request.reservation())
                     });
                 let outside = minus(w.reserved.unwrap_or_default(), seen_by_swarm);
+                let (disk_key, disk_slots, disk_group) = self.disk_seat(w);
+                let awaiting_reading = w.load.is_some()
+                    && lock(&self.disk_placed).get(&w.id).is_some_and(|placed_at| {
+                        lock(&self.loads)
+                            .get(&w.id)
+                            .is_some_and(|(_, at)| *at <= placed_at.saturating_add(DISK_SETTLE_MS))
+                    });
                 Node {
+                    disk_key,
+                    disk_slots,
+                    disk_group,
+                    awaiting_reading,
                     id: w.id.clone(),
                     name: w.hostname.clone(),
                     labels: w.labels.clone(),
@@ -3104,6 +3222,27 @@ impl Coordinator {
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
+            let heavy = self.is_heavy(&job);
+            let disk_wait = |n: &Node| -> Option<String> {
+                if !heavy {
+                    return None;
+                }
+                let used = heavy_used.get(&n.disk_key).copied().unwrap_or(0);
+                match n.disk_slots {
+                    Some(slots) if used >= slots => Some(disk_wait_words(
+                        &n.name,
+                        used,
+                        slots,
+                        n.disk_group.as_deref(),
+                        n.load.map(|l| l.io_pct),
+                    )),
+                    _ if n.awaiting_reading => Some(format!(
+                        "waits for disk on {} (no load reading since its last heavy job started)",
+                        n.name
+                    )),
+                    _ => None,
+                }
+            };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
                     store::cache_holder(&lock(&self.db), &principal, arch, &key)?
@@ -3118,6 +3257,7 @@ impl Coordinator {
                 .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| disk_short(n).is_none())
+                .filter(|(_, n)| disk_wait(n).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3178,6 +3318,9 @@ impl Coordinator {
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a worker");
                 for n in nodes.iter().filter(|n| n.platform == platform) {
+                    if let Some(wait) = disk_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
                     let missing: Vec<&str> = requires
                         .iter()
                         .filter(|r| !n.labels.contains(r))
@@ -3230,6 +3373,11 @@ impl Coordinator {
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
+            if heavy {
+                *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
+                node.awaiting_reading = node.load.is_some();
+                lock(&self.disk_placed).insert(node.id.clone(), now);
+            }
             if let Some((shadow, spare)) = &mut node.barrier {
                 if ends_at > *shadow {
                     *spare = minus(*spare, want);
@@ -3451,6 +3599,24 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
         JobState::Failed
     };
     (state, outcome)
+}
+
+fn disk_wait_words(
+    node: &str,
+    used: u32,
+    slots: u32,
+    group: Option<&str>,
+    io_pct: Option<u32>,
+) -> String {
+    let mut words = format!("waits for disk on {node} ({used}/{slots} heavy");
+    if let Some(group) = group {
+        words.push_str(&format!(", disk group {group}"));
+    }
+    if let Some(io) = io_pct {
+        words.push_str(&format!(", io pressure {io}%"));
+    }
+    words.push(')');
+    words
 }
 
 fn backend_error(e: BackendError) -> DevqError {

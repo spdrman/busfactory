@@ -144,6 +144,10 @@ async fn the_node_that_holds_the_volume_wins_over_a_better_scored_one_697() {
     pool.coordinator.report_load("big", load(25));
     pool.coordinator.report_load("calm", load(0));
     let unkeyed = pool.submit("plain", 1, json!({}));
+    pool.tick().await;
+    pool.clock.advance(30_000);
+    pool.coordinator.report_load("big", load(25));
+    pool.coordinator.report_load("calm", load(0));
     let again = pool.keyed("again", "feature-x");
     let other_key = pool.keyed("other", "feature-y");
     pool.tick().await;

@@ -35,7 +35,7 @@ async fn a_node_under_io_pressure_gets_no_new_job_and_says_why() {
     let reason = rig.status(job).reason.unwrap_or_default();
     assert!(reason.contains("held back"), "{reason}");
     let workers = rig.coordinator.workers().await.workers;
-    assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
+    assert_eq!(workers[0].held_back.as_deref(), Some("waits for disk (io pressure 52%)"));
     assert_eq!(workers[0].load, Some(BUSY));
 }
 
@@ -81,7 +81,7 @@ async fn a_probe_reports_its_nodes_load_over_http() {
     rig.client().report_load("w1", &BUSY, None).await.unwrap();
     rig.tick().await;
     let workers = rig.coordinator.workers().await.workers;
-    assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
+    assert_eq!(workers[0].held_back.as_deref(), Some("waits for disk (io pressure 52%)"));
 }
 
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn a_probe_reads_proc_and_reports_once() {
     rig.tick().await;
     assert_eq!(code, 0);
     let workers = rig.coordinator.workers().await.workers;
-    assert_eq!(workers[0].held_back.as_deref(), Some("io pressure 52%"));
+    assert_eq!(workers[0].held_back.as_deref(), Some("waits for disk (io pressure 52%)"));
     assert_eq!(workers[0].load.map(|l| l.load1_x100), Some(4900));
 }
 
