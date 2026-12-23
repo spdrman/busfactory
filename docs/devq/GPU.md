@@ -64,7 +64,16 @@ The alias then pointed at `devq-gpu@sha256:38b6d8197c3890e47b7e3f915f4db4debce2d
 * `issue_2179_atlas_charge` (job 01a2a197-1c13-7586-88f6-7f334b65111e) fails with `no wgpu adapter`, and `render_issue_691_fidelity` (job 01a2a197-3191-7732-84ac-30bfd837585e) fails with `NoSuitableAdapterFound`.
 * The driver libraries are mounted, the device nodes are there and readable, the ICD manifest is the runtime's, and `ldd` of the driver library resolves everything. The driver stops before it opens `/dev/nvidiactl`.
 
-The first image (`devq-gpu@sha256:705463c7...`) ran the same commands green the day before, so something that changed between the two is the cause: the base image, the runner, or the host. I have not found which.
+The cause was a missing package, not the base image or the runner. The NVIDIA Vulkan driver loads `libEGL.so.1` while it starts, and the repo Dockerfile did not install `libegl1` (the first image had it, because it was built on MARS from a copy of the Dockerfile that had it added after the same failure showed up there; see `MARS-GPU-REPORT.md` on the dev shell). Without it the driver answers `ERROR_INCOMPATIBLE_DRIVER` before it touches a device. The Dockerfile now installs `libegl1`, and `gpu_image_docs_659` checks it.
+
+### The fixed image, 2026-12-23
+
+`devq-gpu:3`, built on `devq-rust:2` on the NAS and pushed as `devq-gpu@sha256:dd2881207fea563a68c80824bae4aa372b5780bb0d5a90e384dbc9df3fd67f5b`, run through a temporary alias `gpu-next`:
+
+* `vulkaninfo --summary` (job 01a2a1e0-d03a-72b9-a13e-3ef8391e23ca): `deviceName = NVIDIA GeForce RTX 4060`, `driverName = NVIDIA`.
+* wgpu enumeration (job 01a2a1e0-e3c3-71e6-947c-9d1b58b63730): `ADAPTER name="NVIDIA GeForce RTX 4060" backend=Vulkan type=DiscreteGpu driver="NVIDIA"`.
+* `issue_2179_atlas_charge` (job 01a2a1e0-f87f-7778-8a20-536df6eaff10): 1 passed.
+* `render_issue_691_fidelity` (job 01a2a1e1-0c14-7406-b8cc-9c67a04ef340): the same 12.00% and 9.81% top band as on the first image, so the limit failure below is independent of the image.
 
 ### What `render_issue_691_fidelity` compares
 
