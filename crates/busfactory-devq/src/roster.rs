@@ -250,5 +250,14 @@ mod tests {
         assert!(added[0].contains("NAS"), "{added:?}");
     }
 
-
+    #[test]
+    fn a_role_change_that_cannot_be_audited_leaves_the_roster_as_it_was() {
+        let (_dir, db) = journal();
+        seed(&db, 1_000, &strings(&["HIGARA"]), &[]).unwrap();
+        db.execute("DROP TABLE audit", []).unwrap();
+        let change = RoleChange { role: Role::Control, why: "registry".into() };
+        assert!(set_role(&db, 2_000, "HIGARA", &change, "rom").is_err());
+        let members = all(&db).unwrap();
+        assert_eq!((members[0].role, members[0].standing), (None, Standing::In));
+    }
 }

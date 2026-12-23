@@ -49,6 +49,7 @@ struct Scripted {
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
     roles: Mutex<Vec<(String, Role)>>,
+    workers_fail: Mutex<bool>,
 }
 
 #[async_trait]
@@ -57,6 +58,10 @@ impl Backend for Scripted {
         self.inner.health().await
     }
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
+        tokio::task::yield_now().await;
+        if *self.workers_fail.lock().unwrap() {
+            return Err(BackendError::new(busfactory_devq_core::backend::BackendErrorKind::Unavailable, "the manager cannot be asked"));
+        }
         Ok(self.workers.lock().unwrap().clone())
     }
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
@@ -140,6 +145,7 @@ fn rig(expected: &[&str], grace_s: u64, workers: Vec<WorkerInfo>) -> Rig {
         restored: Mutex::default(),
         dropped: Mutex::default(),
         roles: Mutex::default(),
+        workers_fail: Mutex::default(),
     });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -249,6 +255,7 @@ async fn with_restore_off_a_drift_is_reported_but_never_applied() {
         restored: Mutex::default(),
         dropped: Mutex::default(),
         roles: Mutex::default(),
+        workers_fail: Mutex::default(),
     });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
@@ -406,4 +413,31 @@ async fn the_swarm_is_told_the_roles_on_the_next_pass() {
     rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Control)).await.unwrap();
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(*rig.backend.roles.lock().unwrap(), [("HIGARA".to_owned(), Role::Control)]);
+}
+
+#[tokio::test]
+async fn two_role_changes_at_once_both_land_in_the_running_config() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[]), worker("HIGARA", &[])]);
+    let (who, worker_role, control_role) = (operator(), role_change(Role::Worker), role_change(Role::Control));
+    let (first, second) = tokio::join!(
+        rig.coordinator.set_role(&who, "HIGARA", &worker_role),
+        rig.coordinator.set_role(&who, "MARS", &control_role),
+    );
+    first.unwrap();
+    second.unwrap();
+    let config = rig.coordinator.config();
+    let roles: Vec<(String, Role)> = config.node_roles().collect();
+    assert!(roles.contains(&("HIGARA".to_owned(), Role::Worker)), "{roles:?}");
+    assert!(roles.contains(&("MARS".to_owned(), Role::Control)), "{roles:?}");
+}
+
+#[tokio::test]
+async fn a_worker_role_is_refused_when_the_manager_cannot_say_which_node_runs_the_coordinator() {
+    let rig = rig(&["MARS"], GRACE_S, vec![worker("MARS", &[])]);
+    *rig.backend.workers_fail.lock().unwrap() = true;
+    let refused = rig.coordinator.set_role(&operator(), "HIGARA", &role_change(Role::Worker)).await.unwrap_err();
+    assert!(refused.message.contains("manager"), "{}", refused.message);
+    assert_eq!(role_of(&rig, "HIGARA"), None);
+    let config = rig.coordinator.config();
+    assert!(config.node_roles().next().is_none());
 }
