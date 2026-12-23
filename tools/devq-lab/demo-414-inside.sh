@@ -48,7 +48,11 @@ wait_count() { # state at-least
 step "serve and doctor"
 serve
 for _ in $(seq 60); do op workers --json | grep -q '"backend_healthy":true' && break; sleep 0.5; done
-$bf --config op.toml doctor --devq || fail "doctor found a problem"
+doctor_rc=0
+doctor_out=$($bf --config op.toml doctor --devq 2>&1) || doctor_rc=$?
+echo "$doctor_out"
+if echo "$doctor_out" | grep '^FAIL' | grep -qv 'load report'; then fail "doctor found a problem"; fi
+if [ "$doctor_rc" -ne 0 ] && ! echo "$doctor_out" | grep -q '^FAIL'; then fail "doctor exited $doctor_rc without a failed check"; fi
 op workers
 
 step "two clients submit eight 2 CPU jobs into 6 CPUs"

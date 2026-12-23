@@ -1274,7 +1274,6 @@ impl Backend for SwarmBackend {
                                 named_resource_spec: None,
                             }]
                         }),
-                        ..Default::default()
                     }),
                     // Without this a job gets as much swap again as its memory limit.
                     swap_bytes: Some(0),

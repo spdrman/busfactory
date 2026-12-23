@@ -170,7 +170,7 @@ pub async fn join(shell: &dyn HostShell, spec: &JoinSpec) -> Result<Vec<String>,
     let guard_command = match &spec.guard_image {
         Some(image) => format!(
             "{} || docker service create --name {guard} --label devq.guard=true --constraint node.hostname=={name} {reservation} --env NODE_ID={{{{.Node.ID}}}} --env DEVQ_CONFIG=/etc/devq/config.toml --secret source=devq-guard-token,target=devq-guard-token --config source=devq-guard-config,target=/etc/devq/config.toml --config source=devq-ca,target=/etc/devq/ca.pem {image} sh -c 'busfactory --devq probe --node \"$NODE_ID\"'",
-            crate::guard::update_command(&guard, &reservation, image, true)
+            crate::guard::update_command(&guard, &reservation, image, true, None)
         ),
         None => format!(
             "docker service update {reservation} {guard} >/dev/null 2>&1 || docker service create --name {guard} --label devq.guard=true --constraint node.hostname=={name} {reservation} {} sleep infinity",

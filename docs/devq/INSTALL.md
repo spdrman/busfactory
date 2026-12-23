@@ -37,7 +37,7 @@ docker service create --name devq-guard-<node> --label devq.guard=true \
   alpine:3.20 sleep infinity
 ```
 
-A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its node and `doctor --devq` warns about it. To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the node again: it updates the guard to run `busfactory --devq probe --node "$NODE_ID"`.
+A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its node and `doctor --devq` fails for an eligible node that has no fresh load report (setup and connect do not count that one, so a pool with the placeholder guard still sets up and connects). To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the node again: it updates the guard to run `busfactory --devq probe --node "$NODE_ID"`.
 
 The guard reports with a token that can post a node's load and do nothing else. A coordinator that made its own token file writes it to `<server.state_dir>/guard.token`. For a token file you wrote yourself, add an entry with `"load_only": true` (a token of at least 16 characters):
 
@@ -81,6 +81,8 @@ To move a node's running guard onto the image without a coordinator restart or a
 ```sh
 busfactory --devq guard update <node>
 ```
+
+For a node with a card, add `--gpu-image <image with nvidia-smi on the node> --gpu-expect <n>` and the guard also runs the card probe from GPU.md on each report. That gives the guard root and the engine socket (`/var/run/docker.sock`), which it uses through the Docker API to start the throw-away `nvidia-smi -L` container, so give it only to a node you already trust with that, and never to a guard on a manager node: the socket there is control of the whole swarm. `join` for the node again makes the guard without them, so repeat the update after a join. Run by hand, `doctor --devq` fails for an eligible node that sent no load report in the last minute, and names this command.
 ## An image
 
 Push it to your registry and take the digest:

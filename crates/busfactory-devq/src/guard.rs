@@ -11,11 +11,20 @@ pub fn digest_pinned(image: &str) -> bool {
         .is_some_and(|(repository, digest)| !repository.is_empty() && digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool) -> String {
+pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool, gpu: Option<(&str, u32)>) -> String {
+    let (cards, socket) = gpu.map_or_else(
+        || (String::new(), String::new()),
+        |(gpu_image, expect)| {
+            (
+                format!(" --gpu-image {gpu_image} --gpu-expect {expect}"),
+                "--user 0 --mount-add type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock ".to_owned(),
+            )
+        },
+    );
     let reservation = if reservation.is_empty() { String::new() } else { format!("{reservation} ") };
     let silence = if quiet { " >/dev/null 2>&1" } else { "" };
     format!(
-        "docker service update --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update {reservation}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
+        "docker service update --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update {reservation}{socket}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
     )
 }
 
@@ -48,14 +57,17 @@ pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, singl
     Ok(image)
 }
 
-pub fn update_node(node: &str, image: &str) -> Result<String, String> {
+pub fn update_node(node: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<String, String> {
     plain("node", node, "")?;
     plain("guard image", image, "/:@")?;
+    if let Some((gpu_image, _)) = gpu {
+        plain("gpu image", gpu_image, "/:@")?;
+    }
     let present = [("secret", "devq-guard-token"), ("config", "devq-guard-config"), ("config", "devq-ca")]
         .iter()
         .map(|(kind, name)| {
             format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run devq-setup with a guard image first, or make it as docs/devq/INSTALL.md says' >&2; exit 1; }}; ")
         })
         .collect::<String>();
-    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false)))
+    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false, gpu)))
 }

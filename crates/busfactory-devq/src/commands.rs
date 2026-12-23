@@ -168,7 +168,7 @@ fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_
     }
 }
 
-fn guard_update(node: &str, flag: Option<&str>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
     let path = discover(config_path);
     let done = DevqConfig::load(path.as_deref()).and_then(|config| {
         let invalid = |message: String| DevqError::new(ErrorCode::InvalidArgument, message);
@@ -201,7 +201,7 @@ fn guard_update(node: &str, flag: Option<&str>, config_path: Option<&Path>, coor
         let empty = BTreeMap::new();
         let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
         let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
-        let command = crate::guard::update_node(node, &image).map_err(invalid)?;
+        let command = crate::guard::update_node(node, &image, gpu).map_err(invalid)?;
         let status = std::process::Command::new("sh")
             .args(["-c", &command])
             .status()
@@ -248,8 +248,8 @@ fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, 
 }
 
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
-    if let Action::Guard(crate::cli::GuardAction::Update { node, image }) = &action {
-        return guard_update(node, image.as_deref(), config, coordinator, json);
+    if let Action::Guard(crate::cli::GuardAction::Update { node, image, gpu_image, gpu_expect }) = &action {
+        return guard_update(node, image.as_deref(), gpu_image.as_deref().map(|g| (g, *gpu_expect)), config, coordinator, json);
     }
     if let Action::Node(node) = &action {
         use crate::cli::NodeAction;
@@ -775,40 +775,53 @@ pub async fn probe(
     once: bool,
     cards: Option<(&dyn crate::gpu_probe::CardQuery, u32)>,
 ) -> Result<u8, DevqError> {
+    let mut pending = None;
+    let mut timed_out_before = false;
     loop {
-        match read_load(proc_root) {
-            Some(load) => {
-                let gpu = match cards {
-                    Some((query, expected)) => {
-                        Some(GpuProbe::from_query(query.list().await, expected))
-                    }
-                    None => None,
-                };
-                if let Err(e) = client.report_load(node, &load, gpu).await {
-                    if once {
-                        return Err(e);
-                    }
-                    eprintln!("devq probe: {}", plain(&e.message));
-                }
-            }
-            None if once => {
+        let Some(load) = read_load(proc_root) else {
+            if once {
                 return Err(DevqError::new(
                     ErrorCode::Internal,
-                    format!(
-                        "cannot read pressure and load under {}",
-                        proc_root.display()
-                    ),
-                ))
+                    format!("cannot read pressure and load under {}", proc_root.display()),
+                ));
             }
-            None => eprintln!(
-                "devq probe: cannot read pressure and load under {}",
-                proc_root.display()
-            ),
+            eprintln!("devq probe: cannot read pressure and load under {}", proc_root.display());
+            tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+            continue;
+        };
+        if pending.is_none() {
+            pending = cards.map(|(query, _)| query.list());
         }
+        let expected = cards.map_or(0, |(_, expected)| expected);
         if once {
-            return Ok(0);
+            let gpu = match pending.take() {
+                Some(query) => Some(GpuProbe::from_query(query.await, expected)),
+                None => None,
+            };
+            return client.report_load(node, &load, gpu).await.map(|()| 0);
         }
-        tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
+        if let Err(e) = client.report_load(node, &load, None).await {
+            eprintln!("devq probe: {}", plain(&e.message));
+        }
+        let wake = tokio::time::sleep(Duration::from_secs(interval.max(1)));
+        tokio::pin!(wake);
+        loop {
+            tokio::select! {
+                () = &mut wake => break,
+                answer = async { pending.as_mut().expect("guarded").await }, if pending.is_some() => {
+                    pending = None;
+                    let timed_out = answer.as_ref().is_err_and(|e| crate::gpu_probe::is_timeout(e));
+                    let hold = timed_out && !timed_out_before;
+                    timed_out_before = timed_out;
+                    let gpu = GpuProbe::from_query(answer, expected);
+                    if let (false, Some(load)) = (hold, read_load(proc_root)) {
+                        if let Err(e) = client.report_load(node, &load, Some(gpu)).await {
+                            eprintln!("devq probe: {}", plain(&e.message));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
