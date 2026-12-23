@@ -281,6 +281,7 @@ fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64)
         cache_key: None,
         pr: None,
         repo: None,
+        cache_reset: false,
         reserve_memory_bytes: None,
     }
 }

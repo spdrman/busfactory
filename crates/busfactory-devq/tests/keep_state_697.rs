@@ -46,7 +46,7 @@ async fn ends_failing_with_a_report(rig: &Rig, a: &Attempt, code: i32) {
 
 async fn ends_forced(rig: &Rig, id: &str) -> JobState {
     let a = rig.start(keyed(id, json!({}))).await;
-    rig.clock.advance(601_000);
+    rig.clock.advance(2_500_000);
     rig.tick().await;
     rig.tick().await;
     rig.state(a.job)
@@ -129,7 +129,7 @@ async fn a_dirty_key_hands_its_strikes_to_the_next_runner_and_a_clean_end_clears
     let second = rig.start(keyed("two", json!({}))).await;
     assert_eq!(second.spec.env["DEVQ_KEEP_DIRTY"], "1");
     assert_eq!(second.spec.env["DEVQ_KEEP_STRIKES"], "1");
-    rig.clock.advance(601_000);
+    rig.clock.advance(2_500_000);
     rig.tick().await;
     rig.tick().await;
     let third = rig.start(keyed("three", json!({}))).await;
@@ -151,6 +151,7 @@ async fn a_cache_reset_reaches_the_runner_and_needs_a_key_697() {
     let rig = keyed_rig().await;
     let a = rig.start(keyed("one", json!({"cache_reset": true}))).await;
     assert_eq!(a.spec.env["DEVQ_KEEP_RESET"], "1");
+    ends_failing_with_a_report(&rig, &a, 0).await;
     let plain = rig.start(keyed("two", json!({}))).await;
     assert!(!plain.spec.env.contains_key("DEVQ_KEEP_RESET"));
     let mut body = serde_json::to_value(request("three", &[])).unwrap();

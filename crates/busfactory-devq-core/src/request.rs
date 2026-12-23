@@ -130,6 +130,8 @@ pub struct JobRequest {
     pub pr: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_reset: bool,
 }
 
 pub fn is_zero(n: &u32) -> bool {
@@ -196,6 +198,9 @@ impl JobRequest {
                     self.cache_key
                 ));
             }
+        }
+        if self.cache_reset && self.cache_key.is_none() {
+            return invalid("a cache reset needs a cache key".into());
         }
         if let Some(repo) = &self.repo {
             let slug = |s: &str| {

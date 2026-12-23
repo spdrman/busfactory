@@ -217,6 +217,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
                 message: None,
                 collection_error: None,
                 cache: None,
+                keep: None,
             },
         )
         .unwrap();

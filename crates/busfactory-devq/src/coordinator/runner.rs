@@ -346,6 +346,15 @@ impl Coordinator {
             ],
         )
         .map_err(internal)?;
+        if let (Some(keep), Some(key)) = (report.keep, &job.request.cache_key) {
+            store::note_generation(
+                &tx,
+                &job.principal,
+                job.request.platform.arch.as_str(),
+                key,
+                keep.generation,
+            )?;
+        }
         tx.commit().map_err(internal)?;
         drop(db);
         self.touch(job.id);

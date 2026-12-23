@@ -177,6 +177,23 @@ pub struct FinalReport {
     pub collection_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<crate::cache::CacheReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<KeepReport>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepStart {
+    Cold,
+    Warm,
+    Repaired,
+    Wiped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KeepReport {
+    pub start: KeepStart,
+    pub generation: u32,
 }
 
 /// Whether a file, named relative to the job's working directory with `/`, matches an artifact
