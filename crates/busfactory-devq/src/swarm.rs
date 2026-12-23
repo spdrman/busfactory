@@ -1018,7 +1018,14 @@ impl SwarmBackend {
             let mut chunks = Vec::new();
             let mut left = max_bytes as usize;
             while let Some(item) = stream.next().await {
-                let (kind, bytes) = match item.map_err(unavailable("read logs"))? {
+                let item = match item {
+                    Err(e) if e.to_string().contains("invalid multiplexed frame header: [3,") => {
+                        tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
+                        break;
+                    }
+                    item => item.map_err(unavailable("read logs"))?,
+                };
+                let (kind, bytes) = match item {
                     bollard::container::LogOutput::StdErr { message } => {
                         (LogStream::Stderr, message)
                     }

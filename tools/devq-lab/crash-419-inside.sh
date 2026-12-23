@@ -31,7 +31,6 @@ token_file = "/tmp/op.token"
 [limits]
 start_timeout_seconds = 40
 prepull_images = false
-cancel_confirm_seconds = 180
 [images.rust]
 reference = "$JOB_IMAGE"
 platform = { arch = "${LAB_ARCH:-amd64}" }

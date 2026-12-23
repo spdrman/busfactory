@@ -374,7 +374,7 @@ impl Default for Limits {
             max_log_per_job: "32MiB".into(),
             max_artifacts_per_job: "1GiB".into(),
             queue_timeout_seconds: 14_400,
-            cancel_confirm_seconds: 120,
+            cancel_confirm_seconds: 180,
             start_timeout_seconds: 600,
             prepull_images: true,
             max_execution_timeout_seconds: 86_400,

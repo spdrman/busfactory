@@ -911,17 +911,32 @@ impl Coordinator {
         let mut requeued = false;
         for (stop, outcome) in observed.stopped {
             let attempt = stop.job.attempt.id;
+            let now: String = tx
+                .query_row("SELECT state FROM attempts WHERE id = ?1", [attempt.to_string()], |r| r.get(0))
+                .map_err(internal)?;
+            let cancel_asked = now == JobState::CancelRequested.as_str();
+            let requeue = stop.intent == "requeue" && !cancel_asked;
+            let (state, reason, outcome) = if stop.intent == "requeue" && cancel_asked {
+                let message = "cancelled on request";
+                (JobState::Cancelled, message, ended(OutcomeKind::Cancelled, None, message))
+            } else {
+                (stop.state, stop.reason.as_str(), outcome)
+            };
             let change = Change {
-                reason: Some(&stop.reason),
+                reason: Some(reason),
                 outcome: Some(outcome),
                 ..Change::default()
             };
-            if let Err(e) = self.advance(&tx, attempt, stop.state, change) {
-                tracing::warn!(%attempt, error = %e, "could not journal a stop");
-                continue;
+            match self.advance(&tx, attempt, state, change) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    tracing::warn!(%attempt, error = %e, "could not journal a stop");
+                    continue;
+                }
             }
             let next = stop.job.attempt.number + 1;
-            if stop.intent == "requeue" && next <= 3 {
+            if requeue && next <= 3 {
                 let created = self.insert_attempt(&tx, stop.job.id, next)?;
                 tx.execute(
                     "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
@@ -2463,7 +2478,7 @@ impl Coordinator {
         }
         {
             let mut db = lock(&self.db);
-            let tx = db.transaction().map_err(internal)?;
+            let mut tx = db.transaction().map_err(internal)?;
             for (stop, kept) in stops.iter().zip(&outputs) {
                 let id = stop.job.attempt.id.to_string();
                 store::keep_intent(&tx, &id, &stop.intent)?;
@@ -2471,8 +2486,12 @@ impl Coordinator {
                     store::set_cooling(&tx, worker, *until)?;
                 }
                 if let Some(kept) = kept {
-                    if let Err(e) = self.store_output(&tx, &id, kept) {
-                        tracing::warn!(service = %stop.name, error = %e, "stopping without its output");
+                    let output = tx.savepoint().map_err(internal)?;
+                    match self.store_output(&output, &id, kept) {
+                        Ok(()) => output.commit().map_err(internal)?,
+                        Err(e) => {
+                            tracing::warn!(service = %stop.name, error = %e, "stopping without its output")
+                        }
                     }
                 }
             }
