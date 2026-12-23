@@ -1,6 +1,6 @@
 # GPU workers
 
-A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. I haven't done this on a real machine yet, so every step below is the plan to follow and check, not something I've seen run.
+A job asks for cards with `--gpus N`, and a worker offers them as a Swarm node generic resource. The probe and its health gate have been run against the card on MARS (see "What is proven" at the end); the host setup steps below are the plan for a new machine.
 
 ## What devq expects
 
@@ -64,18 +64,29 @@ Jobs already running on the node are not touched.
 
 ## Proving the probe on MARS
 
-This is the run that has not been done yet, in the order to do it. The coordinator side (what a failed or short report does to placement, the operator-only endpoint, the doctor warning) is covered by tests; what is left needs the card.
+The order to follow:
 
-1. `busfactory --devq probe --node <id> --gpu-image 192.168.0.10:5000/devq-rust:1 --gpu-expect 1 --once`, then `busfactory --devq workers` shows `0/1` with no problem text.
+1. `busfactory --devq probe --node <id> --gpu-image <the gpu-amd64 reference> --gpu-expect 1 --once`, then `busfactory --devq workers` shows `0/1` with no problem text.
 2. Same with `--gpu-expect 2`: `workers` and `doctor` name the shortage, a `--gpus 1` job stays `queued` with `mars gpu probe failed: ...`, a CPU job still runs.
 3. Same with `--gpu-image` set to an image that is not on the node: the query fails, same result.
-4. Report with `--gpu-expect 1` again: the queued job goes.
-5. Paste the outputs below.
+4. Report with `--gpu-expect 1` again: the problem text goes and the job is no longer held for it.
 
-Running the probe from the guard service (today a plain `alpine` `sleep infinity` service) is not done: it needs the engine socket and the `busfactory` binary in that service, and I want to see it on MARS first.
+To run it from the guard so it reports on its own, `busfactory --devq guard update <node> --gpu-image <reference> --gpu-expect 1` (see INSTALL.md). The probe asks Docker through its API (no docker CLI in the guard image), so the guard needs root and `/var/run/docker.sock`. A card query that is slow no longer holds the load report back: the loop reports load every interval and sends the card answer on its own when it arrives. A query gets 120 seconds, and the container it made is removed even when it timed out.
 
 ## What is proven
 
-The parsing of the card list, the doctor warning for a failed or short card, the operator-only report over HTTP (a runner token is refused and nothing changes), the placement rules, the endpoint (operator only) and the log line are covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in. The `docker run --gpus all` call itself, and a real driver failing, have not been seen on a real card.
+On 2026-12-23, on the real pool (coordinator on HIGARA, card on MARS, an RTX 4060), with the guard image built from this branch (`192.168.0.10:5000/devq-guard@sha256:68486ba9...`) run as one-shot services on MARS with `--once` (the pool's guards are still the plain `alpine` ones, see below). Times are UTC.
+
+* 07:55 `--gpu-expect 1` with the gpu-amd64 image: `workers` shows `gpus 0/1`, no problem text, with the measured line next to it (`measured cpu 0% io 32% mem 6% load 11.01`).
+* 07:57 `--gpu-expect 2`: `gpus 0/1 (the card query listed 1 of 2 cards)`. A `--gpus 1 --image gpu-amd64` job (01a2a1e8-617a-73b1-8b8e-69cb1a9aa8ee) stayed `queued` with `number 7 in the queue, waiting for room on a worker; MARS gpu probe failed: the card query listed 1 of 2 cards`, while a CPU job submitted at the same time (01a2a1e8-63df-7028-9d24-e87b9eeb7a89) ran.
+* 08:06 a wrong image (`192.168.0.10:5000/devq-gpu-missing:0`): `gpus 0/1 (the card query failed: Docker responded with status code 404: No such image: ...)`, and the next `--gpus 1` job (01a2a1f0-61a9-7444-9a69-780d51d3e240) stayed `queued` with that reason.
+* 08:15 `--gpu-expect 1` with the right image again: `gpus 0/1` with no text, and the queued job's reason lost the `gpu probe failed` part.
+* A `--gpus 1` job that did run reported `GPU 0: NVIDIA GeForce RTX 4060 (UUID: GPU-80c831e6-d88b-c06e-4ca3-bbc28775618f)`.
+
+What I also saw, and have not fixed: on a busy MARS (memory 99% reserved, io pressure 60 to 70%) the throw-away GPU container sometimes takes more than a minute to start. One report timed out with `Timeout error` and one with `no answer in 120s`, so a card that is fine can read as failed for as long as the next report takes. Containers from timed-out queries were left `Created` on MARS.
+
+The guards on HIGARA and MARS were not moved: the pool's tokens file has no `load_only` token and the swarm has no `devq-guard-token` secret or `devq-guard-config` and `devq-ca` configs, which `guard update` needs. Adding a token to the coordinator's tokens file is a change to the live coordinator that I was not cleared to make.
+
+Covered by tests with canned `nvidia-smi -L` output, a fake coordinator clock and the Docker API stand-in: the parsing of the card list, the doctor warning for a failed or short card, the placement rules, the operator-only report over HTTP (a runner token and a non-operator client token are refused and nothing changes, red with the check removed and green with it back), a card query that never answers not holding the load report back, and the log line.
 
 The job log starts with `devq: GPU <value>` when Swarm hands the container a card (the `DOCKER_RESOURCE_*` variable that step 5 above turns on), so the log and `status` agree on which card it was.
