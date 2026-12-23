@@ -38,34 +38,38 @@ struct Check {
     auto: Option<(String, String)>,
 }
 
-const FIXES: &[(&str, &str)] = &[
-    ("client", "busfactory --devq config set client.url <coordinator url>, and client.token_file <path>"),
-    ("coordinator", "busfactory --devq serve on the coordinator's host, or busfactory --devq config set client.url <url> if it moved"),
-    ("discovery", "busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url>"),
-    ("queue", "busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds"),
-    ("stuck", "busfactory --devq cancel --force <job>, then busfactory --devq retry <job>"),
-    ("leftover", "ssh <worker> docker rm -f <container>"),
-    ("pool-services", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
-    ("gpu", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
-    ("gone-nodes", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
-    ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
-    ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then busfactory --devq reload"),
-    ("no-load-report", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
-    ("automatic-retries", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
-    ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
-    ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
-    ("nodes", "busfactory --devq workers for the reason per node"),
-    ("manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
-    ("profiles", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
-    ("images-drift", "remove [images] from this config, the coordinator's list is used"),
-    ("images", "add [images.<alias>] to the coordinator's config"),
-    ("image", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
-    ("profile", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
-    ("journal-slow", "busfactory --devq disk-probe, then set server.journal_volume to the best volume and move the state directory as RUNBOOK says"),
-    ("timeouts", "busfactory --devq tune, then set the timeouts it names"),
-    ("backup", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
-    ("register", "nothing to fix"),
+const CHECKS: &[(&str, &str, &str)] = &[
+    ("client", "every devq command fails to find the coordinator or its token", "busfactory --devq config set client.url <coordinator url>, and client.token_file <path>"),
+    ("coordinator", "the coordinator does not answer", "busfactory --devq serve on the coordinator's host, or busfactory --devq config set client.url <url> if it moved"),
+    ("discovery", "the coordinator moved and clients still use the old address", "busfactory doctor --devq --fix discovery, or busfactory --devq config set client.url <published url>"),
+    ("queue", "jobs wait so long they time out in the queue", "busfactory --devq queue, then add a node or raise limits.queue_timeout_seconds"),
+    ("stuck", "a job sits in submitted, starting or collecting", "busfactory --devq cancel --force <job>, then busfactory --devq retry <job>"),
+    ("leftover", "a container is still running after its job was removed", "ssh <worker> docker rm -f <container>"),
+    ("pool-services", "the registry or guard service is down or failing", "docker service ps <service> --no-trunc on the manager, then redeploy the registry or guard stack"),
+    ("gpu", "a node lists fewer cards than it should or a card probe fails", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
+    ("gone-nodes", "a node left the pool and nobody removed it", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
+    ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
+    ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
+    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs"),
+    ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
+    ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
+    ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
+    ("roster-config-diff", "the roster and pool.expected_workers disagree", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
+    ("nodes", "a node is not taking jobs", "busfactory --devq workers for the reason per node"),
+    ("manager", "the coordinator's node is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
+    ("profiles", "a profile asks for more than any node has", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
+    ("images-drift", "the client config lists images that differ from the pool's", "remove [images] from this config, the coordinator's list is used"),
+    ("images", "no image is approved", "add [images.<alias>] to the coordinator's config"),
+    ("image", "an approved image is missing or does not fit any node", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
+    ("profile", "a profile names an image the pool does not approve", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
+    ("journal-slow", "journal writes are slow and every handler lags", "busfactory --devq disk-probe, then busfactory --devq state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
+    ("blob-on-journal", "job output and snapshots share the journal's slow volume", "busfactory --devq state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
+    ("pass-over-budget", "reconcile passes keep running past limits.pass_budget_ms", "busfactory --devq queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --devq, journal-slow)"),
+    ("stop-unconfirmed", "a cancelled job stays cancel_requested because the node never confirms the stop", "busfactory --devq workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory --devq cancel --force <job>"),
+    ("docker-root-network", "Docker's data root sits on a network mount and jobs crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first"),
+    ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory --devq tune, then set the timeouts it names"),
+    ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
+    ("register", "nothing to fix", "nothing to fix"),
 ];
 
 const RENAMED: &[(&str, &str)] = &[
@@ -86,10 +90,10 @@ fn slug(name: &str) -> String {
 }
 
 fn fix_text(id: &str) -> &'static str {
-    FIXES
+    CHECKS
         .iter()
-        .find(|(key, _)| id == *key || id.strip_prefix(key).is_some_and(|rest| rest.starts_with('-')))
-        .map_or("", |(_, fix)| fix)
+        .find(|(key, _, _)| id == *key || id.strip_prefix(key).is_some_and(|rest| rest.starts_with('-')))
+        .map_or("", |(_, _, fix)| fix)
 }
 
 #[derive(Serialize)]
@@ -134,6 +138,118 @@ fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -
     }
 }
 
+#[cfg(unix)]
+fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_volume(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
+fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
+    (same_volume && journal_slow).then(|| {
+        "job output, snapshots and artifacts (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
+    })
+}
+
+fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> {
+    let mut found = Vec::new();
+    if let Some(slow) = &queue.slow_passes {
+        found.push(check("pass over budget", Verdict::Warn, slow.clone()));
+    }
+    let mut rest = queue.clone();
+    rest.slow_passes = None;
+    found.push(match rest.warning() {
+        Some(warning) => check("queue", Verdict::Warn, warning),
+        None => check("queue", Verdict::Ok, format!("{} queued", queue.queued)),
+    });
+    found
+}
+
+const UNCONFIRMED_STOP: &str = "not confirmed";
+
+fn unconfirmed_stop_limit_ms(config: &DevqConfig) -> u64 {
+    config.limits.cancel_confirm_seconds.saturating_mul(500).max(1)
+}
+
+fn is_unconfirmed_stop(job: &JobStatus) -> bool {
+    job.state == JobState::CancelRequested
+        && job.reason.as_deref().is_some_and(|reason| reason.contains(UNCONFIRMED_STOP))
+}
+
+fn unconfirmed_stops(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
+    jobs.iter()
+        .filter(|job| is_unconfirmed_stop(job))
+        .filter(|job| now_ms.saturating_sub(job.updated_at_ms) >= limit_ms)
+        .map(|job| {
+            let minutes = now_ms.saturating_sub(job.updated_at_ms) / 60_000;
+            let why = job.reason.as_deref().unwrap_or_default();
+            with_fix(
+                check(
+                    "stop unconfirmed",
+                    Verdict::Warn,
+                    format!("{} has waited {minutes} min for its node to confirm the stop: {why}", job.id),
+                ),
+                format!(
+                    "busfactory --devq workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory --devq cancel --force {}",
+                    job.id
+                ),
+            )
+        })
+        .collect()
+}
+
+fn docker_root_network(mounts: &str, root: &Path) -> Option<String> {
+    const NETWORK: [&str; 9] = ["nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "glusterfs", "fuse.sshfs", "9p"];
+    let (device, mount, kind) = mounts
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((fields.next()?, fields.next()?, fields.next()?))
+        })
+        .filter(|(_, mount, _)| root.starts_with(mount))
+        .max_by_key(|(_, mount, _)| mount.len())?;
+    (NETWORK.contains(&kind) || device.contains("iscsi")).then(|| {
+        format!("{} is on {device} ({kind}) mounted at {mount}, a disk behind the network", root.display())
+    })
+}
+
+fn docker_root_dir() -> std::path::PathBuf {
+    std::fs::read_to_string("/etc/docker/daemon.json")
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|json| json["data-root"].as_str().map(std::path::PathBuf::from))
+        .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/docker"))
+}
+
+pub async fn record_fix(
+    config: &DevqConfig,
+    id: &str,
+    fix: &str,
+    mut detail: serde_json::Value,
+) -> Result<(), DevqError> {
+    detail["fix"] = fix.into();
+    let mut config = config.clone();
+    if detail["key"] == "client.url" {
+        if let Some(url) = detail["value"].as_str() {
+            config.client.url = url.to_string();
+        }
+    }
+    HttpClient::connect(&config)?
+        .post_audit(&crate::audit::Posted {
+            kind: "doctor_fix".into(),
+            subject: id.into(),
+            detail,
+        })
+        .await
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
@@ -157,6 +273,7 @@ fn stuck(jobs: &[JobStatus], now_ms: u64, limit_ms: u64) -> Vec<Check> {
                     | JobState::CancelRequested
             )
         })
+        .filter(|j| !is_unconfirmed_stop(j))
         .filter(|j| now_ms.saturating_sub(j.updated_at_ms) >= limit_ms)
         .map(|j| {
             let minutes = now_ms.saturating_sub(j.updated_at_ms) / 60_000;
@@ -323,14 +440,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     }
                     seen = Some(reply);
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
-                        match queue.warning() {
-                            Some(warning) => checks.push(check("queue", Verdict::Warn, warning)),
-                            None => checks.push(check(
-                                "queue",
-                                Verdict::Ok,
-                                format!("{} queued", queue.queued),
-                            )),
-                        }
+                        checks.extend(queue_checks(&queue));
                     }
                     pool_images = tokio::time::timeout(PROBE, client.images())
                         .await
@@ -357,7 +467,9 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     let now_ms = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
-                    checks.extend(stuck(&jobs, now_ms, Duration::from_secs(600).as_millis() as u64));
+                    let limit_ms = Duration::from_secs(600).as_millis() as u64;
+                    checks.extend(stuck(&jobs, now_ms, limit_ms));
+                    checks.extend(unconfirmed_stops(&jobs, now_ms, unconfirmed_stop_limit_ms(config)));
                     checks.extend(held_retries(&jobs));
                 }
                 Ok(Err(e)) => checks.push(check("coordinator", Verdict::Fail, e.message)),
@@ -569,6 +681,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     let state_dir = &config.server.state_dir;
     if state_dir.is_dir() {
         let samples = journal_disk::measure_fsync(state_dir, 200);
+        let mut journal_slow = false;
         checks.push(match samples.map(|s| journal_disk::fsync_stats(&s)) {
             Ok(Some(stats)) => {
                 let pressure = std::fs::read_to_string("/proc/pressure/io")
@@ -579,6 +692,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         check("journal disk", Verdict::Ok, detail)
                     }
                     journal_disk::DiskVerdict::Warn(detail) => {
+                        journal_slow = true;
                         check("journal disk", Verdict::Warn, detail)
                     }
                 }
@@ -590,6 +704,20 @@ pub async fn examine(config: &DevqConfig) -> Report {
                 format!("cannot measure {}: {e}", state_dir.display()),
             ),
         });
+        let docker_root = docker_root_dir();
+        if docker_root.is_dir() {
+            if let Some(found) = std::fs::read_to_string("/proc/mounts")
+                .ok()
+                .and_then(|mounts| docker_root_network(&mounts, &docker_root))
+            {
+                checks.push(check("docker root network", Verdict::Warn, found));
+            }
+        }
+        if let Some(found) =
+            blob_on_journal(same_volume(state_dir, config.server.blob_dir()), journal_slow)
+        {
+            checks.push(check("blob on journal", Verdict::Warn, found));
+        }
     }
 
     let journal = state_dir.join("journal.sqlite");
@@ -669,17 +797,18 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
                 .enable_all()
                 .build()
                 .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-            Ok(runtime.block_on(examine(&config)))
+            let report = runtime.block_on(examine(&config));
+            Ok((config, report, runtime))
         });
-    let report = match loaded {
-        Ok(report) => report,
+    let (loaded_config, report, runtime) = match loaded {
+        Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("devq: {} [{}]", e.message, e.code.as_str());
             return exit::VALIDATION;
         }
     };
     if let Some(id) = fix {
-        return apply_fix(&report, id, config, json);
+        return apply_fix(&report, id, config, json, &loaded_config, &runtime);
     }
     let plain = |s: &str| -> String {
         s.chars()
@@ -721,7 +850,14 @@ pub fn run(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Op
     }
 }
 
-fn apply_fix(report: &Report, id: &str, config: Option<&Path>, json: bool) -> u8 {
+fn apply_fix(
+    report: &Report,
+    id: &str,
+    config: Option<&Path>,
+    json: bool,
+    loaded: &DevqConfig,
+    runtime: &tokio::runtime::Runtime,
+) -> u8 {
     let say = |applied: bool, fix: &str, message: String| {
         if json {
             println!("{}", serde_json::json!({"id": id, "applied": applied, "fix": fix, "message": message}));
@@ -745,19 +881,31 @@ fn apply_fix(report: &Report, id: &str, config: Option<&Path>, json: bool) -> u8
     };
     match crate::cli::set_client_setting(config, key, value) {
         Ok(path) => {
-            let at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let line = format!("{at} {id} config set {key} {value}\n");
-            let log = path.with_file_name("doctor-fixes.log");
-            let recorded = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&log)
-                .and_then(|mut f| f.write_all(line.as_bytes()));
             say(true, &found.fix, format!("{key} is set in {}", path.display()));
-            if let Err(e) = recorded {
-                eprintln!("devq: the fix is applied but {} cannot be written: {e}", log.display());
+            let audited = runtime.block_on(record_fix(
+                loaded,
+                id,
+                &found.fix,
+                serde_json::json!({"key": key, "value": value}),
+            ));
+            if let Err(e) = audited {
+                let at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let log = path.with_file_name("doctor-fixes.log");
+                let kept = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log)
+                    .and_then(|mut f| f.write_all(format!("{at} {id} config set {key} {value}\n").as_bytes()));
+                eprintln!(
+                    "devq: the fix is applied but the audit trail did not take it ({}); {}",
+                    e.message,
+                    match kept {
+                        Ok(()) => format!("it is noted in {}", log.display()),
+                        Err(e) => format!("{} cannot be written: {e}", log.display()),
+                    }
+                );
             }
             0
         }
@@ -772,6 +920,15 @@ fn apply_fix(report: &Report, id: &str, config: Option<&Path>, json: bool) -> u8
 mod tests {
     use super::*;
     use busfactory_devq_core::ResourceRequest;
+
+    fn runbook_table() -> String {
+        let mut table = String::from("| Symptom | Check | Fix |\n|---|---|---|\n");
+        for (id, symptom, fix) in CHECKS.iter().filter(|(id, _, _)| *id != "register") {
+            table.push_str(&format!("| {symptom} | `{id}` | {} |\n", fix.replace('|', "\\|")));
+        }
+        table
+    }
+
 
     fn worker(eligible: bool, reasons: &[&str]) -> WorkerInfo {
         WorkerInfo {
@@ -966,7 +1123,7 @@ mod tests {
     fn a_dynamic_check_name_takes_the_fix_of_its_family_674() {
         assert_eq!(fix_text("gpu-mars"), fix_text("gpu"));
         assert_eq!(fix_text("image-rust"), fix_text("image"));
-        assert_eq!(fix_text("images-drift"), FIXES.iter().find(|f| f.0 == "images-drift").unwrap().1);
+        assert_eq!(fix_text("images-drift"), CHECKS.iter().find(|f| f.0 == "images-drift").unwrap().2);
         assert_eq!(fix_text("unknown-check"), "");
     }
 
@@ -997,15 +1154,43 @@ mod tests {
     }
 
     #[test]
-    fn the_control_node_fix_names_reload_and_is_not_the_manager_fix_674() {
+    fn blobs_on_the_journals_volume_warn_only_when_the_journal_is_slow_671() {
+        let found = blob_on_journal(true, true).expect("a warning");
+        assert!(found.contains("blob_dir"), "{found}");
+        assert!(blob_on_journal(true, false).is_none());
+        assert!(blob_on_journal(false, true).is_none());
+        assert!(blob_on_journal(false, false).is_none());
+    }
+
+    #[test]
+    fn two_directories_on_one_volume_are_the_same_volume_671() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(same_volume(&a, &b));
+        assert!(!same_volume(&a, &dir.path().join("missing")));
+    }
+
+    #[test]
+    fn the_blob_on_journal_check_has_an_id_and_names_state_move_671() {
+        let c = check("blob on journal", Verdict::Warn, "x");
+        assert_eq!(c.id, "blob-on-journal");
+        assert!(c.fix.contains("state move --to"), "{}", c.fix);
+        assert!(fix_text("journal-slow").contains("state move --to"), "{}", fix_text("journal-slow"));
+    }
+
+    #[test]
+    fn the_control_node_fix_names_node_role_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
-        assert!(fix.contains("--devq reload"), "{fix}");
+        assert!(fix.contains("--devq node role <node> control"), "{fix}");
+        assert!(fix.contains("--devq node role <node> worker"), "{fix}");
         assert_ne!(fix, fix_text("manager"));
     }
 
     #[test]
     fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
-        assert!(!fix_text("control-eligible").contains("node role"));
         let fix = fix_text("no-load-report");
         assert!(fix.contains("busfactory --devq guard update <node>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
@@ -1023,6 +1208,96 @@ mod tests {
         assert!(warning.detail.contains(&held.id.to_string()));
         assert!(!warning.detail.contains(&plain.id.to_string()));
         assert!(held_retries(&[plain]).is_none());
+    }
+
+    fn queue_with(slow: Option<&str>, held: Option<&str>) -> busfactory_devq_core::api::QueueResponse {
+        busfactory_devq_core::api::QueueResponse {
+            slow_passes: slow.map(str::to_string),
+            held: held.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn slow_reconcile_passes_are_their_own_check_with_the_budget_as_the_fix_674() {
+        let found = queue_checks(&queue_with(Some("reconcile passes have been over limits.pass_budget_ms (5000 ms)"), None));
+        let slow = found.iter().find(|c| c.id == "pass-over-budget").expect("pass-over-budget");
+        assert!(slow.verdict == Verdict::Warn);
+        assert!(slow.detail.contains("pass_budget_ms"), "{}", slow.detail);
+        assert!(slow.fix.contains("limits.pass_budget_ms"), "{}", slow.fix);
+        let queue = found.iter().find(|c| c.id == "queue").expect("queue");
+        assert!(queue.verdict == Verdict::Ok, "{}", queue.detail);
+    }
+
+    #[test]
+    fn a_held_queue_still_warns_under_its_own_id_and_a_quiet_one_has_no_pass_check_674() {
+        let held = queue_checks(&queue_with(None, Some("held back")));
+        assert!(held.iter().any(|c| c.id == "queue" && c.verdict == Verdict::Warn));
+        assert!(held.iter().all(|c| c.id != "pass-over-budget"));
+        let quiet = queue_checks(&queue_with(None, None));
+        assert!(quiet.iter().all(|c| c.id != "pass-over-budget"));
+    }
+
+    #[test]
+    fn a_stop_the_node_never_confirmed_is_its_own_check_and_not_a_stuck_job_674() {
+        let now = 10_000_000;
+        let mut unconfirmed = job(JobState::CancelRequested, now - 3_600_000);
+        unconfirmed.reason = Some("devq-x is removed but its stop not confirmed on the node: c1 is still running on mars".into());
+        let plain = job(JobState::CancelRequested, now - 3_600_000);
+        let found = unconfirmed_stops(&[unconfirmed.clone(), plain.clone()], now, 600_000);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "stop-unconfirmed");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert!(found[0].detail.contains(&unconfirmed.id.to_string()));
+        assert!(found[0].fix.contains("docker rm -f") && found[0].fix.contains("cancel --force"), "{}", found[0].fix);
+        let listed = stuck(&[unconfirmed, plain.clone()], now, 600_000);
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].detail.contains(&plain.id.to_string()));
+        assert!(unconfirmed_stops(&[job(JobState::CancelRequested, now - 1_000)], now, 600_000).is_empty());
+    }
+
+    #[test]
+    fn the_unconfirmed_stop_check_fires_before_the_coordinator_settles_the_cancel_674() {
+        let config = DevqConfig::default();
+        let settles = config.limits.cancel_confirm_seconds * 1000;
+        let limit = unconfirmed_stop_limit_ms(&config);
+        assert!(limit > 0 && limit < settles, "{limit} vs {settles}");
+        let mut waiting = job(JobState::CancelRequested, 0);
+        waiting.reason = Some("stop not confirmed on the node".into());
+        assert_eq!(unconfirmed_stops(&[waiting], limit, limit).len(), 1);
+    }
+
+    #[test]
+    fn a_docker_root_on_a_network_mount_is_named_and_a_local_one_is_not_674() {
+        let mounts = "/dev/sda1 / ext4 rw 0 0\n/dev/disk/by-path/ip-10.0.0.5:3260-iscsi-iqn.x-lun-1 /var/lib/docker ext4 rw 0 0\n";
+        let found = docker_root_network(mounts, Path::new("/var/lib/docker")).expect("iscsi");
+        assert!(found.contains("/var/lib/docker") && found.contains("iscsi"), "{found}");
+        let nfs = "nas:/export /var/lib/docker nfs4 rw 0 0\n";
+        assert!(docker_root_network(nfs, Path::new("/var/lib/docker")).is_some());
+        let nested = "/dev/sda1 / ext4 rw 0 0\nnas:/export /var/lib nfs4 rw 0 0\n";
+        assert!(docker_root_network(nested, Path::new("/var/lib/docker")).is_some());
+        let local = "/dev/sda1 / ext4 rw 0 0\n/dev/nvme0n1p2 /var/lib/docker ext4 rw 0 0\nnas:/export /mnt/nas nfs4 rw 0 0\n";
+        assert!(docker_root_network(local, Path::new("/var/lib/docker")).is_none());
+    }
+
+    #[test]
+    fn the_issue_s_check_ids_all_have_a_symptom_and_a_fix_674() {
+        for id in [
+            "control-eligible", "label-drift", "roster-config-diff", "journal-slow", "blob-on-journal",
+            "no-load-report", "pass-over-budget", "restart-unexplained", "docker-root-network", "stop-unconfirmed",
+        ] {
+            assert!(!fix_text(id).is_empty(), "{id} has no fix text");
+            assert!(runbook_table().contains(&format!("`{id}`")), "{id} is not in the generated table");
+        }
+    }
+
+    #[test]
+    fn the_runbook_holds_the_generated_symptom_table_674() {
+        let runbook = include_str!("../../../docs/devq/RUNBOOK.md");
+        let begin = runbook.find("<!-- doctor-checks:begin -->").expect("begin marker");
+        let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
+        let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
+        assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
     }
 
     #[test]
