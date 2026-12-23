@@ -531,6 +531,14 @@ impl Backend for FakeBackend {
         self.api_calls()
     }
 
+    fn doubtful(&self, name: &str) -> Vec<String> {
+        self.doubtful_nodes(name)
+    }
+
+    fn remember_doubtful(&self, name: &str, nodes: Vec<String>) {
+        self.lock().doubtful.insert(name.to_string(), nodes);
+    }
+
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
         self.lock().work_settles += 1;
         Ok(())

@@ -53,9 +53,6 @@ pub struct SwarmBackend {
     /// `(key, value)` of the node label that opts a node in.
     node_label: (String, String),
     docker: OnceCell<Docker>,
-    /// Removals asked for while the task sat on a node that was not ready: service name to node
-    /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
-    /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
@@ -1161,6 +1158,23 @@ impl Backend for SwarmBackend {
 
     fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    fn doubtful(&self, name: &str) -> Vec<String> {
+        self.doubtful
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn remember_doubtful(&self, name: &str, nodes: Vec<String>) {
+        self.doubtful
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name.to_string())
+            .or_insert(nodes);
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {

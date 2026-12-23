@@ -1,0 +1,95 @@
+13:54:58 busfactory from /private/tmp/claude-501/s/131444055849/scratchpad/r1lab/busfactory
+13:55:03 lab r1 is up: job image 10.231.41.10:5000/devq-lab/job@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+ID                            HOSTNAME      STATUS    AVAILABILITY   MANAGER STATUS   ENGINE VERSION
+d01nt3vhcr7vxygiytr54yja9 *   bf-lab-r1-a   Ready     Active         Leader           29.10.1
+sc6showw0f3gmzfa6hmcl0qj4     bf-lab-r1-b   Ready     Active                          29.10.1
+Unable to find image '10.231.41.10:5000/devq-lab/job@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d' locally
+10.231.41.10:5000/devq-lab/job@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d: Pulling from devq-lab/job
+Digest: sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+Status: Downloaded newer image for 10.231.41.10:5000/devq-lab/job@sha256:45e09956dc667c5eff3583c9d94830261fb1ca0be10a0a7db36266edf5de9e1d
+13:55:04 an image no node holds yet: 10.231.41.10:5000/devq-lab/slow@sha256:e59996976082749ca52e785b04d75949f36e23df620340d3cb8cd8ae2dc11f5d
+
+== 13:55:04 serve
+NAME              HOSTNAME              ARCH    STATE      ELIGIBLE  CAPACITY                DISK            RESERVED
+bf-lab-r1-a       bf-lab-r1-a           arm64   ready      no        2 cpu, 12GiB            -               0 cpu, 0GiB  pool.manager_takes_jobs is false and the coordinator runs here
+bf-lab-r1-b       bf-lab-r1-b           arm64   ready      yes       4 cpu, 12GiB            -               0 cpu, 0GiB
+pool now 4 cpu, 12GiB, most in the last 24h 4 cpu, 12GiB
+
+== 13:55:04 auth on the real listener
+OK 401 without a token and with a wrong one
+
+== 13:55:04 kill while a snapshot is being staged
+OK killed mid staging: no job, nothing left over, the same key then makes one job (client exit 202)
+
+== 13:55:20 kill while services are being created
+services at the manager when it died: 4 of 12
+clients left without an answer: 0; all 12 ask again with the same keys
+OK 12 jobs from 12 keys, one attempt each, output once
+
+== 13:55:39 kill while a job is running
+OK the running job carried on and kept its exit code
+
+== 13:56:00 a job that ends while the coordinator is dead
+OK collected after the restart
+
+== 13:56:21 kill during collection
+OK all 8 succeeded with their output once
+
+== 13:56:31 twenty at once on six CPUs
+DEVQ-STATS
+13:56:35 use on bf-lab-r1-a:
+13:56:35 use on bf-lab-r1-b:
+devq-local-01a2a330769d763cb58a4055a0ca70d1-a1.sc6showw0f3gmzfa6hmcl0qj4.j85v167fyem25ij0rl66uz0nn cpu=61.99% mem=1.332MiB / 128MiB
+devq-local-01a2a330768e7738bfa7b2bcf849245c-a1.sc6showw0f3gmzfa6hmcl0qj4.vpo65ix01z7r78ed57ezu95hv cpu=61.89% mem=1.328MiB / 128MiB
+devq-local-01a2a330770376c89455a61a2388b358-a1.sc6showw0f3gmzfa6hmcl0qj4.8j4s40hx3z6gr8vifznlrog13 cpu=61.08% mem=1.59MiB / 128MiB
+devq-local-01a2a33076f576c3924bd81ec9d457da-a1.sc6showw0f3gmzfa6hmcl0qj4.8r0osij7dtperzdeaph18aliv cpu=63.41% mem=1.395MiB / 128MiB
+OK 20 of 20 succeeded, at most 4 read as running at once
+
+== 13:57:39 a worker is cut off
+DEVQ-PARTITION-B
+13:57:40 cutting bf-lab-r1-b off
+01a2a331-7ce1-70bf-9e39-50adbdb1fa76  attempt 2
+devq: warning: nobody knows how the earlier attempt ended, so its effects may now happen twice
+OK cut off: unknown, no rerun by itself, retry needs the acknowledgement, attempt 2 is queued
+DEVQ-HEAL-B
+13:58:13 reconnecting bf-lab-r1-b
+01a2a331-7ce1-70bf-9e39-50adbdb1fa76  cancel_requested
+OK healed: attempt 2 ran, then cancelled
+
+== 14:00:24 cancel while the worker cannot be heard
+DEVQ-PARTITION-B
+14:00:26 cutting bf-lab-r1-b off
+01a2a334-047e-7568-a1f7-1615320ae674  cancel_requested
+killed with devq-local-01a2a334047e7568a1f71615320ae674-a1 removed at the manager and job 01a2a334-047e-7568-a1f7-1615320ae674 still journalled as cancel_requested
+OK still cancel_requested 45 s later
+DEVQ-HEAL-B
+14:01:18 reconnecting bf-lab-r1-b
+OK cancelled once the worker answered
+
+== 14:01:25 an execution timeout killed between the removal and the journal
+DEVQ-PARTITION-B
+14:01:47 cutting bf-lab-r1-b off
+killed with devq-local-01a2a334ef797678a32ba97ce30db1df-a1 removed at the manager and job 01a2a334-ef79-7678-a32b-a97ce30db1df still journalled as running
+DEVQ-HEAL-B
+14:02:27 reconnecting bf-lab-r1-b
+OK killed after the removal: running while the worker is unheard, then timed_out on its first attempt
+
+== 14:02:34 a queue timeout killed between the removal and the journal
+DEVQ-PAUSE-REG
+14:02:34 pausing the registry
+DEVQ-PARTITION-B
+14:03:01 cutting bf-lab-r1-b off
+killed with devq-local-01a2a335ffe1762c827962ad0d7597f8-a1 removed at the manager and job 01a2a335-ffe1-762c-8279-62ad0d7597f8 still journalled as starting
+DEVQ-HEAL-B
+14:03:20 reconnecting bf-lab-r1-b
+DEVQ-NEVER-STARTED devq-local-01a2a335ffe1762c827962ad0d7597f8-a1
+OK killed after the removal: starting while the worker is unheard, then timed_out on its first attempt
+
+== 14:03:23 a requeue killed between the removal and the journal
+DEVQ-PARTITION-B
+14:04:00 cutting bf-lab-r1-b off
+killed with devq-local-01a2a336bd8270f8adac5da65e6ca486-a1 removed at the manager and job 01a2a336-bd82-70f8-adac-5da65e6ca486 still journalled as starting
+DEVQ-UNPAUSE-REG
+14:04:20 unpausing the registry
+DEVQ-HEAL-B
+14:04:20 reconnecting bf-lab-r1-b

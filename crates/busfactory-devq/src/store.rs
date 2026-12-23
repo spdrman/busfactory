@@ -661,14 +661,31 @@ pub fn keep_intent(db: &Connection, attempt: &str, intent: &str) -> Result<(), D
     .map_err(internal)
 }
 
-pub fn note_doubtful(db: &Connection, attempt: &str, node: &str) -> Result<(), DevqError> {
+pub fn note_doubtful(db: &Connection, attempt: &str, nodes: &[String]) -> Result<(), DevqError> {
     db.execute(
         "UPDATE attempts SET intent = intent || '|doubtful:' || ?2
          WHERE id = ?1 AND intent IS NOT NULL AND instr(intent, '|') = 0",
-        params![attempt, node],
+        params![attempt, nodes.join(",")],
     )
     .map(drop)
     .map_err(internal)
+}
+
+pub fn doubtful_removals(db: &Connection) -> Result<Vec<(JobId, u32, Vec<String>)>, DevqError> {
+    let mut statement = db
+        .prepare(
+            "SELECT job_id, number, substr(intent, instr(intent, '|doubtful:') + 10) FROM attempts
+             WHERE finished_ms IS NULL AND instr(intent, '|doubtful:') > 0",
+        )
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?, r.get::<_, String>(2)?)))
+        .map_err(internal)?;
+    rows.map(|row| {
+        let (job, number, nodes) = row.map_err(internal)?;
+        Ok((job.parse()?, number, nodes.split(',').map(str::to_string).collect()))
+    })
+    .collect()
 }
 
 pub fn note_cache_node(
