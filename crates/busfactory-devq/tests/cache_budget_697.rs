@@ -1,3 +1,5 @@
+#[path = "common/docker_api.rs"]
+mod docker_api;
 #[path = "common/runner_rig.rs"]
 mod rig;
 
@@ -11,6 +13,7 @@ use busfactory_devq::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource}
 use busfactory_devq_core::api::CacheDrop;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::{ErrorCode, JobRequest};
+use docker_api::Shared;
 use rig::{request, rig_with, Attempt, Rig};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -19,6 +22,7 @@ const DAY: u64 = 86_400_000;
 
 #[derive(Default)]
 struct Engine {
+    hang: AtomicBool,
     volumes: Mutex<Vec<String>>,
     removed: Mutex<Vec<String>>,
     failing: AtomicBool,
@@ -43,6 +47,9 @@ impl NodeDocker for Engine {
     }
 
     async fn remove_volume(&self, id: &str) -> Result<(), String> {
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.failing.load(Ordering::SeqCst) {
             return Err("engine unreachable".into());
         }
@@ -56,6 +63,9 @@ impl NodeDocker for Engine {
     }
 
     async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(self
             .volumes
             .lock()
@@ -346,11 +356,12 @@ async fn a_busy_key_cannot_be_dropped_697() {
 #[tokio::test]
 async fn a_key_is_dropped_by_pr_number_697() {
     let (rig, engine) = budget_rig(|_| {}).await;
+    let key42 = busfactory_devq_core::request::pr_key("acme/widgets", 42);
     let a = started(
         &rig,
         &engine,
         "one",
-        "pr-42",
+        &key42,
         json!({"pr": 42, "repo": "acme/widgets"}),
     )
     .await;
@@ -366,7 +377,7 @@ async fn a_key_is_dropped_by_pr_number_697() {
         .cache_drop(&person("local", false), &by_pr)
         .await
         .unwrap();
-    assert_eq!(dropped.keys, ["pr-42".to_string()]);
+    assert_eq!(dropped.keys, [key42.clone()]);
     assert_eq!(copies(&rig).len(), 1);
     let nothing = CacheDrop {
         pr: Some(99),
@@ -450,4 +461,80 @@ async fn the_client_lists_and_drops_over_http_697() {
         .unwrap();
     assert_eq!(dropped.volumes, 1);
     assert!(client.cache_status().await.unwrap().keys.is_empty());
+}
+
+#[tokio::test]
+async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_engine_706() {
+    let api: Shared = Shared::default();
+    let url = docker_api::serve(api.clone()).await;
+    let rig = rig_with(|config, _| {
+        config.pool.node_engines.insert("w1".into(), url.clone());
+    })
+    .await;
+    let a = rig.start(keyed("one", "feature-x", json!({}))).await;
+    let volume = a
+        .spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .unwrap()
+        .volume
+        .clone();
+    ended(&rig, &a, 5000).await;
+    let drop = CacheDrop {
+        key: Some("feature-x".into()),
+        ..CacheDrop::default()
+    };
+    let dropped = rig
+        .coordinator
+        .cache_drop(&person("local", false), &drop)
+        .await
+        .unwrap();
+    assert_eq!(dropped.volumes, 1);
+    assert_eq!(api.lock().unwrap().removed_volumes, [volume]);
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_node_that_never_answers_does_not_stall_the_dispatch_pass_706() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    journal(&rig)
+        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .unwrap();
+    engine.hang.store(true, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        rig.coordinator.reconcile(),
+    )
+    .await
+    .expect("the pass finished while the node hangs")
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let db = journal(&rig);
+    db.execute(
+        "INSERT INTO cache_keys (principal, platform, key, created_ms, last_used_ms) VALUES ('local', 'amd64', 'k', 0, 0)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, bytes, updated_ms, doomed) VALUES ('local', 'amd64', 'k', 'w1', 'devq-keep-x', 1, 0, 1)",
+        [],
+    )
+    .unwrap();
+    engine.hang.store(true, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        rig.coordinator.cache_upkeep(),
+    )
+    .await
+    .expect("the upkeep gives up on a node that does not answer")
+    .unwrap();
+    assert_eq!(copies(&rig).len(), 1);
 }

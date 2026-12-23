@@ -7,12 +7,23 @@ use busfactory_devq_core::api::{
 use busfactory_devq_core::resources::parse_bytes;
 use busfactory_devq_core::{DevqError, ErrorCode, JobState};
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use super::{lock, Coordinator};
+use crate::cleanup::NodeDocker;
 use crate::auth::Principal;
 use crate::store;
 
 const DAY_MS: u64 = 86_400_000;
 const SWEEP_EVERY_MS: u64 = 60_000;
+const NODE_CALL: Duration = Duration::from_secs(15);
+
+async fn within<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(NODE_CALL, call)
+        .await
+        .unwrap_or_else(|_| Err(format!("no answer within {}s", NODE_CALL.as_secs())))
+}
 
 type Identity = (String, String, String);
 
@@ -45,22 +56,49 @@ impl Coordinator {
         (u64::from(config.cache.idle_days) * DAY_MS, max)
     }
 
-    async fn remove_copy(&self, node: &str, volume: &str) -> Result<(), String> {
-        let hostname = match self.backend.workers().await {
-            Ok(workers) => workers
-                .into_iter()
-                .find(|w| w.id == node)
-                .map(|w| w.hostname),
-            Err(_) => None,
-        }
-        .unwrap_or_else(|| node.to_string());
-        let engine = lock(&self.janitor)
+    fn engine_for(&self, hostname: &str) -> Option<Arc<dyn NodeDocker>> {
+        if let Some(engine) = lock(&self.janitor)
             .as_ref()
-            .and_then(|janitor| janitor.nodes.get(&hostname).cloned());
-        match engine {
-            Some(engine) => engine.remove_volume(volume).await,
+            .and_then(|janitor| janitor.nodes.get(hostname).cloned())
+        {
+            return Some(engine);
+        }
+        let config = self.config();
+        let url = config.pool.node_engines.get(hostname)?;
+        let urls = BTreeMap::from([(hostname.to_string(), url.clone())]);
+        crate::cleanup_docker::connect(&urls, &config.pool.name)
+            .ok()?
+            .remove(hostname)
+    }
+
+    fn engine_hostnames(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.config().pool.node_engines.keys().cloned().collect();
+        if let Some(janitor) = lock(&self.janitor).as_ref() {
+            names.extend(janitor.nodes.keys().cloned());
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    async fn node_hostname(&self, node: &str) -> String {
+        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        workers
+            .into_iter()
+            .find(|w| w.id == node)
+            .map_or_else(|| node.to_string(), |w| w.hostname)
+    }
+
+    async fn remove_copy(&self, node: &str, volume: &str) -> Result<(), String> {
+        let hostname = self.node_hostname(node).await;
+        match self.engine_for(&hostname) {
+            Some(engine) => within(engine.remove_volume(volume)).await,
             None => Err(format!(
-                "[cleanup] docker_hosts has no address for {hostname}, so {volume} stays"
+                "neither [cleanup] docker_hosts nor pool.node_engines has an address for {hostname}, so {volume} stays"
             )),
         }
     }
@@ -71,29 +109,41 @@ impl Coordinator {
             .flat_map(|k| &k.copies)
             .map(|c| (c.node.as_str(), c.volume.as_str()))
             .collect();
-        let engines: Vec<_> = lock(&self.janitor)
-            .as_ref()
-            .map(|j| {
-                j.nodes
-                    .iter()
-                    .map(|(n, e)| (n.clone(), e.clone()))
-                    .collect()
-            })
+        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+            .await
+            .ok()
+            .and_then(Result::ok)
             .unwrap_or_default();
-        let workers = self.backend.workers().await.unwrap_or_default();
         let mut found = Vec::new();
-        for (hostname, engine) in engines {
+        for hostname in self.engine_hostnames() {
+            let Some(engine) = self.engine_for(&hostname) else {
+                continue;
+            };
             let id = workers
                 .iter()
                 .find(|w| w.hostname == hostname)
                 .map_or(hostname.clone(), |w| w.id.clone());
-            for volume in engine.keep_volumes().await.unwrap_or_default() {
+            for volume in within(engine.keep_volumes()).await.unwrap_or_default() {
                 if !known.contains(&(id.as_str(), volume.name.as_str())) {
                     found.push((id.clone(), volume.name));
                 }
             }
         }
         found
+    }
+
+    pub async fn cache_upkeep(&self) -> Result<(), DevqError> {
+        let _one_at_a_time = self.upkeep.lock().await;
+        for step in [
+            self.forge_poll().await,
+            self.destroy_step().await,
+            self.cache_sweep().await,
+        ] {
+            if let Err(e) = step {
+                tracing::warn!(error = %e, "cache upkeep failed");
+            }
+        }
+        Ok(())
     }
 
     pub async fn cache_status(&self, who: &Principal) -> Result<CacheStatus, DevqError> {
@@ -454,7 +504,7 @@ impl Coordinator {
     pub(super) async fn cache_sweep(&self) -> Result<(), DevqError> {
         let now = self.clock.now_ms();
         let last = self.cache_swept_ms.load(Ordering::Relaxed);
-        if now.saturating_sub(last) < SWEEP_EVERY_MS || lock(&self.janitor).is_none() {
+        if now.saturating_sub(last) < SWEEP_EVERY_MS || self.engine_hostnames().is_empty() {
             return Ok(());
         }
         self.cache_swept_ms.store(now, Ordering::Relaxed);

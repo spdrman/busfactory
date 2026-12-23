@@ -165,12 +165,16 @@ fn keyed(id: &str, key: &str, extra: Value) -> JobRequest {
     serde_json::from_value(body).unwrap()
 }
 
+fn key42() -> String {
+    busfactory_devq_core::request::pr_key("acme/widgets", 42)
+}
+
 fn pr42() -> Value {
     json!({"pr": 42, "repo": "acme/widgets"})
 }
 
 async fn started(rig: &Rig, engine: &Engine, id: &str, extra: Value) -> Attempt {
-    let a = rig.start(keyed(id, "pr-42", extra)).await;
+    let a = rig.start(keyed(id, &key42(), extra)).await;
     let volume = a
         .spec
         .caches
@@ -246,7 +250,7 @@ async fn a_merged_pr_destroys_its_key_volumes_rows_and_audits_both_ends_697() {
         .unwrap();
     assert_eq!(
         (done.keys, done.volumes, done.bytes),
-        (vec!["pr-42".to_string()], 1, 5000)
+        (vec![key42()], 1, 5000)
     );
     rig.tick().await;
     assert_eq!(rows(&rig), (0, 0));
@@ -268,7 +272,7 @@ async fn a_merged_pr_destroys_its_key_volumes_rows_and_audits_both_ends_697() {
         detail["volumes"].as_array().is_some_and(|v| v.len() == 1),
         "{detail}"
     );
-    assert_eq!(finished[0]["subject"], "pr-42");
+    assert_eq!(finished[0]["subject"], key42());
 }
 
 #[tokio::test]
@@ -278,7 +282,7 @@ async fn queued_and_running_jobs_of_the_key_are_cancelled_first_697() {
     let running = started(&rig, &engine, "two", pr42()).await;
     let queued = rig
         .coordinator
-        .submit(&rig::operator(), &keyed("three", "pr-42", pr42()))
+        .submit(&rig::operator(), &keyed("three", &key42(), pr42()))
         .unwrap()
         .job_id;
     let done = rig
@@ -322,7 +326,7 @@ async fn a_node_that_does_not_answer_keeps_the_key_destroying_until_it_does_697(
     assert!(audit_of(&rig, "cache_destroyed").is_empty());
     let refused = rig
         .coordinator
-        .submit(&rig::operator(), &keyed("again", "pr-42", pr42()))
+        .submit(&rig::operator(), &keyed("again", &key42(), pr42()))
         .unwrap_err();
     assert!(
         refused.message.contains("destroyed") && refused.message.contains("retry"),
@@ -347,7 +351,7 @@ async fn a_merged_pr_cannot_be_submitted_again_but_a_closed_one_starts_over_at_g
     rig.tick().await;
     let refused = rig
         .coordinator
-        .submit(&rig::operator(), &keyed("two", "pr-42", pr42()))
+        .submit(&rig::operator(), &keyed("two", &key42(), pr42()))
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::InvalidState);
     assert!(refused.message.contains("merged"), "{}", refused.message);
@@ -367,7 +371,7 @@ async fn a_merged_pr_cannot_be_submitted_again_but_a_closed_one_starts_over_at_g
         .unwrap();
     rig.tick().await;
     rig.coordinator
-        .submit(&rig::operator(), &keyed("two", "pr-42", pr42()))
+        .submit(&rig::operator(), &keyed("two", &key42(), pr42()))
         .unwrap();
     let generation: i64 = journal(&rig)
         .query_row("SELECT generation FROM cache_keys", [], |r| r.get(0))
@@ -381,6 +385,7 @@ async fn a_plain_drop_still_refuses_a_busy_key_while_a_merge_destroy_does_not_69
     let running = started(&rig, &engine, "one", pr42()).await;
     let plain = CacheDrop {
         pr: Some(42),
+        repo: Some("acme/widgets".into()),
         ..CacheDrop::default()
     };
     let refused = rig
@@ -423,6 +428,184 @@ async fn forgetting_a_node_drops_its_rows_without_asking_it_and_only_for_operato
     let audit = audit_of(&rig, "cache_forget_node");
     assert_eq!(audit.len(), 1, "{audit:?}");
     assert_eq!(audit[0]["subject"], "w1");
+}
+
+async fn move_worker(rig: &Rig, id: &str, hostname: &str) {
+    use busfactory_devq_core::backend::Backend;
+    let mut worker = rig.backend.workers().await.unwrap().remove(0);
+    rig.backend.remove_worker(&worker.id);
+    worker.id = id.into();
+    worker.hostname = hostname.into();
+    rig.backend.add_worker_info(worker);
+}
+
+#[tokio::test]
+async fn forgetting_a_node_accepts_its_name_and_its_swarm_id_707() {
+    for name in ["w1", "node-abc"] {
+        let (rig, engine) = destroy_rig(|_| {}).await;
+        move_worker(&rig, "node-abc", "w1").await;
+        held(&rig, &engine, "one").await;
+        assert_eq!(journal(&rig).query_row("SELECT node FROM cache_key_nodes", [], |r| r.get::<_, String>(0)).unwrap(), "node-abc");
+        let forget = CacheDrop {
+            forget_node: Some(name.into()),
+            ..CacheDrop::default()
+        };
+        let done = rig
+            .coordinator
+            .cache_drop(&person("root", true), &forget)
+            .await
+            .unwrap();
+        assert_eq!(done.volumes, 1, "{name}");
+        assert_eq!(rows(&rig).1, 0, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn forgetting_a_node_nothing_matches_fails_and_changes_nothing_707() {
+    let (rig, engine) = destroy_rig(|_| {}).await;
+    held(&rig, &engine, "one").await;
+    let forget = CacheDrop {
+        forget_node: Some("nope".into()),
+        ..CacheDrop::default()
+    };
+    let error = rig
+        .coordinator
+        .cache_drop(&person("root", true), &forget)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert!(error.message.contains("nope"), "{}", error.message);
+    assert_eq!(rows(&rig).1, 1);
+    assert!(audit_of(&rig, "cache_forget_node").is_empty());
+}
+
+#[tokio::test]
+async fn dropping_by_pr_number_needs_the_repository_707() {
+    let (rig, engine) = destroy_rig(|_| {}).await;
+    held(&rig, &engine, "one").await;
+    let by_number = CacheDrop {
+        pr: Some(42),
+        ..CacheDrop::default()
+    };
+    let error = rig
+        .coordinator
+        .cache_drop(&person("local", false), &by_number)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert_eq!(rows(&rig), (1, 1));
+}
+
+fn mark_destroying(rig: &Rig) {
+    journal(rig)
+        .execute(
+            "UPDATE cache_keys SET state = 'destroying', destroy_reason = 'merged', destroy_started_ms = 1",
+            [],
+        )
+        .unwrap();
+}
+
+async fn reopened(rig: &Rig, engine: &Arc<Engine>) -> Arc<busfactory_devq::coordinator::Coordinator> {
+    let config = rig.coordinator.config().as_ref().clone();
+    let coordinator = busfactory_devq::coordinator::Coordinator::open(
+        config,
+        None,
+        rig.backend.clone(),
+        rig.clock.clone(),
+    )
+    .unwrap();
+    coordinator.set_janitor(Janitor {
+        nodes: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            pool_repos: Vec::new(),
+        },
+    });
+    coordinator
+}
+
+#[tokio::test]
+async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_jobs_and_never_places_new_ones_707() {
+    let (rig, engine) = destroy_rig(|_| {}).await;
+    held(&rig, &engine, "one").await;
+    let running = started(&rig, &engine, "two", pr42()).await;
+    let queued = rig
+        .coordinator
+        .submit(&rig::operator(), &keyed("three", &key42(), pr42()))
+        .unwrap()
+        .job_id;
+    mark_destroying(&rig);
+    let again = reopened(&rig, &engine).await;
+    again.reconcile().await.unwrap();
+    again.cache_upkeep().await.unwrap();
+    for _ in 0..4 {
+        again.reconcile().await.unwrap();
+        again.cache_upkeep().await.unwrap();
+    }
+    let state = |job| again.status(&rig::operator(), job).unwrap().state;
+    assert_eq!(state(running.job), JobState::Cancelled);
+    assert_eq!(state(queued), JobState::Cancelled);
+    assert_eq!(rows(&rig), (0, 0));
+    assert!(engine.volumes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_job_on_a_destroying_key_is_never_placed_707() {
+    let (rig, engine) = destroy_rig(|_| {}).await;
+    held(&rig, &engine, "one").await;
+    engine.failing.store(true, Ordering::SeqCst);
+    let queued = rig
+        .coordinator
+        .submit(&rig::operator(), &keyed("late", &key42(), pr42()))
+        .unwrap()
+        .job_id;
+    mark_destroying(&rig);
+    for _ in 0..3 {
+        rig.coordinator.reconcile().await.unwrap();
+    }
+    let name = busfactory_devq_core::backend::service_name("local", queued, 1);
+    assert!(rig.backend.spec(&name).is_none(), "the job was placed");
+    assert_eq!(rig.state(queued), JobState::Queued);
+}
+
+#[tokio::test]
+async fn a_destroy_lists_every_node_and_stays_open_while_a_volume_of_the_key_remains_707() {
+    let (rig, engine) = destroy_rig(|config| {
+        config
+            .pool
+            .node_engines
+            .insert("w2".into(), "tcp://127.0.0.1:1".into());
+    })
+    .await;
+    held(&rig, &engine, "one").await;
+    let stray = Arc::new(Engine::default());
+    let volume = engine.volumes.lock().unwrap()[0].clone();
+    stray.volumes.lock().unwrap().push(volume.clone());
+    let mut nodes = BTreeMap::new();
+    nodes.insert("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>);
+    nodes.insert("w2".to_string(), stray.clone() as Arc<dyn NodeDocker>);
+    rig.coordinator.set_janitor(Janitor {
+        nodes,
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            pool_repos: Vec::new(),
+        },
+    });
+    rig.coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    assert!(audit_of(&rig, "cache_destroyed").is_empty());
+    let leftover = audit_of(&rig, "cache_destroy_leftover");
+    assert_eq!(leftover.len(), 1, "{leftover:?}");
+    assert_eq!(leftover[0]["detail"]["volumes"][0], format!("w2:{volume}"));
+    rig.tick().await;
+    assert!(stray.volumes.lock().unwrap().is_empty());
+    assert_eq!(audit_of(&rig, "cache_destroyed").len(), 1);
+    assert_eq!(rows(&rig), (0, 0));
 }
 
 #[tokio::test]

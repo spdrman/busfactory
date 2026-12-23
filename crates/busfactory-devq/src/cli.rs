@@ -415,10 +415,11 @@ pub struct JobArgs {
     #[arg(
         long,
         value_name = "N",
-        help = "Pull request number: the same as --cache-key pr-N, and records the number for the merge"
+        requires = "repo",
+        help = "Pull request number: keeps the cache under a key made from --repo and N, and records both for the merge"
     )]
     pub pr: Option<u64>,
-    #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr")]
+    #[arg(long, value_name = "OWNER/NAME", help = "Repository of --pr; needed with it, so one number in two repositories never shares a cache")]
     pub repo: Option<String>,
     #[arg(long, help = "Throw the saved build cache of the key away before this job starts")]
     pub cache_reset: bool,

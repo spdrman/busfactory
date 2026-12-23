@@ -114,6 +114,7 @@ pub struct Coordinator {
     removal_failures: AtomicU64,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
+    upkeep: tokio::sync::Mutex<()>,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
@@ -409,6 +410,7 @@ impl Coordinator {
             removal_failures: AtomicU64::new(0),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
+            upkeep: tokio::sync::Mutex::new(()),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
@@ -556,6 +558,19 @@ impl Coordinator {
 
     /// Reconciles until the future is dropped.
     pub async fn run(&self) {
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+    }
+
+    async fn upkeep_loop(&self) {
+        loop {
+            if let Err(e) = self.cache_upkeep().await {
+                tracing::warn!(error = %e, "cache upkeep failed");
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    async fn dispatch_loop(&self) {
         const IDLE_TICK: Duration = Duration::from_secs(10);
         const BUSY_FOR: Duration = Duration::from_secs(10);
         let working: Vec<JobState> = JobState::ALL
@@ -2023,11 +2038,6 @@ impl Coordinator {
         let dispatched = std::time::Instant::now();
         let placed = self.dispatch(&workers).await;
         timings.push((Phase::Dispatch, elapsed_ms(dispatched)));
-        for step in [self.forge_poll().await, self.destroy_step().await, self.cache_sweep().await] {
-            if let Err(e) = step {
-                tracing::warn!(error = %e, "cache upkeep failed");
-            }
-        }
         let ran_before: Vec<(Phase, u64)> = lock(&self.phase_ran)
             .iter()
             .map(|(phase, at)| (*phase, *at))
@@ -3312,7 +3322,11 @@ impl Coordinator {
                 None => None,
             } {
                 let arch = request.platform.arch.as_str();
-                let kept = request.cache_key.as_ref().map(|key| {
+                let per_key = options.as_ref().is_none_or(|o| !o.contains_key("device"));
+                if request.cache_key.is_some() && !per_key {
+                    tracing::warn!(job = %job.id, "the node's work_volume is a device, so the job gets no saved cache volume");
+                }
+                let kept = request.cache_key.as_ref().filter(|_| per_key).map(|key| {
                     (
                         key,
                         busfactory_devq_core::cache::keep_volume(
