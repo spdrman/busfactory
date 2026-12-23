@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::config::{discover, DevqConfig};
 use busfactory_devq_core::outcome::exit;
@@ -83,7 +83,25 @@ fn count_files(dir: &Path) -> u64 {
     })
 }
 
-fn point_config(config: &Path, state_dir: &Path, blob_dir: Option<&Path>) -> Result<(), DevqError> {
+fn sync_tree(path: &Path) -> Result<(), DevqError> {
+    let what = path.display().to_string();
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(|e| io(&what, e))? {
+            sync_tree(&entry.map_err(|e| io(&what, e))?.path())?;
+        }
+    }
+    std::fs::File::open(path)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| io(&what, e))
+}
+
+enum BlobSetting<'a> {
+    Keep,
+    Remove,
+    Set(&'a Path),
+}
+
+fn point_config(config: &Path, state_dir: &Path, blob_dir: BlobSetting) -> Result<(), DevqError> {
     let text = std::fs::read_to_string(config).map_err(|e| io(&config.display().to_string(), e))?;
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| io("config", e))?;
     let server = doc
@@ -92,14 +110,41 @@ fn point_config(config: &Path, state_dir: &Path, blob_dir: Option<&Path>) -> Res
         .as_table_mut()
         .ok_or_else(|| fail("server is not a table"))?;
     server["state_dir"] = toml_edit::value(state_dir.to_string_lossy().as_ref());
-    if let Some(blob_dir) = blob_dir {
-        server["blob_dir"] = toml_edit::value(blob_dir.to_string_lossy().as_ref());
+    match blob_dir {
+        BlobSetting::Keep => {}
+        BlobSetting::Remove => {
+            server.remove("blob_dir");
+        }
+        BlobSetting::Set(path) => server["blob_dir"] = toml_edit::value(path.to_string_lossy().as_ref()),
     }
     let written = doc.to_string();
     DevqConfig::parse(&written)?;
     let staged = config.with_extension("toml.moving");
-    std::fs::write(&staged, written).map_err(|e| io(&staged.display().to_string(), e))?;
-    std::fs::rename(&staged, config).map_err(|e| io(&config.display().to_string(), e))
+    let what = staged.display().to_string();
+    std::fs::File::create(&staged)
+        .and_then(|mut f| {
+            std::io::Write::write_all(&mut f, written.as_bytes())?;
+            f.sync_all()
+        })
+        .map_err(|e| io(&what, e))?;
+    std::fs::rename(&staged, config).map_err(|e| io(&config.display().to_string(), e))?;
+    if let Some(parent) = config.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::File::open(parent)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| io(&parent.display().to_string(), e))?;
+    }
+    Ok(())
+}
+
+fn clear(dir: &Path, existed: bool) {
+    if !existed {
+        let _ = std::fs::remove_dir_all(dir);
+        return;
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+    }
 }
 
 pub fn move_state(
@@ -116,8 +161,37 @@ pub fn move_state(
     let new_blobs = blobs
         .map(|blobs| std::path::absolute(blobs).map_err(|e| io("--blobs", e)))
         .transpose()?;
-    let moves_blobs = new_blobs.is_some() || config.server.blob_dir.is_none();
-    let blob_target = new_blobs.clone().unwrap_or_else(|| to.clone());
+    let inside = old_blobs.starts_with(&old_state);
+    let moves_blobs = new_blobs.is_some() || config.server.blob_dir.is_none() || inside;
+    let blob_target = match (&new_blobs, inside) {
+        (Some(blobs), _) => blobs.clone(),
+        (None, true) => to.join(old_blobs.strip_prefix(&old_state).unwrap_or(Path::new(""))),
+        (None, false) => to.clone(),
+    };
+    let blob_setting = match (&new_blobs, inside, config.server.blob_dir.is_some()) {
+        (Some(blobs), _, _) => BlobSetting::Set(blobs),
+        (None, true, true) if blob_target == to => BlobSetting::Remove,
+        (None, true, true) => BlobSetting::Set(&blob_target),
+        _ => BlobSetting::Keep,
+    };
+
+    let _guard = {
+        let lock = old_state.join("coordinator.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock)
+            .map_err(|e| io(&lock.display().to_string(), e))?;
+        file.try_lock().map_err(|e| {
+            fail(format!(
+                "a coordinator is running on {} ({} is held: {e}), stop it first",
+                old_state.display(),
+                lock.display()
+            ))
+        })?;
+        file
+    };
 
     let journal = old_state.join("journal.sqlite");
     let source = Connection::open_with_flags(&journal, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -130,7 +204,7 @@ pub fn move_state(
         )));
     }
     require_empty(&to)?;
-    if moves_blobs && blob_target != to {
+    if moves_blobs && blob_target != to && !blob_target.starts_with(&to) {
         require_empty(&blob_target)?;
     }
     let pool: String = source
@@ -138,63 +212,82 @@ pub fn move_state(
         .map_err(|e| io("journal", e))?;
     let (jobs, attempts) = (count(&source, "jobs")?, count(&source, "attempts")?);
 
-    std::fs::create_dir_all(&to).map_err(|e| io(&to.display().to_string(), e))?;
-    source
-        .execute("VACUUM INTO ?1", [to.join("journal.sqlite").to_string_lossy().as_ref()])
-        .map_err(|e| io("journal copy", e))?;
-    drop(source);
-    for entry in std::fs::read_dir(&old_state).map_err(|e| io(&old_state.display().to_string(), e))? {
-        let entry = entry.map_err(|e| io(&old_state.display().to_string(), e))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if JOURNAL_FILES.contains(&name.as_str()) || BLOB_DIRS.contains(&name.as_str()) {
-            continue;
+    let targets: Vec<(PathBuf, bool)> = [Some(&to), (moves_blobs && !blob_target.starts_with(&to)).then_some(&blob_target)]
+        .into_iter()
+        .flatten()
+        .map(|dir| (dir.clone(), dir.exists()))
+        .collect();
+    let copied = (|| {
+        std::fs::create_dir_all(&to).map_err(|e| io(&to.display().to_string(), e))?;
+        source
+            .execute("VACUUM INTO ?1", [to.join("journal.sqlite").to_string_lossy().as_ref()])
+            .map_err(|e| io("journal copy", e))?;
+        for entry in std::fs::read_dir(&old_state).map_err(|e| io(&old_state.display().to_string(), e))? {
+            let entry = entry.map_err(|e| io(&old_state.display().to_string(), e))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let holds_blobs = moves_blobs && old_blobs.starts_with(entry.path());
+            if JOURNAL_FILES.contains(&name.as_str()) || BLOB_DIRS.contains(&name.as_str()) || holds_blobs {
+                continue;
+            }
+            let target = to.join(&name);
+            let kind = entry.file_type().map_err(|e| io(&name, e))?;
+            if kind.is_dir() {
+                copy_tree(&entry.path(), &target)?;
+            } else if kind.is_file() {
+                std::fs::copy(entry.path(), &target).map_err(|e| io(&name, e))?;
+            }
         }
-        let target = to.join(&name);
-        let kind = entry.file_type().map_err(|e| io(&name, e))?;
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_file() {
-            std::fs::copy(entry.path(), &target).map_err(|e| io(&name, e))?;
-        }
-    }
-    if moves_blobs {
-        for sub in BLOB_DIRS {
-            let from = old_blobs.join(sub);
-            if from.is_dir() {
-                let copied = copy_tree(&from, &blob_target.join(sub))?;
-                let expected = count_files(&from);
-                if copied != expected {
-                    return Err(fail(format!("{sub}: copied {copied} files, the source has {expected}")));
+        if moves_blobs {
+            for sub in BLOB_DIRS {
+                let from = old_blobs.join(sub);
+                if from.is_dir() {
+                    let copied = copy_tree(&from, &blob_target.join(sub))?;
+                    let expected = count_files(&from);
+                    if copied != expected {
+                        return Err(fail(format!("{sub}: copied {copied} files, the source has {expected}")));
+                    }
                 }
             }
         }
+        sync_tree(&to)?;
+        if !blob_target.starts_with(&to) && moves_blobs {
+            sync_tree(&blob_target)?;
+        }
+        let db = store::open(&to.join("journal.sqlite"), &pool)?;
+        let (copied_jobs, copied_attempts) = (count(&db, "jobs")?, count(&db, "attempts")?);
+        if (copied_jobs, copied_attempts) != (jobs, attempts) {
+            return Err(fail(format!(
+                "the copy holds {copied_jobs} jobs and {copied_attempts} attempts, the journal had {jobs} and {attempts}"
+            )));
+        }
+        crate::audit::record(
+            &db,
+            now_ms,
+            actor,
+            "state-move",
+            &to.display().to_string(),
+            serde_json::json!({
+                "from": old_state.display().to_string(),
+                "to": to.display().to_string(),
+                "blobs": moves_blobs.then(|| blob_target.display().to_string()),
+                "jobs": jobs,
+                "attempts": attempts,
+            }),
+        )?;
+        db.pragma_update(None, "wal_checkpoint", "TRUNCATE").map_err(|e| io("journal", e))?;
+        drop(db);
+        sync_tree(&to)?;
+        point_config(config_path, &to, blob_setting)
+    })();
+    if let Err(e) = copied {
+        for (dir, existed) in &targets {
+            clear(dir, *existed);
+        }
+        return Err(DevqError::new(e.code, format!("{}; nothing was switched and the target was cleared", e.message)));
     }
+    drop(source);
 
-    let db = store::open(&to.join("journal.sqlite"), &pool)?;
-    let (copied_jobs, copied_attempts) = (count(&db, "jobs")?, count(&db, "attempts")?);
-    if (copied_jobs, copied_attempts) != (jobs, attempts) {
-        return Err(fail(format!(
-            "the copy holds {copied_jobs} jobs and {copied_attempts} attempts, the journal had {jobs} and {attempts}; nothing was switched"
-        )));
-    }
-    crate::audit::record(
-        &db,
-        now_ms,
-        actor,
-        "state-move",
-        &to.display().to_string(),
-        serde_json::json!({
-            "from": old_state.display().to_string(),
-            "to": to.display().to_string(),
-            "blobs": moves_blobs.then(|| blob_target.display().to_string()),
-            "jobs": jobs,
-            "attempts": attempts,
-        }),
-    )?;
-    drop(db);
-
-    point_config(config_path, &to, new_blobs.as_deref())?;
-    if moves_blobs && !old_blobs.starts_with(&old_state) && old_blobs != old_state {
+    if moves_blobs && !old_blobs.starts_with(&old_state) {
         crate::backup::set_aside(&old_blobs)?;
     }
     crate::backup::set_aside(&old_state)?;
@@ -234,7 +327,6 @@ pub fn run(config: Option<&Path>, to: &Path, blobs: Option<&Path>, json: bool) -
 mod tests {
     use super::*;
     use rusqlite::params;
-    use std::path::PathBuf;
 
     const POOL: &str = "lab";
 
@@ -364,6 +456,74 @@ mod tests {
         let err = move_state(&config, &to, None, 5_000, "rom").unwrap_err();
         assert!(err.message.contains("not empty"), "{}", err.message);
         assert!(old.join("journal.sqlite").is_file());
+    }
+
+    #[test]
+    fn a_running_coordinator_holds_the_lock_and_the_move_is_refused_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(old.join("coordinator.lock"))
+            .unwrap();
+        held.try_lock().unwrap();
+        let config = config_file(root.path(), &old, "");
+        let before = std::fs::read_to_string(&config).unwrap();
+        let to = root.path().join("fast");
+        let err = move_state(&config, &to, None, 5_000, "rom").unwrap_err();
+        assert!(err.message.contains("coordinator is running"), "{}", err.message);
+        assert!(!to.exists());
+        assert!(old.join("journal.sqlite").is_file());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    }
+
+    #[test]
+    fn a_blob_dir_inside_the_state_dir_moves_with_it_and_never_points_at_the_old_one_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        std::fs::create_dir_all(old.join("blobs")).unwrap();
+        std::fs::rename(old.join("logs"), old.join("blobs/logs")).unwrap();
+        let config = config_file(root.path(), &old, &format!("blob_dir = {:?}\n", old.join("blobs")));
+        let to = root.path().join("fast");
+        move_state(&config, &to, None, 5_000, "rom").unwrap();
+        let blobs = DevqConfig::load(Some(&config)).unwrap().server.blob_dir().to_path_buf();
+        assert!(blobs.starts_with(&to), "{}", blobs.display());
+        assert!(blobs.join("logs/att-1.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_blob_dir_equal_to_the_state_dir_follows_the_state_dir_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let config = config_file(root.path(), &old, &format!("blob_dir = {old:?}\n"));
+        let to = root.path().join("fast");
+        move_state(&config, &to, None, 5_000, "rom").unwrap();
+        let loaded = DevqConfig::load(Some(&config)).unwrap();
+        assert_eq!(loaded.server.blob_dir(), to);
+        assert!(to.join("logs/att-1.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind_and_the_same_move_can_be_run_again_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let config = config_file(root.path(), &old, "");
+        let before = std::fs::read_to_string(&config).unwrap();
+        let to = root.path().join("fast");
+        let blocker = root.path().join("blocker");
+        std::fs::write(&blocker, b"a file, not a directory").unwrap();
+        assert!(move_state(&config, &to, Some(&blocker.join("blobs")), 5_000, "rom").is_err());
+        assert!(!to.exists(), "the half-filled target is gone");
+        assert!(old.join("journal.sqlite").is_file());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+        move_state(&config, &to, Some(&root.path().join("big")), 6_000, "rom").unwrap();
+        assert!(to.join("journal.sqlite").is_file());
     }
 
     #[test]
