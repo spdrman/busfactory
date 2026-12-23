@@ -33,6 +33,7 @@ pub struct DevqConfig {
     pub client: Client,
     pub limits: Limits,
     pub cleanup: Cleanup,
+    pub cache: Cache,
     /// Added to the built-in profiles; the same name replaces one.
     pub profiles: BTreeMap<String, Profile>,
     pub images: BTreeMap<String, Image>,
@@ -270,6 +271,18 @@ impl Default for Cleanup {
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cache {
+    pub affinity_wait_seconds: u64,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Self { affinity_wait_seconds: 120 }
     }
 }
 

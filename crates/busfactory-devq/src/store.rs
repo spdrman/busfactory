@@ -141,6 +141,8 @@ const MIGRATIONS: &[&str] = &["
     );
 ", "
     ALTER TABLE cache_keys ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0;
+", "
+    ALTER TABLE cache_key_nodes ADD COLUMN doomed INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -656,10 +658,33 @@ pub fn note_cache_node(
         "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, updated_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (principal, platform, key, node) DO UPDATE SET
-            volume = excluded.volume, updated_ms = excluded.updated_ms",
+            volume = excluded.volume, updated_ms = excluded.updated_ms, doomed = 0",
         params![principal, platform, key, node, volume, int(now_ms)],
     )
+    .map_err(internal)?;
+    db.execute(
+        "UPDATE cache_key_nodes SET doomed = 1
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node != ?4",
+        params![principal, platform, key, node],
+    )
     .map(drop)
+    .map_err(internal)
+}
+
+pub fn cache_holder(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+) -> Result<Option<String>, DevqError> {
+    db.query_row(
+        "SELECT node FROM cache_key_nodes
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND doomed = 0
+         ORDER BY updated_ms DESC LIMIT 1",
+        params![principal, platform, key],
+        |r| r.get(0),
+    )
+    .optional()
     .map_err(internal)
 }
 
