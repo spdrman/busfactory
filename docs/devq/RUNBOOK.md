@@ -89,6 +89,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | Docker's data root sits on a network mount and jobs crawl | `docker-root-network` | set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first |
 | timeouts are shorter than the durations the journal holds | `timeouts` | busfactory --devq tune, then set the timeouts it names |
 | the last backup or restore drill is overdue | `backup` | busfactory --devq backup-status, then busfactory --devq backup-drill <dir> |
+| a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache | `cache-shared-volume` | remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload |
 <!-- doctor-checks:end -->
 
 ## Node maintenance

@@ -1060,9 +1060,11 @@ impl DevqConfig {
                 .retries
                 .unwrap_or_else(|| profile.as_ref().map_or(0, |p| p.retries)),
             retry_on_timeout: spec.retry_on_timeout,
-            cache_key: spec
-                .cache_key
-                .or_else(|| spec.pr.map(|n| format!("pr-{n}"))),
+            cache_key: spec.cache_key.or_else(|| {
+                spec.pr
+                    .zip(spec.repo.as_deref())
+                    .map(|(n, repo)| crate::request::pr_key(repo, n))
+            }),
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
