@@ -367,6 +367,73 @@ mod tests {
     }
 
     #[test]
+    fn a_running_coordinator_holds_the_lock_and_the_move_is_refused_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(old.join("coordinator.lock"))
+            .unwrap();
+        held.try_lock().unwrap();
+        let config = config_file(root.path(), &old, "");
+        let before = std::fs::read_to_string(&config).unwrap();
+        let to = root.path().join("fast");
+        let err = move_state(&config, &to, None, 5_000, "rom").unwrap_err();
+        assert!(err.message.contains("coordinator is running"), "{}", err.message);
+        assert!(!to.exists());
+        assert!(old.join("journal.sqlite").is_file());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    }
+
+    #[test]
+    fn a_blob_dir_inside_the_state_dir_moves_with_it_and_never_points_at_the_old_one_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        std::fs::create_dir_all(old.join("blobs")).unwrap();
+        std::fs::rename(old.join("logs"), old.join("blobs/logs")).unwrap();
+        let config = config_file(root.path(), &old, &format!("blob_dir = {:?}\n", old.join("blobs")));
+        let to = root.path().join("fast");
+        move_state(&config, &to, None, 5_000, "rom").unwrap();
+        let blobs = DevqConfig::load(Some(&config)).unwrap().server.blob_dir().to_path_buf();
+        assert!(blobs.starts_with(&to), "{}", blobs.display());
+        assert!(blobs.join("logs/att-1.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_blob_dir_equal_to_the_state_dir_follows_the_state_dir_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let config = config_file(root.path(), &old, &format!("blob_dir = {old:?}\n"));
+        let to = root.path().join("fast");
+        move_state(&config, &to, None, 5_000, "rom").unwrap();
+        let loaded = DevqConfig::load(Some(&config)).unwrap();
+        assert_eq!(loaded.server.blob_dir(), to);
+        assert!(to.join("logs/att-1.jsonl").is_file());
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_behind_and_the_same_move_can_be_run_again_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        seed(&old, false);
+        let config = config_file(root.path(), &old, "");
+        let before = std::fs::read_to_string(&config).unwrap();
+        let to = root.path().join("fast");
+        let blocker = root.path().join("blocker");
+        std::fs::write(&blocker, b"a file, not a directory").unwrap();
+        assert!(move_state(&config, &to, Some(&blocker.join("blobs")), 5_000, "rom").is_err());
+        assert!(!to.exists(), "the half-filled target is gone");
+        assert!(old.join("journal.sqlite").is_file());
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+        move_state(&config, &to, Some(&root.path().join("big")), 6_000, "rom").unwrap();
+        assert!(to.join("journal.sqlite").is_file());
+    }
+
+    #[test]
     fn an_existing_superseded_directory_is_not_overwritten_671() {
         let root = tempfile::tempdir().unwrap();
         let old = root.path().join("state");
