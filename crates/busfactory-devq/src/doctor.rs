@@ -1449,6 +1449,26 @@ mod tests {
     }
 
     #[test]
+    fn keyed_jobs_on_a_node_with_no_engine_entry_are_a_warning_that_names_the_node_697() {
+        let mut bare = DevqConfig::default();
+        let found = cache_engine_checks(&bare, true, &[worker(true, &[])]);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(found[0].id, "cache-no-engine");
+        assert!(found[0].verdict == Verdict::Warn);
+        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
+        bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
+        assert!(cache_engine_checks(&bare, true, &[worker(true, &[])]).is_empty());
+    }
+
+    #[test]
+    fn no_keys_in_use_or_a_node_that_takes_no_jobs_is_not_an_engine_warning_697() {
+        let bare = DevqConfig::default();
+        assert!(cache_engine_checks(&bare, false, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, &[worker(false, &["no label"])]).is_empty());
+    }
+
+    #[test]
     fn nothing_stuck_lists_nothing() {
         let now = 10_000_000;
         let jobs = [job(JobState::Starting, now - 1_000), job(JobState::Succeeded, 0)];
