@@ -3289,7 +3289,11 @@ impl Coordinator {
                 None => None,
             } {
                 let arch = request.platform.arch.as_str();
-                let kept = request.cache_key.as_ref().map(|key| {
+                let per_key = options.as_ref().is_none_or(|o| !o.contains_key("device"));
+                if request.cache_key.is_some() && !per_key {
+                    tracing::warn!(job = %job.id, "the node's work_volume is a device, so the job gets no saved cache volume");
+                }
+                let kept = request.cache_key.as_ref().filter(|_| per_key).map(|key| {
                     (
                         key,
                         busfactory_devq_core::cache::keep_volume(

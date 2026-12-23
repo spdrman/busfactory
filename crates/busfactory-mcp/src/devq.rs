@@ -86,7 +86,7 @@ fn input_schema(tool: &str) -> Value {
                 "artifacts": strings, "required_artifacts": strings,
                 "idempotency_key": string, "project": string, "agent": string,
                 "cache_key": { "type": "string", "description": "Jobs with the same key share one saved build cache and run one at a time. Lower case letters, digits, . _ - up to 64." },
-                "pr": { "type": "integer", "minimum": 1, "description": "Pull request number: the same as cache_key pr-N, and records the number so the cache is destroyed when the PR ends." },
+                "pr": { "type": "integer", "minimum": 1, "description": "Pull request number, with repo: the cache key is made from both, and they are recorded so the cache is destroyed when the PR ends." },
                 "repo": { "type": "string", "description": "owner/name of the repository of pr." },
                 "cache_reset": { "type": "boolean", "description": "Throw the saved build cache of the key away before this job starts. Needs a cache key." },
             }),

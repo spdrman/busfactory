@@ -71,6 +71,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
     ("cache-leftovers", "a saved cache volume sits on a node with no cache key behind it", "busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it"),
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
+    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -178,6 +179,21 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus) -> Vec<Check> {
         ));
     }
     found
+}
+
+fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
+    config
+        .nodes
+        .iter()
+        .filter_map(|(name, node)| {
+            let device = node.work_volume.as_ref()?.get("device")?;
+            Some(check(
+                "cache-shared-volume",
+                Verdict::Fail,
+                format!("node {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
+            ))
+        })
+        .collect()
 }
 
 fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> {
@@ -595,6 +611,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         (None, None) => {}
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
+    checks.extend(cache_node_checks(config));
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }
@@ -1357,6 +1374,20 @@ mod tests {
         assert!(over.detail.contains("mars") && over.detail.contains("5000"), "{}", over.detail);
         assert!(over.fix.contains("max_bytes_per_node"), "{}", over.fix);
         assert!(cache_checks(&cache_status(&[], &[])).is_empty());
+    }
+
+    #[test]
+    fn a_node_work_volume_on_a_device_is_an_error_for_cache_keys_697() {
+        let config = DevqConfig::parse(
+            "[nodes.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[nodes.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[nodes.plain]\ndisk = \"1GiB\"\n",
+        )
+        .unwrap();
+        let found = cache_node_checks(&config);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(found[0].id, "cache-shared-volume");
+        assert!(found[0].verdict == Verdict::Fail);
+        assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
     }
 
     #[test]
