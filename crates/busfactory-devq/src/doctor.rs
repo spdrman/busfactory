@@ -53,7 +53,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs"),
     ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
-    ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
+    ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason \"<why>\", and apply config changes with busfactory --devq reload instead of restarting"),
     ("roster-config-diff", "the roster and pool.expected_workers disagree", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
     ("nodes", "a node is not taking jobs", "busfactory --devq workers for the reason per node"),
     ("manager", "the coordinator's node is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
