@@ -141,3 +141,18 @@ async fn a_refused_roster_change_leaves_no_doctor_fix_entry_674() {
     let operator = config_for(&pool, address, "op");
     assert!(audit_of(&operator).await.iter().all(|e| e.kind != "doctor_fix"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn label_drift_fix_calls_swarm_with_its_hostname_when_the_roster_key_differs_in_case_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let member = NodeChange { standing: Standing::In, why: "joined".into() };
+    let _ = HttpClient::connect(&config).unwrap().set_node("mars", &member).await;
+    let (fix, audit) = fix_node(&config, "label-drift", "MARS").await.unwrap();
+    assert!(audit.is_none());
+    assert!(fix.contains("node add MARS"), "{fix}");
+    let all = audit_of(&config).await;
+    let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
+    assert_eq!(entry.detail["node"], "MARS");
+}
