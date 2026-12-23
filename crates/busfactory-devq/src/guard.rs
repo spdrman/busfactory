@@ -1,0 +1,61 @@
+use std::collections::BTreeMap;
+
+use busfactory_devq_core::worker::Arch;
+
+use crate::bootstrap::{word, API_PORT};
+use crate::join::plain;
+
+pub fn digest_pinned(image: &str) -> bool {
+    image
+        .split_once("@sha256:")
+        .is_some_and(|(repository, digest)| !repository.is_empty() && digest.len() == 64 && digest.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool) -> String {
+    let reservation = if reservation.is_empty() { String::new() } else { format!("{reservation} ") };
+    let silence = if quiet { " >/dev/null 2>&1" } else { "" };
+    format!(
+        "docker service update --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update {reservation}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
+    )
+}
+
+pub fn material_command(scratch: &str, name: &str) -> String {
+    let scratch = word(scratch);
+    let read = |file: &str| format!("docker run --rm -v {scratch}:/d alpine cat /d/{file}");
+    let config = format!(
+        "printf '%s\\n' '[client]' 'url = \"https://{name}:{API_PORT}\"' 'token_file = \"/run/secrets/devq-guard-token\"' 'ca_file = \"/etc/devq/ca.pem\"'"
+    );
+    format!(
+        "{{ docker secret inspect devq-guard-token >/dev/null 2>&1 || {{ t=$({}) && [ -n \"$t\" ] && printf %s \"$t\" | docker secret create devq-guard-token -; }}; }} && {{ docker config inspect devq-ca >/dev/null 2>&1 || {} | docker config create devq-ca -; }} && {{ docker config inspect devq-guard-config >/dev/null 2>&1 || {config} | docker config create devq-guard-config -; }}",
+        read("state/guard.token"),
+        read("tls/ca.crt"),
+    )
+}
+
+pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {
+    arch.and_then(|a| images.get(a.as_str()).cloned()).or_else(|| single.map(str::to_owned))
+}
+
+pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, single: Option<&str>, arch: Option<Arch>) -> Result<String, String> {
+    let image = match flag {
+        Some(flag) => flag.to_owned(),
+        None => image_for(arch, images, single).ok_or_else(|| match arch {
+            Some(arch) => format!("no guard image for {}: pass --image, or list one under guard_images in setup.toml", arch.as_str()),
+            None => "the node's architecture is not known, so pass --image".to_owned(),
+        })?,
+    };
+    plain("guard image", &image, "/:@")?;
+    Ok(image)
+}
+
+pub fn update_node(node: &str, image: &str) -> Result<String, String> {
+    plain("node", node, "")?;
+    plain("guard image", image, "/:@")?;
+    let present = [("secret", "devq-guard-token"), ("config", "devq-guard-config"), ("config", "devq-ca")]
+        .iter()
+        .map(|(kind, name)| {
+            format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run devq-setup with a guard image first, or make it as docs/devq/INSTALL.md says' >&2; exit 1; }}; ")
+        })
+        .collect::<String>();
+    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false)))
+}

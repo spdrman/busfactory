@@ -58,7 +58,7 @@ pub struct SwarmBackend {
     calls: AtomicU64,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
-    roles: HashMap<String, Role>,
+    roles: Mutex<HashMap<String, Role>>,
     engines: HashMap<String, String>,
 }
 
@@ -278,7 +278,7 @@ impl SwarmBackend {
             calls: AtomicU64::new(0),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
-            roles: HashMap::new(),
+            roles: Mutex::default(),
             engines: HashMap::new(),
         }
     }
@@ -289,12 +289,12 @@ impl SwarmBackend {
     }
 
     pub fn with_node_roles(mut self, roles: impl IntoIterator<Item = (String, Role)>) -> Self {
-        self.roles = roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect();
+        self.roles = Mutex::new(roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect());
         self
     }
 
     fn role_reason(&self, hostname: &str, is_local: bool) -> Option<String> {
-        let role = self.roles.get(&hostname.to_ascii_lowercase()).copied();
+        let role = self.roles.lock().unwrap_or_else(|e| e.into_inner()).get(&hostname.to_ascii_lowercase()).copied();
         match (role, is_local) {
             (Some(Role::Control), _) => Some(format!("nodes.{hostname}.role is control")),
             (Some(Role::Worker), true) if self.reserve == ResourceRequest::default() => Some(format!(
@@ -922,6 +922,10 @@ impl SwarmBackend {
 impl Backend for SwarmBackend {
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
         self.change_labels(hostname, true).await
+    }
+
+    fn set_node_roles(&self, roles: Vec<(String, Role)>) {
+        *self.roles.lock().unwrap_or_else(|e| e.into_inner()) = roles.into_iter().map(|(name, role)| (name.to_ascii_lowercase(), role)).collect();
     }
 
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {

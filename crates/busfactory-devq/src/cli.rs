@@ -125,6 +125,10 @@ pub enum Action {
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "The coordinator's state directory", subcommand)]
+    State(StateAction),
+    #[command(about = "A node's guard service", subcommand)]
+    Guard(GuardAction),
     #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
     Audit {
         #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
@@ -219,6 +223,27 @@ pub enum Action {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum StateAction {
+    #[command(about = "Copy the journal and its files to another directory, check the counts, point the config at it and keep the old one as .superseded (stop the coordinator first)")]
+    Move {
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+        #[arg(long, value_name = "DIR", help = "Put snapshots, artifacts, staging and job output here, apart from the journal")]
+        blobs: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum GuardAction {
+    #[command(about = "Update a node's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
+    Update {
+        node: String,
+        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
+        image: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub enum NodeAction {
     #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
     Remove {
@@ -238,6 +263,23 @@ pub enum NodeAction {
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
+    #[command(about = "Set a node's role in the roster: control keeps jobs off it, worker lets it take them")]
+    Role {
+        name: String,
+        #[arg(value_parser = parse_role, help = "control or worker")]
+        role: busfactory_devq_core::config::Role,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+}
+
+fn parse_role(text: &str) -> Result<busfactory_devq_core::config::Role, String> {
+    use busfactory_devq_core::config::Role;
+    match text {
+        "control" => Ok(Role::Control),
+        "worker" => Ok(Role::Worker),
+        other => Err(format!("{other:?} is not a role: control or worker")),
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -445,6 +487,9 @@ pub fn run(cli: DevqCli) -> u8 {
             | Action::BackupStatus
             | Action::Failover { .. }),
         ) => crate::backup_cli::run(action, cli.config.as_deref(), cli.json),
+        Some(Action::State(StateAction::Move { to, blobs })) => {
+            crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
+        }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
         Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
@@ -479,4 +524,33 @@ pub fn run(cli: DevqCli) -> u8 {
 /// `busfactory doctor --devq`.
 pub fn doctor(config: Option<&Path>, coordinator: Option<&str>, json: bool, fix: Option<&str>) -> u8 {
     crate::doctor::run(config, coordinator, json, fix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_move_runs_through_the_cli_and_leaves_the_old_directory_aside_671() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("state");
+        std::fs::create_dir_all(&old).unwrap();
+        crate::store::open(&old.join("journal.sqlite"), "lab").unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, format!("[server]\nstate_dir = {old:?}\n")).unwrap();
+        let to = root.path().join("fast");
+        let code = run(parse([
+            "--config".into(),
+            config.clone().into_os_string(),
+            "state".into(),
+            "move".into(),
+            "--to".into(),
+            to.clone().into_os_string(),
+        ]));
+        assert_eq!(code, 0);
+        assert!(to.join("journal.sqlite").is_file());
+        assert!(root.path().join("state.superseded").is_dir());
+        let loaded = DevqConfig::load(Some(&config)).unwrap();
+        assert_eq!(loaded.server.state_dir, to);
+    }
 }

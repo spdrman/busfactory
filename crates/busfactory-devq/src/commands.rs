@@ -168,12 +168,94 @@ fn change_node(name: &str, standing: crate::roster::Standing, why: &str, config_
     }
 }
 
-/// Runs one of the client actions; `cli::run` keeps `serve`.
+fn guard_update(node: &str, flag: Option<&str>, config_path: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    let path = discover(config_path);
+    let done = DevqConfig::load(path.as_deref()).and_then(|config| {
+        let invalid = |message: String| DevqError::new(ErrorCode::InvalidArgument, message);
+        let setup = path.as_deref().and_then(Path::parent).map(|dir| dir.join("setup.toml")).filter(|file| file.exists());
+        let settings = match &setup {
+            Some(file) => Some(
+                std::fs::read_to_string(file)
+                    .map_err(|e| invalid(format!("cannot read {}: {e}", file.display())))
+                    .and_then(|text| crate::setup_config::SetupSettings::parse(&text).map_err(|e| invalid(format!("{}: {e}", file.display()))))?,
+            ),
+            None => None,
+        };
+        let config = match coordinator {
+            Some(name) => config.select(name)?,
+            None => config,
+        };
+        let arch = match flag {
+            Some(_) => None,
+            None => {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+                runtime.block_on(async {
+                    let workers = HttpClient::connect_following(&config).await?.workers().await?;
+                    Ok::<_, DevqError>(workers.workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)).map(|w| w.platform.arch))
+                })?
+            }
+        };
+        let empty = BTreeMap::new();
+        let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
+        let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
+        let command = crate::guard::update_node(node, &image).map_err(invalid)?;
+        let status = std::process::Command::new("sh")
+            .args(["-c", &command])
+            .status()
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
+        if status.success() {
+            Ok(image)
+        } else {
+            Err(DevqError::new(ErrorCode::Internal, format!("docker service update devq-guard-{node} exited with {status}; run this on the manager, and use join once if the guard does not exist yet")))
+        }
+    });
+    match done {
+        Ok(image) => {
+            if json {
+                say_json(&serde_json::json!({ "node": node, "image": image }));
+            } else {
+                say(&format!("devq-guard-{node} now runs {image}; busfactory --devq workers shows its load column once it reports"));
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
+}
+
+fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+    let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
+        let change = crate::roster::RoleChange { role, why: why.to_owned() };
+        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_role(name, &change).await })
+    });
+    match done {
+        Ok(()) => {
+            if json {
+                say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
+            } else {
+                say(&format!("{name} is now a {} node in the roster", serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+            }
+            0
+        }
+        Err(e) => failed(&e, json),
+    }
+}
+
 pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, json: bool) -> u8 {
+    if let Action::Guard(crate::cli::GuardAction::Update { node, image }) = &action {
+        return guard_update(node, image.as_deref(), config, coordinator, json);
+    }
     if let Action::Node(node) = &action {
         use crate::cli::NodeAction;
         use crate::roster::Standing;
         let (name, standing, why) = match node {
+            NodeAction::Role { name, role, why } => return change_role(name, *role, why, config, json),
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),
@@ -514,7 +596,7 @@ async fn act(
         Action::Audit { .. } => {
             return Err(DevqError::new(ErrorCode::NotImplemented, "audit reads the journal on the coordinator's host"))
         }
-        Action::Node(_) => {
+        Action::Node(_) | Action::Guard(_) => {
             return Err(DevqError::new(ErrorCode::NotImplemented, "node commands run on the manager"))
         }
         Action::Workers => {
@@ -568,6 +650,7 @@ async fn act(
             }
         }
         Action::Serve
+        | Action::State(_)
         | Action::Config(_)
         | Action::Tune
         | Action::LabHost { .. }

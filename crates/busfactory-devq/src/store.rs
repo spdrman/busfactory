@@ -112,6 +112,8 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE attempts ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
     ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
+", "
+    ALTER TABLE roster ADD COLUMN role TEXT;
 "];
 
 /// A job's current attempt joined to the job, in the order [`job_row`] reads.
@@ -130,7 +132,7 @@ pub fn internal(e: impl std::fmt::Display) -> DevqError {
     DevqError::new(ErrorCode::Internal, format!("journal: {e}"))
 }
 
-pub fn open_reader(path: &Path) -> Result<Connection, DevqError> {
+fn open_reader(path: &Path) -> Result<Connection, DevqError> {
     let db = Connection::open_with_flags(
         path,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -139,6 +141,66 @@ pub fn open_reader(path: &Path) -> Result<Connection, DevqError> {
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(internal)?;
     Ok(db)
+}
+
+const IDLE_READERS: usize = 4;
+
+pub struct Readers {
+    path: PathBuf,
+    idle: std::sync::Mutex<Vec<Connection>>,
+}
+
+pub struct Reader<'a> {
+    pool: &'a Readers,
+    db: Option<Connection>,
+}
+
+impl Readers {
+    pub fn new(path: &Path) -> Result<Self, DevqError> {
+        let first = open_reader(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            idle: std::sync::Mutex::new(vec![first]),
+        })
+    }
+
+    pub fn get(&self) -> Result<Reader<'_>, DevqError> {
+        let idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        let db = match idle {
+            Some(db) => db,
+            None => open_reader(&self.path)?,
+        };
+        Ok(Reader {
+            pool: self,
+            db: Some(db),
+        })
+    }
+}
+
+impl std::ops::Deref for Reader<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.db.as_ref().expect("a reader holds its connection until it is dropped")
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        let Some(db) = self.db.take() else { return };
+        let mut idle = self
+            .pool
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if idle.len() < IDLE_READERS {
+            idle.push(db);
+        }
+    }
 }
 
 pub fn open(path: &Path, pool: &str) -> Result<Connection, DevqError> {
@@ -659,6 +721,29 @@ pub fn artifacts(db: &Connection, attempt: &str) -> Result<Vec<ArtifactInfo>, De
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readers_see_commits_and_never_wait_for_an_open_write_666() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.sqlite");
+        let mut writer = open(&path, "p").unwrap();
+        let readers = Readers::new(&path).unwrap();
+        let count = |db: &Connection| -> i64 {
+            db.query_row("SELECT COUNT(*) FROM meta", [], |r| r.get(0)).unwrap()
+        };
+        let before = count(&readers.get().unwrap());
+        let tx = writer.transaction().unwrap();
+        tx.execute("INSERT INTO meta (key, value) VALUES ('x', '1')", []).unwrap();
+        let (first, second) = (readers.get().unwrap(), readers.get().unwrap());
+        assert_eq!(count(&first), before);
+        assert_eq!(count(&second), before);
+        tx.commit().unwrap();
+        assert_eq!(count(&first), before + 1);
+        drop((first, second));
+        let held: Vec<_> = (0..IDLE_READERS + 3).map(|_| readers.get().unwrap()).collect();
+        drop(held);
+        assert_eq!(readers.idle.lock().unwrap().len(), IDLE_READERS);
+    }
 
     #[test]
     fn a_stored_sequence_is_clamped_to_the_last_complete_line_in_the_file() {

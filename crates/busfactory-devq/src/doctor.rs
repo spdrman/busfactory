@@ -51,7 +51,7 @@ const FIXES: &[(&str, &str)] = &[
     ("expected-workers", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
     ("control-eligible", "in the coordinator's config set nodes.<node>.role: \"control\" keeps jobs off the node that runs the coordinator, \"worker\" with server.reserve lets it take jobs; then busfactory --devq reload"),
-    ("no-load-report", "restart the guard service on that node with a guard image set so it reports load, and watch busfactory --devq workers for its load column"),
+    ("no-load-report", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
     ("roster-config-diff", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
@@ -62,7 +62,8 @@ const FIXES: &[(&str, &str)] = &[
     ("images", "add [images.<alias>] to the coordinator's config"),
     ("image", "docker pull the image into the registry on the manager, or label a node of the image's arch"),
     ("profile", "set the profile's image to one the pool approves, or approve it in the coordinator's config"),
-    ("journal-slow", "busfactory --devq disk-probe, then set server.journal_volume to the best volume and move the state directory as RUNBOOK says"),
+    ("journal-slow", "busfactory --devq disk-probe, then busfactory --devq state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer)"),
+    ("blob-on-journal", "busfactory --devq state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart"),
     ("timeouts", "busfactory --devq tune, then set the timeouts it names"),
     ("backup", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
     ("register", "nothing to fix"),
@@ -132,6 +133,26 @@ fn check(name: impl Into<String>, verdict: Verdict, detail: impl Into<String>) -
         detail: detail.into(),
         auto: None,
     }
+}
+
+#[cfg(unix)]
+fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_volume(a: &Path, b: &Path) -> bool {
+    a == b
+}
+
+fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
+    (same_volume && journal_slow).then(|| {
+        "job output, snapshots and artifacts (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
+    })
 }
 
 fn with_fix(mut c: Check, fix: String) -> Check {
@@ -569,6 +590,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     let state_dir = &config.server.state_dir;
     if state_dir.is_dir() {
         let samples = journal_disk::measure_fsync(state_dir, 200);
+        let mut journal_slow = false;
         checks.push(match samples.map(|s| journal_disk::fsync_stats(&s)) {
             Ok(Some(stats)) => {
                 let pressure = std::fs::read_to_string("/proc/pressure/io")
@@ -579,6 +601,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                         check("journal disk", Verdict::Ok, detail)
                     }
                     journal_disk::DiskVerdict::Warn(detail) => {
+                        journal_slow = true;
                         check("journal disk", Verdict::Warn, detail)
                     }
                 }
@@ -590,6 +613,11 @@ pub async fn examine(config: &DevqConfig) -> Report {
                 format!("cannot measure {}: {e}", state_dir.display()),
             ),
         });
+        if let Some(found) =
+            blob_on_journal(same_volume(state_dir, config.server.blob_dir()), journal_slow)
+        {
+            checks.push(check("blob on journal", Verdict::Warn, found));
+        }
     }
 
     let journal = state_dir.join("journal.sqlite");
@@ -997,6 +1025,34 @@ mod tests {
     }
 
     #[test]
+    fn blobs_on_the_journals_volume_warn_only_when_the_journal_is_slow_671() {
+        let found = blob_on_journal(true, true).expect("a warning");
+        assert!(found.contains("blob_dir"), "{found}");
+        assert!(blob_on_journal(true, false).is_none());
+        assert!(blob_on_journal(false, true).is_none());
+        assert!(blob_on_journal(false, false).is_none());
+    }
+
+    #[test]
+    fn two_directories_on_one_volume_are_the_same_volume_671() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(same_volume(&a, &b));
+        assert!(!same_volume(&a, &dir.path().join("missing")));
+    }
+
+    #[test]
+    fn the_blob_on_journal_check_has_an_id_and_names_state_move_671() {
+        let c = check("blob on journal", Verdict::Warn, "x");
+        assert_eq!(c.id, "blob-on-journal");
+        assert!(c.fix.contains("state move --to"), "{}", c.fix);
+        assert!(fix_text("journal-slow").contains("state move --to"), "{}", fix_text("journal-slow"));
+    }
+
+    #[test]
     fn the_control_node_fix_names_reload_and_is_not_the_manager_fix_674() {
         let fix = fix_text("control-eligible");
         assert!(fix.contains("--devq reload"), "{fix}");
@@ -1005,10 +1061,9 @@ mod tests {
 
     #[test]
     fn fix_texts_name_only_commands_that_exist_and_cover_automatic_retries_674() {
-        for id in ["control-eligible", "no-load-report"] {
-            let fix = fix_text(id);
-            assert!(!fix.contains("node role") && !fix.contains("guard update"), "{id}: {fix}");
-        }
+        assert!(!fix_text("control-eligible").contains("node role"));
+        let fix = fix_text("no-load-report");
+        assert!(fix.contains("busfactory --devq guard update <node>"), "{fix}");
         let c = check("automatic retries", Verdict::Warn, "x");
         assert_eq!(c.id, "automatic-retries");
         assert!(c.fix.contains("limits.max_auto_retries_per_hour"), "{}", c.fix);
