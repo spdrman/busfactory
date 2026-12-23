@@ -40,6 +40,25 @@ async fn a_fix_doctor_applied_is_in_the_audit_trail_with_who_and_what_674() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_discovery_fix_is_recorded_through_the_new_address_not_the_old_one_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let mut config = config_for(&pool, address, "op");
+    config.client.url = "http://127.0.0.1:1".into();
+    record_fix(
+        &config,
+        "discovery",
+        "busfactory --devq config set client.url moved",
+        json!({"key": "client.url", "value": format!("http://{address}")}),
+    )
+    .await
+    .unwrap();
+    let live = config_for(&pool, address, "op");
+    let all: Vec<Entry> = HttpClient::connect(&live).unwrap().audit(0).await.unwrap();
+    assert_eq!(all.last().unwrap().kind, "doctor_fix");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_an_operator_token_records_a_fix_674() {
     let pool = pool(&[]);
     let address = pool.serve().await;

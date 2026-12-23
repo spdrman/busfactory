@@ -224,14 +224,6 @@ fn docker_root_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/docker"))
 }
 
-pub fn runbook_table() -> String {
-    let mut table = String::from("| Symptom | Check | Fix |\n|---|---|---|\n");
-    for (id, symptom, fix) in CHECKS.iter().filter(|(id, _, _)| *id != "register") {
-        table.push_str(&format!("| {symptom} | `{id}` | {} |\n", fix.replace('|', "\\|")));
-    }
-    table
-}
-
 pub async fn record_fix(
     config: &DevqConfig,
     id: &str,
@@ -919,6 +911,15 @@ mod tests {
     use super::*;
     use busfactory_devq_core::ResourceRequest;
 
+    fn runbook_table() -> String {
+        let mut table = String::from("| Symptom | Check | Fix |\n|---|---|---|\n");
+        for (id, symptom, fix) in CHECKS.iter().filter(|(id, _, _)| *id != "register") {
+            table.push_str(&format!("| {symptom} | `{id}` | {} |\n", fix.replace('|', "\\|")));
+        }
+        table
+    }
+
+
     fn worker(eligible: bool, reasons: &[&str]) -> WorkerInfo {
         WorkerInfo {
             id: "n".into(),
@@ -1276,7 +1277,7 @@ mod tests {
         let begin = runbook.find("<!-- doctor-checks:begin -->").expect("begin marker");
         let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
-        assert_eq!(held, runbook_table().trim(), "regenerate the table in docs/devq/RUNBOOK.md");
+        assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
     }
 
     #[test]
