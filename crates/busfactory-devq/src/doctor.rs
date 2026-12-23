@@ -159,6 +159,21 @@ fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     })
 }
 
+fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
+    config
+        .nodes
+        .iter()
+        .filter_map(|(name, node)| {
+            let device = node.work_volume.as_ref()?.get("device")?;
+            Some(check(
+                "cache-shared-volume",
+                Verdict::Fail,
+                format!("node {name} has work_volume device {device}: cache keys cannot get a volume of their own there"),
+            ))
+        })
+        .collect()
+}
+
 fn queue_checks(queue: &busfactory_devq_core::api::QueueResponse) -> Vec<Check> {
     let mut found = Vec::new();
     if let Some(slow) = &queue.slow_passes {
@@ -571,6 +586,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         (None, None) => {}
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
+    checks.extend(cache_node_checks(config));
     for warning in busfactory_devq_core::pool_watch::guard_without_label(&every_worker, &guard_names) {
         checks.push(check("guard without label", Verdict::Fail, warning));
     }

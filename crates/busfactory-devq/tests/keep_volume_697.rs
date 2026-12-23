@@ -214,7 +214,8 @@ async fn the_node_that_holds_the_volume_is_recorded_in_the_journal_697() {
 }
 
 #[tokio::test]
-async fn a_node_whose_work_volume_is_a_device_gives_no_kept_volume_because_every_key_would_share_it_697() {
+async fn a_node_whose_work_volume_is_a_device_gives_no_kept_volume_because_every_key_would_share_it_697(
+) {
     let nodes = format!(
         "[nodes.w1]\nwork_volume = {{ type = \"ext4\", device = \"/dev/sdc1\" }}\n{ENGINE}"
     );
@@ -224,15 +225,23 @@ async fn a_node_whose_work_volume_is_a_device_gives_no_kept_volume_because_every
         .await;
     let work = keep(&spec);
     assert_eq!(work.len(), 1, "{:?}", spec.caches);
-    assert!(work[0].volume.starts_with("devq-work-"), "{}", work[0].volume);
+    assert!(
+        work[0].volume.starts_with("devq-work-"),
+        "{}",
+        work[0].volume
+    );
     assert!(!spec.env.contains_key("DEVQ_KEEP_WORK"));
-    assert_eq!(spec.env.get("DEVQ_WORK_OWNED").map(String::as_str), Some("1"));
+    assert_eq!(
+        spec.env.get("DEVQ_WORK_OWNED").map(String::as_str),
+        Some("1")
+    );
     assert!(pool.rows().is_empty());
 }
 
 #[tokio::test]
 async fn options_that_name_no_device_still_make_a_volume_per_key_697() {
-    let nodes = format!("[nodes.w1]\nwork_volume = {{ type = \"tmpfs\", o = \"size=2g\" }}\n{ENGINE}");
+    let nodes =
+        format!("[nodes.w1]\nwork_volume = {{ type = \"tmpfs\", o = \"size=2g\" }}\n{ENGINE}");
     let pool = pool(Some(URL), &nodes);
     let spec = pool
         .run("alice", "k", json!({"cache_key": "feature-x"}))
