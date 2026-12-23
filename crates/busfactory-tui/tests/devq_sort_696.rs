@@ -15,7 +15,7 @@ use busfactory_tui::devq::{Column, Devq, Direction, Pool, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
-    Event, KeyCode as K, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    Event, KeyCode as K, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
 const T0: u64 = 1_000_000_000;
@@ -75,11 +75,46 @@ fn job(s: &Spec) -> JobStatus {
 fn pool() -> Pool {
     let t = T0;
     let specs = [
-        Spec { n: 2, ms: t - 500_000, state: JobState::Succeeded, worker: Some("w2"), started: Some(t - 490_000), finished: Some(t - 400_000) },
-        Spec { n: 5, ms: t - 100_000, state: JobState::Queued, worker: None, started: None, finished: None },
-        Spec { n: 1, ms: t - 900_000, state: JobState::Failed, worker: Some("w1"), started: Some(t - 880_000), finished: Some(t - 850_000) },
-        Spec { n: 4, ms: t - 300_000, state: JobState::Running, worker: Some("w1"), started: Some(t - 299_000 + 4_000), finished: None },
-        Spec { n: 3, ms: t - 700_000, state: JobState::Succeeded, worker: Some("w2"), started: Some(t - 690_000), finished: Some(t - 680_000) },
+        Spec {
+            n: 2,
+            ms: t - 500_000,
+            state: JobState::Succeeded,
+            worker: Some("w2"),
+            started: Some(t - 490_000),
+            finished: Some(t - 400_000),
+        },
+        Spec {
+            n: 5,
+            ms: t - 100_000,
+            state: JobState::Queued,
+            worker: None,
+            started: None,
+            finished: None,
+        },
+        Spec {
+            n: 1,
+            ms: t - 900_000,
+            state: JobState::Failed,
+            worker: Some("w1"),
+            started: Some(t - 880_000),
+            finished: Some(t - 850_000),
+        },
+        Spec {
+            n: 4,
+            ms: t - 300_000,
+            state: JobState::Running,
+            worker: Some("w1"),
+            started: Some(t - 300_000),
+            finished: None,
+        },
+        Spec {
+            n: 3,
+            ms: t - 700_000,
+            state: JobState::Succeeded,
+            worker: Some("w2"),
+            started: Some(t - 690_000),
+            finished: Some(t - 680_000),
+        },
     ];
     Pool {
         jobs: specs.iter().map(job).collect(),
@@ -219,11 +254,27 @@ fn the_duration_column_sorts_by_how_long_a_job_ran_and_puts_unstarted_last_696()
 fn the_table_shows_duration_and_not_age_696() {
     let r = open((120, 40));
     let text = r.text();
-    assert!(text.lines().any(|l| l.contains(" dur") && l.contains("worker")), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains(" dur") && l.contains("worker")),
+        "{text}"
+    );
     assert!(!text.lines().any(|l| l.contains(" age ")), "{text}");
-    assert!(row_of(&r, "0001").contains(" 30s "), "{}", row_of(&r, "0001"));
-    assert!(row_of(&r, "0002").contains("1m30s"), "{}", row_of(&r, "0002"));
-    assert!(row_of(&r, "0004").contains("5m00s"), "{}", row_of(&r, "0004"));
+    assert!(
+        row_of(&r, "0001").contains(" 30s "),
+        "{}",
+        row_of(&r, "0001")
+    );
+    assert!(
+        row_of(&r, "0002").contains("1m30s"),
+        "{}",
+        row_of(&r, "0002")
+    );
+    assert!(
+        row_of(&r, "0004").contains("5m00s"),
+        "{}",
+        row_of(&r, "0004")
+    );
     let queued = row_of(&r, "0005");
     assert!(queued.contains(" - "), "{queued}");
 }
@@ -233,10 +284,16 @@ fn a_click_on_a_heading_cycles_its_sort_and_the_heading_shows_it_696() {
     let mut r = open((120, 40));
     let (col, row) = heading_at(&r, "state");
     click(&mut r, col, row);
-    assert_eq!(r.ui.devq.sorted_by(), Some((Column::State, Direction::Descending)));
+    assert_eq!(
+        r.ui.devq.sorted_by(),
+        Some((Column::State, Direction::Descending))
+    );
     assert!(r.text().contains("state v"), "{}", r.text());
     click(&mut r, col, row);
-    assert_eq!(r.ui.devq.sorted_by(), Some((Column::State, Direction::Ascending)));
+    assert_eq!(
+        r.ui.devq.sorted_by(),
+        Some((Column::State, Direction::Ascending))
+    );
     assert!(r.text().contains("state ^"), "{}", r.text());
     click(&mut r, col, row);
     assert_eq!(r.ui.devq.sorted_by(), None);
@@ -255,7 +312,11 @@ fn a_click_lands_on_the_heading_whose_x_range_holds_it_696() {
         let (col, row) = heading_at(&r, word);
         assert_eq!(r.ui.devq.column_at(col, row), Some(column), "{word}");
         click(&mut r, col, row);
-        assert_eq!(r.ui.devq.sorted_by(), Some((column, Direction::Descending)), "{word}");
+        assert_eq!(
+            r.ui.devq.sorted_by(),
+            Some((column, Direction::Descending)),
+            "{word}"
+        );
         click(&mut r, col, row);
         click(&mut r, col, row);
     }

@@ -9,12 +9,12 @@
  ││   nas            amd64 ready      [ unknown  ] ?/8 cpu     [ unknown  ] ?/16GiB reserved                         │
  ││   mercury        amd64 down       [█░░░░░░░░░] 0.001/8 cpu [█░░░░░░░░░] 0GiB/16GiB reserved                      │
  ││ > jobs  sort: newest  show: all                                                                                  │
- ││   job      state             age  worker       cpu/memory   command                                              │
- ││ > 00000005 pending_capacity  1h   -            2 4GiB       cargo test --workspace   (no worker has 2 cpu free)  │
- ││   00000004 running           1h   mars         2 4GiB       cargo build --release                                │
- ││   00000003 outcome_unknown   1h   nas          2 4GiB       make e2e                 (the worker stopped answer… │
- ││   00000002 failed            1h   mars         2 4GiB       cargo clippy             (exit status 101)           │
- ││   00000001 succeeded         1h   nas          2 4GiB       cargo fmt --check                                    │
+ ││   job      state             dur    worker       cpu/memory   command                                            │
+ ││ > 00000005 pending_capacity  -      -            2 4GiB       cargo test --workspace   (no worker has 2 cpu fre… │
+ ││   00000004 running           1h35m  mars         2 4GiB       cargo build --release                              │
+ ││   00000003 outcome_unknown   1h36m  nas          2 4GiB       make e2e                 (the worker stopped answ… │
+ ││   00000002 failed            1m00s  mars         2 4GiB       cargo clippy             (exit status 101)         │
+ ││   00000001 succeeded         1m00s  nas          2 4GiB       cargo fmt --check                                  │
  ││                                                                                                                  │
  ││                                                                                                                  │
  ││                                                                                                                  │

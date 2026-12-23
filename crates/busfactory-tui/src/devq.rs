@@ -4,6 +4,8 @@
 //! sends is cleaned before it is drawn, bars show declared reservations (never measured use), and a
 //! state is always a word, so nothing depends on colour.
 
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,8 +24,8 @@ use ratatui::widgets::{Clear, Widget};
 use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
-use crate::devq_jobs::{self, Entry, Jobs};
 pub use crate::devq_detail::{Detail, JobView};
+use crate::devq_jobs::{self, Entry, Jobs};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
 use crate::widgets::{clip, panel, put};
@@ -90,12 +92,71 @@ pub enum Focus {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sort {
+pub enum Column {
     #[default]
-    Newest,
-    Oldest,
+    Job,
     State,
+    Duration,
     Worker,
+    Resources,
+    Command,
+}
+
+impl Column {
+    pub const ALL: [Column; 6] = [
+        Self::Job,
+        Self::State,
+        Self::Duration,
+        Self::Worker,
+        Self::Resources,
+        Self::Command,
+    ];
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Job => "job",
+            Self::State => "state",
+            Self::Duration => "dur",
+            Self::Worker => "worker",
+            Self::Resources => "cpu/memory",
+            Self::Command => "command",
+        }
+    }
+
+    fn beside(self, by: isize) -> Self {
+        let at = Self::ALL.iter().position(|c| *c == self).unwrap_or(0);
+        Self::ALL[at.saturating_add_signed(by).min(Self::ALL.len() - 1)]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Descending,
+    Ascending,
+}
+
+fn newest_first_by_uuid_v7_id(a: &JobStatus, b: &JobStatus) -> Ordering {
+    b.id.cmp(&a.id)
+}
+
+fn ran_ms(j: &JobStatus, now: u64) -> Option<u64> {
+    let started = j.attempt.started_at_ms?;
+    Some(
+        j.attempt
+            .finished_at_ms
+            .unwrap_or(now)
+            .saturating_sub(started),
+    )
+}
+
+pub(crate) fn span(ms: u64) -> String {
+    let s = ms / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        3600..86_400 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d{:02}h", s / 86_400, s % 86_400 / 3600),
+    }
 }
 
 /// Which jobs the table lists.
@@ -140,7 +201,10 @@ pub struct Devq {
     /// The selected job, by id, so a refresh cannot move the selection to another one.
     selected: Option<JobId>,
     worker_top: usize,
-    sort: Sort,
+    sort: Option<(Column, Direction)>,
+    column: Column,
+    header_row: Cell<u16>,
+    header_cells: RefCell<Vec<(Column, u16, u16)>>,
     show: Show,
     filter: String,
     typing: bool,
@@ -164,6 +228,39 @@ pub fn now_ms() -> u64 {
 impl Devq {
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    pub fn sorted_by(&self) -> Option<(Column, Direction)> {
+        self.sort
+    }
+
+    pub fn cycle_sort(&mut self, column: Column) {
+        self.sort = match self.sort {
+            Some((c, Direction::Descending)) if c == column => Some((c, Direction::Ascending)),
+            Some((c, Direction::Ascending)) if c == column => None,
+            _ => Some((column, Direction::Descending)),
+        };
+        self.column = column;
+        self.rev += 1;
+    }
+
+    pub fn column_at(&self, x: u16, y: u16) -> Option<Column> {
+        if self.header_row.get() != y {
+            return None;
+        }
+        self.header_cells
+            .borrow()
+            .iter()
+            .find(|(_, from, to)| (*from..*to).contains(&x))
+            .map(|(c, _, _)| *c)
+    }
+
+    pub fn click(&mut self, x: u16, y: u16) -> bool {
+        let Some(column) = self.column_at(x, y) else {
+            return false;
+        };
+        self.cycle_sort(column);
+        true
     }
 
     pub fn tip_pinned(&self) -> bool {
@@ -247,17 +344,40 @@ impl Devq {
             .filter(|j| self.show.takes(j.state))
             .filter(|j| needle.is_empty() || self.haystack(j).to_lowercase().contains(&needle))
             .collect();
-        match self.sort {
-            Sort::Newest => jobs.sort_by_key(|j| std::cmp::Reverse(j.id)),
-            Sort::Oldest => jobs.sort_by_key(|j| j.id),
-            Sort::State => jobs.sort_by_key(|j| {
-                (
-                    JobState::ALL.iter().position(|s| *s == j.state),
-                    std::cmp::Reverse(j.id),
-                )
-            }),
-            Sort::Worker => jobs.sort_by_key(|j| (self.worker_name(j), std::cmp::Reverse(j.id))),
-        }
+        let Some((column, direction)) = self.sort else {
+            jobs.sort_by(|a, b| newest_first_by_uuid_v7_id(a, b));
+            return jobs;
+        };
+        let now = self.pool_now();
+        let state_at = |j: &JobStatus| JobState::ALL.iter().position(|s| *s == j.state);
+        let directed = |o: Ordering| match direction {
+            Direction::Descending => o.reverse(),
+            Direction::Ascending => o,
+        };
+        jobs.sort_by(|a, b| {
+            let by = match column {
+                Column::Job => directed(a.id.cmp(&b.id)),
+                Column::State => directed(state_at(a).cmp(&state_at(b))),
+                Column::Duration => match (ran_ms(a, now), ran_ms(b, now)) {
+                    (Some(x), Some(y)) => directed(x.cmp(&y)),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                },
+                Column::Worker => directed(self.worker_name(a).cmp(&self.worker_name(b))),
+                Column::Resources => {
+                    let r = |j: &JobStatus| {
+                        (
+                            j.request.resources.nano_cpus,
+                            j.request.resources.memory_bytes,
+                        )
+                    };
+                    directed(r(a).cmp(&r(b)))
+                }
+                Column::Command => directed(a.request.argv.cmp(&b.request.argv)),
+            };
+            by.then_with(|| newest_first_by_uuid_v7_id(a, b))
+        });
         jobs
     }
 
@@ -408,14 +528,9 @@ impl Devq {
                     Focus::Workers => Focus::Jobs,
                 }
             }
-            KeyCode::Char('s') => {
-                self.sort = match self.sort {
-                    Sort::Newest => Sort::Oldest,
-                    Sort::Oldest => Sort::State,
-                    Sort::State => Sort::Worker,
-                    Sort::Worker => Sort::Newest,
-                }
-            }
+            KeyCode::Left => self.column = self.column.beside(-1),
+            KeyCode::Right => self.column = self.column.beside(1),
+            KeyCode::Char('s') => self.cycle_sort(self.column),
             KeyCode::Char('f') => {
                 self.show = match self.show {
                     Show::All => Show::Waiting,
@@ -566,6 +681,7 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<
         full.height.saturating_sub(2).max(8),
     );
     Clear.render(area, buf);
+    d.header_cells.borrow_mut().clear();
     let title = match &d.detail {
         _ if d.help => "devq: keys".to_owned(),
         Some(open) => format!("devq: job {}", short_id(open.job)),
@@ -649,12 +765,13 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<
     body.cuts
 }
 
-const HELP: [&str; 12] = [
+const HELP: [&str; 13] = [
     "Enter             open the selected job: output, artifacts, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the workers",
     "PgUp/PgDn, g/G    a page, the first, the last",
     "Tab               switch between workers and jobs",
-    "s                 sort: newest, oldest, state, worker",
+    "Left/Right        choose a column heading",
+    "s, or a click     sort by the chosen heading: descending, ascending, none (newest first)",
     "f                 show: all, waiting, running, settled",
     "/                 filter jobs by any word in their row",
     "r                 ask the pool again now",
@@ -698,9 +815,19 @@ fn summary(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
                 .workers
                 .degraded
                 .iter()
-                .map(|n| format!("{} ({})", clean(&n.hostname, 40), clean(&n.why.join(", "), 80)))
+                .map(|n| {
+                    format!(
+                        "{} ({})",
+                        clean(&n.hostname, 40),
+                        clean(&n.why.join(", "), 80)
+                    )
+                })
                 .collect();
-            body.line(buf, &format!("POOL DEGRADED: {}", said.join("; ")), Style::new().fg(th.warn));
+            body.line(
+                buf,
+                &format!("POOL DEGRADED: {}", said.join("; ")),
+                Style::new().fg(th.warn),
+            );
         }
     }
     let Some(pool) = &d.pool else { return };
@@ -862,9 +989,21 @@ fn why_not(w: &WorkerInfo) -> String {
 fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
     let list = d.visible();
+    let sorted = d.sort.map_or_else(
+        || "newest".to_owned(),
+        |(column, direction)| {
+            let way = match direction {
+                Direction::Descending => "desc",
+                Direction::Ascending => "asc",
+            };
+            format!(
+                "{} {way}",
+                column.heading().split('/').next().unwrap_or_default()
+            )
+        },
+    );
     let mut title = format!(
-        "jobs  sort: {}  show: {}",
-        format!("{:?}", d.sort).to_lowercase(),
+        "jobs  sort: {sorted}  show: {}",
         format!("{:?}", d.show).to_lowercase()
     );
     if d.typing || !d.filter.is_empty() {
@@ -877,43 +1016,74 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
     heading(buf, body, d.focus == Focus::Jobs, &title, th);
 
     let width = body.left.width;
-    // (id, state, age, worker, resources, command, reason); 0 columns are left out.
-    let (age_w, worker_w, res_w, state_w) = match width {
-        100.. => (4, 12, 12, 17),
-        70.. => (4, 12, 0, 17),
+    let (dur_w, worker_w, res_w, state_w) = match width {
+        100.. => (6, 12, 12, 17),
+        70.. => (6, 12, 0, 17),
         _ => (0, 7, 0, 15),
     };
-    let columns = |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
-        let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
-        parts.push((8, text[1], styles[1]));
-        parts.push((state_w, text[2], styles[2]));
-        if age_w > 0 {
-            parts.push((age_w, text[3], styles[3]));
-        }
-        parts.push((worker_w, text[4], styles[4]));
-        if res_w > 0 {
-            parts.push((res_w, text[5], styles[5]));
-        }
-        // The command, and the reason where there is room, take the rest.
-        parts.push((0, text[6], styles[6]));
-        body.cells(buf, row, &parts);
-    };
+    let widths = [
+        (Column::Job, 8),
+        (Column::State, state_w),
+        (Column::Duration, dur_w),
+        (Column::Worker, worker_w),
+        (Column::Resources, res_w),
+        (Column::Command, 0),
+    ];
+    let columns =
+        |body: &mut Lines, buf: &mut Buffer, row: Rect, text: [&str; 7], styles: [Style; 7]| {
+            let mut parts: Vec<(u16, &str, Style)> = vec![(1, text[0], styles[0])];
+            for (column, w) in widths {
+                let at = Column::ALL.iter().position(|c| *c == column).unwrap_or(0) + 1;
+                if w > 0 || column == Column::Command {
+                    parts.push((w, text[at], styles[at]));
+                }
+            }
+            body.cells(buf, row, &parts);
+        };
     let row = body.next();
+    let named: Vec<String> = Column::ALL
+        .iter()
+        .map(|c| match d.sort {
+            Some((s, Direction::Descending)) if s == *c => format!("{} v", c.heading()),
+            Some((s, Direction::Ascending)) if s == *c => format!("{} ^", c.heading()),
+            _ => c.heading().to_owned(),
+        })
+        .collect();
+    let mut styles = [dim; 7];
+    for (i, c) in Column::ALL.iter().enumerate() {
+        if d.sort.is_some_and(|(s, _)| s == *c) {
+            styles[i + 1] = fg.add_modifier(Modifier::BOLD);
+        }
+        if d.focus == Focus::Jobs && d.column == *c {
+            styles[i + 1] = styles[i + 1].add_modifier(Modifier::UNDERLINED);
+        }
+    }
     columns(
         body,
         buf,
         row,
         [
-            " ",
-            "job",
-            "state",
-            "age",
-            "worker",
-            "cpu/memory",
-            "command",
+            " ", &named[0], &named[1], &named[2], &named[3], &named[4], &named[5],
         ],
-        [dim; 7],
+        styles,
     );
+    let mut x = 2;
+    let mut ranges = Vec::new();
+    for (column, w) in widths {
+        if w == 0 && column != Column::Command {
+            continue;
+        }
+        let from = row.x.saturating_add(x);
+        let w = if w == 0 {
+            row.width.saturating_sub(x)
+        } else {
+            w
+        };
+        ranges.push((column, from, from.saturating_add(w)));
+        x = x.saturating_add(w + 1);
+    }
+    d.header_row.set(row.y);
+    *d.header_cells.borrow_mut() = ranges;
 
     // Two lines under the table are the selected job's.
     let room = usize::from(body.left.height.saturating_sub(3));
@@ -927,7 +1097,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
         let row = body.next();
         let selected = at == Some(i);
         let (mark, id) = (if selected { ">" } else { " " }, short_id(j.id));
-        let age = ago(now.saturating_sub(j.created_at_ms));
+        let ran = ran_ms(j, now).map_or_else(|| "-".to_owned(), span);
         let worker = d.worker_name(j);
         let r = &j.request.resources;
         let res = format!(
@@ -950,7 +1120,7 @@ fn jobs(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
             body,
             buf,
             row,
-            [mark, &id, j.state.as_str(), &age, &worker, &res, &command],
+            [mark, &id, j.state.as_str(), &ran, &worker, &res, &command],
             styles,
         );
         if let Some(last) = body.cuts.last_mut().filter(|c| c.text == command) {
