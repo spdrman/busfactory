@@ -149,6 +149,28 @@ struct Observed {
     confirmed: Vec<AttemptId>,
     gone: Vec<AttemptId>,
     moves: Vec<Move>,
+    stopped: Vec<(Stop, JobOutcome)>,
+    doubtful: Vec<(AttemptId, Vec<String>)>,
+    reasons: Vec<(AttemptId, String)>,
+    unconfirmed: Vec<(JobStatus, String)>,
+}
+
+struct Stop {
+    job: JobStatus,
+    name: String,
+    intent: String,
+    state: JobState,
+    reason: String,
+    outcome: JobOutcome,
+    cool: Option<(String, u64)>,
+}
+
+struct KeptOutput {
+    chunks: Vec<LogChunk>,
+    truncated: bool,
+    engine: String,
+    seen_last: u64,
+    stored: String,
 }
 
 struct Move {
@@ -359,6 +381,9 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        for (job, number, nodes) in store::doubtful_removals(&db)? {
+            backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
+        }
         let opened_ms = clock.now_ms();
         let commits = Arc::new(AtomicU64::new(0));
         let counted = commits.clone();
@@ -835,7 +860,14 @@ impl Coordinator {
 
     fn record_observed(&self) -> Result<(), DevqError> {
         let observed = std::mem::take(&mut *lock(&self.observed));
-        if observed.confirmed.is_empty() && observed.gone.is_empty() && observed.moves.is_empty() {
+        if observed.confirmed.is_empty()
+            && observed.gone.is_empty()
+            && observed.moves.is_empty()
+            && observed.stopped.is_empty()
+            && observed.doubtful.is_empty()
+            && observed.reasons.is_empty()
+            && observed.unconfirmed.is_empty()
+        {
             return Ok(());
         }
         let mut db = lock(&self.db);
@@ -865,9 +897,61 @@ impl Coordinator {
                 tracing::warn!(attempt = %seen.attempt, error = %e, "could not journal what the backend showed");
             }
         }
+        for (attempt, nodes) in observed.doubtful {
+            store::note_doubtful(&tx, &attempt.to_string(), &nodes)?;
+        }
+        for (attempt, reason) in observed.reasons {
+            store::note_reason(&tx, &attempt.to_string(), &reason)?;
+        }
+        for (job, name) in observed.unconfirmed {
+            if let Err(e) = self.settle_cancel(&tx, &job, &name) {
+                tracing::warn!(job = %job.id, error = %e, "could not settle a cancel whose stop never confirmed");
+            }
+        }
+        let mut requeued = false;
+        for (stop, outcome) in observed.stopped {
+            let attempt = stop.job.attempt.id;
+            let now: String = tx
+                .query_row("SELECT state FROM attempts WHERE id = ?1", [attempt.to_string()], |r| r.get(0))
+                .map_err(internal)?;
+            let cancel_asked = now == JobState::CancelRequested.as_str();
+            let requeue = stop.intent == "requeue" && !cancel_asked;
+            let (state, reason, outcome) = if stop.intent == "requeue" && cancel_asked {
+                let message = "cancelled on request";
+                (JobState::Cancelled, message, ended(OutcomeKind::Cancelled, None, message))
+            } else {
+                (stop.state, stop.reason.as_str(), outcome)
+            };
+            let change = Change {
+                reason: Some(reason),
+                outcome: Some(outcome),
+                ..Change::default()
+            };
+            match self.advance(&tx, attempt, state, change) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    tracing::warn!(%attempt, error = %e, "could not journal a stop");
+                    continue;
+                }
+            }
+            let next = stop.job.attempt.number + 1;
+            if requeue && next <= 3 {
+                let created = self.insert_attempt(&tx, stop.job.id, next)?;
+                tx.execute(
+                    "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
+                    [stop.job.id.to_string(), created.to_string()],
+                )
+                .map_err(internal)?;
+                requeued = true;
+            }
+        }
         let committing = std::time::Instant::now();
         tx.commit().map_err(internal)?;
         self.note_write(committing, true);
+        if requeued {
+            self.wake.notify_one();
+        }
         Ok(())
     }
 
@@ -2086,6 +2170,7 @@ impl Coordinator {
             .map(|s| (s.name.clone(), s))
             .collect();
         *lock(&self.live_services) = services.keys().cloned().collect();
+        let mut stops = Vec::new();
         for record in records {
             let key = record.job.id.to_string();
             let name = service_name(
@@ -2093,16 +2178,21 @@ impl Coordinator {
                 record.job.id,
                 record.job.attempt.number,
             );
+            let decided = stops.len();
             match self
-                .follow(&record, &workers, services.get(&name).cloned())
+                .follow(&record, &workers, services.get(&name).cloned(), &mut stops)
                 .await
             {
+                Ok(()) if stops.len() > decided => {}
                 Ok(()) => self.settled(&key),
                 Err(e) if self.news(&key, &e.message) => {
                     tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
                 }
                 Err(_) => {}
             }
+        }
+        if let Err(e) = self.carry_out(stops).await {
+            tracing::warn!(error = %e, "could not journal what this pass decided to stop");
         }
         self.record_observed()?;
         timings.push((Phase::Follow, elapsed_ms(followed)));
@@ -2320,40 +2410,136 @@ impl Coordinator {
         reason: &str,
         outcome: JobOutcome,
     ) -> Result<(), DevqError> {
-        store::keep_intent(
-            &lock(&self.db),
-            &attempt.to_string(),
-            &format!("stop:{}", state.as_str()),
-        )?;
-        let outcome = self.stop_service(name, attempt, outcome).await?;
-        self.finish(attempt, state, reason, outcome)
+        let id = attempt.to_string();
+        store::keep_intent(&lock(&self.db), &id, &format!("stop:{}", state.as_str()))?;
+        if let Err(e) = self.keep_output(attempt, name).await {
+            tracing::warn!(service = %name, error = %e, "stopping without its output");
+        }
+        match self.removed(name, attempt, outcome).await {
+            Ok(outcome) => self.finish(attempt, state, reason, outcome),
+            Err((e, doubtful)) => {
+                if !doubtful.is_empty() {
+                    store::note_doubtful(&lock(&self.db), &id, &doubtful)?;
+                }
+                Err(e)
+            }
+        }
     }
 
-    async fn stop_service(
+    async fn removed(
         &self,
         name: &str,
         attempt: AttemptId,
         mut outcome: JobOutcome,
-    ) -> Result<JobOutcome, DevqError> {
-        // Best effort: a stop must not hang on output nobody may be able to read.
-        if let Err(e) = self.keep_output(attempt, name).await {
-            tracing::warn!(service = %name, error = %e, "stopping without its output");
-        }
+    ) -> Result<JobOutcome, (DevqError, Vec<String>)> {
         let worker = self.worker_of(attempt);
         if let Err(e) = self.remove(name).await {
-            if let (BackendErrorKind::Ambiguous, Some(node)) = (e.kind, &worker) {
-                store::note_doubtful(&lock(&self.db), &attempt.to_string(), node)?;
-            }
-            return Err(backend_error(e));
+            let doubtful = match e.kind {
+                BackendErrorKind::Ambiguous => {
+                    let nodes = self.backend.doubtful(name);
+                    if nodes.is_empty() {
+                        worker.into_iter().collect()
+                    } else {
+                        nodes
+                    }
+                }
+                _ => Vec::new(),
+            };
+            return Err((backend_error(e), doubtful));
         }
         self.clean_after(name, attempt, worker.as_deref()).await;
-        if let Some(report) = store::report(&*self.readers.get()?, &attempt.to_string())? {
+        let report = self
+            .readers
+            .get()
+            .and_then(|db| store::report(&db, &attempt.to_string()))
+            .map_err(|e| (e, Vec::new()))?;
+        if let Some(report) = report {
             outcome.command_exit_code = report.command_exit_code;
             if report.oom_killed {
                 outcome.oom = OomEvidence::Proven;
             }
         }
         Ok(outcome)
+    }
+
+    async fn carry_out(&self, stops: Vec<Stop>) -> Result<(), DevqError> {
+        if stops.is_empty() {
+            return Ok(());
+        }
+        let mut outputs = Vec::with_capacity(stops.len());
+        for stop in &stops {
+            outputs.push(match self.fetch_output(stop.job.attempt.id, &stop.name).await {
+                Ok(kept) => kept,
+                Err(e) => {
+                    tracing::warn!(service = %stop.name, error = %e, "stopping without its output");
+                    None
+                }
+            });
+        }
+        {
+            let mut db = lock(&self.db);
+            let mut tx = db.transaction().map_err(internal)?;
+            for (stop, kept) in stops.iter().zip(&outputs) {
+                let id = stop.job.attempt.id.to_string();
+                store::keep_intent(&tx, &id, &stop.intent)?;
+                if let Some((worker, until)) = &stop.cool {
+                    store::set_cooling(&tx, worker, *until)?;
+                }
+                if let Some(kept) = kept {
+                    let output = tx.savepoint().map_err(internal)?;
+                    match self.store_output(&output, &id, kept) {
+                        Ok(()) => output.commit().map_err(internal)?,
+                        Err(e) => {
+                            tracing::warn!(service = %stop.name, error = %e, "stopping without its output")
+                        }
+                    }
+                }
+            }
+            let committing = std::time::Instant::now();
+            tx.commit().map_err(internal)?;
+            self.note_write(committing, true);
+        }
+        for (worker, until) in stops.iter().filter_map(|s| s.cool.as_ref()) {
+            lock(&self.cooling).insert(worker.clone(), *until);
+        }
+        for stop in stops {
+            let key = stop.job.id.to_string();
+            let attempt = stop.job.attempt.id;
+            let e = match self.removed(&stop.name, attempt, stop.outcome.clone()).await {
+                Ok(outcome) => {
+                    lock(&self.observed).stopped.push((stop, outcome));
+                    self.settled(&key);
+                    continue;
+                }
+                Err((e, doubtful)) => {
+                    if !doubtful.is_empty() {
+                        lock(&self.observed).doubtful.push((attempt, doubtful));
+                    }
+                    e
+                }
+            };
+            if stop.state == JobState::Cancelled {
+                let asked = store::entered_ms(
+                    &*self.readers.get()?,
+                    &attempt.to_string(),
+                    JobState::CancelRequested,
+                )?;
+                let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
+                if asked.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
+                    tracing::warn!(job = %stop.job.id, error = %e, "settling a cancel whose stop never confirmed");
+                    lock(&self.observed).unconfirmed.push((stop.job, stop.name));
+                    self.settled(&key);
+                    continue;
+                }
+                if e.message.contains("not confirmed") {
+                    lock(&self.observed).reasons.push((attempt, e.message.clone()));
+                }
+            }
+            if self.news(&key, &e.message) {
+                tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+            }
+        }
+        Ok(())
     }
 
     async fn signed_report(
@@ -2377,6 +2563,16 @@ impl Coordinator {
     }
 
     async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
+        let Some(kept) = self.fetch_output(attempt, name).await? else {
+            return Ok(());
+        };
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        self.store_output(&tx, &attempt.to_string(), &kept)?;
+        tx.commit().map_err(internal)
+    }
+
+    async fn fetch_output(&self, attempt: AttemptId, name: &str) -> Result<Option<KeptOutput>, DevqError> {
         let id = attempt.to_string();
         let (last, wanted) = {
             let db = self.readers.get()?;
@@ -2386,7 +2582,7 @@ impl Coordinator {
             )
         };
         if last > 0 && last >= wanted {
-            return Ok(());
+            return Ok(None);
         }
         let (mut chunks, truncated) = self.output(name).await.map_err(backend_error)?;
         chunks.retain(|c| {
@@ -2395,7 +2591,6 @@ impl Coordinator {
                 b.len() > 64 && b[..64].iter().all(u8::is_ascii_hexdigit) && b[64] == b' '
             })
         });
-        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
         let engine: String = chunks
             .iter()
             .map(|c| c.data.as_str())
@@ -2412,14 +2607,19 @@ impl Coordinator {
             (seen_last, stored)
         };
         let stored: String = stored_chunks.iter().map(|c| c.data.as_str()).collect();
-        let mut db = lock(&self.db);
-        let tx = db.transaction().map_err(internal)?;
-        let last = store::last_log(&tx, &id)?;
+        Ok(Some(KeptOutput { chunks, truncated, engine, seen_last, stored }))
+    }
+
+    fn store_output(&self, tx: &Connection, id: &str, kept: &KeptOutput) -> Result<(), DevqError> {
+        let KeptOutput { chunks, truncated, engine, seen_last, stored } = kept;
+        let (truncated, seen_last) = (*truncated, *seen_last);
+        let limit = parse_bytes(&self.config().limits.max_log_per_job).unwrap_or(0);
+        let last = store::last_log(tx, id)?;
         if last == 0 {
-            for chunk in &chunks {
-                store::add_log(&tx, self.config().server.blob_dir(), &id, chunk)?;
+            for chunk in chunks {
+                store::add_log(tx, self.config().server.blob_dir(), id, chunk)?;
             }
-            let settled = store::report(&tx, &id)?.map(|report| {
+            let settled = store::report(tx, id)?.map(|report| {
                 report.logs_truncated || truncated || (report.last_log_seq > 0 && chunks.is_empty())
             });
             tx.execute(
@@ -2446,9 +2646,9 @@ impl Coordinator {
                         data: line.to_string(),
                         at_ms: self.clock.now_ms(),
                     };
-                    store::add_log(&tx, self.config().server.blob_dir(), &id, &chunk)?;
+                    store::add_log(tx, self.config().server.blob_dir(), id, &chunk)?;
                 }
-                let reported_cut = store::report(&tx, &id)?.is_some_and(|r| r.logs_truncated);
+                let reported_cut = store::report(tx, id)?.is_some_and(|r| r.logs_truncated);
                 tx.execute(
                     "UPDATE attempts SET log_bytes = ?2, logs_truncated = ?3 WHERE id = ?1",
                     params![id, int(used), reported_cut || cut || truncated],
@@ -2456,7 +2656,7 @@ impl Coordinator {
                 .map_err(internal)?;
             }
         }
-        tx.commit().map_err(internal)
+        Ok(())
     }
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
@@ -2490,45 +2690,6 @@ impl Coordinator {
             }
             Err(e) => Err(e),
         }
-    }
-
-    async fn restart_unstarted(&self, job: &JobStatus, name: &str) -> Result<(), DevqError> {
-        let attempt = job.attempt.id;
-        let id = attempt.to_string();
-        let resumed = store::intent(&*self.readers.get()?, &id)?.is_some();
-        store::keep_intent(&lock(&self.db), &id, "requeue")?;
-        if let (false, Some(worker)) = (resumed, &job.attempt.worker_id) {
-            let until = self.clock.now_ms().saturating_add(
-                self.config().limits.start_timeout_seconds.saturating_mul(1000),
-            );
-            store::set_cooling(&lock(&self.db), worker, until)?;
-            lock(&self.cooling).insert(worker.clone(), until);
-        }
-        let message = "did not start within its start timeout";
-        let outcome = ended(OutcomeKind::TimedOut, Some(ErrorCode::QueueTimeout), message);
-        let outcome = self.stop_service(name, attempt, outcome).await?;
-        let next = job.attempt.number + 1;
-        let mut db = lock(&self.db);
-        let tx = db.transaction().map_err(internal)?;
-        let change = Change {
-            reason: Some(message),
-            outcome: Some(outcome),
-            ..Change::default()
-        };
-        self.advance(&tx, attempt, JobState::TimedOut, change)?;
-        if next <= 3 {
-            let created = self.insert_attempt(&tx, job.id, next)?;
-            tx.execute(
-                "UPDATE jobs SET attempt_id = ?2 WHERE id = ?1",
-                [job.id.to_string(), created.to_string()],
-            )
-            .map_err(internal)?;
-        }
-        tx.commit().map_err(internal)?;
-        drop(db);
-        self.touch(job.id);
-        self.wake.notify_one();
-        Ok(())
     }
 
     fn settle_cancel(
@@ -2575,28 +2736,75 @@ impl Coordinator {
         Ok(())
     }
 
-    async fn give_up_starting(&self, name: &str, attempt: AttemptId) -> Result<(), DevqError> {
-        store::keep_intent(&lock(&self.db), &attempt.to_string(), "expire")?;
-        let message = "did not start within its queue timeout";
-        let outcome = ended(
-            OutcomeKind::TimedOut,
-            Some(ErrorCode::QueueTimeout),
-            message,
-        );
-        self.stop(name, attempt, JobState::TimedOut, message, outcome)
-            .await
-    }
-
-    /// Brings one outstanding attempt up to date with the backend.
     async fn follow(
         &self,
         record: &Record,
         workers: &[WorkerInfo],
         seen: Option<ServiceObservation>,
+        stops: &mut Vec<Stop>,
     ) -> Result<(), DevqError> {
         let job = &record.job;
         let attempt = job.attempt.id;
         let name = service_name(&self.config().pool.name, job.id, job.attempt.number);
+        let stop = |intent: &str, state: JobState, reason: &str, code: Option<ErrorCode>| {
+            let kind = match state {
+                JobState::Cancelled => OutcomeKind::Cancelled,
+                JobState::TimedOut => OutcomeKind::TimedOut,
+                JobState::Unschedulable => OutcomeKind::Unschedulable,
+                _ => OutcomeKind::InfrastructureFailed,
+            };
+            Stop {
+                job: job.clone(),
+                name: name.clone(),
+                intent: intent.to_string(),
+                state,
+                reason: reason.to_string(),
+                outcome: ended(kind, code, reason),
+                cool: None,
+            }
+        };
+        let requeue = |cooling: bool| {
+            let worker = job.attempt.worker_id.clone().filter(|_| cooling);
+            let until = self.clock.now_ms().saturating_add(
+                self.config().limits.start_timeout_seconds.saturating_mul(1000),
+            );
+            Stop {
+                cool: worker.map(|w| (w, until)),
+                ..stop(
+                    "requeue",
+                    JobState::TimedOut,
+                    "did not start within its start timeout",
+                    Some(ErrorCode::QueueTimeout),
+                )
+            }
+        };
+        let expire = || {
+            stop(
+                "expire",
+                JobState::TimedOut,
+                "did not start within its queue timeout",
+                Some(ErrorCode::QueueTimeout),
+            )
+        };
+        let deadline = || {
+            stop(
+                "stop:timed_out",
+                JobState::TimedOut,
+                "ran longer than its execution timeout",
+                Some(ErrorCode::ExecutionTimeout),
+            )
+        };
+        let unschedulable = |message: &str| {
+            stop("stop:unschedulable", JobState::Unschedulable, message, Some(ErrorCode::Unschedulable))
+        };
+        let refused = |message: &str| {
+            stop(
+                "stop:infrastructure_failed",
+                JobState::InfrastructureFailed,
+                message,
+                Some(ErrorCode::BackendError),
+            )
+        };
         if let Some(seen) = &seen {
             if seen.labels.get(LABEL_ATTEMPT) != Some(&attempt.to_string()) {
                 let message = format!("service {name} is not this attempt's; it was left alone");
@@ -2611,17 +2819,14 @@ impl Coordinator {
                 lock(&self.observed).confirmed.push(attempt);
             }
         }
-        // Read again: a cancel may have arrived while the backend was answering.
         let state = store::job(&*self.readers.get()?, job.id)?.map_or(job.state, |r| r.job.state);
         let report = store::report(&*self.readers.get()?, &attempt.to_string())?;
         let finished = seen
             .as_ref()
             .is_some_and(|s| matches!(s.task, TaskState::Complete | TaskState::Failed));
-        // The runner saw the command end before anybody saw the task end.
         let command_ended = report
             .as_ref()
             .is_some_and(|r| matches!(r.termination, Termination::Exited | Termination::Signalled));
-        // The task or its service is lost, and the runner had already said how it went.
         let lost = seen.as_ref().is_none_or(|s| {
             matches!(
                 s.task,
@@ -2632,87 +2837,51 @@ impl Coordinator {
             return self.collect(job, &name, None).await;
         }
 
-        // A command that ended before the stop arrived keeps its result.
         if state == JobState::CancelRequested && !finished && !command_ended {
-            let outcome = ended(OutcomeKind::Cancelled, None, "cancelled on request");
-            let stopped = self
-                .stop(
-                    &name,
-                    attempt,
-                    JobState::Cancelled,
-                    "cancelled on request",
-                    outcome,
-                )
-                .await;
-            let Err(e) = stopped else {
-                return Ok(());
-            };
-            let asked = store::entered_ms(
-                &*self.readers.get()?,
-                &attempt.to_string(),
-                JobState::CancelRequested,
-            )?;
-            let limit = self.config().limits.cancel_confirm_seconds.saturating_mul(1000);
-            if asked.is_none_or(|at| self.clock.now_ms().saturating_sub(at) < limit) {
-                if e.message.contains("not confirmed") {
-                    store::note_reason(&lock(&self.db), &attempt.to_string(), &e.message)?;
-                }
-                return Err(e);
-            }
-            tracing::warn!(job = %job.id, error = %e, "settling a cancel whose stop never confirmed");
-            return self.settle_cancel(&lock(&self.db), job, &name);
+            stops.push(stop("stop:cancelled", JobState::Cancelled, "cancelled on request", None));
+            return Ok(());
         }
 
         let intent = store::intent(&*self.readers.get()?, &attempt.to_string())?;
         let (intent, doubtful) = match intent.as_deref().map(|i| i.split_once('|')) {
-            Some(Some((base, node))) => (Some(base), node.strip_prefix("doubtful:")),
+            Some(Some((base, nodes))) => (Some(base), nodes.strip_prefix("doubtful:")),
             Some(None) => (intent.as_deref(), None),
             None => (None, None),
         };
-        let unanswered = doubtful.is_some_and(|node| {
+        let unanswered = doubtful.into_iter().flat_map(|nodes| nodes.split(',')).any(|node| {
             workers
                 .iter()
                 .find(|w| w.id == node)
-                .is_none_or(|w| w.availability != Availability::Ready)
+                .is_none_or(|w| matches!(w.availability, Availability::Down | Availability::Unknown))
         });
         if !finished && unanswered {
             return Ok(());
         }
         if !finished {
-            match intent {
-                Some("requeue") => return self.restart_unstarted(job, &name).await,
-                Some("expire") => return self.give_up_starting(&name, attempt).await,
-                Some("stop:timed_out") if state != JobState::CancelRequested => {
-                    let message = "ran longer than its execution timeout";
-                    let outcome = ended(
-                        OutcomeKind::TimedOut,
-                        Some(ErrorCode::ExecutionTimeout),
-                        message,
-                    );
-                    return self
-                        .stop(&name, attempt, JobState::TimedOut, message, outcome)
-                        .await;
-                }
-                Some("stop:unschedulable") => {
-                    let message = never_fits(workers, &self.expected(), &job.request)
-                        .unwrap_or_else(|| "no node can ever fit this job".to_string());
-                    let outcome = ended(
-                        OutcomeKind::Unschedulable,
-                        Some(ErrorCode::Unschedulable),
-                        &message,
-                    );
-                    return self
-                        .stop(&name, attempt, JobState::Unschedulable, &message, outcome)
-                        .await;
-                }
-                _ => {}
+            let resumed = match intent {
+                Some("requeue") => Some(requeue(false)),
+                Some("expire") => Some(expire()),
+                Some("stop:timed_out") if state != JobState::CancelRequested => Some(deadline()),
+                Some("stop:unschedulable") => Some(unschedulable(
+                    &never_fits(workers, &self.expected(), &job.request)
+                        .unwrap_or_else(|| "no node can ever fit this job".to_string()),
+                )),
+                Some("stop:infrastructure_failed") => Some(refused(
+                    &seen
+                        .as_ref()
+                        .and_then(|s| s.message.clone())
+                        .unwrap_or_else(|| "the node refused the task".to_string()),
+                )),
+                _ => None,
+            };
+            if let Some(resumed) = resumed {
+                stops.push(resumed);
+                return Ok(());
             }
         }
 
         let Some(seen) = seen else {
             return match state {
-                // The intent is journalled and no service ever showed: it was not created (only
-                // devq removes them), so creating under the same name cannot run it twice.
                 JobState::Submitted if !record.confirmed && self.queue_expired(job) => {
                     let message = "could not be submitted within its queue timeout";
                     let outcome = ended(
@@ -2725,8 +2894,6 @@ impl Coordinator {
                 JobState::Submitted if !record.confirmed => {
                     self.create(job, job.attempt.worker_id.as_deref()).await
                 }
-                // No service and no task left, and devq does not run it again, so it stops
-                // holding a slot. The outcome stays unknown.
                 JobState::OutcomeUnknown => {
                     lock(&self.observed).gone.push(attempt);
                     Ok(())
@@ -2795,21 +2962,15 @@ impl Coordinator {
                 if reported || line.is_some_and(|r| self.runner_report(job, &r).is_ok()) {
                     return self.collect(job, &name, Some(&seen)).await;
                 }
-                let message = "ran longer than its execution timeout";
-                let outcome = ended(
-                    OutcomeKind::TimedOut,
-                    Some(ErrorCode::ExecutionTimeout),
-                    message,
-                );
-                return self
-                    .stop(&name, attempt, JobState::TimedOut, message, outcome)
-                    .await;
+                stops.push(deadline());
+                return Ok(());
             }
             if started.is_none()
                 && !matches!(seen.task, TaskState::Running)
                 && self.queue_expired(job)
             {
-                return self.give_up_starting(&name, attempt).await;
+                stops.push(expire());
+                return Ok(());
             }
             if state == JobState::Starting
                 && report.is_none()
@@ -2822,24 +2983,18 @@ impl Coordinator {
                 )?;
                 let limit = self.config().limits.start_timeout_seconds.saturating_mul(1000);
                 if since.is_some_and(|at| self.clock.now_ms().saturating_sub(at) >= limit) {
-                    return self.restart_unstarted(job, &name).await;
+                    stops.push(requeue(true));
+                    return Ok(());
                 }
             }
             if matches!(seen.task, TaskState::Pending(_)) {
                 if let Some(message) = never_fits(workers, &self.expected(), &job.request) {
-                    let outcome = ended(
-                        OutcomeKind::Unschedulable,
-                        Some(ErrorCode::Unschedulable),
-                        &message,
-                    );
-                    return self
-                        .stop(&name, attempt, JobState::Unschedulable, &message, outcome)
-                        .await;
+                    stops.push(unschedulable(&message));
+                    return Ok(());
                 }
             }
         }
 
-        /// The engine's words, else ours.
         fn why(seen: &ServiceObservation) -> Option<String> {
             seen.message.clone().or_else(|| {
                 let words = match seen.task {
@@ -2874,20 +3029,8 @@ impl Coordinator {
         match seen.task.job_state() {
             JobState::Collecting => self.collect(job, &name, Some(&seen)).await,
             JobState::InfrastructureFailed => {
-                let message = reason.clone().unwrap_or_default();
-                let outcome = ended(
-                    OutcomeKind::InfrastructureFailed,
-                    Some(ErrorCode::BackendError),
-                    &message,
-                );
-                self.stop(
-                    &name,
-                    attempt,
-                    JobState::InfrastructureFailed,
-                    &message,
-                    outcome,
-                )
-                .await
+                stops.push(refused(reason.as_deref().unwrap_or_default()));
+                Ok(())
             }
             next => {
                 lock(&self.observed).moves.push(Move {

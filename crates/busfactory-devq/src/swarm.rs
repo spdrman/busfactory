@@ -53,9 +53,6 @@ pub struct SwarmBackend {
     /// `(key, value)` of the node label that opts a node in.
     node_label: (String, String),
     docker: OnceCell<Docker>,
-    /// Removals asked for while the task sat on a node that was not ready: service name to node
-    /// ids. They are not confirmed until those nodes answer again. Lost with the process, after
-    /// which the task record is still the evidence for as long as the manager keeps it.
     doubtful: Mutex<HashMap<String, Vec<String>>>,
     work_volumes: Mutex<HashMap<String, (String, Vec<String>)>>,
     work_volumes_scanned: Mutex<HashSet<String>>,
@@ -1021,7 +1018,20 @@ impl SwarmBackend {
             let mut chunks = Vec::new();
             let mut left = max_bytes as usize;
             while let Some(item) = stream.next().await {
-                let (kind, bytes) = match item.map_err(unavailable("read logs"))? {
+                let item = match item {
+                    Err(e) if e.to_string().contains("invalid multiplexed frame header: [3,") => {
+                        tracing::warn!(service = %name, error = %e, "the manager ended the output with an error frame, so the output ends there");
+                        chunks.push(LogChunk {
+                            seq: chunks.len() as u64 + 1,
+                            stream: LogStream::Stderr,
+                            data: "devq: the manager ended the output with an error, so the rest of it is lost\n".into(),
+                            at_ms: SystemClock.now_ms(),
+                        });
+                        break;
+                    }
+                    item => item.map_err(unavailable("read logs"))?,
+                };
+                let (kind, bytes) = match item {
                     bollard::container::LogOutput::StdErr { message } => {
                         (LogStream::Stderr, message)
                     }
@@ -1161,6 +1171,23 @@ impl Backend for SwarmBackend {
 
     fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    fn doubtful(&self, name: &str) -> Vec<String> {
+        self.doubtful
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn remember_doubtful(&self, name: &str, nodes: Vec<String>) {
+        self.doubtful
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(name.to_string())
+            .or_insert(nodes);
     }
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
@@ -1701,5 +1728,16 @@ impl Backend for SwarmBackend {
         }
         self.drop_work_volume(name).await?;
         self.drop_secrets(name).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_cancel_limit_outlasts_the_stop_grace_by_a_minute() {
+        let limit = Duration::from_secs(busfactory_devq_core::config::DevqConfig::default().limits.cancel_confirm_seconds);
+        assert!(limit >= STOP_GRACE + Duration::from_secs(60), "{limit:?} against a grace of {STOP_GRACE:?}");
     }
 }

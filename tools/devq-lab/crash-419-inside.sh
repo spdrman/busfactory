@@ -1,17 +1,19 @@
-# Runs inside the lab, next to the manager (see crash-419.sh): the real coordinator, killed with SIGKILL,
-# cut off from a worker and from the manager. Needs JOB_IMAGE and DOCKER_HOST. Every job asks for at least
-# one CPU, so the outer script can bound how many containers a node ever holds.
-# Lines starting DEVQ- ask the outer script to do something only it can do.
 set -euo pipefail
 cd /tmp
 bf=/out/busfactory
 api=http${DOCKER_HOST#tcp}
 url=http://127.0.0.1:8787
 SERVE=
-fail() { echo "INSIDE FAILED: $*"; echo "--- coordinator"; tail -60 serve.log; exit 1; }
+fail() {
+  echo "INSIDE FAILED: $*"
+  echo "--- tasks"
+  curl -s "$api/tasks" | grep -o '"Err":"\([^"\\]\|\\.\)*"' | sort | uniq -c | head -20 || true
+  echo "--- coordinator"
+  tail -60 serve.log
+  exit 1
+}
 step() { printf '\n== %s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 ok() { printf 'OK %s\n' "$*"; }
-# a command that fails outside `fail` must not end the run without saying where
 trap 'echo "INSIDE FAILED: line $LINENO: $BASH_COMMAND"; tail -60 serve.log' ERR
 
 mkdir -p state
@@ -26,11 +28,28 @@ state_dir = "/tmp/state"
 tokens_file = "/tmp/tokens.json"
 [client]
 token_file = "/tmp/op.token"
+[limits]
+start_timeout_seconds = 40
+prepull_images = false
 [images.rust]
 reference = "$JOB_IMAGE"
+platform = { arch = "${LAB_ARCH:-amd64}" }
+[images.slow]
+reference = "$SLOW_IMAGE"
+platform = { arch = "${LAB_ARCH:-amd64}" }
+[images.late]
+reference = "$LATE_IMAGE"
+platform = { arch = "${LAB_ARCH:-amd64}" }
 EOF
-op() { $bf --devq --config /tmp/op.toml "$@"; }
-submit() { # cpus key script
+op() {
+  if [ "$1" = submit ]; then
+    shift
+    $bf --devq --config /tmp/op.toml submit --platform "${LAB_ARCH:-amd64}" "$@"
+  else
+    $bf --devq --config /tmp/op.toml "$@"
+  fi
+}
+submit() {
   op submit --cpu "$1" --memory 128MiB --idempotency-key "$2" -- sh -c "$3" 2>>client.log
 }
 serve() {
@@ -40,29 +59,46 @@ serve() {
   fail "the coordinator did not come up"
 }
 kill9() { kill -KILL $SERVE; wait $SERVE 2>/dev/null || true; }
-# state, attempt number and exit code of a job, out of its JSON
 state() { op status "$1" --json | sed 's/.*"state":"\([a-z_]*\)".*"attempt":{.*/\1/'; }
 attempt() { op status "$1" --json | grep -o '"number":[0-9]*' | head -1 | cut -d: -f2; }
-# how often a pattern occurs on stdin; none is a count of 0, not a failure (grep alone would end the run)
+service_of() { printf 'devq-local-%s-a%s\n' "$(printf '%s' "$1" | tr -d -)" "$2"; }
+listed() { local all; all=$(curl -sf "$api/services") || return 0; printf '%s' "$all" | grep -q "\"Name\":\"$1\""; }
+kill_in_window() {
+  for _ in $(seq 480); do
+    if ! listed "$3"; then
+      [ "$(state "$1")" = "$2" ] || fail "job $1 is $(state "$1") once its service is gone, not $2: the journal was written before the kill"
+      kill9
+      echo "killed with $3 removed at the manager and job $1 still journalled as $2"
+      return
+    fi
+    sleep 0.25
+  done
+  fail "the service $3 of job $1 was never removed"
+}
+until_attempt() {
+  for _ in $(seq $(( $3 * 2 ))); do [ "$(attempt "$1")" = "$2" ] && return; sleep 0.5; done
+  op status "$1" || true
+  fail "job $1 never got attempt $2"
+}
+sleep_until() { local left=$(( $1 - $(date +%s) )); [ $left -le 0 ] || sleep $left; }
 many() { { grep -o "$1" || true; } | wc -l; }
 count() { op list --state "$1" --limit 500 --json | many '"principal":'; }
 jobs_total() { op list --limit 500 --json | many '"principal":'; }
 services() { curl -sf "$api/services" | many '"Name":"devq-local-[^"]*"'; }
-until_state() { # job state seconds
+until_state() {
   for _ in $(seq $(( $3 * 2 ))); do [ "$(state "$1")" = "$2" ] && return; sleep 0.5; done
   op status "$1" || true
   fail "job $1 never became $2 (it is $(state "$1"))"
 }
-# waits for a job and checks how it ended
-ends() { # job exit-code
+ends() {
   local code=0
   op wait "$1" --timeout 5m >wait.out 2>&1 || code=$?
   [ $code -eq "$2" ] || fail "job $1 exited $code, not $2: $(cat wait.out)"
 }
-once_in_logs() { # job line
+once_in_logs() {
   [ "$(op logs "$1" | grep -cx "$2")" -eq 1 ] || fail "job $1 does not say '$2' exactly once: $(op logs "$1")"
 }
-all_settled() { # seconds
+all_settled() {
   for _ in $(seq $1); do
     [ $(( $(count queued) + $(count submitted) + $(count pending_capacity) + $(count starting) + $(count running) + $(count collecting) + $(count cancel_requested) )) -eq 0 ] && return
     sleep 1
@@ -173,11 +209,9 @@ for _ in $(seq 600); do
   sleep 0.5
 done
 [ $(( $(count succeeded) - before )) -eq 20 ] || fail "not all twenty succeeded"
-# devq's own states lag the nodes by a pass, so the bound itself is judged from the nodes' events
 ok "20 of 20 succeeded, at most $peak read as running at once"
 
 step "a worker is cut off"
-# three CPUs only fit on node b
 lost=$(submit 3 lost 'sleep 600')
 until_state "$lost" running 60
 echo DEVQ-PARTITION-B
@@ -200,29 +234,45 @@ step "cancel while the worker cannot be heard"
 held=$(submit 3 held 'sleep 600')
 until_state "$held" running 60
 echo DEVQ-PARTITION-B
-# long enough for the cable to be out, short of the manager noticing
 sleep 6
 op cancel "$held"
-sleep 45
+asked=$(date +%s)
+kill_in_window "$held" cancel_requested "$(service_of "$held" 1)"
+serve
+sleep_until $(( asked + 45 ))
 [ "$(state "$held")" = cancel_requested ] || fail "an unheard cancel reads $(state "$held")"
 ok "still cancel_requested 45 s later"
 echo DEVQ-HEAL-B
 until_state "$held" cancelled 180
 ok "cancelled once the worker answered"
 
+step "an execution timeout killed between the removal and the journal"
+job=$(op submit --cpu 3 --memory 128MiB --timeout 25s --idempotency-key deadline-kill -- sh -c 'sleep 600' 2>>client.log)
+until_state "$job" running 60
+sleep 21
+echo DEVQ-PARTITION-B
+kill_in_window "$job" running "$(service_of "$job" 1)"
+serve
+sleep 15
+[ "$(state "$job")" = running ] || fail "after the restart the stopped job reads $(state "$job"), not running"
+echo DEVQ-HEAL-B
+until_state "$job" timed_out 180
+[ "$(attempt "$job")" = 1 ] || fail "the stopped job got a second attempt"
+op status "$job" | grep -q 'execution timeout' || fail "timed out for another reason: $(op status "$job")"
+ok "killed after the removal: running while the worker is unheard, then timed_out on its first attempt"
+
 step "the manager stops answering"
 job=$(submit 1 outage 'sleep 25; echo through-outage')
 until_state "$job" running 60
 echo DEVQ-PAUSE-A
 sleep 10
-late=$(timeout 30 $bf --devq --config /tmp/op.toml submit --cpu 1 --memory 128MiB --idempotency-key late -- echo late 2>>client.log) \
+late=$(timeout 30 $bf --devq --config /tmp/op.toml submit --platform "${LAB_ARCH:-amd64}" --cpu 1 --memory 128MiB --idempotency-key late -- echo late 2>>client.log) \
   || fail "a submit did not get through during the outage"
 sleep 40
 [ "$(state "$late")" = queued ] || [ "$(state "$late")" = submitted ] || fail "the late job reads $(state "$late") with no manager"
 [ "$(state "$job")" = running ] || fail "the running job reads $(state "$job") with no manager"
 ok "no manager: accepted and held, nothing concluded"
 echo DEVQ-UNPAUSE-A
-# a worker may read as unreachable for a moment after the manager returns, so not `wait`
 until_state "$job" succeeded 180
 until_state "$late" succeeded 180
 once_in_logs "$job" through-outage
@@ -232,6 +282,49 @@ ok "manager back: both succeeded on their first attempt"
 all_settled 120
 [ "$(services)" -eq 0 ] || fail "$(services) devq services left behind"
 ok "no devq service left"
+
+step "a queue timeout killed between the removal and the journal"
+echo DEVQ-PAUSE-REG
+t0=$(date +%s)
+job=$(op submit --image late --cpu 3 --memory 128MiB --queue-timeout 30s --idempotency-key expire-kill -- sh -c 'echo never' 2>>client.log)
+until_state "$job" starting 60
+sleep_until $(( t0 + 27 ))
+echo DEVQ-PARTITION-B
+kill_in_window "$job" starting "$(service_of "$job" 1)"
+serve
+sleep 15
+[ "$(state "$job")" = starting ] || fail "after the restart the expired job reads $(state "$job"), not starting"
+echo DEVQ-HEAL-B
+until_state "$job" timed_out 180
+[ "$(attempt "$job")" = 1 ] || fail "the expired job got a second attempt"
+echo DEVQ-UNPAUSE-REG
+echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
+ok "killed after the removal: starting while the worker is unheard, then timed_out on its first attempt"
+
+step "a requeue killed between the removal and the journal"
+echo DEVQ-PAUSE-REG
+job=$(op submit --image slow --cpu 3 --memory 128MiB --idempotency-key requeue-kill -- sh -c 'echo requeued' 2>>client.log)
+until_state "$job" starting 60
+t0=$(date +%s)
+sleep_until $(( t0 + 36 ))
+echo DEVQ-PARTITION-B
+kill_in_window "$job" starting "$(service_of "$job" 1)"
+serve
+sleep 15
+[ "$(state "$job")" = starting ] && [ "$(attempt "$job")" = 1 ] || fail "after the restart the requeued job reads $(state "$job") on attempt $(attempt "$job")"
+echo DEVQ-UNPAUSE-REG
+echo DEVQ-HEAL-B
+until_attempt "$job" 2 180
+echo "DEVQ-NEVER-STARTED $(service_of "$job" 1)"
+until_state "$job" succeeded 180
+if op logs "$job" | grep -qx requeued; then
+  once_in_logs "$job" requeued
+  ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded"
+else
+  op logs "$job" | grep -q "the manager ended the output with an error" || fail "attempt 2 succeeded with neither its output nor the note that it was lost: $(op logs "$job")"
+  ok "killed after the removal: attempt 1 waited for the worker, then attempt 2 ran and succeeded; the manager lost its output to an incomplete log stream and the logs say so"
+fi
+
 kill -TERM $SERVE
 wait $SERVE
 echo "INSIDE PASSED"

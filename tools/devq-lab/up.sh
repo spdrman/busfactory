@@ -49,7 +49,8 @@ na node update --label-add devq.enabled=true --label-add devq.lab=b "$NODE_B" >/
 
 dk save "$JOB_LOCAL" | dk exec -i "$NODE_A" docker load >/dev/null
 na tag "$JOB_LOCAL" "$REG_ADDR/devq-lab/job:1"
-na push -q "$REG_ADDR/devq-lab/job:1" >/dev/null
-na image inspect --format '{{index .RepoDigests 0}}' "$REG_ADDR/devq-lab/job:1" | tr -d '\r' >"$JOB_IMAGE_FILE"
+digest=$(na push "$REG_ADDR/devq-lab/job:1" | tr -d '\r' | sed -n 's/.*digest: \(sha256:[0-9a-f]*\).*/\1/p' | tail -1)
+[ -n "$digest" ] || die "the registry did not report a digest for the job image"
+echo "$REG_ADDR/devq-lab/job@$digest" >"$JOB_IMAGE_FILE"
 say "lab $LAB_ID is up: job image $(cat "$JOB_IMAGE_FILE")"
 na node ls
