@@ -69,6 +69,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("docker-root-network", "Docker's data root sits on a network mount and jobs crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first"),
     ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory --devq tune, then set the timeouts it names"),
     ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
+    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -1298,6 +1299,20 @@ mod tests {
         let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
         assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
+    }
+
+    #[test]
+    fn a_node_work_volume_on_a_device_is_an_error_for_cache_keys_697() {
+        let config = DevqConfig::parse(
+            "[nodes.mars]\nwork_volume = { type = \"ext4\", device = \"/dev/sdc1\" }\n[nodes.higara]\nwork_volume = { type = \"tmpfs\", o = \"size=2g\" }\n[nodes.plain]\ndisk = \"1GiB\"\n",
+        )
+        .unwrap();
+        let found = cache_node_checks(&config);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert_eq!(found[0].id, "cache-shared-volume");
+        assert!(found[0].verdict == Verdict::Fail);
+        assert!(found[0].detail.contains("mars") && found[0].detail.contains("/dev/sdc1"), "{}", found[0].detail);
+        assert!(found[0].fix.contains("work_volume"), "{}", found[0].fix);
     }
 
     #[test]
