@@ -1219,9 +1219,22 @@ impl Coordinator {
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, MAX_LIST_LIMIT);
         let owner = (!who.operator).then_some(who.name.as_str());
-        let mut jobs = store::list(&*self.readers.get()?, owner, query, limit + 1)?;
+        let db = self.readers.get()?;
+        let mut jobs = store::list(&db, owner, query, limit + 1)?;
         let more = jobs.len() > limit as usize;
         jobs.truncate(limit as usize);
+        if jobs.iter().any(|job| job.state == JobState::Queued) {
+            let mut queued = store::in_states(&db, &[JobState::Queued])?;
+            queued.sort_by_key(|r| std::cmp::Reverse(r.job.request.priority));
+            for job in jobs.iter_mut().filter(|job| job.state == JobState::Queued) {
+                let position = queued.iter().position(|r| r.job.id == job.id);
+                if let (Some(position), Some(reason)) =
+                    (position.and_then(|i| u32::try_from(i + 1).ok()), job.reason.as_mut())
+                {
+                    *reason = with_position(reason, position);
+                }
+            }
+        }
         Ok(ListPage {
             next_cursor: jobs.last().filter(|_| more).map(|j| j.id),
             jobs,
@@ -3382,12 +3395,33 @@ impl Coordinator {
         }
         let moved = self.journal_dispatch(&waits, &places)?;
         let mut failed = None;
+        let mut prepared = Vec::new();
         for ((job, node), moved) in places.iter().zip(moved) {
-            if moved {
-                if let Err(e) = self.create(job, Some(node)).await {
+            if !moved {
+                continue;
+            }
+            match self.prepare(job, Some(node)).await {
+                Ok(Some((spec, note))) => prepared.push((job, spec, note)),
+                Ok(None) => {}
+                Err(e) => {
                     failed.get_or_insert(e);
                 }
             }
+        }
+        let notes: Vec<CacheNote> = prepared.iter().filter_map(|(_, _, note)| note.clone()).collect();
+        self.journal_cache_notes(&notes)?;
+        let mut created = Vec::new();
+        for (job, spec, _) in &prepared {
+            match self.launch(job, spec).await {
+                Ok(true) => created.push(job.attempt.id),
+                Ok(false) => {}
+                Err(e) => {
+                    failed.get_or_insert(e);
+                }
+            }
+        }
+        if let Err(e) = self.confirm_all(&created) {
+            failed.get_or_insert(e);
         }
         failed.map_or(Ok(()), Err)
     }
@@ -3466,16 +3500,36 @@ impl Coordinator {
     }
 
     async fn create(&self, job: &JobStatus, node: Option<&str>) -> Result<(), DevqError> {
-        let attempt = job.attempt.id;
-        let refuse = |message: String, code: ErrorCode| {
-            let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
-            self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
+        let Some((spec, note)) = self.prepare(job, node).await? else {
+            return Ok(());
         };
+        self.journal_cache_notes(note.as_slice())?;
+        if self.launch(job, &spec).await? {
+            self.confirm(job.attempt.id)?;
+        }
+        Ok(())
+    }
+
+    fn refuse(&self, attempt: AttemptId, message: String, code: ErrorCode) -> Result<(), DevqError> {
+        let outcome = ended(OutcomeKind::InfrastructureFailed, Some(code), &message);
+        self.finish(attempt, JobState::InfrastructureFailed, &message, outcome)
+    }
+
+    async fn prepare(
+        &self,
+        job: &JobStatus,
+        node: Option<&str>,
+    ) -> Result<Option<(ServiceSpec, Option<CacheNote>)>, DevqError> {
+        let attempt = job.attempt.id;
         let request = &job.request;
         let image = match self.config().admit(request) {
             Ok(image) => image.reference.clone(),
-            Err(e) => return refuse(e.message, e.code),
+            Err(e) => {
+                self.refuse(attempt, e.message, e.code)?;
+                return Ok(None);
+            }
         };
+        let mut note = None;
         let config = self.config();
         let (key, value) = config
             .pool
@@ -3528,7 +3582,7 @@ impl Coordinator {
                 let volume = match (&kept, node) {
                     (Some((key, volume)), Some(id)) => {
                         let started =
-                            store::cache_key_start(&lock(&self.db), &job.principal, arch, key)?;
+                            store::cache_key_start(&*self.readers.get()?, &job.principal, arch, key)?;
                         spec.env.insert("DEVQ_KEEP_KEY".into(), volume.clone());
                         spec.env.insert("DEVQ_KEEP_IMAGE".into(), spec.image.clone());
                         if let Some((state, strikes, generation)) = started {
@@ -3543,15 +3597,13 @@ impl Coordinator {
                         if request.cache_reset {
                             spec.env.insert("DEVQ_KEEP_RESET".into(), "1".into());
                         }
-                        store::note_cache_node(
-                            &lock(&self.db),
-                            &job.principal,
-                            arch,
-                            key,
-                            id,
-                            volume,
-                            self.clock.now_ms(),
-                        )?;
+                        note = Some(CacheNote {
+                            principal: job.principal.clone(),
+                            platform: arch.to_string(),
+                            key: key.to_string(),
+                            node: id.to_string(),
+                            volume: volume.clone(),
+                        });
                         spec.env.insert("DEVQ_KEEP_WORK".into(), "1".into());
                         volume.clone()
                     }
@@ -3568,20 +3620,66 @@ impl Coordinator {
                 spec.env.insert("DEVQ_WORK_DIR".into(), "/work".into());
             }
         }
-        match self.backend.create(&spec).await {
-            Ok(()) => self.confirm(attempt),
+        Ok(Some((spec, note)))
+    }
+
+    async fn launch(&self, job: &JobStatus, spec: &ServiceSpec) -> Result<bool, DevqError> {
+        match self.backend.create(spec).await {
+            Ok(()) => Ok(true),
             Err(e) => match e.kind {
-                BackendErrorKind::Rejected | BackendErrorKind::NotOwned => {
-                    refuse(e.message, ErrorCode::BackendError)
-                }
+                BackendErrorKind::Rejected | BackendErrorKind::NotOwned => self
+                    .refuse(job.attempt.id, e.message, ErrorCode::BackendError)
+                    .map(|()| false),
                 BackendErrorKind::AlreadyExists
                 | BackendErrorKind::Ambiguous
                 | BackendErrorKind::Unavailable => {
                     tracing::warn!(job = %job.id, error = %e, "create unconfirmed");
-                    Ok(())
+                    Ok(false)
                 }
             },
         }
+    }
+
+    fn journal_cache_notes(&self, notes: &[CacheNote]) -> Result<(), DevqError> {
+        if notes.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for note in notes {
+            store::note_cache_node(
+                &tx,
+                &note.principal,
+                &note.platform,
+                &note.key,
+                &note.node,
+                &note.volume,
+                self.clock.now_ms(),
+            )?;
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(())
+    }
+
+    fn confirm_all(&self, attempts: &[AttemptId]) -> Result<(), DevqError> {
+        if attempts.is_empty() {
+            return Ok(());
+        }
+        let mut db = lock(&self.db);
+        let tx = db.transaction().map_err(internal)?;
+        for attempt in attempts {
+            tx.execute(
+                "UPDATE attempts SET confirmed = 1 WHERE id = ?1",
+                [attempt.to_string()],
+            )
+            .map_err(internal)?;
+        }
+        let committing = std::time::Instant::now();
+        tx.commit().map_err(internal)?;
+        self.note_write(committing, true);
+        Ok(())
     }
 }
 
@@ -3647,6 +3745,15 @@ fn disk_wait_words(
     }
     words.push(')');
     words
+}
+
+#[derive(Clone)]
+struct CacheNote {
+    principal: String,
+    platform: String,
+    key: String,
+    node: String,
+    volume: String,
 }
 
 fn steady_reason(reason: &str) -> String {
