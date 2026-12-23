@@ -325,6 +325,7 @@ fn filter_sort_and_show_change_the_table_and_the_selection_follows_the_job() {
     assert!(chosen.to_string().ends_with("0004"));
 
     key(&mut d, KeyCode::Char('s'));
+    key(&mut d, KeyCode::Char('s'));
     assert_eq!(ids(&d), ["0001", "0002", "0003", "0004", "0005"]);
     assert_eq!(
         d.selected(),
