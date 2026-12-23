@@ -208,7 +208,7 @@ fn a_journal_from_before_keys_still_opens_and_reads_its_jobs_697() {
     db.execute_batch(
         "DROP TABLE IF EXISTS cache_key_nodes; DROP TABLE IF EXISTS cache_keys;
          ALTER TABLE jobs DROP COLUMN cache_key;
-         PRAGMA user_version = 11;",
+         PRAGMA user_version = 12;",
     )
     .unwrap();
     drop(db);

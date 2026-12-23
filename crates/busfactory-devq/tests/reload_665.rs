@@ -91,3 +91,31 @@ async fn an_audit_that_cannot_be_reached_does_not_stop_a_restart_it_only_warns()
     let warning = record_intent(&client, "new reserve").await.unwrap();
     assert!(warning.contains("not recorded"), "{warning}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_set_while_the_config_reloads_is_never_lost_from_the_running_config() {
+    use busfactory_devq::auth::Principal;
+    use busfactory_devq::roster::RoleChange;
+    use busfactory_devq_core::config::Role;
+    let (_dir, path, coordinator) = rig("");
+    let reloading = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let reloader = {
+        let (coordinator, path, reloading) = (coordinator.clone(), path.clone(), reloading.clone());
+        std::thread::spawn(move || {
+            while reloading.load(std::sync::atomic::Ordering::Relaxed) {
+                coordinator.reload(Some(&path)).unwrap();
+            }
+        })
+    };
+    let operator = Principal { name: "rom".into(), operator: true };
+    let names: Vec<String> = (0..150).map(|i| format!("node-{i}")).collect();
+    for name in &names {
+        coordinator.set_role(&operator, name, &RoleChange { role: Role::Control, why: "race".into() }).await.unwrap();
+    }
+    reloading.store(false, std::sync::atomic::Ordering::Relaxed);
+    reloader.join().unwrap();
+    let config = coordinator.config();
+    let held: Vec<String> = config.node_roles().map(|(name, _)| name).collect();
+    let lost: Vec<&String> = names.iter().filter(|n| !held.contains(n)).collect();
+    assert!(lost.is_empty(), "{} roles lost, first {:?}", lost.len(), lost.first());
+}

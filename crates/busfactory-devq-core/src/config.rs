@@ -912,6 +912,11 @@ impl DevqConfig {
         Reloaded { config: next, changed, restart_needed: asked.into_iter().filter(pinned).collect() }
     }
 
+    pub fn set_node_role(&mut self, name: &str, role: Role) {
+        let key = self.nodes.keys().find(|k| k.eq_ignore_ascii_case(name)).cloned().unwrap_or_else(|| name.to_owned());
+        self.nodes.entry(key).or_default().role = Some(role);
+    }
+
     pub fn node_roles(&self) -> impl Iterator<Item = (String, Role)> + '_ {
         self.nodes.iter().filter_map(|(name, node)| Some((name.clone(), node.role?)))
     }

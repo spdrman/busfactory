@@ -328,6 +328,7 @@ impl Coordinator {
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
             tracing::warn!(error = %e, "could not seed the node roster");
         }
+        let roster_roles: Vec<_> = roster::all(&db).unwrap_or_default().into_iter().filter_map(|m| Some((m.hostname, m.role?))).collect();
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
                 tracing::warn!(
@@ -363,7 +364,10 @@ impl Coordinator {
         Ok(Arc::new(Self {
             runner_key,
             worker_ca,
-            config: RwLock::new(Arc::new(config)),
+            config: RwLock::new(Arc::new(roster_roles.into_iter().fold(config, |mut c, (name, role)| {
+                c.set_node_role(&name, role);
+                c
+            }))),
             backend,
             clock,
             db: Mutex::new(db),
@@ -442,7 +446,7 @@ impl Coordinator {
         roster::all(&*self.readers.get()?)
     }
 
-    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+    fn operator_naming_a_host(who: &Principal, name: &str) -> Result<(), DevqError> {
         if !who.operator {
             return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token changes a node"));
         }
@@ -450,6 +454,43 @@ impl Coordinator {
         if !plain {
             return Err(DevqError::new(ErrorCode::InvalidArgument, format!("{name:?} must be a host name (letters, digits, `.`, `_`, `-`)")));
         }
+        Ok(())
+    }
+
+    pub async fn set_role(&self, who: &Principal, name: &str, change: &roster::RoleChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
+        use busfactory_devq_core::config::Role;
+        if change.role == Role::Worker && self.config().server.reserve.is_none() {
+            let workers = self.backend.workers().await.map_err(|e| {
+                DevqError::new(
+                    ErrorCode::ManagerUnavailable,
+                    format!("the manager cannot be asked, so it is not known whether {name} runs the coordinator: {}", e.message),
+                )
+            })?;
+            if workers.iter().any(|w| w.hosts_coordinator && w.hostname.eq_ignore_ascii_case(name)) {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{name} runs the coordinator, so it can only be a worker together with server.reserve: set server.reserve first"),
+                ));
+            }
+        }
+        {
+            let db = lock(&self.db);
+            roster::set_role(&db, self.clock.now_ms(), name, change, &who.name)?;
+            let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+            let mut next = (**current).clone();
+            next.set_node_role(name, change.role);
+            *current = Arc::new(next);
+        }
+        if change.role == Role::Control {
+            self.backend.drop_node_label(name).await.map_err(|e| DevqError::new(ErrorCode::ManagerUnavailable, e.message))?;
+        }
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
         if change.standing == roster::Standing::In {
             let config = self.config();
             let by_role = config
@@ -487,10 +528,14 @@ impl Coordinator {
 
     pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
         let next = DevqConfig::load(discover(path).as_deref())?;
-        let reloaded = self.config().reloaded(next);
-        let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
-        *lock(&self.janitor) = janitor.map(Arc::new);
-        *self.config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(reloaded.config.clone());
+        let reloaded = {
+            let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+            let reloaded = current.reloaded(next);
+            let janitor = crate::cleanup_docker::janitor(&reloaded.config)?;
+            *lock(&self.janitor) = janitor.map(Arc::new);
+            *current = Arc::new(reloaded.config.clone());
+            reloaded
+        };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
             self.audit(
                 "coordinator",

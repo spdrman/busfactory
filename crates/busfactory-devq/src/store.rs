@@ -113,6 +113,8 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE attempts ADD COLUMN not_before_ms INTEGER;
     ALTER TABLE attempts ADD COLUMN avoid_worker TEXT;
 ", "
+    ALTER TABLE roster ADD COLUMN role TEXT;
+", "
     ALTER TABLE jobs ADD COLUMN cache_key TEXT;
     CREATE TABLE cache_keys (
         principal TEXT NOT NULL,

@@ -38,6 +38,7 @@ pub struct PoolExecutor {
     pub node_label: String,
     pub helper_image: String,
     pub guard_image: Option<String>,
+    pub guard_images: std::collections::BTreeMap<String, String>,
     pub hook_path: String,
     pub files: Files,
     pub client: ClientSetup,
@@ -119,6 +120,13 @@ impl PoolExecutor {
     }
 
     async fn join(&self, manager: &HostSpec, node: &HostSpec) -> Result<(), String> {
+        let arch = self.host(&node.name)?.1.arch;
+        let guard_image = crate::guard::image_for(arch, &self.guard_images, self.guard_image.as_deref());
+        if guard_image.is_some() {
+            crate::join::plain("public name", &self.public_name, "").map_err(|e| format!("guard material: {e}"))?;
+            let command = crate::guard::material_command(plain_path("scratch", &self.scratch)?, &self.public_name);
+            self.shell.run(manager, &command).await.map_err(|e| format!("the guard secret and configs could not be made on {}: {e}", manager.name))?;
+        }
         join(
             self.shell.as_ref(),
             &JoinSpec {
@@ -129,7 +137,7 @@ impl PoolExecutor {
                 reserve: self.defaults.reserve_for(&node.name).clone(),
                 label: self.node_label.clone(),
                 helper_image: self.helper_image.clone(),
-                guard_image: self.guard_image.clone(),
+                guard_image,
                 wait_tries: 30,
                 wait_delay_ms: 2000,
             },

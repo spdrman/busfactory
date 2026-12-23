@@ -125,6 +125,8 @@ pub enum Action {
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "A node's guard service", subcommand)]
+    Guard(GuardAction),
     #[command(about = "What the coordinator and the nodes did, from the journal: starts, stops, label changes, node removals")]
     Audit {
         #[arg(long, value_name = "DURATION", default_value = "1h", help = "How far back: 90s, 30m, 24h")]
@@ -219,6 +221,16 @@ pub enum Action {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum GuardAction {
+    #[command(about = "Update a node's guard service in place to the guard image (run on the manager; needs no coordinator restart)")]
+    Update {
+        node: String,
+        #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
+        image: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 pub enum NodeAction {
     #[command(about = "Take a node out of the pool on purpose: drop its label and its name in pool.expected_workers")]
     Remove {
@@ -238,6 +250,23 @@ pub enum NodeAction {
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
+    #[command(about = "Set a node's role in the roster: control keeps jobs off it, worker lets it take them")]
+    Role {
+        name: String,
+        #[arg(value_parser = parse_role, help = "control or worker")]
+        role: busfactory_devq_core::config::Role,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+}
+
+fn parse_role(text: &str) -> Result<busfactory_devq_core::config::Role, String> {
+    use busfactory_devq_core::config::Role;
+    match text {
+        "control" => Ok(Role::Control),
+        "worker" => Ok(Role::Worker),
+        other => Err(format!("{other:?} is not a role: control or worker")),
+    }
 }
 
 #[derive(Subcommand, Debug)]

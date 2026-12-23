@@ -412,6 +412,11 @@ impl Api {
                 c.set_node(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
+            (&Method::POST, ["v1", "nodes", name, "role"]) => {
+                let change: crate::roster::RoleChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.set_role(&who, name, &change).await?;
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::GET, ["v1", "audit"]) => {
                 if !who.operator {
                     return Err(DevqError::new(ErrorCode::PermissionDenied, "the audit is for operators"));
