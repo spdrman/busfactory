@@ -24,7 +24,7 @@ fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
 impl Coordinator {
     pub fn set_janitor(&self, janitor: Janitor) {
         *lock(&self.janitor) = Some(Arc::new(janitor));
-        let notes = store::leftover_notes(&lock(&self.db)).unwrap_or_default();
+        let notes = self.readers.get().and_then(|db| store::leftover_notes(&db)).unwrap_or_default();
         let mut uncleaned = lock(&self.uncleaned);
         for (id, note) in notes {
             let parsed = note
@@ -38,7 +38,7 @@ impl Coordinator {
     }
 
     pub(super) fn worker_of(&self, attempt: AttemptId) -> Option<String> {
-        lock(&self.db)
+        self.readers.get().ok()?
             .query_row("SELECT worker_id FROM attempts WHERE id = ?1", [attempt.to_string()], |r| r.get(0))
             .ok()
             .flatten()

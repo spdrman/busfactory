@@ -107,7 +107,7 @@ impl Coordinator {
                 nano_cpus: sum.nano_cpus + w.total.nano_cpus,
                 memory_bytes: sum.memory_bytes + w.total.memory_bytes,
             });
-        let db = lock(&self.db);
+        let db = self.readers.get()?;
         let mut statement = db
             .prepare(
                 "SELECT id, hostname, arch, last_seen_ms, last_state, nano_cpus, memory_bytes
@@ -163,7 +163,7 @@ impl Coordinator {
     pub(super) fn measure(&self, now: u64) -> Result<PoolStatus, DevqError> {
         let hour = now.saturating_sub(HOUR_MS);
         let day = now.saturating_sub(DAY_MS);
-        let db = lock(&self.db);
+        let db = self.readers.get()?;
         let unsettled: Vec<&str> = JobState::ALL
             .into_iter()
             .filter(|s| !s.is_settled())

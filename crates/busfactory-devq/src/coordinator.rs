@@ -1117,7 +1117,7 @@ impl Coordinator {
     pub async fn queue(&self) -> Result<QueueResponse, DevqError> {
         let workers = self.workers().await.workers;
         let (queued, outstanding) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let outstanding: Vec<JobState> = JobState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
@@ -1401,10 +1401,7 @@ impl Coordinator {
             .collect();
         lock(&self.live).retain(|job, _| watched.contains(job));
         for job in watched {
-            let record = {
-                let db = lock(&self.db);
-                store::job(&db, job)
-            };
+            let record = self.readers.get().and_then(|db| store::job(&db, job));
             let Ok(Some(record)) = record else { continue };
             if !record.confirmed || record.job.state.is_settled() {
                 continue;
@@ -2360,7 +2357,7 @@ impl Coordinator {
     async fn keep_output(&self, attempt: AttemptId, name: &str) -> Result<(), DevqError> {
         let id = attempt.to_string();
         let (last, wanted) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             (
                 store::last_log(&db, &id)?,
                 store::report(&db, &id)?.map_or(0, |r| r.last_log_seq),
@@ -2383,7 +2380,7 @@ impl Coordinator {
             .filter(|data| !data.starts_with("devq-runner:"))
             .collect();
         let (seen_last, stored_chunks) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let seen_last = store::last_log(&db, &id)?;
             let stored = if seen_last == 0 {
                 Vec::new()
@@ -2969,7 +2966,7 @@ impl Coordinator {
 
     /// Whether the service carries an attempt this journal made for the job it names.
     fn journalled(&self, seen: &ServiceObservation) -> Result<bool, DevqError> {
-        lock(&self.db)
+        self.readers.get()?
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM attempts WHERE id = ?1 AND job_id = ?2)",
                 params![seen.labels.get(LABEL_ATTEMPT), seen.labels.get(LABEL_JOB)],
@@ -3042,7 +3039,7 @@ impl Coordinator {
             memory_bytes: a.memory_bytes.saturating_sub(b.memory_bytes),
         };
         let (mut queued, placed) = {
-            let db = lock(&self.db);
+            let db = self.readers.get()?;
             let outstanding: Vec<JobState> = JobState::ALL
                 .into_iter()
                 .filter(|s| s.is_outstanding())
@@ -3060,7 +3057,7 @@ impl Coordinator {
             return Ok(());
         }
         queued.retain(|r| !self.queue_expired(&r.job));
-        let destroying = store::destroying_keys(&lock(&self.db))?;
+        let destroying = store::destroying_keys(&*self.readers.get()?)?;
         queued.retain(|r| {
             r.job.request.cache_key.as_ref().is_none_or(|key| {
                 !destroying.iter().any(|(principal, platform, k, _)| {
@@ -3179,7 +3176,7 @@ impl Coordinator {
             .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
             .collect();
         for Record { job, .. } in queued {
-            let (not_before, avoid): (Option<i64>, Option<String>) = lock(&self.db)
+            let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
                     "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
                     [job.attempt.id.to_string()],
@@ -3245,7 +3242,7 @@ impl Coordinator {
             };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
-                    store::cache_holder(&lock(&self.db), &principal, arch, &key)?
+                    store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
                 }
                 None => None,
             }
