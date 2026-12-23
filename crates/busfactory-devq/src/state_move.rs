@@ -465,6 +465,7 @@ mod tests {
         seed(&old, false);
         let held = std::fs::OpenOptions::new()
             .create(true)
+            .truncate(false)
             .write(true)
             .open(old.join("coordinator.lock"))
             .unwrap();
