@@ -113,3 +113,30 @@ async fn jobs_that_waited_too_long_expire_in_one_commit_666() {
     assert_eq!(expired, 5);
     assert!(commits <= 1, "{commits} commits to expire {expired} jobs");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waiters_woken_by_a_pass_read_the_committed_state_666() {
+    let pool = pool(64);
+    let jobs: Vec<JobId> = (0..48).map(|i| pool.submit(&format!("j{i}"))).collect();
+    pool.commits_in_a_pass().await;
+    let waiting: Vec<_> = jobs
+        .iter()
+        .map(|job| {
+            let coordinator = pool.coordinator.clone();
+            let job = *job;
+            tokio::spawn(async move { coordinator.wait_change(&alice(), job, 20_000).await })
+        })
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    pool.commits_in_a_pass().await;
+    let answered = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut states = Vec::new();
+        for waiter in waiting {
+            states.push(waiter.await.unwrap().unwrap().job.state);
+        }
+        states
+    })
+    .await
+    .expect("a waiter slept through the change");
+    assert!(answered.iter().all(|s| *s == JobState::Running), "{answered:?}");
+}
