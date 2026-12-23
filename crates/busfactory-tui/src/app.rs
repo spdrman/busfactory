@@ -16,7 +16,7 @@ use busfactory_core::{
 };
 use busfactory_graph::{Graph, Value};
 use crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseEventKind,
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, MouseButton, MouseEventKind,
 };
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -283,7 +283,6 @@ pub fn terminal_events<G: Graph>(
     for ev in input::coalesce(events) {
         let cx = Context::read(&app.graph);
         let out = match ev {
-            // The wheel moves the devq screen's selection like its arrow keys do (#421).
             Event::Mouse(m)
                 if mouse
                     && cx.keys() == Ctx::Devq
@@ -293,6 +292,10 @@ pub fn terminal_events<G: Graph>(
                 let code = match m.kind {
                     MouseEventKind::ScrollUp => KeyCode::Up,
                     MouseEventKind::ScrollDown => KeyCode::Down,
+                    MouseEventKind::Down(MouseButton::Left) => {
+                        ui.devq.click(m.column, m.row);
+                        continue;
+                    }
                     _ => continue,
                 };
                 let _ = ui.devq.key(KeyEvent {
