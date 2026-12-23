@@ -55,8 +55,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("gpu", "a node lists fewer cards than it should or a card probe fails", "busfactory --devq workers, then check nvidia-smi on the node and the probe's gpu_image"),
     ("gone-nodes", "a node left the pool and nobody removed it", "busfactory --devq node remove <name> if the node left on purpose, else bring it back and relabel it"),
     ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
-    ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back, busfactory --devq node maintain <node> keeps the node out on purpose"),
-    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs"),
+    ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory --devq node maintain <node> keeps the node out on purpose"),
+    ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible"),
     ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator"),
@@ -327,6 +327,13 @@ pub async fn fix_node(
             format!("busfactory --devq node role {node} control")
         }
         "label-drift" => {
+            let member = client.roster().await?.into_iter().find(|m| m.hostname == node);
+            if !member.is_some_and(|m| m.standing == crate::roster::Standing::In) {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{node} is not in the roster as in, so its missing label may be on purpose; run busfactory --devq node add {node} yourself if it should take jobs"),
+                ));
+            }
             let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
             client.set_node(node, &change).await?;
             format!("busfactory --devq node add {node}")
@@ -357,11 +364,36 @@ fn control_node(config: &DevqConfig, workers: &[WorkerInfo]) -> Option<String> {
 }
 
 fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
-    let id = request.split_once('=').map_or(request, |(id, _)| id);
-    checks
-        .iter()
-        .find(|c| c.id == id && c.verdict != Verdict::Ok)
-        .ok_or_else(|| format!("no check {id} is failing or warning"))
+    let (id, node) = match request.split_once('=') {
+        Some((id, node)) => (id, Some(node)),
+        None => (request, None),
+    };
+    let failing: Vec<&Check> = checks.iter().filter(|c| c.id == id && c.verdict != Verdict::Ok).collect();
+    let node_of = |c: &Check| match &c.auto {
+        Some(Auto::Node(n)) => Some(n.clone()),
+        _ => None,
+    };
+    match (node, failing.as_slice()) {
+        (_, []) => Err(format!("no check {id} is failing or warning")),
+        (Some(node), _) => failing
+            .iter()
+            .find(|c| node_of(c).as_deref() == Some(node))
+            .copied()
+            .ok_or_else(|| format!("no node {node} has {id} failing or warning")),
+        (None, [only]) => Ok(only),
+        (None, many) => {
+            let names: Vec<String> = many.iter().filter_map(|c| node_of(c)).collect();
+            if names.is_empty() {
+                Ok(many[0])
+            } else {
+                Err(format!(
+                    "{id} fails on {}: name one with --fix {id}={}",
+                    names.join(", "),
+                    names[0]
+                ))
+            }
+        }
+    }
 }
 
 fn with_fix(mut c: Check, fix: String) -> Check {
