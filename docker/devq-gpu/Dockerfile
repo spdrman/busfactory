@@ -1,4 +1,4 @@
-ARG BASE=192.168.0.10:5000/devq-rust:1
+ARG BASE=192.168.0.10:5000/devq-rust:2
 
 FROM ${BASE}
 USER root
