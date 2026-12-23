@@ -1,0 +1,298 @@
+//! #696: the devq jobs table shows how long each job ran instead of its age, lists newest first by
+//! the UUID v7 id until a column is chosen, and sorts by a heading: a click or the key cycles
+//! descending, ascending, none.
+
+mod common;
+
+use std::time::Instant;
+
+use busfactory_core::*;
+use busfactory_devq_core::api::WorkersResponse;
+use busfactory_devq_core::config::{DevqConfig, JobSpec};
+use busfactory_devq_core::{AttemptStatus, JobState, JobStatus};
+use busfactory_tui::app::{terminal_events, CtrlC};
+use busfactory_tui::devq::{Column, Devq, Direction, Pool, Update};
+use busfactory_tui::Theme;
+use common::*;
+use crossterm::event::{
+    Event, KeyCode as K, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+
+const T0: u64 = 1_000_000_000;
+
+struct Spec {
+    n: u32,
+    ms: u64,
+    state: JobState,
+    worker: Option<&'static str>,
+    started: Option<u64>,
+    finished: Option<u64>,
+}
+
+fn job(s: &Spec) -> JobStatus {
+    let request = DevqConfig::default()
+        .request(JobSpec {
+            argv: vec!["cargo".into(), format!("task{}", s.n)],
+            cpu: Some("2".into()),
+            memory: Some("4GiB".into()),
+            idempotency_key: Some(format!("k{}", s.n)),
+            project: Some("busfactory".into()),
+            ..JobSpec::default()
+        })
+        .unwrap();
+    let id = format!("{:012x}7000800000000000{:04x}", s.ms, s.n)
+        .parse()
+        .unwrap();
+    JobStatus {
+        id,
+        state: s.state,
+        reason: None,
+        attempt: AttemptStatus {
+            id: format!("{:012x}7000800000000001{:04x}", s.ms, s.n)
+                .parse()
+                .unwrap(),
+            number: 1,
+            state: s.state,
+            worker_id: s.worker.map(str::to_owned),
+            created_at_ms: s.ms,
+            started_at_ms: s.started,
+            finished_at_ms: s.finished,
+            outcome: None,
+            freed_bytes: None,
+            leftover_note: None,
+            cpu_usec: None,
+            peak_memory_bytes: None,
+        },
+        request,
+        principal: "local".into(),
+        created_at_ms: s.ms,
+        updated_at_ms: s.ms,
+        hint: None,
+        placement: None,
+    }
+}
+
+fn pool() -> Pool {
+    let t = T0;
+    let specs = [
+        Spec { n: 2, ms: t - 500_000, state: JobState::Succeeded, worker: Some("w2"), started: Some(t - 490_000), finished: Some(t - 400_000) },
+        Spec { n: 5, ms: t - 100_000, state: JobState::Queued, worker: None, started: None, finished: None },
+        Spec { n: 1, ms: t - 900_000, state: JobState::Failed, worker: Some("w1"), started: Some(t - 880_000), finished: Some(t - 850_000) },
+        Spec { n: 4, ms: t - 300_000, state: JobState::Running, worker: Some("w1"), started: Some(t - 299_000 + 4_000), finished: None },
+        Spec { n: 3, ms: t - 700_000, state: JobState::Succeeded, worker: Some("w2"), started: Some(t - 690_000), finished: Some(t - 680_000) },
+    ];
+    Pool {
+        jobs: specs.iter().map(job).collect(),
+        more: false,
+        workers: WorkersResponse {
+            observed_at_ms: T0,
+            backend_healthy: true,
+            ..WorkersResponse::default()
+        },
+        observed_at_ms: T0,
+    }
+}
+
+fn open(size: (u16, u16)) -> Rig {
+    let mut r = Rig::new(session(), size, Theme::recording());
+    r.type_text("/devq");
+    r.key(K::Enter);
+    assert_eq!(modal(&r).as_deref(), Some("devq"));
+    r.ui.devq.tick(T0);
+    r.ui.devq.apply(Update::Pool(Ok(pool())));
+    r.settle();
+    r
+}
+
+fn order(d: &Devq) -> Vec<u32> {
+    d.visible()
+        .iter()
+        .map(|j| {
+            let s = j.id.to_string().replace('-', "");
+            u32::from_str_radix(&s[s.len() - 4..], 16).unwrap()
+        })
+        .collect()
+}
+
+fn key(d: &mut Devq, code: KeyCode) {
+    d.key(busfactory_core::KeyEvent {
+        code,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    });
+}
+
+fn click(r: &mut Rig, col: u16, row: u16) {
+    let mut ctrl_c = CtrlC::default();
+    let mut step = |app: &mut App<busfactory_graph::mini::MiniGraph>, m: Msg| app.step(m);
+    let ev = Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: col,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+    terminal_events(
+        vec![ev],
+        &mut r.app,
+        &mut r.ui,
+        &mut r.input,
+        &mut ctrl_c,
+        true,
+        Instant::now(),
+        &mut step,
+    )
+    .unwrap();
+    r.settle();
+}
+
+fn heading_at(r: &Rig, word: &str) -> (u16, u16) {
+    let text = r.text();
+    let (row, line) = text
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(" job ") && l.contains(word) && l.contains("worker"))
+        .unwrap_or_else(|| panic!("no heading row with {word:?}:\n{text}"));
+    let col = line[..line.find(word).unwrap()].chars().count();
+    (col as u16 + 1, row as u16)
+}
+
+fn row_of(r: &Rig, id_tail: &str) -> String {
+    let text = r.text();
+    text.lines()
+        .find(|l| l.contains(id_tail))
+        .unwrap_or_else(|| panic!("no row for {id_tail}:\n{text}"))
+        .to_owned()
+}
+
+#[test]
+fn with_no_column_chosen_the_newest_uuid_v7_id_is_first_696() {
+    let mut d = Devq::default();
+    d.apply(Update::Pool(Ok(pool())));
+    assert_eq!(d.sorted_by(), None);
+    assert_eq!(order(&d), [5, 4, 2, 3, 1]);
+}
+
+#[test]
+fn a_column_cycles_descending_ascending_then_none_696() {
+    let mut d = Devq::default();
+    d.apply(Update::Pool(Ok(pool())));
+    d.cycle_sort(Column::State);
+    assert_eq!(d.sorted_by(), Some((Column::State, Direction::Descending)));
+    d.cycle_sort(Column::State);
+    assert_eq!(d.sorted_by(), Some((Column::State, Direction::Ascending)));
+    d.cycle_sort(Column::State);
+    assert_eq!(d.sorted_by(), None);
+    assert_eq!(order(&d), [5, 4, 2, 3, 1]);
+}
+
+#[test]
+fn choosing_another_column_starts_it_descending_696() {
+    let mut d = Devq::default();
+    d.apply(Update::Pool(Ok(pool())));
+    d.cycle_sort(Column::State);
+    d.cycle_sort(Column::State);
+    d.cycle_sort(Column::Worker);
+    assert_eq!(d.sorted_by(), Some((Column::Worker, Direction::Descending)));
+}
+
+#[test]
+fn the_job_column_sorts_by_the_id_time_696() {
+    let mut d = Devq::default();
+    d.apply(Update::Pool(Ok(pool())));
+    d.cycle_sort(Column::Job);
+    assert_eq!(order(&d), [5, 4, 2, 3, 1]);
+    d.cycle_sort(Column::Job);
+    assert_eq!(order(&d), [1, 3, 2, 4, 5]);
+}
+
+#[test]
+fn the_duration_column_sorts_by_how_long_a_job_ran_and_puts_unstarted_last_696() {
+    let mut r = open((120, 40));
+    r.ui.devq.cycle_sort(Column::Duration);
+    assert_eq!(order(&r.ui.devq), [4, 2, 1, 3, 5]);
+    r.ui.devq.cycle_sort(Column::Duration);
+    assert_eq!(order(&r.ui.devq), [3, 1, 2, 4, 5]);
+}
+
+#[test]
+fn the_table_shows_duration_and_not_age_696() {
+    let r = open((120, 40));
+    let text = r.text();
+    assert!(text.lines().any(|l| l.contains(" dur") && l.contains("worker")), "{text}");
+    assert!(!text.lines().any(|l| l.contains(" age ")), "{text}");
+    assert!(row_of(&r, "0001").contains(" 30s "), "{}", row_of(&r, "0001"));
+    assert!(row_of(&r, "0002").contains("1m30s"), "{}", row_of(&r, "0002"));
+    assert!(row_of(&r, "0004").contains("5m00s"), "{}", row_of(&r, "0004"));
+    let queued = row_of(&r, "0005");
+    assert!(queued.contains(" - "), "{queued}");
+}
+
+#[test]
+fn a_click_on_a_heading_cycles_its_sort_and_the_heading_shows_it_696() {
+    let mut r = open((120, 40));
+    let (col, row) = heading_at(&r, "state");
+    click(&mut r, col, row);
+    assert_eq!(r.ui.devq.sorted_by(), Some((Column::State, Direction::Descending)));
+    assert!(r.text().contains("state v"), "{}", r.text());
+    click(&mut r, col, row);
+    assert_eq!(r.ui.devq.sorted_by(), Some((Column::State, Direction::Ascending)));
+    assert!(r.text().contains("state ^"), "{}", r.text());
+    click(&mut r, col, row);
+    assert_eq!(r.ui.devq.sorted_by(), None);
+    assert_eq!(order(&r.ui.devq), [5, 4, 2, 3, 1]);
+}
+
+#[test]
+fn a_click_lands_on_the_heading_whose_x_range_holds_it_696() {
+    let mut r = open((120, 40));
+    for (word, column) in [
+        ("job", Column::Job),
+        ("worker", Column::Worker),
+        ("cpu/memory", Column::Resources),
+        ("command", Column::Command),
+    ] {
+        let (col, row) = heading_at(&r, word);
+        assert_eq!(r.ui.devq.column_at(col, row), Some(column), "{word}");
+        click(&mut r, col, row);
+        assert_eq!(r.ui.devq.sorted_by(), Some((column, Direction::Descending)), "{word}");
+        click(&mut r, col, row);
+        click(&mut r, col, row);
+    }
+}
+
+#[test]
+fn a_click_off_the_headings_changes_nothing_696() {
+    let mut r = open((120, 40));
+    let (col, row) = heading_at(&r, "state");
+    assert_eq!(r.ui.devq.column_at(col, row + 1), None);
+    assert_eq!(r.ui.devq.column_at(0, 0), None);
+    click(&mut r, col, row + 1);
+    click(&mut r, 0, 0);
+    assert_eq!(r.ui.devq.sorted_by(), None);
+}
+
+#[test]
+fn the_keys_run_the_same_cycle_on_the_focused_column_696() {
+    let mut d = Devq::default();
+    d.apply(Update::Pool(Ok(pool())));
+    key(&mut d, KeyCode::Right);
+    key(&mut d, KeyCode::Char('s'));
+    assert_eq!(d.sorted_by(), Some((Column::State, Direction::Descending)));
+    key(&mut d, KeyCode::Char('s'));
+    assert_eq!(d.sorted_by(), Some((Column::State, Direction::Ascending)));
+    key(&mut d, KeyCode::Char('s'));
+    assert_eq!(d.sorted_by(), None);
+    key(&mut d, KeyCode::Left);
+    key(&mut d, KeyCode::Char('s'));
+    assert_eq!(d.sorted_by(), Some((Column::Job, Direction::Descending)));
+}
+
+#[test]
+fn the_title_names_the_sort_696() {
+    let mut r = open((120, 40));
+    assert!(r.text().contains("sort: newest"), "{}", r.text());
+    r.ui.devq.cycle_sort(Column::Worker);
+    r.settle();
+    assert!(r.text().contains("sort: worker desc"), "{}", r.text());
+}
