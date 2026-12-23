@@ -251,6 +251,8 @@ pub trait Backend: Send + Sync {
         Ok(())
     }
 
+    fn set_node_roles(&self, _roles: Vec<(String, crate::config::Role)>) {}
+
     fn calls(&self) -> u64 {
         0
     }

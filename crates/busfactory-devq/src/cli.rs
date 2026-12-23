@@ -238,6 +238,23 @@ pub enum NodeAction {
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
     },
+    #[command(about = "Set a node's role in the roster: control keeps jobs off it, worker lets it take them")]
+    Role {
+        name: String,
+        #[arg(value_parser = parse_role, help = "control or worker")]
+        role: busfactory_devq_core::config::Role,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
+        why: String,
+    },
+}
+
+fn parse_role(text: &str) -> Result<busfactory_devq_core::config::Role, String> {
+    use busfactory_devq_core::config::Role;
+    match text {
+        "control" => Ok(Role::Control),
+        "worker" => Ok(Role::Worker),
+        other => Err(format!("{other:?} is not a role: control or worker")),
+    }
 }
 
 #[derive(Subcommand, Debug)]
