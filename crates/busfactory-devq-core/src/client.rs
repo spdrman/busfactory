@@ -61,6 +61,15 @@ pub trait DevqClient: Send + Sync {
     async fn workers(&self) -> Result<WorkersResponse, DevqError>;
 
     async fn queue(&self) -> Result<QueueResponse, DevqError>;
+
+    async fn cache_status(&self) -> Result<crate::api::CacheStatus, DevqError> {
+        Err(DevqError::new(crate::ErrorCode::NotImplemented, "this client cannot list cache keys"))
+    }
+
+    async fn cache_drop(&self, _drop: &crate::api::CacheDrop) -> Result<crate::api::CacheDropped, DevqError> {
+        Err(DevqError::new(crate::ErrorCode::NotImplemented, "this client cannot drop cache keys"))
+    }
+
     async fn images(&self) -> Result<ImagesResponse, DevqError>;
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError>;

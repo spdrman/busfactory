@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use bollard::query_parameters::{
-    ListContainersOptionsBuilder, ListImagesOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
-    RemoveVolumeOptionsBuilder,
+    ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder, RemoveContainerOptionsBuilder,
+    RemoveImageOptionsBuilder, RemoveVolumeOptionsBuilder,
 };
 use bollard::Docker;
 
@@ -151,6 +151,22 @@ impl NodeDocker for DockerNode {
             Err(e) if is_gone(&e) => Ok(()),
             Err(e) => Err(format!("remove volume: {e}")),
         }
+    }
+
+    async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        let filters = HashMap::from([("label", vec!["devq.keep=true"])]);
+        let listed = self
+            .docker
+            .list_volumes(Some(ListVolumesOptionsBuilder::new().filters(&filters).build()))
+            .await
+            .map_err(text("list volumes"))?;
+        Ok(listed
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| v.labels.get(busfactory_devq_core::backend::LABEL_POOL) == Some(&self.pool))
+            .map(|v| Resource { id: v.name.clone(), name: v.name, bytes: 0, volume: true, service: None })
+            .collect())
     }
 
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String> {

@@ -249,3 +249,14 @@ fn a_reset_wipes_the_target_even_when_the_volume_is_clean_697() {
     assert!(!exists(&volume.target("debug/artifact")));
     assert!(exists(&volume.work().join("src/a")));
 }
+
+#[test]
+fn the_report_carries_the_size_of_the_volume_697() {
+    let volume = Volume::new();
+    let ended = volume.run("head -c 4096 /dev/zero > \"$CARGO_TARGET_DIR/blob\"", PLAIN);
+    assert!(
+        ended.keep["bytes"].as_u64().unwrap() >= 4096,
+        "{}",
+        ended.keep
+    );
+}

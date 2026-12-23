@@ -278,11 +278,13 @@ impl Default for Cleanup {
 #[serde(default, deny_unknown_fields)]
 pub struct Cache {
     pub affinity_wait_seconds: u64,
+    pub idle_days: u32,
+    pub max_bytes_per_node: String,
 }
 
 impl Default for Cache {
     fn default() -> Self {
-        Self { affinity_wait_seconds: 120 }
+        Self { affinity_wait_seconds: 120, idle_days: 7, max_bytes_per_node: "50GiB".into() }
     }
 }
 
@@ -752,6 +754,8 @@ impl DevqConfig {
         ] {
             parse_bytes(value).map_err(|e| invalid(format!("limits.{key}: {e}")))?;
         }
+        parse_bytes(&self.cache.max_bytes_per_node)
+            .map_err(|e| invalid(format!("cache.max_bytes_per_node: {e}")))?;
         if self.limits.pass_budget_ms == 0 {
             return Err(invalid("limits.pass_budget_ms must be at least 1".into()));
         }

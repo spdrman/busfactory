@@ -148,6 +148,7 @@ pub fn chunk(seq: u64, data: &str) -> LogChunk {
 impl Rig {
     pub async fn tick(&self) {
         self.coordinator.reconcile().await.unwrap();
+        self.coordinator.cache_upkeep().await.unwrap();
     }
 
     pub fn status(&self, job: JobId) -> JobStatus {

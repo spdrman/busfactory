@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use busfactory_devq_core::api::ArtifactInfo;
+use busfactory_devq_core::api::{ArtifactInfo, CacheCopy, CacheKeyInfo};
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination};
 use busfactory_devq_core::{
     AttemptStatus, DevqError, ErrorCode, JobId, JobRequest, JobState, JobStatus,
@@ -663,9 +663,103 @@ pub fn note_cache_node(
     )
     .map_err(internal)?;
     db.execute(
+        "UPDATE cache_keys SET last_used_ms = ?4 WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key, int(now_ms)],
+    )
+    .map_err(internal)?;
+    db.execute(
         "UPDATE cache_key_nodes SET doomed = 1
          WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node != ?4",
         params![principal, platform, key, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn note_cache_bytes(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+    bytes: u64,
+) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE cache_key_nodes SET bytes = ?5
+         WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
+        params![principal, platform, key, node, int(bytes)],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn cache_overview(db: &Connection) -> Result<Vec<CacheKeyInfo>, DevqError> {
+    let mut keys: Vec<CacheKeyInfo> = db
+        .prepare(
+            "SELECT principal, key, platform, pr, repo, state, generation, last_used_ms
+             FROM cache_keys ORDER BY principal, key, platform",
+        )
+        .map_err(internal)?
+        .query_map([], |r| {
+            Ok(CacheKeyInfo {
+                principal: r.get(0)?,
+                key: r.get(1)?,
+                platform: r.get(2)?,
+                pr: r.get::<_, Option<i64>>(3)?.map(|pr| pr.max(0) as u64),
+                repo: r.get(4)?,
+                state: r.get(5)?,
+                generation: r.get(6)?,
+                last_used_ms: r.get::<_, i64>(7)?.max(0) as u64,
+                busy: false,
+                copies: Vec::new(),
+            })
+        })
+        .map_err(internal)?
+        .collect::<Result<_, _>>()
+        .map_err(internal)?;
+    let mut statement = db
+        .prepare(
+            "SELECT node, volume, bytes, doomed, updated_ms FROM cache_key_nodes
+             WHERE principal = ?1 AND platform = ?2 AND key = ?3 ORDER BY updated_ms, node",
+        )
+        .map_err(internal)?;
+    for key in &mut keys {
+        key.copies = statement
+            .query_map(params![key.principal, key.platform, key.key], |r| {
+                Ok(CacheCopy {
+                    node: r.get(0)?,
+                    volume: r.get(1)?,
+                    bytes: r.get::<_, Option<i64>>(2)?.unwrap_or(0).max(0) as u64,
+                    doomed: r.get(3)?,
+                    last_used_ms: r.get::<_, i64>(4)?.max(0) as u64,
+                })
+            })
+            .map_err(internal)?
+            .collect::<Result<_, _>>()
+            .map_err(internal)?;
+    }
+    Ok(keys)
+}
+
+pub fn forget_cache_copy(
+    db: &Connection,
+    principal: &str,
+    platform: &str,
+    key: &str,
+    node: &str,
+) -> Result<(), DevqError> {
+    db.execute(
+        "DELETE FROM cache_key_nodes WHERE principal = ?1 AND platform = ?2 AND key = ?3 AND node = ?4",
+        params![principal, platform, key, node],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
+pub fn forget_cache_key(db: &Connection, principal: &str, platform: &str, key: &str) -> Result<(), DevqError> {
+    db.execute(
+        "DELETE FROM cache_keys WHERE principal = ?1 AND platform = ?2 AND key = ?3",
+        params![principal, platform, key],
     )
     .map(drop)
     .map_err(internal)

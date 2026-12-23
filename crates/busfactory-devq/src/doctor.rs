@@ -69,6 +69,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("docker-root-network", "Docker's data root sits on a network mount and jobs crawl", "set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first"),
     ("timeouts", "timeouts are shorter than the durations the journal holds", "busfactory --devq tune, then set the timeouts it names"),
     ("backup", "the last backup or restore drill is overdue", "busfactory --devq backup-status, then busfactory --devq backup-drill <dir>"),
+    ("cache-leftovers", "a saved cache volume sits on a node with no cache key behind it", "busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it"),
+    ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
     ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
@@ -157,6 +159,26 @@ fn blob_on_journal(same_volume: bool, journal_slow: bool) -> Option<String> {
     (same_volume && journal_slow).then(|| {
         "job output, snapshots and artifacts (server.blob_dir, default state_dir) share the journal's volume while its writes are slow; put them on a big, slow one".to_string()
     })
+}
+
+fn cache_checks(status: &busfactory_devq_core::api::CacheStatus) -> Vec<Check> {
+    let mut found = Vec::new();
+    if !status.leftovers.is_empty() {
+        let named: Vec<String> = status.leftovers.iter().take(3).map(|l| format!("{} on {}", l.volume, l.node)).collect();
+        found.push(check(
+            "cache-leftovers",
+            Verdict::Warn,
+            format!("{} saved cache volume(s) have no cache key: {}", status.leftovers.len(), named.join(", ")),
+        ));
+    }
+    for over in &status.over_budget {
+        found.push(check(
+            "cache-over-budget",
+            Verdict::Warn,
+            format!("{} holds {} bytes of saved cache, the budget is {}", over.node, over.bytes, over.max_bytes),
+        ));
+    }
+    found
 }
 
 fn cache_node_checks(config: &DevqConfig) -> Vec<Check> {
@@ -457,6 +479,9 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     seen = Some(reply);
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
+                    }
+                    if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
+                        checks.extend(cache_checks(&cache));
                     }
                     pool_images = tokio::time::timeout(PROBE, client.images())
                         .await
@@ -1315,6 +1340,40 @@ mod tests {
         let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
         assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
+    }
+
+    fn cache_status(leftovers: &[(&str, &str)], over: &[(&str, u64)]) -> busfactory_devq_core::api::CacheStatus {
+        busfactory_devq_core::api::CacheStatus {
+            keys: Vec::new(),
+            leftovers: leftovers
+                .iter()
+                .map(|(node, volume)| busfactory_devq_core::api::CacheLeftover { node: node.to_string(), volume: volume.to_string() })
+                .collect(),
+            over_budget: over
+                .iter()
+                .map(|(node, bytes)| busfactory_devq_core::api::CacheOverBudget { node: node.to_string(), bytes: *bytes, max_bytes: 1000 })
+                .collect(),
+            idle_days: 7,
+            max_bytes_per_node: 1000,
+        }
+    }
+
+    #[test]
+    fn a_cache_volume_with_no_key_is_a_leftover_check_with_its_fix_697() {
+        let found = cache_checks(&cache_status(&[("mars", "devq-keep-alice-0123456789ab")], &[]));
+        let left = found.iter().find(|c| c.id == "cache-leftovers").expect("cache-leftovers");
+        assert!(left.verdict == Verdict::Warn);
+        assert!(left.detail.contains("devq-keep-alice-0123456789ab") && left.detail.contains("mars"), "{}", left.detail);
+        assert!(left.fix.contains("cache list"), "{}", left.fix);
+    }
+
+    #[test]
+    fn a_node_over_its_cache_budget_is_its_own_check_and_a_quiet_pool_has_none_697() {
+        let found = cache_checks(&cache_status(&[], &[("mars", 5000)]));
+        let over = found.iter().find(|c| c.id == "cache-over-budget").expect("cache-over-budget");
+        assert!(over.detail.contains("mars") && over.detail.contains("5000"), "{}", over.detail);
+        assert!(over.fix.contains("max_bytes_per_node"), "{}", over.fix);
+        assert!(cache_checks(&cache_status(&[], &[])).is_empty());
     }
 
     #[test]

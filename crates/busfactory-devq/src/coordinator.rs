@@ -49,6 +49,7 @@ use crate::tuning;
 use budget::{elapsed_ms, Phase};
 
 mod budget;
+mod cache;
 mod cleaning;
 mod gc;
 mod pool;
@@ -111,6 +112,8 @@ pub struct Coordinator {
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
+    cache_swept_ms: AtomicU64,
+    upkeep: tokio::sync::Mutex<()>,
     last_pass_ms: Mutex<Option<u64>>,
     last_membership_ms: Mutex<Option<u64>>,
     node_watch: Mutex<busfactory_devq_core::pool_watch::NodeWatch>,
@@ -354,6 +357,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let opened_ms = clock.now_ms();
         let commits = Arc::new(AtomicU64::new(0));
         let counted = commits.clone();
         db.commit_hook(Some(move || {
@@ -403,6 +407,8 @@ impl Coordinator {
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
+            cache_swept_ms: AtomicU64::new(opened_ms),
+            upkeep: tokio::sync::Mutex::new(()),
             last_pass_ms: Mutex::new(None),
             last_membership_ms: Mutex::new(None),
             node_watch: Mutex::default(),
@@ -550,6 +556,19 @@ impl Coordinator {
 
     /// Reconciles until the future is dropped.
     pub async fn run(&self) {
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+    }
+
+    async fn upkeep_loop(&self) {
+        loop {
+            if let Err(e) = self.cache_upkeep().await {
+                tracing::warn!(error = %e, "cache upkeep failed");
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+
+    async fn dispatch_loop(&self) {
         const IDLE_TICK: Duration = Duration::from_secs(10);
         const BUSY_FOR: Duration = Duration::from_secs(10);
         let working: Vec<JobState> = JobState::ALL

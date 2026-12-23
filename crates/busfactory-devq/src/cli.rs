@@ -125,6 +125,8 @@ pub enum Action {
     },
     #[command(about = "A node of the pool", subcommand)]
     Node(NodeAction),
+    #[command(about = "The saved build caches per cache key", subcommand)]
+    Cache(CacheAction),
     #[command(about = "The coordinator's state directory", subcommand)]
     State(StateAction),
     #[command(about = "A node's guard service", subcommand)]
@@ -240,6 +242,24 @@ pub enum GuardAction {
         node: String,
         #[arg(long, value_name = "IMAGE", help = "Default: guard_images for the node's architecture in setup.toml next to the config, else guard_image")]
         image: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CacheAction {
+    #[command(about = "Every cache key you can see: pull request, state, generation, nodes and sizes")]
+    List,
+    #[command(about = "One cache key in detail")]
+    Status { key: String },
+    #[command(about = "Remove a key's volumes on every node, by key or by pull request (refused while a job holds the key)")]
+    Drop {
+        key: Option<String>,
+        #[arg(long, value_name = "N", help = "The pull request number instead of the key")]
+        pr: Option<u64>,
+        #[arg(long, value_name = "OWNER/NAME", help = "With --pr, when several repositories use the pool")]
+        repo: Option<String>,
+        #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the audit")]
+        reason: String,
     },
 }
 
