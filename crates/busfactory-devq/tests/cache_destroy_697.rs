@@ -445,7 +445,13 @@ async fn forgetting_a_node_accepts_its_name_and_its_swarm_id_707() {
         let (rig, engine) = destroy_rig(|_| {}).await;
         move_worker(&rig, "node-abc", "w1").await;
         held(&rig, &engine, "one").await;
-        assert_eq!(journal(&rig).query_row("SELECT node FROM cache_key_nodes", [], |r| r.get::<_, String>(0)).unwrap(), "node-abc");
+        assert_eq!(
+            journal(&rig)
+                .query_row("SELECT node FROM cache_key_nodes", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "node-abc"
+        );
         let forget = CacheDrop {
             forget_node: Some(name.into()),
             ..CacheDrop::default()
@@ -505,15 +511,38 @@ fn mark_destroying(rig: &Rig) {
         .unwrap();
 }
 
-async fn reopened(rig: &Rig, engine: &Arc<Engine>) -> Arc<busfactory_devq::coordinator::Coordinator> {
+async fn reopened(
+    rig: Rig,
+    engine: &Arc<Engine>,
+) -> (Rig2, Arc<busfactory_devq::coordinator::Coordinator>) {
     let config = rig.coordinator.config().as_ref().clone();
-    let coordinator = busfactory_devq::coordinator::Coordinator::open(
-        config,
-        None,
-        rig.backend.clone(),
-        rig.clock.clone(),
-    )
-    .unwrap();
+    let Rig {
+        dir,
+        clock,
+        backend,
+        coordinator,
+        stop,
+        ..
+    } = rig;
+    stop.notify_one();
+    drop(coordinator);
+    let mut waited = 0;
+    let coordinator = loop {
+        match busfactory_devq::coordinator::Coordinator::open(
+            config.clone(),
+            None,
+            backend.clone(),
+            clock.clone(),
+        ) {
+            Ok(coordinator) => break coordinator,
+            Err(e) if waited < 100 => {
+                let _ = e;
+                waited += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
     coordinator.set_janitor(Janitor {
         nodes: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
         policy: Policy {
@@ -522,11 +551,17 @@ async fn reopened(rig: &Rig, engine: &Arc<Engine>) -> Arc<busfactory_devq::coord
             pool_repos: Vec::new(),
         },
     });
-    coordinator
+    ((dir, backend), coordinator)
 }
 
+type Rig2 = (
+    tempfile::TempDir,
+    Arc<busfactory_devq_core::fake::FakeBackend>,
+);
+
 #[tokio::test]
-async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_jobs_and_never_places_new_ones_707() {
+async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_jobs_and_never_places_new_ones_707()
+{
     let (rig, engine) = destroy_rig(|_| {}).await;
     held(&rig, &engine, "one").await;
     let running = started(&rig, &engine, "two", pr42()).await;
@@ -536,7 +571,8 @@ async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_jobs_and_never_p
         .unwrap()
         .job_id;
     mark_destroying(&rig);
-    let again = reopened(&rig, &engine).await;
+    let (running_job, queued_job) = (running.job, queued);
+    let ((dir, _backend), again) = reopened(rig, &engine).await;
     again.reconcile().await.unwrap();
     again.cache_upkeep().await.unwrap();
     for _ in 0..4 {
@@ -544,9 +580,13 @@ async fn a_restart_in_the_middle_of_a_destroy_still_cancels_the_jobs_and_never_p
         again.cache_upkeep().await.unwrap();
     }
     let state = |job| again.status(&rig::operator(), job).unwrap().state;
-    assert_eq!(state(running.job), JobState::Cancelled);
-    assert_eq!(state(queued), JobState::Cancelled);
-    assert_eq!(rows(&rig), (0, 0));
+    assert_eq!(state(running_job), JobState::Cancelled);
+    assert_eq!(state(queued_job), JobState::Cancelled);
+    let db = Connection::open(dir.path().join("state").join("journal.sqlite")).unwrap();
+    let left: i64 = db
+        .query_row("SELECT COUNT(*) FROM cache_keys", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
     assert!(engine.volumes.lock().unwrap().is_empty());
 }
 

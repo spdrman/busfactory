@@ -2957,6 +2957,16 @@ impl Coordinator {
             return Ok(());
         }
         queued.retain(|r| !self.queue_expired(&r.job));
+        let destroying = store::destroying_keys(&lock(&self.db))?;
+        queued.retain(|r| {
+            r.job.request.cache_key.as_ref().is_none_or(|key| {
+                !destroying.iter().any(|(principal, platform, k, _)| {
+                    *principal == r.job.principal
+                        && platform == r.job.request.platform.arch.as_str()
+                        && k == key
+                })
+            })
+        });
         if queued.is_empty() {
             return Ok(());
         }

@@ -195,12 +195,18 @@ impl Coordinator {
         drop: &CacheDrop,
     ) -> Result<CacheDropped, DevqError> {
         if let Some(node) = &drop.forget_node {
-            return self.forget_node(who, node);
+            return self.forget_node(who, node).await;
         }
         if drop.key.is_none() && drop.pr.is_none() {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,
                 "name the cache key, or the pull request number (with --repo when more than one repository uses the pool)",
+            ));
+        }
+        if drop.pr.is_some() && drop.repo.is_none() {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                "a pull request number needs its repository (repo OWNER/NAME), the same number exists in every repository",
             ));
         }
         let busy = self.busy_keys()?;
@@ -277,14 +283,36 @@ impl Coordinator {
         })
     }
 
-    fn forget_node(&self, who: &Principal, node: &str) -> Result<CacheDropped, DevqError> {
+    async fn forget_node(&self, who: &Principal, node: &str) -> Result<CacheDropped, DevqError> {
         if !who.operator {
             return Err(DevqError::new(
                 ErrorCode::PermissionDenied,
                 "only an operator forgets the cache copies of a node",
             ));
         }
-        let gone = store::forget_node_copies(&lock(&self.db), node)?;
+        let workers = tokio::time::timeout(NODE_CALL, self.backend.workers())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let mut ids: Vec<String> = workers
+            .iter()
+            .filter(|w| w.id == node || w.hostname == node)
+            .map(|w| w.id.clone())
+            .collect();
+        ids.push(node.to_string());
+        ids.sort();
+        ids.dedup();
+        let mut gone = Vec::new();
+        for id in &ids {
+            gone.extend(store::forget_node_copies(&lock(&self.db), id)?);
+        }
+        if gone.is_empty() {
+            return Err(DevqError::new(
+                ErrorCode::NotFound,
+                format!("no cache copy sits on a node called {node}; give the node's name or its swarm id as busfactory --devq cache list shows it"),
+            ));
+        }
         self.audit(
             &who.name,
             "cache_forget_node",
@@ -301,7 +329,10 @@ impl Coordinator {
         })
     }
 
-    fn jobs_on(&self, key: &CacheKeyInfo) -> Result<Vec<busfactory_devq_core::JobId>, DevqError> {
+    fn jobs_on(
+        &self,
+        key: &CacheKeyInfo,
+    ) -> Result<Vec<(busfactory_devq_core::JobId, JobState)>, DevqError> {
         let states: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding() || *s == JobState::Queued)
@@ -313,7 +344,7 @@ impl Coordinator {
                     && r.job.request.cache_key.as_deref() == Some(key.key.as_str())
                     && r.job.request.platform.arch.as_str() == key.platform
             })
-            .map(|r| r.job.id)
+            .map(|r| (r.job.id, r.job.state))
             .collect())
     }
 
@@ -345,7 +376,7 @@ impl Coordinator {
                 operator: true,
             };
             let jobs = self.jobs_on(key)?;
-            for job in &jobs {
+            for (job, _) in &jobs {
                 self.cancel_with(&owner, *job, Some(&message))?;
             }
             volumes += u32::try_from(key.copies.len()).unwrap_or(u32::MAX);
@@ -366,7 +397,7 @@ impl Coordinator {
                     "volumes": key.copies.iter().map(|c| c.volume.clone()).collect::<Vec<_>>(),
                     "nodes": key.copies.iter().map(|c| c.node.clone()).collect::<Vec<_>>(),
                     "bytes": key.copies.iter().map(|c| c.bytes).sum::<u64>(),
-                    "jobs_cancelled": jobs.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    "jobs_cancelled": jobs.iter().map(|(job, _)| job.to_string()).collect::<Vec<_>>(),
                 }),
             );
         }
@@ -388,15 +419,28 @@ impl Coordinator {
         let busy = self.busy_keys()?;
         let overview = store::cache_overview(&lock(&self.db))?;
         for (principal, platform, key, reason) in pending {
-            if busy.contains(&(principal.clone(), platform.clone(), key.clone())) {
-                continue;
-            }
             let Some(info) = overview
                 .iter()
                 .find(|k| k.principal == principal && k.platform == platform && k.key == key)
             else {
                 continue;
             };
+            let owner = Principal {
+                name: principal.clone(),
+                operator: true,
+            };
+            let message = format!(
+                "cache key destroyed: PR #{} {reason}",
+                info.pr.map_or_else(|| key.clone(), |pr| pr.to_string())
+            );
+            for (job, state) in self.jobs_on(info)? {
+                if state != JobState::CancelRequested {
+                    self.cancel_with(&owner, job, Some(&message))?;
+                }
+            }
+            if busy.contains(&(principal.clone(), platform.clone(), key.clone())) {
+                continue;
+            }
             let mut left = 0;
             for copy in &info.copies {
                 match self.remove_copy(&copy.node, &copy.volume).await {
@@ -413,6 +457,46 @@ impl Coordinator {
                         left += 1;
                         tracing::warn!(key = %key, node = %copy.node, volume = %copy.volume, "cache copy not destroyed yet: {why}");
                     }
+                }
+            }
+            if left == 0 {
+                let name = busfactory_devq_core::cache::keep_volume(
+                    &self.config().pool.name,
+                    &principal,
+                    &platform,
+                    &key,
+                );
+                let mut stray = Vec::new();
+                for hostname in self.engine_hostnames() {
+                    let Some(engine) = self.engine_for(&hostname) else {
+                        continue;
+                    };
+                    match within(engine.keep_volumes()).await {
+                        Ok(listed) if listed.iter().any(|v| v.name == name) => {
+                            if let Err(why) = within(engine.remove_volume(&name)).await {
+                                tracing::warn!(key = %key, node = %hostname, "leftover cache volume not removed: {why}");
+                            }
+                            stray.push(format!("{hostname}:{name}"));
+                        }
+                        Ok(_) => {}
+                        Err(why) => {
+                            tracing::warn!(key = %key, node = %hostname, "could not list the volumes to confirm the destroy: {why}");
+                            left += 1;
+                        }
+                    }
+                }
+                if !stray.is_empty() {
+                    left += stray.len();
+                    self.audit(
+                        "coordinator",
+                        "cache_destroy_leftover",
+                        &key,
+                        serde_json::json!({
+                            "principal": principal,
+                            "platform": platform,
+                            "volumes": stray,
+                        }),
+                    );
                 }
             }
             if left == 0 {
