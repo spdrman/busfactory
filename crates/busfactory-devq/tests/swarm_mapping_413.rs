@@ -1,5 +1,3 @@
-//! #413: the Swarm backend against canned Docker API answers.
-
 #[path = "common/docker_api.rs"]
 mod docker_api;
 
@@ -72,7 +70,6 @@ fn foreign(name: &str) -> Value {
     )
 }
 
-/// Puts one service and its task in the manager.
 fn running(api: &Shared, name: &str, state: &str, node: &str, err: &str) {
     let s = ours(name);
     let t = task(&s, state, node, err);
@@ -115,7 +112,6 @@ async fn create_sends_one_capped_job_with_no_restart_and_no_swap() {
     assert_eq!(container["Privileges"]["NoNewPrivileges"], true);
     assert_eq!(container["Labels"]["devq.service"], spec.name());
     assert_eq!(container["Secrets"][0]["SecretID"], "right");
-    // The runner image's user owns the file and nobody else in the container reads it (#424).
     assert_eq!(
         container["Secrets"][0]["File"],
         json!({"Name": "devq-token", "UID": "10001", "GID": "10001", "Mode": 0o400})
@@ -164,7 +160,6 @@ async fn create_refuses_what_it_should_not_send() {
 async fn a_failed_create_is_unknown_unless_the_engine_says_otherwise() {
     let (backend, api) = rig().await;
     let spec = spec();
-    // The lab's case: the answer was an error and the service existed and ran.
     lock(&api).fail_create = Some((500, "rpc error: code = DeadlineExceeded", true));
     let error = backend.create(&spec).await.unwrap_err();
     assert_eq!(error.kind, BackendErrorKind::Ambiguous);
@@ -206,7 +201,6 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
         ),
         ("new", "", "", T::Pending(P::Other), None),
         ("preparing", "n1", "", T::Starting, None),
-        // The record says exit code 0 here, which means nothing yet.
         ("running", "n1", "", T::Running, None),
         ("complete", "n1", "", T::Complete, Some(0)),
         (
@@ -223,7 +217,6 @@ async fn task_records_map_to_states_without_inventing_exit_codes() {
             T::Failed,
             Some(137),
         ),
-        // Worker restart: failed, exit code 0, and the command never reported an end.
         ("failed", "n1", "No such container: abc", T::Rejected, None),
         (
             "rejected",
@@ -265,7 +258,6 @@ async fn a_task_on_a_silent_worker_is_not_reported_as_running() {
         TaskState::Orphaned
     );
 
-    // What a worker reported before it went quiet still stands.
     running(&api, "devq-local-x-a1", "complete", "n1", "");
     let done = backend.inspect("devq-local-x-a1").await.unwrap().unwrap();
     assert_eq!(done.task, TaskState::Complete);
@@ -313,7 +305,6 @@ async fn removal_is_not_confirmed_while_the_task_record_is_there() {
 
     let error = backend.remove(name).await.unwrap_err();
     assert_eq!(error.kind, BackendErrorKind::Ambiguous, "{error}");
-    // The record can read as failed from the kill; that is not the command's result.
     lock(&api).tasks[0]["Status"] = json!({"State": "failed", "Err": "task: non-zero exit (143)"});
     let seen = backend.inspect(name).await.unwrap().unwrap();
     assert_eq!((seen.task, seen.exit_code), (TaskState::Running, None));
@@ -322,7 +313,6 @@ async fn removal_is_not_confirmed_while_the_task_record_is_there() {
     lock(&api).tasks.clear();
     backend.remove(name).await.unwrap();
     assert!(backend.inspect(name).await.unwrap().is_none());
-    // Removing what is not there succeeds.
     backend.remove(name).await.unwrap();
 }
 
@@ -333,7 +323,6 @@ async fn a_stop_on_a_silent_worker_stays_unconfirmed_until_it_answers() {
     running(&api, name, "running", "n1", "");
     lock(&api).nodes[0]["Status"]["State"] = json!("down");
 
-    // The record goes, the worker has still not said that anything stopped.
     for _ in 0..2 {
         let error = backend.remove(name).await.unwrap_err();
         assert_eq!(error.kind, BackendErrorKind::Ambiguous, "{error}");
@@ -369,7 +358,6 @@ async fn workers_show_capacity_less_the_guard_and_who_may_take_jobs() {
     }
     let workers = backend.workers().await.unwrap();
     let by = |id: &str| workers.iter().find(|w| w.id == id).unwrap();
-    // Each task reserves 1 CPU and 1 GiB: the guard comes off the total, the job is reserved.
     assert_eq!(
         by("n1").total,
         ResourceRequest {
@@ -418,6 +406,24 @@ async fn logs_keep_their_stream_and_stop_at_the_limit() {
 }
 
 #[tokio::test]
+async fn an_error_frame_from_the_manager_ends_the_logs_instead_of_failing_the_read_672() {
+    let (backend, api) = rig().await;
+    running(&api, "devq-local-x-a1", "complete", "n1", "");
+    lock(&api).logs = vec![
+        (1, "requeued\n".into()),
+        (
+            3,
+            "Error grabbing logs: rpc error: code = Unknown desc = warning: incomplete log stream. some logs could not be retrieved for the following reasons: node n1 is not available".into(),
+        ),
+    ];
+    let all = backend.logs("devq-local-x-a1", 1024).await.unwrap();
+    let got: Vec<(LogStream, &str)> = all.iter().map(|c| (c.stream, c.data.as_str())).collect();
+    assert_eq!(got, [(LogStream::Stdout, "requeued\n")]);
+    let last = backend.last_lines("devq-local-x-a1", 64).await.unwrap();
+    assert_eq!(last.len(), 1);
+}
+
+#[tokio::test]
 async fn health_needs_a_reachable_swarm_manager() {
     let (backend, api) = rig().await;
     assert!(backend.health().await.unwrap().contains("29.10.1"));
@@ -425,7 +431,6 @@ async fn health_needs_a_reachable_swarm_manager() {
     let error = backend.health().await.unwrap_err();
     assert_eq!(error.kind, BackendErrorKind::Unavailable);
 
-    // A port nothing listens on.
     let gone = SwarmBackend::new(
         Some("tcp://127.0.0.1:1".into()),
         "local",
@@ -440,7 +445,6 @@ async fn health_needs_a_reachable_swarm_manager() {
     }
 }
 
-/// A coordinator on the canned manager, its state in `dir`.
 async fn coordinated(dir: &std::path::Path, address: &str) -> Arc<Coordinator> {
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.to_path_buf();
@@ -475,7 +479,6 @@ fn request() -> JobRequest {
     .unwrap()
 }
 
-/// Lets the manager's orchestrator make the task of the one service there is.
 fn schedule(api: &Shared, state: &str) {
     let mut api = lock(api);
     let t = task(&api.services[0], state, "n1", "");
@@ -563,15 +566,12 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
     wanted.queue_timeout_seconds = Some(1);
     let job = coordinator.submit(&alice(), &wanted).unwrap().job_id;
     coordinator.reconcile().await.unwrap();
-    // A registry that drops packets: the task sits in `preparing` for good.
     schedule(&api, "preparing");
     coordinator.reconcile().await.unwrap();
     let status = |c: &Coordinator| c.status(&alice(), job).unwrap();
     assert_eq!(status(&coordinator).state, JobState::Starting);
 
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-    // The service goes at once, its task record does not: nothing is concluded, and the job
-    // never reads as running.
     for record in ["preparing", "preparing", "shutdown"] {
         lock(&api).tasks[0]["Status"] = json!({"State": record});
         coordinator.reconcile().await.unwrap();

@@ -1717,3 +1717,14 @@ impl Backend for SwarmBackend {
         self.drop_secrets(name).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_cancel_limit_outlasts_the_stop_grace_by_a_minute() {
+        let limit = Duration::from_secs(busfactory_devq_core::config::DevqConfig::default().limits.cancel_confirm_seconds);
+        assert!(limit >= STOP_GRACE + Duration::from_secs(60), "{limit:?} against a grace of {STOP_GRACE:?}");
+    }
+}

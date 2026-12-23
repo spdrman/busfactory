@@ -37,6 +37,8 @@ struct State {
     removals_fail: bool,
     work_settles: usize,
     halting: Vec<String>,
+    halted: Vec<String>,
+    resumers: Vec<std::task::Waker>,
     doubtful: BTreeMap<String, Vec<String>>,
 }
 
@@ -271,7 +273,12 @@ impl FakeBackend {
     }
 
     pub fn resume_removals(&self) {
-        self.lock().halting.clear();
+        let mut state = self.lock();
+        state.halting.clear();
+        state.halted.clear();
+        for resumer in std::mem::take(&mut state.resumers) {
+            resumer.wake();
+        }
     }
 
     pub fn doubtful_nodes(&self, name: &str) -> Vec<String> {
@@ -589,10 +596,24 @@ impl Backend for FakeBackend {
                 ));
             }
             state.doubtful.remove(name);
-            state.halting.iter().any(|n| n == name)
+            let halt = state.halting.iter().any(|n| n == name);
+            if halt {
+                state.halting.retain(|n| n != name);
+                state.halted.push(name.to_string());
+            }
+            halt
         };
         if halt {
-            std::future::pending::<()>().await;
+            std::future::poll_fn(|cx| {
+                let mut state = self.lock();
+                if state.halted.iter().any(|n| n == name) {
+                    state.resumers.push(cx.waker().clone());
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(())
+                }
+            })
+            .await;
         }
         Ok(())
     }

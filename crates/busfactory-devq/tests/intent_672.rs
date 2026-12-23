@@ -432,3 +432,37 @@ async fn requeueing_jobs_that_never_started_costs_the_same_commits_however_many_
     assert_eq!(eight, one, "requeueing 8 jobs costs more commits than requeueing 1");
     assert!(eight <= 4, "{eight} commits to requeue 8 jobs");
 }
+
+async fn racing_a_requeue(cancel: impl AsyncFnOnce(&Pool, JobId)) -> busfactory_devq_core::JobStatus {
+    let (pool, job, name) = starting(&["w1", "w2"], QUEUE_TIMEOUT).await;
+    pool.clock.advance(PAST_START_TIMEOUT);
+    pool.backend.halt_after_removing(&name);
+    let coordinator = pool.coordinator().clone();
+    let pass = tokio::spawn(async move { coordinator.reconcile().await });
+    while pool.backend.has_service(&name) {
+        tokio::task::yield_now().await;
+    }
+    cancel(&pool, job).await;
+    pool.backend.resume_removals();
+    pass.await.unwrap().unwrap();
+    pool.ticks().await;
+    pool.status(job)
+}
+
+#[tokio::test]
+async fn a_cancel_that_arrives_while_a_requeue_is_stopped_is_not_brought_back() {
+    let now = racing_a_requeue(async |pool, job| {
+        pool.coordinator().cancel(&alice(), job).unwrap();
+    })
+    .await;
+    assert_eq!((now.attempt.number, now.state), (1, JobState::Cancelled), "{:?}", now.reason);
+}
+
+#[tokio::test]
+async fn a_forced_cancel_that_finishes_a_requeue_first_is_not_brought_back() {
+    let now = racing_a_requeue(async |pool, job| {
+        pool.coordinator().cancel_force(&alice(), job).await.unwrap();
+    })
+    .await;
+    assert_eq!((now.attempt.number, now.state), (1, JobState::Cancelled), "{:?}", now.reason);
+}
