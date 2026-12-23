@@ -1,6 +1,3 @@
-//! A pool in memory. Placement is first fit by reservation, enough to exercise queueing; it makes
-//! no claim about how Swarm picks a node. Nothing moves unless a call or a test moves it.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -39,6 +36,8 @@ struct State {
     container_removal_refused: bool,
     removals_fail: bool,
     work_settles: usize,
+    halting: Vec<String>,
+    doubtful: BTreeMap<String, Vec<String>>,
 }
 
 struct Service {
@@ -182,7 +181,6 @@ impl FakeBackend {
         Ok(state)
     }
 
-    /// An eligible, ready amd64 worker.
     pub fn add_worker(&self, id: &str, total: ResourceRequest) {
         let mut state = self.lock();
         state.workers.push(WorkerInfo {
@@ -268,6 +266,22 @@ impl FakeBackend {
         self.lock().stuck.retain(|n| n != name);
     }
 
+    pub fn halt_after_removing(&self, name: &str) {
+        self.lock().halting.push(name.to_string());
+    }
+
+    pub fn resume_removals(&self) {
+        self.lock().halting.clear();
+    }
+
+    pub fn doubtful_nodes(&self, name: &str) -> Vec<String> {
+        self.lock().doubtful.get(name).cloned().unwrap_or_default()
+    }
+
+    pub fn forget_doubtful(&self) {
+        self.lock().doubtful.clear();
+    }
+
     pub fn api_calls(&self) -> u64 {
         self.lock().calls
     }
@@ -306,8 +320,6 @@ impl FakeBackend {
         }
     }
 
-    /// The next `create` returns this error. With `Ambiguous` the service is created anyway,
-    /// which is the lost-response case.
     pub fn fail_next_create(&self, kind: BackendErrorKind) {
         self.lock().next_create = Some(kind);
     }
@@ -324,17 +336,14 @@ impl FakeBackend {
         self.lock().pull_calls
     }
 
-    /// Calls to `create` that made a service.
     pub fn creates(&self) -> usize {
         self.lock().creates
     }
 
-    /// What a service was created from.
     pub fn spec(&self, name: &str) -> Option<ServiceSpec> {
         self.lock().services.get(name).map(|s| s.spec.clone())
     }
 
-    /// Ends a task with an exit code.
     pub fn finish(&self, name: &str, exit_code: i32) {
         let mut state = self.lock();
         if let Some(s) = state.services.get_mut(name) {
@@ -348,7 +357,6 @@ impl FakeBackend {
         state.place();
     }
 
-    /// Puts a task in any state, e.g. `Orphaned` for a lost worker.
     pub fn set_task(&self, name: &str, task: TaskState, oom_killed: Option<bool>) {
         let mut state = self.lock();
         if let Some(s) = state.services.get_mut(name) {
@@ -529,22 +537,55 @@ impl Backend for FakeBackend {
     }
 
     async fn remove(&self, name: &str) -> Result<(), BackendError> {
-        let mut state = self.up()?;
-        state.removals += 1;
-        if state.removals_fail {
-            return Err(BackendError::new(
-                BackendErrorKind::Unavailable,
-                "fake removal is stuck",
-            ));
+        let halt = {
+            let mut state = self.up()?;
+            state.removals += 1;
+            if state.removals_fail {
+                return Err(BackendError::new(
+                    BackendErrorKind::Unavailable,
+                    "fake removal is stuck",
+                ));
+            }
+            if state.stuck.iter().any(|n| n == name) {
+                return Err(BackendError::new(
+                    BackendErrorKind::Ambiguous,
+                    format!("{name} is removed but its task is not confirmed stopped"),
+                ));
+            }
+            let answering = |state: &State, node: &str| {
+                state
+                    .workers
+                    .iter()
+                    .any(|w| w.id == node && !matches!(w.availability, Availability::Down | Availability::Unknown))
+            };
+            let away: Vec<String> = state
+                .services
+                .get(name)
+                .and_then(|s| s.worker.clone())
+                .filter(|w| state.workers.iter().any(|x| &x.id == w) && !answering(&state, w))
+                .into_iter()
+                .collect();
+            if !away.is_empty() {
+                state.doubtful.insert(name.to_string(), away);
+            }
+            state.services.remove(name);
+            state.place();
+            let unconfirmed = state
+                .doubtful
+                .get(name)
+                .is_some_and(|nodes| nodes.iter().any(|n| !answering(&state, n)));
+            if unconfirmed {
+                return Err(BackendError::new(
+                    BackendErrorKind::Ambiguous,
+                    format!("{name} is removed but its worker is not ready, so the stop is unconfirmed"),
+                ));
+            }
+            state.doubtful.remove(name);
+            state.halting.iter().any(|n| n == name)
+        };
+        if halt {
+            std::future::pending::<()>().await;
         }
-        if state.stuck.iter().any(|n| n == name) {
-            return Err(BackendError::new(
-                BackendErrorKind::Ambiguous,
-                format!("{name} is removed but its task is not confirmed stopped"),
-            ));
-        }
-        state.services.remove(name);
-        state.place();
         Ok(())
     }
 }
