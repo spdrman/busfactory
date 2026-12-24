@@ -64,6 +64,9 @@ async fn issue_723_a_node_with_a_fresh_report_is_not_capped() {
     let first = submit(&rig, "first-723");
     let second = submit(&rig, "second-723");
     rig.tick().await;
+    rig.clock.advance(11_000);
+    rig.coordinator.report_load("w1", CALM);
+    rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(first), JobState::Running);
     assert_eq!(rig.state(second), JobState::Running);
