@@ -524,6 +524,7 @@ fn the_cache_list_tool_shows_the_keys_and_takes_no_arguments_697() {
         over_budget: Vec::new(),
         idle_days: 7,
         max_bytes_per_node: 100,
+        engine_nodes: None,
     });
     let listed = r.ok("devq_cache_list", json!({}));
     assert_eq!(listed["keys"][0]["key"], "pr-42", "{listed}");

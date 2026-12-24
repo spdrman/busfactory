@@ -42,6 +42,7 @@ struct Check {
 enum Auto {
     Setting(String, String),
     Node(String),
+    Reload,
 }
 
 const CHECKS: &[(&str, &str, &str)] = &[
@@ -57,10 +58,11 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("expected-workers", "a node in the expected list is not taking jobs", "busfactory --devq workers for the reason per node; busfactory --devq node remove <name> to take one out on purpose"),
     ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory --devq node maintain <node> keeps the node out on purpose"),
     ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible, except that the fix sets a node the roster has in to out, so after the worker role run busfactory --devq node add <node>"),
-    ("no-load-report", "a guard does not report load, so placement is blind", "on the manager run busfactory --devq guard update <node> to put the guard image on that node's guard service, and watch busfactory --devq workers for its load column"),
+    ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory --devq guard update <node> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory --devq workers for the load column; a node with no devq-guard service gets one first, from the devq-setup join step or with docker service create as docs/devq/INSTALL.md shows"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason \"<why>\", and apply config changes with busfactory --devq reload instead of restarting"),
-    ("roster-config-diff", "the roster and pool.expected_workers disagree", "make [pool] expected_workers match the roster: busfactory --devq node add <name> or node remove <name>"),
+    ("roster-config-diff", "the roster and pool.expected_workers disagree", "busfactory doctor --devq --fix roster-config-diff=<node> runs busfactory --devq node add <node> through the coordinator for a Swarm node the roster does not know yet; for any other difference make [pool] expected_workers in the coordinator's config match the roster and run busfactory --devq reload (doctor never changes a node the roster has out or in maintenance)"),
+    ("config-unapplied", "the coordinator's config file was edited but not reloaded, so it still runs the old settings", "busfactory doctor --devq --fix config-unapplied has the coordinator reload its own file through its API and records it in the audit (busfactory --devq reload on the manager does the same by signal); keys listed as needing a restart take busfactory --devq restart --reason \"<why>\""),
     ("nodes", "a node is not taking jobs", "busfactory --devq workers for the reason per node"),
     ("manager", "the coordinator's node is not a Swarm manager", "on the coordinator's host: docker info, and docker swarm init or docker swarm join if this node is not a manager"),
     ("profiles", "a profile asks for more than any node has", "edit [profiles.<name>] in the coordinator's config so each fits a node"),
@@ -78,8 +80,8 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-leftovers", "a saved cache volume sits on a node with no cache key behind it", "busfactory --devq cache list names it; docker volume rm <volume> on that node once no job mounts it"),
     ("cache-over-budget", "a node holds more saved cache than cache.max_bytes_per_node", "busfactory --devq cache list, then busfactory --devq cache drop <key> for the oldest, or raise [cache] max_bytes_per_node"),
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
-    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq config reload"),
-    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq config reload"),
+    ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq reload"),
+    ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq restart --reason \"node engine for <node>\", since a reload keeps pool.node_engines as it was"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -136,10 +138,122 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
-    busfactory_devq_core::pool_watch::silent_nodes(workers)
+fn unapplied_check(answer: &Result<crate::restart::ConfigChanges, DevqError>) -> Option<Check> {
+    let changes = match answer {
+        Ok(changes) => changes,
+        Err(e) if e.code == ErrorCode::InvalidConfig => {
+            return Some(with_fix(
+                check(
+                    "config unapplied",
+                    Verdict::Warn,
+                    format!("the coordinator cannot load its config file, so the next reload keeps the old settings and a restart would not come up: {}", e.message),
+                ),
+                "fix the coordinator's config file where the message says, then busfactory --devq reload (or busfactory doctor --devq --fix config-unapplied once doctor sees the changes)".to_owned(),
+            ));
+        }
+        Err(_) => return None,
+    };
+    let reloadable = !changes.changed.is_empty();
+    let pinned = !changes.restart_needed.is_empty();
+    if !reloadable && !pinned {
+        return None;
+    }
+    let mut said = Vec::new();
+    let mut fixes = Vec::new();
+    if reloadable {
+        said.push(format!("the coordinator's config file changes {} and the coordinator has not reloaded it", changes.changed.join(", ")));
+        fixes.push("busfactory doctor --devq --fix config-unapplied has the coordinator reload its file through its API and records it in the audit".to_owned());
+    }
+    if pinned {
+        let keys = changes.restart_needed.join(", ");
+        said.push(format!("the file also changes {keys}, which only a restart applies"));
+        fixes.push(format!("{keys} take busfactory --devq restart --reason \"<why>\" on the manager"));
+    }
+    let mut found = with_fix(check("config unapplied", Verdict::Warn, said.join("; ")), fixes.join("; "));
+    found.auto = reloadable.then_some(Auto::Reload);
+    Some(found)
+}
+
+pub async fn fix_reload(config: &DevqConfig) -> Result<(String, Option<DevqError>), DevqError> {
+    let done = HttpClient::connect(config)?.reload().await?;
+    let restart = if done.restart_needed.is_empty() {
+        String::new()
+    } else {
+        format!("; {} still need a restart", done.restart_needed.join(", "))
+    };
+    let fix = format!(
+        "busfactory --devq reload through the coordinator's API (changed {}{restart})",
+        if done.changed.is_empty() { "nothing".to_owned() } else { done.changed.join(", ") }
+    );
+    let detail = serde_json::json!({"changed": done.changed, "restart_needed": done.restart_needed});
+    let audit = record_fix(config, "config-unapplied", &fix, detail).await.err();
+    Ok((fix, audit))
+}
+
+fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<Check> {
+    use crate::roster::Difference;
+    let differences = crate::roster::config_differences(members, expected);
+    if differences.is_empty() {
+        return if members.is_empty() {
+            Vec::new()
+        } else {
+            vec![check("roster", Verdict::Ok, "pool.expected_workers and the roster agree")]
+        };
+    }
+    differences
+        .iter()
+        .map(|difference| {
+            let found = check("roster", Verdict::Warn, difference.to_string());
+            match difference {
+                Difference::Unknown(name) => {
+                    let mut found = with_fix(found, format!("busfactory doctor --devq --fix roster-config-diff={name} runs busfactory --devq node add {name} through the coordinator while {name} is a Swarm node the roster does not know, or take {name} out of [pool] expected_workers in the coordinator's config and run busfactory --devq reload"));
+                    found.auto = Some(Auto::Node((*name).to_owned()));
+                    found
+                }
+                Difference::NotIn(name, member) => with_fix(found, format!("the roster has {name} {} on purpose, so doctor leaves it: take {name} out of [pool] expected_workers in the coordinator's config and run busfactory --devq reload, or run busfactory --devq node add {name} yourself if it should take jobs again", member.standing.as_str())),
+                Difference::Unlisted(member) => with_fix(found, format!("add \"{}\" to [pool] expected_workers in the coordinator's config and run busfactory --devq reload (busfactory doctor --devq --fix config-unapplied does that reload once the file is saved)", member.hostname)),
+            }
+        })
+        .collect()
+}
+
+fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: Option<&[String]>) -> Vec<Check> {
+    let on = workers
+        .iter()
+        .find(|w| w.hosts_coordinator)
+        .map_or_else(|| "on the manager".to_owned(), |w| format!("on {}, the manager,", w.hostname));
+    let with_reported_load: Vec<WorkerInfo> = workers
+        .iter()
+        .map(|w| WorkerInfo {
+            load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
+            ..w.clone()
+        })
+        .collect();
+    busfactory_devq_core::pool_watch::silent_nodes(&with_reported_load)
         .into_iter()
-        .map(|why| check("load report", Verdict::Fail, why))
+        .filter_map(|why| workers.iter().find(|w| why.starts_with(&format!("{} ", w.hostname))))
+        .map(|w| {
+            let host = &w.hostname;
+            let arch = w.platform.arch.as_str();
+            let service = guards.map(|names| {
+                names
+                    .iter()
+                    .find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(host)))
+            });
+            let fix = match service {
+                Some(Some(node)) => format!("the operator runs busfactory --devq guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none (with --image <digest-pinned guard image for {arch}> when setup.toml beside the config lists no guard_images entry for {arch}), then watches busfactory --devq workers for the load column"),
+                Some(None) => format!("{host} has no devq-guard service, so there is no guard to update: the operator creates devq-guard-{host} {on} with the devq-setup join step for {host} and a guard image for its architecture in setup.toml, or with docker service create as docs/devq/INSTALL.md shows"),
+                None => format!("the operator runs busfactory --devq guard update {host} {on} since it needs the docker CLI there and the coordinator's container has none (with --image <digest-pinned guard image for {arch}> when setup.toml beside the config lists no guard_images entry for {arch}), then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
+            };
+            with_fix(
+                check(
+                    "load report",
+                    Verdict::Fail,
+                    format!("{host} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it"),
+                ),
+                fix,
+            )
+        })
         .collect()
 }
 
@@ -214,7 +328,7 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) ->
     found
 }
 
-fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[WorkerInfo]) -> Vec<Check> {
+fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, engines: Option<&[String]>, workers: &[WorkerInfo]) -> Vec<Check> {
     if !keys_in_use {
         return Vec::new();
     }
@@ -222,8 +336,13 @@ fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[Worker
         .iter()
         .filter(|w| {
             w.eligible
-                && !config.pool.node_engines.contains_key(&w.hostname)
-                && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+                && match engines {
+                    Some(named) => !named.contains(&w.hostname),
+                    None => {
+                        !config.pool.node_engines.contains_key(&w.hostname)
+                            && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+                    }
+                }
         })
         .map(|w| {
             check(
@@ -352,11 +471,32 @@ pub async fn fix_node(
 ) -> Result<(String, Option<DevqError>), DevqError> {
     let client = HttpClient::connect(config)?;
     let why = format!("busfactory doctor --devq --fix {id}");
-    let fix = match id {
+    let refused = |message: String| DevqError::new(ErrorCode::InvalidArgument, message);
+    let (fix, node) = match id {
         "control-eligible" => {
             let change = crate::roster::RoleChange { role: busfactory_devq_core::config::Role::Control, why };
             client.set_role(node, &change).await?;
-            format!("busfactory --devq node role {node} control")
+            (format!("busfactory --devq node role {node} control"), node.to_owned())
+        }
+        "roster-config-diff" => {
+            if let Some(member) = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node)) {
+                return Err(refused(format!(
+                    "the roster has {} {} ({}), so doctor leaves it; change [pool] expected_workers or run busfactory --devq node add {} yourself",
+                    member.hostname,
+                    member.standing.as_str(),
+                    member.why,
+                    member.hostname
+                )));
+            }
+            let workers = client.workers().await?.workers;
+            let Some(worker) = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)) else {
+                return Err(refused(format!(
+                    "{node} is not a node of the Swarm, so there is nothing to put in the pool: join it first, or take it out of [pool] expected_workers and run busfactory --devq reload"
+                )));
+            };
+            let hostname = worker.hostname.clone();
+            client.set_node(&hostname, &crate::roster::NodeChange { standing: crate::roster::Standing::In, why }).await?;
+            (format!("busfactory --devq node add {hostname}"), hostname)
         }
         "label-drift" => {
             let member = client.roster().await?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(node));
@@ -368,7 +508,7 @@ pub async fn fix_node(
             }
             let change = crate::roster::NodeChange { standing: crate::roster::Standing::In, why };
             client.set_node(node, &change).await?;
-            format!("busfactory --devq node add {node}")
+            (format!("busfactory --devq node add {node}"), node.to_owned())
         }
         _ => return Err(DevqError::new(ErrorCode::Internal, format!("{id} has no automatic fix"))),
     };
@@ -416,7 +556,8 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
         (None, many) => {
             let names: Vec<String> = many.iter().filter_map(|c| node_of(c)).collect();
             if names.is_empty() {
-                Ok(many[0])
+                let fixes: Vec<&str> = many.iter().map(|c| c.fix.as_str()).collect();
+                Err(format!("{id} fails {} times and is not fixed by doctor, run these yourself:\n  {}", many.len(), fixes.join("\n  ")))
             } else {
                 Err(format!(
                     "{id} fails on {}: name one with --fix {id}={}",
@@ -588,6 +729,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     let mut seen = None;
     let mut pool_images = None;
     let mut cache_in_use = false;
+    let mut cache_engines: Option<Vec<String>> = None;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
@@ -624,8 +766,12 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
                     }
+                    if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
+                        checks.extend(unapplied_check(&answer));
+                    }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
                         cache_in_use = !cache.keys.is_empty();
+                        cache_engines = cache.engine_nodes.clone();
                         checks.extend(cache_checks(
                             &cache,
                             std::time::SystemTime::now()
@@ -762,9 +908,9 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
-    checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
+    checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
-    checks.extend(load_report_checks(&every_worker));
+    checks.extend(load_report_checks(&every_worker, &reported, local.is_ok().then_some(guard_names.as_slice())));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -924,13 +1070,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
             Err(e) => checks.push(check("last start", Verdict::Warn, e.message)),
         }
         match crate::roster::all(&db) {
-            Ok(members) => {
-                let differences = crate::roster::config_differences(&members, &config.pool.expected_workers);
-                if !members.is_empty() && differences.is_empty() {
-                    checks.push(check("roster", Verdict::Ok, "pool.expected_workers and the roster agree"));
-                }
-                checks.extend(differences.into_iter().map(|d| check("roster", Verdict::Warn, d)));
-            }
+            Ok(members) => checks.extend(roster_checks(&members, &config.pool.expected_workers)),
             Err(e) => checks.push(check("roster", Verdict::Warn, e.message)),
         }
         match crate::tuning::warnings(&db, config, now) {
@@ -1076,8 +1216,12 @@ fn apply_fix(
     };
     let (key, value) = match auto {
         Auto::Setting(key, value) => (key, value),
-        Auto::Node(node) => {
-            return match runtime.block_on(fix_node(loaded, id, node)) {
+        Auto::Node(_) | Auto::Reload => {
+            let ran = match auto {
+                Auto::Node(node) => runtime.block_on(fix_node(loaded, id, node)),
+                _ => runtime.block_on(fix_reload(loaded)),
+            };
+            return match ran {
                 Ok((ran, audit)) => {
                     say(true, &ran, format!("ran {ran}"));
                     if let Some(e) = audit {
@@ -1155,6 +1299,7 @@ mod tests {
             reserved: None,
             observed_at_ms: 0,
             labels: Vec::new(),
+            exclusive: Vec::new(),
             gpus: Default::default(),
             guard: None,
             held_back: None,
@@ -1184,6 +1329,13 @@ mod tests {
         let checks = [drift("MARS"), drift("NAS")];
         let said = choose(&checks, "label-drift").unwrap_err();
         assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
+    }
+
+    #[test]
+    fn a_fix_doctor_does_not_run_lists_every_failing_node_s_command_674() {
+        let checks = load_report_checks(&[silent("MARS"), silent("NAS")], &[], None);
+        let said = choose(&checks, "no-load-report").unwrap_err();
+        assert!(said.contains("guard update MARS") && said.contains("guard update NAS"), "{said}");
     }
 
     #[test]
@@ -1256,19 +1408,34 @@ mod tests {
         reporting.load = Some(Default::default());
         let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
         ineligible.hostname = "OLD".into();
-        let checks = load_report_checks(&[silent, reporting, ineligible]);
+        let checks = load_report_checks(&[silent, reporting, ineligible], &[], None);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "no-load-report");
         assert!(checks[0].verdict == Verdict::Fail);
-        assert!(checks[0].detail.contains("busfactory --devq guard update MARS"), "{}", checks[0].detail);
-        assert!(checks[0].fix.contains("busfactory --devq guard update <node>"), "{}", checks[0].fix);
+        assert!(checks[0].detail.contains("MARS"), "{}", checks[0].detail);
+        assert!(fix_text("no-load-report").contains("busfactory --devq guard update <node>"));
+    }
+
+    #[test]
+    fn a_node_read_from_the_manager_passes_when_the_coordinator_has_its_load_report_667() {
+        let mut from_manager = worker(true, &[]);
+        from_manager.id = "p74ta9".into();
+        from_manager.hostname = "MARS".into();
+        let mut from_coordinator = from_manager.clone();
+        from_coordinator.load = Some(Default::default());
+        let mut silent = worker(true, &[]);
+        silent.id = "srgpvq".into();
+        silent.hostname = "docker-desktop".into();
+        let checks = load_report_checks(&[from_manager, silent.clone()], &[from_coordinator, silent], None);
+        assert_eq!(checks.len(), 1, "{:?}", checks.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(checks[0].fix.contains("guard update docker-desktop"), "{}", checks[0].fix);
     }
 
     #[test]
     fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
         let mut silent = worker(true, &[]);
         silent.hostname = "MARS".into();
-        let checks = load_report_checks(&[silent]);
+        let checks = load_report_checks(&[silent], &[], None);
         let report = Report { ok: false, checks, nodes: Vec::new() };
         assert!(gate(&report).is_ok());
         let mut broken = report;
@@ -1606,6 +1773,143 @@ mod tests {
         assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
     }
 
+    fn changes(changed: &[&str], restart_needed: &[&str]) -> crate::restart::ConfigChanges {
+        crate::restart::ConfigChanges {
+            changed: changed.iter().map(|k| (*k).to_owned()).collect(),
+            restart_needed: restart_needed.iter().map(|k| (*k).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_changed_file_the_coordinator_has_not_reloaded_is_a_warning_with_the_reload_as_its_fix_674() {
+        assert!(unapplied_check(&Ok(changes(&[], &[]))).is_none());
+        let found = unapplied_check(&Ok(changes(&["limits.retention_days"], &[]))).unwrap();
+        assert_eq!(found.id, "config-unapplied");
+        assert!(found.verdict == Verdict::Warn);
+        assert!(found.detail.contains("limits.retention_days"), "{}", found.detail);
+        assert!(matches!(found.auto, Some(Auto::Reload)));
+        assert!(found.fix.contains("busfactory doctor --devq --fix config-unapplied"), "{}", found.fix);
+        assert!(!found.fix.contains("restart"), "{}", found.fix);
+    }
+
+    #[test]
+    fn a_config_file_the_coordinator_cannot_load_is_a_warning_and_not_a_reload_674() {
+        let broken = Err(DevqError::new(ErrorCode::InvalidConfig, "devq config: TOML parse error at line 3"));
+        let found = unapplied_check(&broken).unwrap();
+        assert_eq!(found.id, "config-unapplied");
+        assert!(found.verdict == Verdict::Warn);
+        assert!(found.auto.is_none());
+        assert!(found.detail.contains("TOML parse error at line 3"), "{}", found.detail);
+        assert!(found.fix.contains("busfactory --devq reload"), "{}", found.fix);
+    }
+
+    #[test]
+    fn an_older_coordinator_or_a_token_that_may_not_ask_says_nothing_674() {
+        for code in [ErrorCode::NotFound, ErrorCode::PermissionDenied, ErrorCode::InvalidState] {
+            assert!(unapplied_check(&Err(DevqError::new(code, "x"))).is_none());
+        }
+    }
+
+    #[test]
+    fn keys_that_need_a_restart_are_named_and_never_reloaded_by_doctor_674() {
+        let found = unapplied_check(&Ok(changes(&[], &["server.listen"]))).unwrap();
+        assert!(found.auto.is_none());
+        assert!(found.detail.contains("server.listen"), "{}", found.detail);
+        assert!(found.fix.contains("busfactory --devq restart --reason"), "{}", found.fix);
+        let both = unapplied_check(&Ok(changes(&["pool.max_cpu_pressure"], &["server.listen"]))).unwrap();
+        assert!(matches!(both.auto, Some(Auto::Reload)));
+        assert!(both.fix.contains("--fix config-unapplied") && both.fix.contains("restart --reason"), "{}", both.fix);
+    }
+
+    fn silent(hostname: &str) -> WorkerInfo {
+        let mut w = worker(true, &[]);
+        w.hostname = hostname.into();
+        w
+    }
+
+    fn manager() -> WorkerInfo {
+        let mut w = worker(false, &["pool.manager_takes_jobs is false and the coordinator runs here"]);
+        w.hostname = "HIGARA".into();
+        w.hosts_coordinator = true;
+        w
+    }
+
+    #[test]
+    fn a_silent_node_s_fix_names_its_guard_service_spelling_and_who_runs_it_674() {
+        let guards = ["devq-guard-mars".to_owned(), "devq-guard-higara".to_owned()];
+        let checks = load_report_checks(&[silent("MARS"), manager()], &[], Some(&guards));
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].fix.contains("busfactory --devq guard update mars"), "{}", checks[0].fix);
+        assert!(checks[0].fix.contains("on HIGARA"), "{}", checks[0].fix);
+        assert!(checks[0].fix.contains("operator"), "{}", checks[0].fix);
+        assert!(checks[0].auto.is_none());
+    }
+
+    #[test]
+    fn a_silent_node_with_no_guard_service_is_told_to_get_one_not_to_update_it_674() {
+        let guards = ["devq-guard-mars".to_owned()];
+        let checks = load_report_checks(&[silent("docker-desktop"), manager()], &[], Some(&guards));
+        assert_eq!(checks.len(), 1);
+        assert!(!checks[0].fix.contains("guard update"), "{}", checks[0].fix);
+        assert!(checks[0].fix.contains("devq-guard-docker-desktop"), "{}", checks[0].fix);
+        assert!(checks[0].fix.contains("INSTALL.md"), "{}", checks[0].fix);
+    }
+
+    #[test]
+    fn a_client_that_cannot_see_the_guard_services_still_prints_a_runnable_command_674() {
+        let checks = load_report_checks(&[silent("MARS")], &[], None);
+        assert!(checks[0].fix.contains("busfactory --devq guard update MARS"), "{}", checks[0].fix);
+        assert!(checks[0].fix.contains("on the manager"), "{}", checks[0].fix);
+        assert!(!checks[0].fix.contains("<node>"), "{}", checks[0].fix);
+    }
+
+    fn member(hostname: &str, standing: crate::roster::Standing) -> crate::roster::Member {
+        crate::roster::Member {
+            hostname: hostname.into(),
+            standing,
+            why: "by hand".into(),
+            actor: "rom".into(),
+            at_ms: 0,
+            role: None,
+        }
+    }
+
+    #[test]
+    fn roster_differences_carry_their_own_fix_and_only_an_unknown_node_is_fixed_by_doctor_674() {
+        use crate::roster::Standing;
+        let members = [member("MARS", Standing::In), member("OLD", Standing::Maintenance), member("EXTRA", Standing::In)];
+        let expected = ["MARS".to_owned(), "OLD".to_owned(), "NAS".to_owned()];
+        let checks = roster_checks(&members, &expected);
+        assert_eq!(checks.len(), 3, "{checks:?}");
+        assert!(checks.iter().all(|c| c.id == "roster-config-diff"));
+        let about = |name: &str| checks.iter().find(|c| c.detail.contains(name)).unwrap();
+        let nas = about("NAS");
+        assert_eq!(node_of(nas), Some("NAS"));
+        assert!(nas.fix.contains("busfactory doctor --devq --fix roster-config-diff=NAS"), "{}", nas.fix);
+        let old = about("OLD");
+        assert!(old.auto.is_none());
+        assert!(old.fix.contains("maintenance") && old.fix.contains("busfactory --devq reload"), "{}", old.fix);
+        let extra = about("EXTRA");
+        assert!(extra.auto.is_none());
+        assert!(extra.fix.contains("expected_workers") && extra.fix.contains("busfactory --devq reload"), "{}", extra.fix);
+    }
+
+    #[test]
+    fn every_busfactory_devq_command_a_fix_names_exists_674() {
+        use clap::CommandFactory;
+        let root = crate::cli::DevqCli::command();
+        for (id, _, fix) in CHECKS {
+            for part in fix.split("busfactory --devq ").skip(1) {
+                let words: Vec<&str> = part.split_whitespace().map(|w| w.trim_end_matches([',', ';', ')', '.'])).collect();
+                let sub = root.find_subcommand(words[0]).unwrap_or_else(|| panic!("{id}: busfactory --devq {} is not a command", words[0]));
+                if sub.has_subcommands() {
+                    let next = words.get(1).copied().unwrap_or_default();
+                    assert!(sub.find_subcommand(next).is_some(), "{id}: busfactory --devq {} {next} is not a command", words[0]);
+                }
+            }
+        }
+    }
+
     fn cache_status(leftovers: &[(&str, &str)], over: &[(&str, u64)]) -> busfactory_devq_core::api::CacheStatus {
         busfactory_devq_core::api::CacheStatus {
             keys: Vec::new(),
@@ -1619,6 +1923,7 @@ mod tests {
                 .collect(),
             idle_days: 7,
             max_bytes_per_node: 1000,
+            engine_nodes: None,
         }
     }
 
@@ -1690,24 +1995,37 @@ mod tests {
     #[test]
     fn keyed_jobs_on_a_node_with_no_engine_entry_are_a_warning_that_names_the_node_697() {
         let mut bare = DevqConfig::default();
-        let found = cache_engine_checks(&bare, true, &[worker(true, &[])]);
+        let found = cache_engine_checks(&bare, true, None, &[worker(true, &[])]);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
         assert_eq!(found[0].id, "cache-no-engine");
         assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
         assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
         bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
-        assert!(cache_engine_checks(&bare, true, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, None, &[worker(true, &[])]).is_empty());
         let mut cleaned = DevqConfig::default();
         cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
-        assert!(cache_engine_checks(&cleaned, true, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&cleaned, true, None, &[worker(true, &[])]).is_empty());
     }
 
     #[test]
     fn no_keys_in_use_or_a_node_that_takes_no_jobs_is_not_an_engine_warning_697() {
         let bare = DevqConfig::default();
-        assert!(cache_engine_checks(&bare, false, &[worker(true, &[])]).is_empty());
-        assert!(cache_engine_checks(&bare, true, &[worker(false, &["no label"])]).is_empty());
+        assert!(cache_engine_checks(&bare, false, None, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, None, &[worker(false, &["no label"])]).is_empty());
+    }
+
+    #[test]
+    fn a_client_config_without_the_pool_tables_goes_by_the_engines_the_coordinator_names_697() {
+        let client = DevqConfig::default();
+        let named = ["h".to_string()];
+        assert!(cache_engine_checks(&client, true, Some(&named), &[worker(true, &[])]).is_empty());
+        let found = cache_engine_checks(&client, true, Some(&[]), &[worker(true, &[])]);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
+        let mut stale = DevqConfig::default();
+        stale.pool.node_engines.insert("h".into(), "unix:///run/devq-engines/h.sock".into());
+        assert_eq!(cache_engine_checks(&stale, true, Some(&[]), &[worker(true, &[])]).len(), 1);
     }
 
     #[test]

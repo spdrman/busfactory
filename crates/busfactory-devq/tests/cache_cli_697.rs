@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use busfactory_devq::cli::{Action, DevqCli};
-use busfactory_devq::commands::{cache_lines, run_with};
-use busfactory_devq_core::api::{CacheCopy, CacheKeyInfo, CacheStatus};
+use busfactory_devq::commands::{cache_lines, dropped_line, run_with};
+use busfactory_devq_core::api::{CacheCopy, CacheDropped, CacheKeyInfo, CacheStatus};
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
 use clap::Parser;
@@ -32,6 +32,7 @@ fn status() -> CacheStatus {
         over_budget: Vec::new(),
         idle_days: 7,
         max_bytes_per_node: 100,
+        engine_nodes: None,
     }
 }
 
@@ -67,6 +68,29 @@ fn the_lines_name_the_key_pull_request_state_generation_and_each_copy_697() {
     assert!(
         lines.contains("mars") && lines.contains("devq-keep-local-0123456789ab"),
         "{lines}"
+    );
+}
+
+#[test]
+fn a_drop_still_waiting_on_a_node_says_destroying_and_not_freed_697() {
+    let mut done = CacheDropped {
+        keys: vec!["pr-42".into()],
+        volumes: 1,
+        bytes: 2048,
+        jobs_cancelled: 0,
+        destroying: vec!["pr-42".into()],
+    };
+    let waiting = dropped_line(&done);
+    assert!(
+        waiting.contains("destroying pr-42") && !waiting.contains("freed"),
+        "{waiting}"
+    );
+    assert!(waiting.contains("cache list"), "{waiting}");
+    done.destroying.clear();
+    let finished = dropped_line(&done);
+    assert!(
+        finished.starts_with("dropped pr-42") && finished.contains("freed"),
+        "{finished}"
     );
 }
 

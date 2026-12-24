@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -106,6 +106,7 @@ pub struct Coordinator {
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
+    config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
@@ -429,6 +430,7 @@ impl Coordinator {
             loads: Mutex::default(),
             readers,
             janitor: Mutex::default(),
+            config_path: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
@@ -561,8 +563,33 @@ impl Coordinator {
         self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
-        let next = DevqConfig::load(discover(path).as_deref())?;
+    pub fn set_config_path(&self, path: Option<PathBuf>) {
+        *lock(&self.config_path) = path;
+    }
+
+    fn config_file(&self) -> Result<DevqConfig, DevqError> {
+        let path = lock(&self.config_path).clone().ok_or_else(|| {
+            DevqError::new(
+                ErrorCode::InvalidState,
+                "the coordinator was started without a config file, so there is nothing to reload",
+            )
+        })?;
+        let mut next = DevqConfig::load(Some(&path))?;
+        for member in self.roster()? {
+            if let Some(role) = member.role {
+                next.set_node_role(&member.hostname, role);
+            }
+        }
+        Ok(next)
+    }
+
+    pub fn pending_reload(&self) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
+        Ok(self.config().reloaded(next))
+    }
+
+    pub fn reload(&self, actor: &str) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
         let reloaded = {
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let reloaded = current.reloaded(next);
@@ -573,7 +600,7 @@ impl Coordinator {
         };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
             self.audit(
-                "coordinator",
+                actor,
                 "config_reload",
                 &reloaded.config.pool.name,
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
@@ -583,7 +610,6 @@ impl Coordinator {
         Ok(reloaded)
     }
 
-    /// Reconciles until the future is dropped.
     pub async fn run(&self) {
         tokio::join!(self.dispatch_loop(), self.upkeep_loop());
     }
@@ -1880,6 +1906,7 @@ impl Coordinator {
                 .get(&worker.hostname)
                 .or_else(|| config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+            worker.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
             let wanted = declared.map_or(0, |n| n.gpus);
             let advertised = worker.gpus.total;
             let total = if wanted == 0 {
@@ -3178,6 +3205,7 @@ impl Coordinator {
             id: String,
             name: String,
             labels: Vec<String>,
+            exclusive: Vec<String>,
             gpus: u32,
             gpus_free: u32,
             gpu_fault: Option<String>,
@@ -3302,6 +3330,7 @@ impl Coordinator {
                     id: w.id.clone(),
                     name: w.hostname.clone(),
                     labels: w.labels.clone(),
+                    exclusive: w.exclusive.clone(),
                     gpus: w.gpus.total,
                     gpus_free: if w.gpus.unhealthy.is_some() {
                         0
@@ -3379,7 +3408,10 @@ impl Coordinator {
             let platform = job.request.platform;
             let requires = &job.request.requires;
             let gpus = job.request.gpus;
-            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
+            let carries = |n: &Node| {
+                requires.iter().all(|r| n.labels.contains(r))
+                    && n.exclusive.iter().all(|e| requires.contains(e))
+            };
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
@@ -3489,6 +3521,19 @@ impl Coordinator {
                         .collect();
                     if !missing.is_empty() {
                         reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                    let kept_for: Vec<&str> = n
+                        .exclusive
+                        .iter()
+                        .filter(|e| !requires.contains(e))
+                        .map(String::as_str)
+                        .collect();
+                    if !kept_for.is_empty() {
+                        reason.push_str(&format!(
+                            "; {} takes only jobs that require {}",
+                            n.name,
+                            kept_for.join(", ")
+                        ));
                     }
                     if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
                         reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
@@ -4085,6 +4130,18 @@ fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest)
             "no eligible worker carries every label the job requires: {}",
             request.requires.join(", ")
         ));
+    }
+    let kept_for: Vec<String> = eligible
+        .iter()
+        .filter(|w| !w.exclusive.is_empty())
+        .filter(|w| {
+            let wanted: Vec<String> = request.requires.iter().chain(&w.exclusive).cloned().collect();
+            holds(w, &wanted, request.gpus)
+        })
+        .map(|w| format!("{} takes only jobs that require {}", w.hostname, w.exclusive.join(", ")))
+        .collect();
+    if !kept_for.is_empty() {
+        return Some(format!("no eligible worker takes it: {}", kept_for.join("; ")));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",

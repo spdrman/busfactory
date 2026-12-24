@@ -24,7 +24,7 @@ pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool, 
     let reservation = if reservation.is_empty() { String::new() } else { format!("{reservation} ") };
     let silence = if quiet { " >/dev/null 2>&1" } else { "" };
     format!(
-        "docker service update --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update {reservation}{socket}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
+        "docker service update --detach --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update --detach {reservation}{socket}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
     )
 }
 
@@ -69,5 +69,9 @@ pub fn update_node(node: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<
             format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run devq-setup with a guard image first, or make it as docs/devq/INSTALL.md says' >&2; exit 1; }}; ")
         })
         .collect::<String>();
-    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false, gpu)))
+    let named = format!("devq-guard-{node}");
+    let find = format!(
+        "guard=$(docker service ls --format '{{{{.Name}}}}' | grep -i -x -F '{named}' | head -n 1); [ -n \"$guard\" ] || {{ echo 'the swarm has no guard service {named} in any letter case: run join for the node once' >&2; exit 1; }}; "
+    );
+    Ok(format!("{present}{find}{}", update_command("\"$guard\"", "", image, false, gpu)))
 }

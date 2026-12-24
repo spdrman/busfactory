@@ -15,6 +15,7 @@ fn coordinator_node(eligible: bool) -> WorkerInfo {
         reserved: None,
         observed_at_ms: 0,
         labels: Vec::new(),
+        exclusive: Vec::new(),
         gpus: Default::default(),
         load: None,
         held_back: None,
