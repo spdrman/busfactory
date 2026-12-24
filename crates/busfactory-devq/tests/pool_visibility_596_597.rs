@@ -117,6 +117,7 @@ fn busy_pool() -> PoolStatus {
             reserved: Some(ResourceRequest { nano_cpus: 2_000_000_000, memory_bytes: 1 << 30 }),
             binds_first: Some("cpu".into()),
         }],
+        report_fields: Vec::new(),
     }
 }
 

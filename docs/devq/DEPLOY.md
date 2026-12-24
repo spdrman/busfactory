@@ -274,11 +274,11 @@ Rolling back is the same in reverse: stop the new container and rename it, put t
 
 ### Before the first portable job
 
-A job with `--platform any`, or on a profile with `platform = "any"`, needs every part of the pool on a build that knows it, so the order matters:
+A job with `--platform any`, with `--class`, or on a profile with `platform = "any"`, needs every part of the pool on a build that knows it, so the order matters:
 
 1. The coordinator. An older one refuses such a job, and the client says so.
-2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --devq` and open devq screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one portable job, so one such job breaks those commands for everybody who still has the old build.
-3. Only then `--platform any`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
+2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --devq` and open devq screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one job with a second platform or a class, so one such job breaks those commands for everybody who still has the old build.
+3. Only then `--platform any`, `--class`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
 
 ## arm64 workers and a node only benchmarks use
 
