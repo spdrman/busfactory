@@ -10,7 +10,8 @@ use busfactory_devq_core::{JobId, JobRequest, JobState};
 use rig::{operator, request, rig_with, Rig, GIB};
 
 const MIB: u64 = 1 << 20;
-const HOUR_MS: u64 = 3_600_000;
+const MINUTE_MS: u64 = 60_000;
+const HOUR_MS: u64 = 60 * MINUTE_MS;
 const DAY_MS: u64 = 24 * HOUR_MS;
 
 fn big(key: &str, command: &str, reserve_gib: Option<u64>) -> JobRequest {
@@ -408,4 +409,120 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
     let after = coordinator.submit(&operator(), &big("later", "test", Some(1))).unwrap().job_id;
     assert_eq!(status(after).request.reserve_memory_bytes, Some(GIB));
     drop(dir);
+}
+
+async fn pass_with(rig: &Rig, available: Option<u64>) {
+    if let Some(bytes) = available {
+        rig.coordinator.report_memory_available("w1", bytes);
+    }
+    rig.tick().await;
+    rig.tick().await;
+}
+
+#[tokio::test]
+async fn issue_739_a_job_the_headroom_never_lets_in_goes_out_at_its_full_limit() {
+    let rig = pool().await;
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    pass_with(&rig, Some(4 * GIB)).await;
+    rig.clock.advance(9 * MINUTE_MS);
+    pass_with(&rig, Some(4 * GIB)).await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    rig.clock.advance(2 * MINUTE_MS);
+    pass_with(&rig, Some(4 * GIB)).await;
+    assert_eq!(rig.state(job), JobState::Running);
+    assert_eq!(rig.status(job).request.reserve_memory_bytes, None);
+    let spec = rig.attempt(job).spec;
+    assert_eq!(spec.reserve_memory_bytes, None);
+    let again = rig
+        .coordinator
+        .submit(&operator(), &big("a", "test", Some(1)))
+        .unwrap();
+    assert!(again.deduplicated);
+}
+
+#[tokio::test]
+async fn issue_739_a_node_that_never_reports_memory_does_not_hold_a_job_for_good() {
+    let rig = pool().await;
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    pass_with(&rig, None).await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    rig.clock.advance(11 * MINUTE_MS);
+    pass_with(&rig, None).await;
+    assert_eq!(rig.state(job), JobState::Running);
+    assert_eq!(rig.status(job).request.reserve_memory_bytes, None);
+}
+
+#[tokio::test]
+async fn issue_739_a_long_wait_for_room_does_not_cost_a_job_its_reserve() {
+    let rig = pool().await;
+    let mut wide = big("wide", "other", None);
+    wide.resources.nano_cpus = 8_000_000_000;
+    wide.execution_timeout_seconds = 7_200;
+    let wide = rig.start(wide).await;
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    pass_with(&rig, Some(16 * GIB)).await;
+    rig.clock.advance(30 * MINUTE_MS);
+    pass_with(&rig, Some(16 * GIB)).await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    rig.finish(&wide, 0).await;
+    pass_with(&rig, Some(16 * GIB)).await;
+    assert_eq!(rig.state(job), JobState::Running);
+    assert_eq!(rig.status(job).request.reserve_memory_bytes, Some(GIB));
+}
+
+#[tokio::test]
+async fn issue_739_later_jobs_leave_room_for_the_full_limit_of_a_job_held_too_long() {
+    let rig = pool().await;
+    let mut first = big("first", "other", None);
+    first.resources.memory_bytes = 12 * GIB;
+    first.execution_timeout_seconds = 3_600;
+    rig.start(first).await;
+    let mut held = big("held", "test", Some(2));
+    held.resources.memory_bytes = 14 * GIB;
+    let held = submit(&rig, &held);
+    pass_with(&rig, Some(4 * GIB)).await;
+    rig.clock.advance(11 * MINUTE_MS);
+    let mut later = big("later", "small", None);
+    later.resources.memory_bytes = 3 * GIB;
+    later.execution_timeout_seconds = 14_400;
+    let later = submit(&rig, &later);
+    pass_with(&rig, Some(4 * GIB)).await;
+    assert_eq!(rig.state(held), JobState::Queued);
+    assert_eq!(rig.state(later), JobState::Queued);
+}
+
+#[tokio::test]
+async fn issue_739_the_wait_reason_stays_put_while_the_reading_moves() {
+    let rig = pool().await;
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    pass_with(&rig, Some(4 * GIB)).await;
+    let said = reason(&rig, job);
+    rig.clock.advance(20_000);
+    pass_with(&rig, Some(4 * GIB - 4096)).await;
+    assert_eq!(reason(&rig, job), said);
+}
+
+#[tokio::test]
+async fn issue_739_the_back_off_reason_names_a_fixed_time() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let job = submit(&rig, &big("b", "clippy", Some(1)));
+    pass_with(&rig, Some(16 * GIB)).await;
+    let said = reason(&rig, job);
+    assert!(said.contains("no overcommit until "), "{said}");
+    rig.clock.advance(5 * MINUTE_MS);
+    pass_with(&rig, Some(16 * GIB)).await;
+    assert_eq!(reason(&rig, job), said);
+}
+
+#[tokio::test]
+async fn issue_739_a_reading_older_than_a_minute_holds_the_job() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    rig.clock.advance(61_000);
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    pass_with(&rig, None).await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    assert!(reason(&rig, job).contains("memory reading"), "{}", reason(&rig, job));
 }
