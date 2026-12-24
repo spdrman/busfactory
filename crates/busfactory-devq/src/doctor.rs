@@ -1593,6 +1593,7 @@ mod tests {
                 freed_bytes: None,
                 leftover_note: None,
                 cache_start: None,
+            reserved_memory_bytes: None,
             },
             request,
             principal: "alice".into(),

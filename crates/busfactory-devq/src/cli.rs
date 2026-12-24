@@ -190,7 +190,14 @@ pub enum Action {
         dry_run: bool,
     },
     /// What the recorded durations say about the timeouts and the report wait
-    Tune,
+    Tune {
+        /// Per job class: reserved memory against the anonymous peak, CPU, and a suggested reserve_memory
+        #[arg(long)]
+        reservations: bool,
+        /// How many days of finished jobs to read (with --reservations)
+        #[arg(long, value_name = "DAYS", requires = "reservations", default_value_t = busfactory_devq_core::reservations::DEFAULT_DAYS)]
+        days: u32,
+    },
     /// Time each candidate volume for the coordinator's journal and say which one to use
     DiskProbe {
         /// A volume to time (repeatable; default the disks mounted here)
@@ -545,7 +552,7 @@ pub fn run(cli: DevqCli) -> u8 {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
-        Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::Tune { reservations: false, .. }) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
             privileged_ok,

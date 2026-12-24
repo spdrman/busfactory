@@ -25,6 +25,7 @@ pub mod outcome;
 pub mod pool_watch;
 pub mod probe;
 pub mod report;
+pub mod reservations;
 pub mod request;
 pub mod resources;
 pub mod slow_pass;

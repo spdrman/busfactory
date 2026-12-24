@@ -15,6 +15,7 @@
 //! | `GET /v1/jobs/{id}/artifacts` | | [`ArtifactList`] |
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
+//! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
 
 use std::collections::BTreeMap;
 

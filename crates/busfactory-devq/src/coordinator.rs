@@ -58,6 +58,7 @@ mod headroom;
 mod pool;
 mod pool_watch;
 mod reap;
+mod reservations;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -199,8 +200,6 @@ struct Hold {
 const LOAD_TTL_MS: u64 = 60_000;
 const SAMPLE_WINDOW: usize = 20;
 const HINT_AFTER: usize = 3;
-const DERIVE_AFTER: usize = 10;
-const RESERVE_MARGIN: f64 = 1.25;
 
 fn p95(peaks: &[u64]) -> u64 {
     let mut sorted = peaks.to_vec();
@@ -1336,12 +1335,12 @@ impl Coordinator {
             || overcommit <= 1.0
             || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
             || self.class_held(request)
-            || peaks.len() < DERIVE_AFTER
+            || peaks.len() < busfactory_devq_core::reservations::MIN_SAMPLES
         {
             return None;
         }
         let limit = request.resources.memory_bytes;
-        let wanted = (p95(peaks) as f64 * RESERVE_MARGIN).ceil() as u64;
+        let wanted = (p95(peaks) as f64 * busfactory_devq_core::reservations::SUGGEST_MARGIN).ceil() as u64;
         let floor = (limit as f64 / overcommit).ceil() as u64;
         let reserve = wanted.max(floor);
         (reserve < limit).then(|| JobRequest {

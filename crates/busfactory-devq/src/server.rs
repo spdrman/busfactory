@@ -438,6 +438,10 @@ impl Api {
                 "the pool status and metrics are for operators",
             )),
             (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
+            (&Method::GET, ["v1", "reservations"]) => {
+                let days = number("days")?.map_or(busfactory_devq_core::reservations::DEFAULT_DAYS, |n| u32::try_from(n).unwrap_or(u32::MAX));
+                ok(&c.reservations(&who, days)?)
+            }
             (&Method::GET, ["metrics"]) => {
                 let mut reply = bytes(c.pool_status().await.prometheus());
                 reply.headers_mut().insert(
