@@ -104,3 +104,13 @@ pub struct JobStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Placement>,
 }
+
+impl JobStatus {
+    pub fn waits_on_cache_key(&self) -> bool {
+        self.request.cache_key.is_some()
+            && self
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.contains("waits for job ") && r.contains(" on cache key "))
+    }
+}

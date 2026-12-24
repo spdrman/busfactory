@@ -92,7 +92,7 @@ async fn keys_and_architectures_are_counted_apart_741() {
     let counts: Vec<(&str, &str, u32)> = queue
         .cache_chains
         .iter()
-        .map(|c| (c.cache_key.as_str(), c.platform.arch.as_str(), c.waiting))
+        .map(|c| (c.cache_key.as_str(), c.arches.first().map_or("", |a| a.as_str()), c.waiting))
         .collect();
     assert_eq!(counts, [("a", "amd64", 2), ("a", "arm64", 1), ("b", "amd64", 1)]);
     assert!(!queue.warning().unwrap_or_default().contains("piling up"));

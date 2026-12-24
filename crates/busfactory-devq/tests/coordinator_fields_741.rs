@@ -21,6 +21,19 @@ fn pool() -> Pool {
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
     backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 16 * GIB });
+    backend.add_worker_info(
+        serde_json::from_value(json!({
+            "id": "w2",
+            "hostname": "w2",
+            "platform": {"arch": "arm64"},
+            "eligible": true,
+            "availability": "ready",
+            "total": {"nano_cpus": 4_000_000_000u64, "memory_bytes": 16 * GIB},
+            "reserved": null,
+            "observed_at_ms": 0,
+        }))
+        .unwrap(),
+    );
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {

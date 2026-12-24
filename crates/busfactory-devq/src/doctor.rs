@@ -1771,7 +1771,7 @@ mod tests {
         queue.cache_chains = vec![busfactory_devq_core::api::CacheChain {
             principal: "local".into(),
             cache_key: "pr-7".into(),
-            platform: busfactory_devq_core::Platform::default(),
+            arches: [busfactory_devq_core::Arch::Amd64].into(),
             waiting: 3,
             oldest_wait_ms: 60_000,
         }];

@@ -8,7 +8,9 @@ use busfactory_devq_core::io_attribution::IoTop;
 use busfactory_devq_core::slow_pass::SlowPass;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{Availability, DevqError, JobId, JobState, JobStatus, ResourceRequest, WorkerInfo};
+use busfactory_devq_core::{
+    Availability, DevqError, ErrorCode, JobId, JobState, JobStatus, OomEvidence, ResourceRequest, WorkerInfo,
+};
 use serde::{Deserialize, Serialize};
 
 const MINUTE_MS: u64 = 60_000;
@@ -190,8 +192,9 @@ fn node(now: u64, w: &WorkerInfo, workers: &WorkersResponse, pool: &PoolStatus, 
             here()
                 .filter(|j| j.attempt.finished_at_ms.is_none_or(|at| at >= now.saturating_sub(HOUR_MS)))
                 .filter_map(|j| {
-                    let reserved = j.request.resources.memory_bytes;
-                    let peak = j.attempt.peak_anon_bytes?;
+                    let reserved = j.request.reservation().memory_bytes;
+                    let killed = j.attempt.outcome.as_ref().is_some_and(|o| o.oom != OomEvidence::None);
+                    let peak = j.attempt.peak_anon_bytes.filter(|_| !killed).or(j.attempt.peak_memory_bytes)?;
                     (reserved > 0).then(|| peak.saturating_mul(100) / reserved)
                 })
                 .collect(),
@@ -201,29 +204,39 @@ fn node(now: u64, w: &WorkerInfo, workers: &WorkersResponse, pool: &PoolStatus, 
     }
 }
 
-fn idle_flags(nodes: &[NodeReport], jobs: &[JobStatus]) -> Vec<Flag> {
+fn idle_flags(now: u64, nodes: &[NodeReport], workers: &[WorkerInfo], jobs: &[JobStatus]) -> Vec<Flag> {
+    let general = |w: &WorkerInfo| w.eligible && w.availability == Availability::Ready && w.exclusive.is_empty();
+    let waiting: Vec<&JobStatus> = jobs
+        .iter()
+        .filter(|j| j.state == JobState::Queued && !j.waits_on_cache_key())
+        .filter(|j| now.saturating_sub(j.attempt.created_at_ms) >= MINUTE_MS)
+        .collect();
     let mut flags = Vec::new();
     for idle in nodes {
+        let Some(worker) = workers.iter().find(|w| w.id == idle.id) else {
+            continue;
+        };
         let idle_for = idle.idle_ms.unwrap_or(0);
-        if idle_for < 30 * MINUTE_MS || !idle.eligible || idle.availability != Availability::Ready {
+        if idle_for < 30 * MINUTE_MS || !worker.eligible || worker.availability != Availability::Ready {
             continue;
         }
         let bound = nodes.iter().find(|n| {
-            n.id != idle.id
-                && n.availability == Availability::Ready
+            general(worker)
+                && n.id != idle.id
                 && n.reserved_memory_percent.is_some_and(|p| p >= 90)
+                && workers.iter().any(|w| w.id == n.id && general(w))
         });
-        let queued = || jobs.iter().filter(|j| j.state == JobState::Queued);
-        let own_arch = |j: &&JobStatus| j.request.platform.arch.as_str() == idle.arch;
-        let fits = queued()
-            .filter(own_arch)
-            .filter(|j| {
-                j.request.resources.nano_cpus <= idle.capacity.nano_cpus
-                    && j.request.resources.memory_bytes <= idle.capacity.memory_bytes
+        let fits = waiting
+            .iter()
+            .flat_map(|j| {
+                j.request
+                    .arms()
+                    .into_iter()
+                    .find(|arm| worker.could_fit(&arm.reservation(), arm.platform, &arm.requires, arm.gpus))
             })
             .count();
-        let own = queued().filter(own_arch).count();
-        let other = queued().count() - own;
+        let own = waiting.iter().filter(|j| j.request.arches().contains(&worker.platform.arch)).count();
+        let other = if general(worker) { waiting.len() - own } else { 0 };
         let mut reasons = Vec::new();
         let mut parts = Vec::new();
         if let Some(n) = bound {
@@ -273,9 +286,9 @@ pub fn build(
         .map(|arch| (arch.to_string(), ArchJobs::default()))
         .collect();
     for job in jobs {
-        let entry = per_arch
-            .entry(job.request.platform.arch.as_str().to_string())
-            .or_default();
+        let unplaced = job.state == JobState::Queued && !job.request.alternatives.is_empty();
+        let arch = if unplaced { "any" } else { job.request.platform.arch.as_str() };
+        let entry = per_arch.entry(arch.to_string()).or_default();
         if job.state == JobState::Queued {
             entry.queued_now += 1;
         } else if job.state.is_outstanding() {
@@ -289,7 +302,7 @@ pub fn build(
         }
     }
 
-    let mut flags = idle_flags(&nodes, jobs);
+    let mut flags = idle_flags(now, &nodes, &workers.workers, jobs);
     flags.extend(queue.cache_chains.iter().filter(|c| c.is_long()).map(|c| Flag {
         kind: FlagKind::CacheKeyChain,
         node: None,
@@ -368,22 +381,43 @@ pub fn build(
     }
 }
 
+fn answered<T>(section: &str, reply: Result<T, DevqError>, unavailable: &mut Vec<String>) -> Option<T> {
+    reply.map_err(|e| unavailable.push(format!("{section}: {}", e.message))).ok()
+}
+
 pub async fn collect(client: &dyn DevqClient) -> Result<PoolReport, DevqError> {
     const MAX_PAGES: usize = 20;
-    let workers = client.workers().await?;
-    let queue = client.queue().await?;
-    let pool = client.pool_status().await?;
-    let now = pool.observed_at_ms;
+    let (workers, queue, pool) = (client.workers().await, client.queue().await, client.pool_status().await);
+    if let (Err(e), Err(_), Err(_)) = (&workers, &queue, &pool) {
+        return Err(e.clone());
+    }
+    let own_jobs_only = pool.as_ref().is_err_and(|e| e.code == ErrorCode::PermissionDenied);
     let mut unavailable = Vec::new();
-    let cache = match client.cache_status().await {
-        Ok(cache) => Some(cache),
-        Err(e) => {
-            unavailable.push(format!("cache: {}", e.message));
-            None
-        }
-    };
+    let workers = answered("workers", workers, &mut unavailable);
+    if let Some(stale) = workers.as_ref().filter(|w| !w.backend_healthy) {
+        unavailable.push(format!(
+            "workers: the list is from the last good pass, {}",
+            stale.backend_error.as_deref().unwrap_or("the manager does not answer")
+        ));
+    }
+    let queue = answered("queue", queue, &mut unavailable);
+    let pool = answered("status", pool, &mut unavailable);
+    let cache = answered("cache", client.cache_status().await, &mut unavailable);
+    let now = pool
+        .as_ref()
+        .map(|p| p.observed_at_ms)
+        .or(queue.as_ref().map(|q| q.observed_at_ms))
+        .or(workers.as_ref().map(|w| w.observed_at_ms))
+        .unwrap_or_default();
+    let workers = workers.unwrap_or_default();
+    let queue = queue.unwrap_or_default();
+    let pool = pool.unwrap_or_else(|| PoolStatus {
+        report_fields: REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
+        ..PoolStatus::default()
+    });
     let floor = now.saturating_sub(HOUR_MS + queue.queue_timeout_seconds.saturating_mul(1000));
     let mut jobs: Vec<JobStatus> = Vec::new();
+    let mut every_job_read = true;
     let mut cursor = None;
     for page_number in 1.. {
         let page = client
@@ -392,7 +426,11 @@ pub async fn collect(client: &dyn DevqClient) -> Result<PoolReport, DevqError> {
                 limit: Some(MAX_LIST_LIMIT),
                 ..ListQuery::default()
             })
-            .await?;
+            .await;
+        let Some(page) = answered("jobs", page, &mut unavailable) else {
+            every_job_read = false;
+            break;
+        };
         let reached_floor = page.jobs.last().is_none_or(|j| j.attempt.created_at_ms < floor);
         jobs.extend(page.jobs);
         match page.next_cursor {
@@ -404,16 +442,30 @@ pub async fn collect(client: &dyn DevqClient) -> Result<PoolReport, DevqError> {
             _ => break,
         }
     }
-    let running = client
-        .list(&ListQuery {
-            state: Some(JobState::Running),
-            limit: Some(MAX_LIST_LIMIT),
-            ..ListQuery::default()
-        })
-        .await?;
-    let known: BTreeSet<JobId> = jobs.iter().map(|j| j.id).collect();
-    jobs.extend(running.jobs.into_iter().filter(|j| !known.contains(&j.id)));
+    if every_job_read {
+        let running = client
+            .list(&ListQuery {
+                state: Some(JobState::Running),
+                limit: Some(MAX_LIST_LIMIT),
+                ..ListQuery::default()
+            })
+            .await;
+        let running = answered("jobs", running, &mut unavailable);
+        every_job_read = running.is_some();
+        let known: BTreeSet<JobId> = jobs.iter().map(|j| j.id).collect();
+        jobs.extend(running.into_iter().flat_map(|page| page.jobs).filter(|j| !known.contains(&j.id)));
+    }
+    if own_jobs_only {
+        unavailable.push("jobs: only your own are listed without an operator token, so no node is judged idle".into());
+        unavailable.push("leftovers: the cache volumes need an operator token".into());
+    }
     let mut report = build(now, &workers, &queue, &pool, cache.as_ref(), &jobs);
+    if own_jobs_only || !every_job_read {
+        report.flags.retain(|f| f.kind != FlagKind::IdleNode);
+        for node in &mut report.nodes {
+            node.idle_ms = None;
+        }
+    }
     report.unavailable.extend(unavailable);
     Ok(report)
 }
@@ -433,7 +485,11 @@ impl PoolReport {
                     || "unknown".to_string(),
                     |m| format!("cpu {}% io {}% mem {}%", m.cpu_pct, m.io_pct, m.memory_pct)
                 ),
-                n.idle_ms.map_or_else(|| "no".to_string(), |ms| format!("{} min", ms / MINUTE_MS)),
+                match n.idle_ms {
+                    Some(ms) => format!("{} min", ms / MINUTE_MS),
+                    None if n.running_jobs > 0 || n.reserved.is_some_and(|r| r != ResourceRequest::default()) => "no".to_string(),
+                    None => "?".to_string(),
+                },
             ));
         }
         lines.push(format!(

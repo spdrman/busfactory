@@ -427,7 +427,7 @@ fn a_long_cache_chain_is_flagged_and_a_short_one_is_not_741() {
     let chain = |key: &str, waiting, oldest_wait_ms| CacheChain {
         principal: "local".into(),
         cache_key: key.into(),
-        platform: Platform { arch: Arch::Amd64 },
+        arches: [Arch::Amd64].into(),
         waiting,
         oldest_wait_ms,
     };

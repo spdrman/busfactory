@@ -17,7 +17,7 @@
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
 //! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,7 @@ use crate::report::LogChunk;
 use crate::request::JobRequest;
 use crate::resources::ResourceRequest;
 use crate::state::JobState;
-use crate::worker::{Availability, Platform, WorkerInfo};
+use crate::worker::{Arch, Availability, Platform, WorkerInfo};
 
 pub const API_VERSION: &str = "v1";
 pub const REPORT_FIELDS: [&str; 4] = ["slow_pass", "io_top", "reapable", "peak_anon_bytes"];
@@ -205,7 +205,7 @@ pub struct QueueResponse {
 pub struct CacheChain {
     pub principal: String,
     pub cache_key: String,
-    pub platform: Platform,
+    pub arches: BTreeSet<Arch>,
     pub waiting: u32,
     pub oldest_wait_ms: u64,
 }
@@ -219,7 +219,7 @@ impl CacheChain {
         format!(
             "cache key {} ({}) has {} waiting job(s), the oldest for {}",
             self.cache_key,
-            self.platform.arch.as_str(),
+            self.arches.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", "),
             self.waiting,
             span(self.oldest_wait_ms)
         )
@@ -259,31 +259,32 @@ impl QueueResponse {
             let Some(key) = &job.request.cache_key else {
                 continue;
             };
-            if !job.reason.as_deref().is_some_and(|r| r.contains("waits for job ")) {
+            if !job.waits_on_cache_key() {
                 continue;
             }
-            let waited = now.saturating_sub(job.attempt.created_at_ms);
-            match cache_chains.iter_mut().find(|c| {
-                c.principal == job.principal
-                    && c.cache_key == *key
-                    && c.platform == job.request.platform
-            }) {
-                Some(c) => {
-                    c.waiting += 1;
-                    c.oldest_wait_ms = c.oldest_wait_ms.max(waited);
+            let mut chain = CacheChain {
+                principal: job.principal.clone(),
+                cache_key: key.clone(),
+                arches: job.request.arches().into_iter().collect(),
+                waiting: 1,
+                oldest_wait_ms: now.saturating_sub(job.attempt.created_at_ms),
+            };
+            cache_chains.retain(|c| {
+                let joined = c.principal == chain.principal
+                    && c.cache_key == chain.cache_key
+                    && !c.arches.is_disjoint(&chain.arches);
+                if joined {
+                    chain.arches.extend(&c.arches);
+                    chain.waiting += c.waiting;
+                    chain.oldest_wait_ms = chain.oldest_wait_ms.max(c.oldest_wait_ms);
                 }
-                None => cache_chains.push(CacheChain {
-                    principal: job.principal.clone(),
-                    cache_key: key.clone(),
-                    platform: job.request.platform,
-                    waiting: 1,
-                    oldest_wait_ms: waited,
-                }),
-            }
+                !joined
+            });
+            cache_chains.push(chain);
         }
         cache_chains.sort_by(|a, b| {
-            (&a.cache_key, &a.principal, a.platform.arch.as_str())
-                .cmp(&(&b.cache_key, &b.principal, b.platform.arch.as_str()))
+            (&a.cache_key, &a.principal, &a.arches)
+                .cmp(&(&b.cache_key, &b.principal, &b.arches))
         });
         let timeout = config.limits.queue_timeout_seconds;
         let startable = if queued.is_empty() {
