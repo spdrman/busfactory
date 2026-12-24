@@ -69,5 +69,9 @@ pub fn update_node(node: &str, image: &str, gpu: Option<(&str, u32)>) -> Result<
             format!("docker {kind} inspect {name} >/dev/null 2>&1 || {{ echo 'the swarm has no {kind} {name}: run devq-setup with a guard image first, or make it as docs/devq/INSTALL.md says' >&2; exit 1; }}; ")
         })
         .collect::<String>();
-    Ok(format!("{present}{}", update_command(&format!("devq-guard-{node}"), "", image, false, gpu)))
+    let named = format!("devq-guard-{node}");
+    let find = format!(
+        "guard=$(docker service ls --format '{{{{.Name}}}}' | grep -i -x -F '{named}' | head -n 1); [ -n \"$guard\" ] || {{ echo 'the swarm has no guard service {named} in any letter case: run join for the node once' >&2; exit 1; }}; "
+    );
+    Ok(format!("{present}{find}{}", update_command("\"$guard\"", "", image, false, gpu)))
 }
