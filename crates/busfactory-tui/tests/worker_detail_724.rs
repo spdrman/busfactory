@@ -9,7 +9,7 @@ use busfactory_devq_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::devq::{Devq, Effect, Pool, Update};
+use busfactory_tui::devq::{Pool, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
@@ -117,15 +117,6 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
 fn show(r: &mut Rig, pool: Pool) {
     r.ui.devq.apply(Update::Pool(Ok(pool)));
     r.settle();
-}
-
-fn key(d: &mut Devq, code: KeyCode) -> Option<Effect> {
-    d.key(busfactory_core::KeyEvent {
-        code,
-        ctrl: false,
-        alt: false,
-        shift: false,
-    })
 }
 
 const BOX: &str = "bench-box";
@@ -505,6 +496,30 @@ fn issue_724_a_virtual_machine_says_so_with_the_host_it_runs_on() {
     let text = r.text();
     assert!(
         line_with(&text, "Memory").contains("virtual, on macbook"),
+        "{text}"
+    );
+}
+
+#[test]
+fn issue_724_control_characters_in_reported_values_are_shown_escaped() {
+    let mut pool = with_everything();
+    let mut value = serde_json::to_value(pool.workers.workers.remove(0)).unwrap();
+    value["hardware"]["cpu"]["model"] = serde_json::json!("Evil\u{1b}[2J CPU");
+    value["engine"]["os"] = serde_json::json!("linux\u{1b}[31m");
+    pool.workers
+        .workers
+        .push(serde_json::from_value(value).unwrap());
+    let mut r = open((140, 44), Theme::recording());
+    show(&mut r, pool);
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text}");
+    assert!(
+        line_with(&text, "Evil").contains("Evil\\u{1b}[2J"),
+        "{text}"
+    );
+    assert!(
+        line_with(&text, "Runtime").contains("Linux\\u{1b}[31m"),
         "{text}"
     );
 }

@@ -7,17 +7,17 @@ use std::time::{Duration, Instant};
 
 use busfactory_core::state::value::as_i64;
 use busfactory_core::{App, Msg};
-use busfactory_graph::Graph;
 use busfactory_graph::mini::MiniGraph;
-use busfactory_testkit::tui::{Frame, frame_of};
+use busfactory_graph::Graph;
+use busfactory_testkit::tui::{frame_of, Frame};
 use busfactory_tui::app::key_from_crossterm;
 use busfactory_tui::hit::HitId;
 use busfactory_tui::input::{Clip, Context, Input, Out};
 use busfactory_tui::{Theme, Ui};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Cell;
+use ratatui::Terminal;
 
 pub const LEFT: MouseButton = MouseButton::Left;
 
@@ -217,7 +217,7 @@ pub fn names(msgs: &[Msg]) -> Vec<String> {
 
 use busfactory_core::{Command, Isolation, Role};
 use busfactory_graph::Value;
-use busfactory_testkit::tui::{NOW, poke, run_id, start};
+use busfactory_testkit::tui::{poke, run_id, start, NOW};
 use ratatui::layout::Rect;
 
 /// A session with the views registered, the router named `jev`, and a lead, but no workers.

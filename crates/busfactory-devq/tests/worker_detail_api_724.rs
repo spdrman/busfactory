@@ -173,3 +173,33 @@ async fn issue_724_a_load_report_from_an_old_guard_without_hardware_is_still_tak
     assert_eq!(json["workers"][0]["load"]["io_pct"], 2, "{json}");
     assert!(json["workers"][0]["hardware"].is_null(), "{json}");
 }
+
+#[tokio::test]
+async fn issue_724_hardware_for_names_that_are_not_workers_cannot_fill_the_cap() {
+    let rig = configured().await;
+    let guard = state_file(&rig, "guard.token");
+    let body = |model: &str| {
+        serde_json::to_vec(&serde_json::json!({
+            "cpu_pct": 1, "io_pct": 1, "memory_pct": 1, "load1_x100": 1,
+            "hardware": {"cpu": {"model": model}},
+        }))
+        .unwrap()
+    };
+    for n in 0..300 {
+        let url = format!("{}/v1/workers/fake-{n}/load", rig.url);
+        rig.send(reqwest::Method::POST, url, &guard, body("Fake CPU"))
+            .await;
+    }
+    rig.coordinator.reconcile().await.unwrap();
+    let url = format!("{}/v1/workers/w1/load", rig.url);
+    assert!(rig
+        .send(reqwest::Method::POST, url, &guard, body("Real CPU"))
+        .await
+        .is_success());
+    rig.coordinator.reconcile().await.unwrap();
+    let (_, json) = workers_json(&rig, &state_file(&rig, "client.token")).await;
+    assert_eq!(
+        json["workers"][0]["hardware"]["cpu"]["model"], "Real CPU",
+        "{json}"
+    );
+}
