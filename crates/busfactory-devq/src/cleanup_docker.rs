@@ -8,7 +8,7 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 
-use crate::cleanup::{ImageInfo, NodeDocker, Resource};
+use crate::cleanup::{Exited, ImageInfo, NodeDocker, Resource};
 
 const SERVICE_LABEL: &str = "com.docker.swarm.service.name";
 
@@ -166,6 +166,30 @@ impl NodeDocker for DockerNode {
             .into_iter()
             .filter(|v| v.labels.get(busfactory_devq_core::backend::LABEL_POOL) == Some(&self.pool))
             .map(|v| Resource { id: v.name.clone(), name: v.name, bytes: 0, volume: true, service: None })
+            .collect())
+    }
+
+    async fn exited(&self) -> Result<Vec<Exited>, String> {
+        let filters = HashMap::from([
+            ("status", vec!["exited", "dead"]),
+            ("label", vec!["devq.managed=true"]),
+        ]);
+        Ok(self
+            .containers(filters, true)
+            .await?
+            .into_iter()
+            .filter(|c| c.state.is_some_and(|s| matches!(s.to_string().as_str(), "exited" | "dead")))
+            .filter_map(|c| {
+                let id = c.id.clone()?;
+                let created = c.created.and_then(|s| u64::try_from(s).ok()).filter(|s| *s > 0)?;
+                Some(Exited {
+                    name: c.names.as_ref().and_then(|n| n.first()).map_or_else(|| id.clone(), |n| n.trim_start_matches('/').to_owned()),
+                    bytes: u64::try_from(c.size_rw.unwrap_or(0)).unwrap_or(0),
+                    created_ms: created.saturating_mul(1000),
+                    labels: c.labels.unwrap_or_default().into_iter().collect(),
+                    id,
+                })
+            })
             .collect())
     }
 

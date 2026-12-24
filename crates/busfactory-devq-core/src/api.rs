@@ -15,6 +15,7 @@
 //! | `GET /v1/jobs/{id}/artifacts` | | [`ArtifactList`] |
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
+//! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
 
 use std::collections::BTreeMap;
 
@@ -193,6 +194,8 @@ pub struct QueueResponse {
     pub held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_passes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_pass: Option<crate::slow_pass::SlowPass>,
 }
 
 impl QueueResponse {
@@ -253,6 +256,7 @@ impl QueueResponse {
             observed_at_ms: now,
             held: None,
             slow_passes: None,
+            slow_pass: None,
         }
     }
 
@@ -291,8 +295,21 @@ pub struct WorkersResponse {
     pub degraded: Vec<crate::pool_watch::Degraded>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<LastSweep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reapable: Vec<Reapable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<PoolLimits>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reapable {
+    pub node: String,
+    pub id: String,
+    pub name: String,
+    pub attempt: String,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -418,7 +435,7 @@ impl PoolStatus {
                 "cancelled before start (24h) {}",
                 self.cancelled_before_start_day
             ),
-            format!("stuck removals {}", self.stuck_removals),
+            format!("stuck removals now {}", self.stuck_removals),
             format!(
                 "last pass {}",
                 self.pass_duration_ms
@@ -476,7 +493,7 @@ impl PoolStatus {
             "devq_cancelled_before_start_day {}",
             self.cancelled_before_start_day
         ));
-        out.push(format!("devq_stuck_removals_total {}", self.stuck_removals));
+        out.push(format!("devq_stuck_removals {}", self.stuck_removals));
         if let Some(ms) = self.pass_duration_ms {
             out.push(format!("devq_pass_duration_seconds {}", ms as f64 / 1000.0));
         }

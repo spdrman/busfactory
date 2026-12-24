@@ -106,6 +106,14 @@ pub struct Node {
     pub disk_group: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeriveReserve {
+    #[default]
+    Suggest,
+    Apply,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pool {
@@ -120,6 +128,7 @@ pub struct Pool {
     pub label_drift_grace_seconds: u64,
     pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
+    pub derive_reserve: DeriveReserve,
     pub manager_takes_jobs: bool,
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
@@ -127,6 +136,8 @@ pub struct Pool {
     pub placement_io_weight: f64,
     pub placement_cpu_weight: f64,
     pub unreported_max_jobs: Option<u32>,
+    pub io_attribution_percent: u32,
+    pub io_attribution_minutes: u64,
 }
 
 impl Pool {
@@ -165,6 +176,7 @@ impl Default for Pool {
             label_drift_grace_seconds: 600,
             max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
+            derive_reserve: DeriveReserve::Suggest,
             manager_takes_jobs: false,
             max_cpu_pressure: 80,
             max_io_pressure: 30,
@@ -172,6 +184,8 @@ impl Default for Pool {
             placement_io_weight: 1.0,
             placement_cpu_weight: 0.5,
             unreported_max_jobs: None,
+            io_attribution_percent: 15,
+            io_attribution_minutes: 5,
         }
     }
 }
@@ -292,6 +306,8 @@ pub struct Cleanup {
     pub keep_last_images: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
+    pub reap: ReapMode,
+    pub reap_min_age_minutes: u64,
 }
 
 impl Default for Cleanup {
@@ -300,8 +316,19 @@ impl Default for Cleanup {
             keep_last_images: 3,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
+            reap: ReapMode::Report,
+            reap_min_age_minutes: 30,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReapMode {
+    Off,
+    #[default]
+    Report,
+    On,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -509,6 +536,7 @@ pub struct JobSpec {
     pub repo: Option<String>,
     pub cache_reset: bool,
     pub branch: Option<String>,
+    pub class: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -807,6 +835,11 @@ impl DevqConfig {
         if self.pool.unreported_max_jobs == Some(0) {
             return Err(invalid(
                 "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
+            ));
+        }
+        if !(1..=100).contains(&self.pool.io_attribution_percent) || self.pool.io_attribution_minutes == 0 {
+            return Err(invalid(
+                "pool.io_attribution_percent must be 1 to 100 and pool.io_attribution_minutes at least 1".into(),
             ));
         }
         let cap = self.cap()?;
@@ -1173,6 +1206,7 @@ impl DevqConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
+            class: spec.class,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

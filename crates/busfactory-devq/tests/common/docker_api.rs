@@ -38,6 +38,7 @@ pub struct Api {
     pub removed_volumes: Vec<String>,
     pub volumes: Vec<Value>,
     pub volumes_down: bool,
+    pub delays: Vec<(&'static str, std::time::Duration)>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -220,7 +221,9 @@ fn answer(
             api.removed_containers.push(format!("{id}?{query}"));
             reply(204, json!({}))
         }
-        ("GET", ["volumes"]) if api.volumes_down => reply(500, json!({"message": "engine is down"})),
+        ("GET", ["volumes"]) if api.volumes_down => {
+            reply(500, json!({"message": "engine is down"}))
+        }
         ("GET", ["volumes"]) => reply(200, json!({"Volumes": api.volumes, "Warnings": null})),
         ("DELETE", ["volumes", name]) => {
             api.volumes.retain(|v| v["Name"] != *name);
@@ -279,6 +282,17 @@ pub async fn serve(api: Shared) -> String {
                             .unwrap_or(path)
                             .to_string();
                         let body = request.into_body().collect().await?.to_bytes();
+                        let asked = format!("{method} {path}");
+                        let wait = api
+                            .lock()
+                            .unwrap()
+                            .delays
+                            .iter()
+                            .find(|(call, _)| asked.starts_with(call))
+                            .map(|(_, wait)| *wait);
+                        if let Some(wait) = wait {
+                            tokio::time::sleep(wait).await;
+                        }
                         Ok::<_, hyper::Error>(answer(
                             &api,
                             &method,
