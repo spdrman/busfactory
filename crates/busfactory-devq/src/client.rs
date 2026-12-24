@@ -272,7 +272,14 @@ impl HttpClient {
         Self::send(self.call(Method::POST, &["nodes", name, "role"]).body(body)).await.map(drop)
     }
 
-    /// `/v1/<segments>`, each segment encoded.
+    pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DevqError> {
+        Self::json(self.call(Method::GET, &["reload"])).await
+    }
+
+    pub async fn reload(&self) -> Result<crate::restart::ConfigChanges, DevqError> {
+        Self::json(self.call(Method::POST, &["reload"])).await
+    }
+
     fn call(&self, method: Method, segments: &[&str]) -> RequestBuilder {
         let mut url = self.base.clone();
         if let Ok(mut path) = url.path_segments_mut() {

@@ -102,6 +102,8 @@ pub struct WorkerInfo {
     pub observed_at_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclusive: Vec<String>,
     #[serde(default, skip_serializing_if = "Gpus::is_none")]
     pub gpus: Gpus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,6 +276,7 @@ impl WorkerInfo {
             && want.fits(&self.total)
             && self.gpus.total >= gpus
             && self.missing(requires).next().is_none()
+            && self.exclusive.iter().all(|e| requires.contains(e))
     }
 
     pub fn missing<'a>(&'a self, requires: &'a [String]) -> impl Iterator<Item = &'a String> {

@@ -201,6 +201,7 @@ fn worker(id: &str, hostname: &str, arch: Arch) -> WorkerInfo {
         hosts_coordinator: false,
         load: None,
         labels: Vec::new(),
+        exclusive: Vec::new(),
         gpus: Default::default(),
         host: None,
         availability_reason: None,

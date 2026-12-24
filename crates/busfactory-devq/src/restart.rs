@@ -9,6 +9,12 @@ use crate::client::HttpClient;
 
 pub const CONTAINER: &str = "devq-coordinator";
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConfigChanges {
+    pub changed: Vec<String>,
+    pub restart_needed: Vec<String>,
+}
+
 pub fn config_command(path: Option<&Path>) -> Vec<String> {
     let mut command = ["exec", CONTAINER].map(str::to_owned).to_vec();
     match path {

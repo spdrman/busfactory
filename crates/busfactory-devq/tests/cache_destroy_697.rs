@@ -256,6 +256,7 @@ async fn a_merged_pr_destroys_its_key_volumes_rows_and_audits_both_ends_697() {
         .cache_drop(&person("local", false), &merged(42))
         .await
         .unwrap();
+    assert!(done.destroying.is_empty(), "{:?}", done.destroying);
     assert_eq!(
         (done.keys, done.volumes, done.bytes),
         (vec![key42()], 1, 5000)
@@ -281,6 +282,23 @@ async fn a_merged_pr_destroys_its_key_volumes_rows_and_audits_both_ends_697() {
         "{detail}"
     );
     assert_eq!(finished[0]["subject"], key42());
+}
+
+#[tokio::test]
+async fn a_merged_drop_names_the_keys_still_destroying_while_a_node_does_not_answer_697() {
+    let (rig, engine) = destroy_rig(|_| {}).await;
+    held(&rig, &engine, "one").await;
+    engine.failing.store(true, Ordering::SeqCst);
+    let stalled = rig
+        .coordinator
+        .cache_drop(&person("local", false), &merged(42))
+        .await
+        .unwrap();
+    assert_eq!(stalled.destroying, vec![key42()]);
+    assert_eq!(rows(&rig), (1, 1));
+    engine.failing.store(false, Ordering::SeqCst);
+    rig.tick().await;
+    assert_eq!(rows(&rig), (0, 0));
 }
 
 #[tokio::test]

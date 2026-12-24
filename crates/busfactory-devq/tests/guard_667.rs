@@ -141,7 +141,7 @@ fn run_with_fake_docker(command: &str, missing: &str) -> (bool, String) {
     let docker = dir.path().join("docker");
     std::fs::write(
         &docker,
-        format!("#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in *\"{missing}\"*) exit 1;; esac\nexit 0\n", log = dir.path().join("calls").display()),
+        format!("#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in *\"{missing}\"*) exit 1;; \"service ls\"*) echo devq-registry; echo devq-guard-higara; echo devq-guard-mars;; esac\nexit 0\n", log = dir.path().join("calls").display()),
     )
     .unwrap();
     std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&docker).unwrap().permissions(), 0o755);
@@ -174,4 +174,23 @@ fn a_guard_that_runs_the_card_probe_gets_root_the_engine_socket_and_the_probe_fl
     let plain = update_command("devq-guard-mars", "", AMD64, false, None);
     assert!(!plain.contains("docker.sock") && !plain.contains("--gpu-image") && !plain.contains("--user"), "{plain}");
     assert!(busfactory_devq::guard::update_node("mars", AMD64, Some(("bad image;rm", 1))).is_err());
+}
+
+#[test]
+fn guard_update_finds_the_guard_join_made_when_given_the_swarm_hostname_667() {
+    let command = busfactory_devq::guard::update_node("MARS", AMD64, None).unwrap();
+    let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
+    assert!(ok, "{said}");
+    let update = said.lines().find(|l| l.starts_with("service update") && l.contains("--image")).unwrap_or_default();
+    assert!(update.ends_with(" devq-guard-mars"), "the update has to reach the service join made: {said}");
+    assert!(!said.contains("devq-guard-MARS"), "{said}");
+}
+
+#[test]
+fn guard_update_says_so_and_touches_nothing_when_the_node_has_no_guard_667() {
+    let command = busfactory_devq::guard::update_node("jupiter", AMD64, None).unwrap();
+    let (ok, said) = run_with_fake_docker(&command, "nothing-is-missing");
+    assert!(!ok, "{said}");
+    assert!(said.contains("devq-guard-jupiter") && said.contains("join"), "{said}");
+    assert!(!said.contains("service update"), "{said}");
 }

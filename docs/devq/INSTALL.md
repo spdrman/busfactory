@@ -82,6 +82,8 @@ To move a node's running guard onto the image without a coordinator restart or a
 busfactory --devq guard update <node>
 ```
 
+`<node>` can be the Swarm hostname (`MARS`, as `workers` and `doctor` print it) or the name the node has in `setup.toml`: the command looks for the `devq-guard-<node>` service in any letter case, and stops with a message when the node has none.
+
 For a node with a card, add `--gpu-image <image with nvidia-smi on the node> --gpu-expect <n>` and the guard also runs the card probe from GPU.md on each report. That gives the guard root and the engine socket (`/var/run/docker.sock`), which it uses through the Docker API to start the throw-away `nvidia-smi -L` container, so give it only to a node you already trust with that, and never to a guard on a manager node: the socket there is control of the whole swarm. `join` for the node again makes the guard without them, so repeat the update after a join. Run by hand, `doctor --devq` fails for an eligible node that sent no load report in the last minute, and names this command.
 ## An image
 

@@ -202,22 +202,29 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
         let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
         let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
         let command = crate::guard::update_node(node, &image, gpu).map_err(invalid)?;
+        let wanted = format!("devq-guard-{node}");
+        let service = std::process::Command::new("docker")
+            .args(["service", "ls", "--format", "{{.Name}}"])
+            .output()
+            .ok()
+            .and_then(|listed| String::from_utf8_lossy(&listed.stdout).lines().find(|name| name.eq_ignore_ascii_case(&wanted)).map(str::to_owned));
         let status = std::process::Command::new("sh")
             .args(["-c", &command])
             .status()
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("cannot run docker: {e}")))?;
-        if status.success() {
-            Ok(image)
-        } else {
-            Err(DevqError::new(ErrorCode::Internal, format!("docker service update devq-guard-{node} exited with {status}; run this on the manager, and use join once if the guard does not exist yet")))
+        match (status.success(), service) {
+            (true, Some(service)) => Ok((image, service)),
+            (true, None) => Ok((image, wanted)),
+            (false, Some(service)) => Err(DevqError::new(ErrorCode::Internal, format!("docker service update {service} exited with {status}; run this on the manager"))),
+            (false, None) => Err(DevqError::new(ErrorCode::Internal, format!("the swarm has no guard service for {node} ({wanted} in any letter case); run this on the manager, and use join once if the guard does not exist yet"))),
         }
     });
     match done {
-        Ok(image) => {
+        Ok((image, service)) => {
             if json {
-                say_json(&serde_json::json!({ "node": node, "image": image }));
+                say_json(&serde_json::json!({ "node": node, "service": service, "image": image }));
             } else {
-                say(&format!("devq-guard-{node} now runs {image}; busfactory --devq workers shows its load column once it reports"));
+                say(&format!("{service} now runs {image}; busfactory --devq workers shows its load column once it reports"));
             }
             0
         }
@@ -603,12 +610,7 @@ async fn act(
                     if json {
                         say_json(&done);
                     } else {
-                        say(&format!(
-                            "dropped {}: {} volumes, {} freed",
-                            done.keys.join(", "),
-                            done.volumes,
-                            format_bytes(done.bytes)
-                        ));
+                        say(&dropped_line(&done));
                     }
                 }
             }
@@ -708,6 +710,11 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             String::new()
         } else {
             format!("  [{}]", plain(&w.labels.join(",")))
+        };
+        let tags = if w.exclusive.is_empty() {
+            tags
+        } else {
+            format!("{tags} only {} jobs", plain(&w.exclusive.join(",")))
         };
         let gpus = if w.gpus.is_none() {
             String::new()
@@ -830,6 +837,23 @@ fn size(r: &ResourceRequest) -> String {
         "{} cpu, {}",
         r.nano_cpus as f64 / 1e9,
         format_memory(r.memory_bytes)
+    )
+}
+
+pub fn dropped_line(done: &busfactory_devq_core::api::CacheDropped) -> String {
+    if done.destroying.is_empty() {
+        return format!(
+            "dropped {}: {} volumes, {} freed",
+            done.keys.join(", "),
+            done.volumes,
+            format_bytes(done.bytes)
+        );
+    }
+    format!(
+        "destroying {}: {} volumes ({}) not removed yet because a node has not answered; it keeps trying, and busfactory --devq cache list shows the key until they are gone",
+        done.destroying.join(", "),
+        done.volumes,
+        format_bytes(done.bytes)
     )
 }
 
