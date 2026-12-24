@@ -322,7 +322,10 @@ impl Api {
         if let Some(hardware) = report.hardware {
             self.coordinator.report_hardware(node, hardware);
         }
-        Ok(bytes(Bytes::new()))
+        if let Some(top) = report.io_top {
+            self.coordinator.report_io_top(node, top);
+        }
+        ok(&serde_json::json!({ "sample_io": self.coordinator.sampling_io(node) }))
     }
 
     async fn route(&self, request: Request<Incoming>) -> Result<Reply, DevqError> {

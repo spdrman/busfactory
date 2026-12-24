@@ -64,6 +64,8 @@ pub struct LoadReport {
     pub gpu: Option<GpuProbe>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<Hardware>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub io_top: Option<crate::io_attribution::IoTop>,
 }
 
 impl NodeLoad {

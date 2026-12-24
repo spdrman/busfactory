@@ -12,15 +12,28 @@ use rig::{rig, rig_with, Rig};
 const MIN: u64 = 60_000;
 
 fn io(pct: u32) -> NodeLoad {
-    NodeLoad { cpu_pct: 1, io_pct: pct, memory_pct: 1, load1_x100: 100 }
+    NodeLoad {
+        cpu_pct: 1,
+        io_pct: pct,
+        memory_pct: 1,
+        load1_x100: 100,
+    }
 }
 
 fn top(users: Option<Vec<IoUser>>) -> IoTop {
-    IoTop { read_bytes_per_s: 1_000_000, write_bytes_per_s: 41_000_000, users }
+    IoTop {
+        read_bytes_per_s: 1_000_000,
+        write_bytes_per_s: 41_000_000,
+        users,
+    }
 }
 
 fn writer() -> Vec<IoUser> {
-    vec![IoUser { name: "system.slice/docker-ab12cd34ef56.scope".into(), read_bytes_per_s: 0, write_bytes_per_s: 40_000_000 }]
+    vec![IoUser {
+        name: "system.slice/docker-ab12cd34ef56.scope".into(),
+        read_bytes_per_s: 0,
+        write_bytes_per_s: 40_000_000,
+    }]
 }
 
 fn plateaus(rig: &Rig) -> Vec<serde_json::Value> {
@@ -75,14 +88,20 @@ async fn issue_735_the_plateau_ends_with_an_entry_that_carries_the_last_top() {
     let found = plateaus(&rig);
     assert_eq!(found.len(), 2, "{found:?}");
     assert_eq!(found[1]["state"], "ended");
-    assert_eq!(found[1]["io_top"]["users"][0]["name"], "system.slice/docker-ab12cd34ef56.scope");
+    assert_eq!(
+        found[1]["io_top"]["users"][0]["name"],
+        "system.slice/docker-ab12cd34ef56.scope"
+    );
     assert!(!rig.coordinator.sampling_io("w1"));
 }
 
 #[tokio::test]
 async fn issue_735_the_thresholds_come_from_the_pool_settings() {
     let rig = rig_with(|config, _| {
-        config.pool = DevqConfig::parse("[pool]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n").unwrap().pool;
+        config.pool =
+            DevqConfig::parse("[pool]\nio_attribution_percent = 50\nio_attribution_minutes = 1\n")
+                .unwrap()
+                .pool;
     })
     .await;
     rig.tick().await;
@@ -100,7 +119,10 @@ async fn issue_735_the_thresholds_come_from_the_pool_settings() {
 async fn issue_735_the_coordinator_asks_for_samples_only_while_a_plateau_runs() {
     let rig = rig().await;
     rig.tick().await;
-    let report = LoadReport { load: io(20), ..LoadReport::default() };
+    let report = LoadReport {
+        load: io(20),
+        ..LoadReport::default()
+    };
     assert!(!rig.client().send_report("w1", &report).await.unwrap());
     plateau_started(&rig).await;
     assert!(rig.client().send_report("w1", &report).await.unwrap());
@@ -122,7 +144,12 @@ async fn issue_735_workers_shows_the_top_users_during_a_plateau() {
     rig.coordinator.report_io_top("w1", top(Some(writer())));
     let reply = rig.coordinator.workers().await;
     let lines = worker_lines(&reply).join("\n");
-    assert!(lines.contains("io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope read 0.0 write 40.0 MB/s"), "{lines}");
+    assert!(
+        lines.contains(
+            "io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope read 0.0 write 40.0 MB/s"
+        ),
+        "{lines}"
+    );
 }
 
 #[tokio::test]
@@ -131,7 +158,10 @@ async fn issue_735_workers_says_attribution_needs_the_guards_cgroup_mount_withou
     plateau_started(&rig).await;
     rig.coordinator.report_io_top("w1", top(None));
     let lines = worker_lines(&rig.coordinator.workers().await).join("\n");
-    assert!(lines.contains("io 42.0 MB/s, attribution needs the guard's cgroup mount"), "{lines}");
+    assert!(
+        lines.contains("io 42.0 MB/s, attribution needs the guard's cgroup mount"),
+        "{lines}"
+    );
 }
 
 #[tokio::test]
@@ -147,9 +177,16 @@ async fn issue_735_a_top_that_is_a_minute_old_is_not_shown() {
 async fn issue_735_a_report_with_io_top_reaches_workers_over_http() {
     let rig = rig().await;
     plateau_started(&rig).await;
-    let report = LoadReport { load: io(20), io_top: Some(top(Some(writer()))), ..LoadReport::default() };
+    let report = LoadReport {
+        load: io(20),
+        io_top: Some(top(Some(writer()))),
+        ..LoadReport::default()
+    };
     rig.client().send_report("w1", &report).await.unwrap();
-    assert_eq!(rig.coordinator.workers().await.io_top.get("w1"), Some(&top(Some(writer()))));
+    assert_eq!(
+        rig.coordinator.workers().await.io_top.get("w1"),
+        Some(&top(Some(writer())))
+    );
 }
 
 #[tokio::test]
@@ -171,13 +208,22 @@ async fn issue_735_the_probe_samples_diskstats_and_cgroups_while_asked_and_repor
     std::fs::write(cgroup.join("cgroup.controllers"), "io\n").unwrap();
     let client = rig.client();
     let proc_root = proc.clone();
-    let running = tokio::spawn(async move { probe(&client, "w1", &proc_root, 1, false, None).await });
+    let running =
+        tokio::spawn(async move { probe(&client, "w1", &proc_root, 1, false, None).await });
     let mut written = 0u64;
     let mut found = None;
     for _ in 0..80 {
         written += 10_000_000;
-        std::fs::write(dir.path().join("proc/diskstats"), format!("8 0 sda 1 0 0 0 1 0 {} 0\n", written / 512)).unwrap();
-        std::fs::write(scope.join("io.stat"), format!("8:0 rbytes=0 wbytes={written}\n")).unwrap();
+        std::fs::write(
+            dir.path().join("proc/diskstats"),
+            format!("8 0 sda 1 0 0 0 1 0 {} 0\n", written / 512),
+        )
+        .unwrap();
+        std::fs::write(
+            scope.join("io.stat"),
+            format!("8:0 rbytes=0 wbytes={written}\n"),
+        )
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
         if let Some(top) = rig.coordinator.workers().await.io_top.get("w1") {
             found = Some(top.clone());

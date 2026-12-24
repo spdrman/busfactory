@@ -15,12 +15,21 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn snapshot(at_ms: u64, read: u64, written: u64, groups: Option<&[(&str, u64, u64)]>) -> IoSnapshot {
+fn snapshot(
+    at_ms: u64,
+    read: u64,
+    written: u64,
+    groups: Option<&[(&str, u64, u64)]>,
+) -> IoSnapshot {
     IoSnapshot {
         at_ms,
         disk_read_bytes: read,
         disk_write_bytes: written,
-        groups: groups.map(|g| g.iter().map(|(n, r, w)| ((*n).to_string(), (*r, *w))).collect()),
+        groups: groups.map(|g| {
+            g.iter()
+                .map(|(n, r, w)| ((*n).to_string(), (*r, *w)))
+                .collect()
+        }),
     }
 }
 
@@ -53,18 +62,31 @@ fn issue_735_the_snapshot_skips_partitions_loop_devices_and_devices_under_anothe
     std::fs::create_dir_all(sys.join("block/md0/holders")).unwrap();
     std::fs::create_dir_all(sys.join("block/loop0/holders")).unwrap();
     let taken = read_snapshot(5, &proc, &sys, &dir.path().join("host/cgroup")).unwrap();
-    assert_eq!((taken.disk_read_bytes, taken.disk_write_bytes), (10 * 512, 20 * 512));
+    assert_eq!(
+        (taken.disk_read_bytes, taken.disk_write_bytes),
+        (10 * 512, 20 * 512)
+    );
     assert_eq!(taken.groups, None);
 }
 
 #[test]
 fn issue_735_the_snapshot_reads_every_io_stat_under_the_cgroup_mount_by_relative_path() {
     let dir = tempfile::tempdir().unwrap();
-    let (proc, sys, cgroup) = (dir.path().join("proc"), dir.path().join("sys"), dir.path().join("host/cgroup"));
+    let (proc, sys, cgroup) = (
+        dir.path().join("proc"),
+        dir.path().join("sys"),
+        dir.path().join("host/cgroup"),
+    );
     write(&proc.join("diskstats"), "8 0 sda 1 0 100 0 1 0 200 0\n");
     write(&cgroup.join("cgroup.controllers"), "io memory\n");
-    write(&cgroup.join("system.slice/ssh.service/io.stat"), "8:0 rbytes=5 wbytes=7 rios=0 wios=0\n");
-    write(&cgroup.join("system.slice/io.stat"), "8:0 rbytes=5 wbytes=9 rios=0 wios=0\n");
+    write(
+        &cgroup.join("system.slice/ssh.service/io.stat"),
+        "8:0 rbytes=5 wbytes=7 rios=0 wios=0\n",
+    );
+    write(
+        &cgroup.join("system.slice/io.stat"),
+        "8:0 rbytes=5 wbytes=9 rios=0 wios=0\n",
+    );
     let taken = read_snapshot(5, &proc, &sys, &cgroup).unwrap();
     let groups = taken.groups.unwrap();
     assert_eq!(groups.get("system.slice/ssh.service"), Some(&(5, 7)));
@@ -76,7 +98,10 @@ fn issue_735_a_directory_that_is_not_a_cgroup_mount_gives_no_attribution() {
     let dir = tempfile::tempdir().unwrap();
     let (proc, cgroup) = (dir.path().join("proc"), dir.path().join("host/cgroup"));
     write(&proc.join("diskstats"), "8 0 sda 1 0 100 0 1 0 200 0\n");
-    write(&cgroup.join("system.slice/io.stat"), "8:0 rbytes=5 wbytes=7\n");
+    write(
+        &cgroup.join("system.slice/io.stat"),
+        "8:0 rbytes=5 wbytes=7\n",
+    );
     let taken = read_snapshot(5, &proc, &dir.path().join("sys"), &cgroup).unwrap();
     assert_eq!(taken.groups, None);
 }
@@ -84,12 +109,23 @@ fn issue_735_a_directory_that_is_not_a_cgroup_mount_gives_no_attribution() {
 #[test]
 fn issue_735_rates_are_bytes_per_second_over_the_time_between_snapshots() {
     let before = snapshot(0, 0, 0, Some(&[("a.service", 0, 0)]));
-    let after = snapshot(10_000, 50_000_000, 100_000_000, Some(&[("a.service", 0, 100_000_000)]));
+    let after = snapshot(
+        10_000,
+        50_000_000,
+        100_000_000,
+        Some(&[("a.service", 0, 100_000_000)]),
+    );
     let top = IoTop::between(&before, &after).unwrap();
-    assert_eq!((top.read_bytes_per_s, top.write_bytes_per_s), (5_000_000, 10_000_000));
+    assert_eq!(
+        (top.read_bytes_per_s, top.write_bytes_per_s),
+        (5_000_000, 10_000_000)
+    );
     let users = top.users.unwrap();
     assert_eq!(users.len(), 1);
-    assert_eq!((users[0].name.as_str(), users[0].write_bytes_per_s), ("a.service", 10_000_000));
+    assert_eq!(
+        (users[0].name.as_str(), users[0].write_bytes_per_s),
+        ("a.service", 10_000_000)
+    );
 }
 
 #[test]
@@ -106,7 +142,13 @@ fn issue_735_only_the_top_three_users_are_named_busiest_first() {
         1000,
         0,
         0,
-        Some(&[("a", 0, 10), ("b", 0, 50), ("c", 30, 0), ("d", 0, 20), ("e", 0, 0)]),
+        Some(&[
+            ("a", 0, 10),
+            ("b", 0, 50),
+            ("c", 30, 0),
+            ("d", 0, 20),
+            ("e", 0, 0),
+        ]),
     );
     let users = IoTop::between(&before, &after).unwrap().users.unwrap();
     let said: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
@@ -115,12 +157,23 @@ fn issue_735_only_the_top_three_users_are_named_busiest_first() {
 
 #[test]
 fn issue_735_a_parent_cgroup_is_left_out_when_a_child_under_it_moved_the_bytes() {
-    let before = snapshot(0, 0, 0, Some(&[("system.slice", 0, 0), ("system.slice/docker-x.scope", 0, 0)]));
+    let before = snapshot(
+        0,
+        0,
+        0,
+        Some(&[
+            ("system.slice", 0, 0),
+            ("system.slice/docker-x.scope", 0, 0),
+        ]),
+    );
     let after = snapshot(
         1000,
         0,
         0,
-        Some(&[("system.slice", 0, 900), ("system.slice/docker-x.scope", 0, 800)]),
+        Some(&[
+            ("system.slice", 0, 900),
+            ("system.slice/docker-x.scope", 0, 800),
+        ]),
     );
     let users = IoTop::between(&before, &after).unwrap().users.unwrap();
     let said: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
@@ -139,24 +192,44 @@ fn issue_735_a_cgroup_that_appeared_between_snapshots_counts_from_zero() {
 fn issue_735_a_container_id_is_shortened_to_twelve_characters() {
     let id = "0123456789abcdef".repeat(4);
     let before = snapshot(0, 0, 0, Some(&[]));
-    let after = snapshot(1000, 0, 0, Some(&[(format!("system.slice/docker-{id}.scope").as_str(), 0, 1)]));
+    let after = snapshot(
+        1000,
+        0,
+        0,
+        Some(&[(format!("system.slice/docker-{id}.scope").as_str(), 0, 1)]),
+    );
     let users = IoTop::between(&before, &after).unwrap().users.unwrap();
     assert_eq!(users[0].name, "system.slice/docker-0123456789ab.scope");
 }
 
 #[test]
 fn issue_735_without_the_cgroup_mount_the_line_says_what_is_missing() {
-    let top = IoTop::between(&snapshot(0, 0, 0, None), &snapshot(1000, 30_000_000, 12_000_000, None)).unwrap();
+    let top = IoTop::between(
+        &snapshot(0, 0, 0, None),
+        &snapshot(1000, 30_000_000, 12_000_000, None),
+    )
+    .unwrap();
     assert_eq!(top.users, None);
-    assert_eq!(top.describe(), "io 42.0 MB/s, attribution needs the guard's cgroup mount");
+    assert_eq!(
+        top.describe(),
+        "io 42.0 MB/s, attribution needs the guard's cgroup mount"
+    );
 }
 
 #[test]
 fn issue_735_with_the_mount_the_line_names_each_user_with_its_rates() {
     let before = snapshot(0, 0, 0, Some(&[("a.service", 0, 0)]));
-    let after = snapshot(1000, 0, 41_000_000, Some(&[("a.service", 1_000_000, 40_000_000)]));
+    let after = snapshot(
+        1000,
+        0,
+        41_000_000,
+        Some(&[("a.service", 1_000_000, 40_000_000)]),
+    );
     let said = IoTop::between(&before, &after).unwrap().describe();
-    assert_eq!(said, "io 41.0 MB/s, top: a.service read 1.0 write 40.0 MB/s");
+    assert_eq!(
+        said,
+        "io 41.0 MB/s, top: a.service read 1.0 write 40.0 MB/s"
+    );
 }
 
 #[test]
@@ -165,7 +238,10 @@ fn issue_735_a_plateau_starts_only_after_the_pressure_stayed_over_the_percent_fo
     assert_eq!(plateau.observe(0, 20, 15, 5), None);
     assert_eq!(plateau.observe(4 * MIN, 20, 15, 5), None);
     assert!(!plateau.active());
-    assert_eq!(plateau.observe(5 * MIN, 20, 15, 5), Some(PlateauChange::Started { above_since_ms: 0 }));
+    assert_eq!(
+        plateau.observe(5 * MIN, 20, 15, 5),
+        Some(PlateauChange::Started { above_since_ms: 0 })
+    );
     assert!(plateau.active());
     assert_eq!(plateau.observe(6 * MIN, 20, 15, 5), None);
 }
@@ -185,11 +261,17 @@ fn issue_735_a_dip_before_the_minutes_are_up_restarts_the_count() {
     plateau.observe(3 * MIN, 5, 15, 5);
     assert_eq!(plateau.observe(5 * MIN, 20, 15, 5), None);
     assert_eq!(plateau.observe(9 * MIN, 20, 15, 5), None);
-    assert_eq!(plateau.observe(10 * MIN, 20, 15, 5), Some(PlateauChange::Started { above_since_ms: 5 * MIN }));
+    assert_eq!(
+        plateau.observe(10 * MIN, 20, 15, 5),
+        Some(PlateauChange::Started {
+            above_since_ms: 5 * MIN
+        })
+    );
 }
 
 #[test]
-fn issue_735_a_plateau_ends_after_the_pressure_stayed_under_for_the_minutes_and_says_when_it_dropped() {
+fn issue_735_a_plateau_ends_after_the_pressure_stayed_under_for_the_minutes_and_says_when_it_dropped(
+) {
     let mut plateau = Plateau::default();
     plateau.observe(0, 20, 15, 5);
     plateau.observe(5 * MIN, 20, 15, 5);
@@ -197,7 +279,10 @@ fn issue_735_a_plateau_ends_after_the_pressure_stayed_under_for_the_minutes_and_
     assert!(plateau.active());
     assert_eq!(
         plateau.observe(45 * MIN, 3, 15, 5),
-        Some(PlateauChange::Ended { started_ms: 5 * MIN, ended_ms: 40 * MIN })
+        Some(PlateauChange::Ended {
+            started_ms: 5 * MIN,
+            ended_ms: 40 * MIN
+        })
     );
     assert!(!plateau.active());
 }
@@ -216,9 +301,18 @@ fn issue_735_a_short_dip_inside_a_plateau_does_not_end_it() {
 #[test]
 fn issue_735_the_pool_defaults_are_fifteen_percent_for_five_minutes() {
     let pool = DevqConfig::default().pool;
-    assert_eq!((pool.io_attribution_percent, pool.io_attribution_minutes), (15, 5));
-    let set = DevqConfig::parse("[pool]\nio_attribution_percent = 25\nio_attribution_minutes = 10\n").unwrap().pool;
-    assert_eq!((set.io_attribution_percent, set.io_attribution_minutes), (25, 10));
+    assert_eq!(
+        (pool.io_attribution_percent, pool.io_attribution_minutes),
+        (15, 5)
+    );
+    let set =
+        DevqConfig::parse("[pool]\nio_attribution_percent = 25\nio_attribution_minutes = 10\n")
+            .unwrap()
+            .pool;
+    assert_eq!(
+        (set.io_attribution_percent, set.io_attribution_minutes),
+        (25, 10)
+    );
 }
 
 #[test]
@@ -235,12 +329,17 @@ fn issue_735_a_percent_outside_1_to_100_and_zero_minutes_are_refused() {
 
 #[test]
 fn issue_735_the_load_report_carries_io_top_and_an_old_report_still_parses() {
-    let old: LoadReport = serde_json::from_str(r#"{"cpu_pct":1,"io_pct":2,"memory_pct":3,"load1_x100":4}"#).unwrap();
+    let old: LoadReport =
+        serde_json::from_str(r#"{"cpu_pct":1,"io_pct":2,"memory_pct":3,"load1_x100":4}"#).unwrap();
     assert_eq!(old.io_top, None);
     assert!(!serde_json::to_string(&old).unwrap().contains("io_top"));
     let report = LoadReport {
         load: NodeLoad::default(),
-        io_top: Some(IoTop { read_bytes_per_s: 1, write_bytes_per_s: 2, users: None }),
+        io_top: Some(IoTop {
+            read_bytes_per_s: 1,
+            write_bytes_per_s: 2,
+            users: None,
+        }),
         ..LoadReport::default()
     };
     let again: LoadReport = serde_json::from_str(&serde_json::to_string(&report).unwrap()).unwrap();

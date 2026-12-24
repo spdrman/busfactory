@@ -102,6 +102,7 @@ pub struct Coordinator {
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     hardware: Mutex<HashMap<String, Hardware>>,
+    io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
@@ -431,6 +432,7 @@ impl Coordinator {
             pulls: Mutex::default(),
             loads: Mutex::default(),
             hardware: Mutex::default(),
+            io_watch: Mutex::default(),
             readers,
             janitor: Mutex::default(),
             config_path: Mutex::default(),
@@ -1879,7 +1881,20 @@ impl Coordinator {
     }
 
     pub fn report_load(&self, node: &str, load: NodeLoad) {
-        lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
+        let now = self.clock.now_ms();
+        lock(&self.loads).insert(node.to_string(), (load, now));
+        let change = lock(&self.io_watch).observe(node, now, load.io_pct, &self.config().pool);
+        if let Some(detail) = change {
+            self.audit("coordinator", "io_plateau", node, detail);
+        }
+    }
+
+    pub fn report_io_top(&self, node: &str, top: busfactory_devq_core::io_attribution::IoTop) {
+        lock(&self.io_watch).record(node, self.clock.now_ms(), top);
+    }
+
+    pub fn sampling_io(&self, node: &str) -> bool {
+        lock(&self.io_watch).sampling(node)
     }
 
     pub fn report_hardware(&self, node: &str, hardware: Hardware) {
@@ -2069,7 +2084,9 @@ impl Coordinator {
         };
         let seen = workers.clone();
         let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
+        let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &workers);
         WorkersResponse {
+            io_top,
             workers,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
