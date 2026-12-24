@@ -238,13 +238,14 @@ fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: O
             let service = guards.map(|names| {
                 names
                     .iter()
-                    .find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(host)))
+                    .find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(host) || w.host.as_deref().is_some_and(|label| node.eq_ignore_ascii_case(label))))
             });
             let image = format!("(when setup.toml beside the config lists no guard_images entry for {arch}, first build and push one with tools/devq-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch}, or pass that digest as --image)");
+            let named = w.host.as_deref().unwrap_or(host);
             let fix = match service {
                 Some(Some(node)) => format!("the operator runs busfactory --devq guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column"),
                 Some(None) => format!("{host} has no devq-guard service, so there is no guard to update: the operator creates devq-guard-{host} {on} with the devq-setup join step for {host} and a guard image for {arch} under [guard_images] in setup.toml (tools/devq-guard-image.sh --push {arch} <registry> builds one), or with docker service create as docs/devq/INSTALL.md shows"),
-                None => format!("the operator runs busfactory --devq guard update {host} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
+                None => format!("the operator runs busfactory --devq guard update {named} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
             };
             with_fix(
                 check(
@@ -1868,11 +1869,13 @@ mod tests {
     fn a_silent_arm64_node_s_fix_names_the_script_that_builds_its_guard_image_722() {
         let mut colima = silent("colima");
         colima.platform.arch = busfactory_devq_core::Arch::Arm64;
+        colima.host = Some("mercury".into());
         let guards = ["devq-guard-mercury".to_owned()];
         for checks in [load_report_checks(&[colima.clone(), manager()], &[], None), load_report_checks(&[colima, manager()], &[], Some(&guards))] {
             assert_eq!(checks.len(), 1);
             assert!(checks[0].fix.contains("tools/devq-guard-image.sh --push arm64 <registry>"), "{}", checks[0].fix);
             assert!(checks[0].fix.contains("[guard_images] arm64"), "{}", checks[0].fix);
+            assert!(checks[0].fix.contains("busfactory --devq guard update mercury"), "{}", checks[0].fix);
         }
     }
 
