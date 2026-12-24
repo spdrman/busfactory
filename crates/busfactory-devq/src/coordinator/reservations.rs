@@ -48,9 +48,13 @@ impl Coordinator {
             };
             let run_ms = started.map_or(0, |s| u64::try_from(finished - s).unwrap_or(0));
             samples.push(ReservationSample {
+                key: request.similarity_key(),
                 profile: request.profile.clone(),
                 image: request.image.clone(),
-                command: request.argv.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
+                command: request.class.as_ref().map_or_else(
+                    || request.argv.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
+                    |class| format!("class {class}"),
+                ),
                 reserved_memory_bytes: request.reservation().memory_bytes,
                 peak_anon_bytes: report["peak_anon_bytes"].as_u64(),
                 cpu_millicores: report["cpu_usec"]

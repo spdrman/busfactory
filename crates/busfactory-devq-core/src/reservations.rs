@@ -10,6 +10,7 @@ pub const MAX_DAYS: u32 = 90;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ReservationSample {
+    pub key: String,
     pub profile: Option<String>,
     pub image: String,
     pub command: String,
@@ -59,8 +60,35 @@ fn distribution(mut values: Vec<u64>) -> Option<Distribution> {
 }
 
 pub fn summarize(samples: &[ReservationSample]) -> Vec<ClassReservation> {
-    let _ = samples;
-    Vec::new()
+    let mut groups: Vec<Vec<&ReservationSample>> = Vec::new();
+    for sample in samples {
+        match groups.iter_mut().find(|g| g[0].key == sample.key) {
+            Some(group) => group.push(sample),
+            None => groups.push(vec![sample]),
+        }
+    }
+    let mut classes: Vec<ClassReservation> = groups
+        .iter()
+        .map(|group| {
+            let peaks: Vec<u64> = group.iter().filter_map(|s| s.peak_anon_bytes).collect();
+            let cpu: Vec<u64> = group.iter().filter_map(|s| s.cpu_millicores).collect();
+            let peak_anon_bytes = distribution(peaks.clone());
+            ClassReservation {
+                profile: group[0].profile.clone(),
+                image: group[0].image.clone(),
+                command: group[0].command.clone(),
+                n: u32::try_from(group.len()).unwrap_or(u32::MAX),
+                reserved_memory_bytes: group[0].reserved_memory_bytes,
+                suggested_reserve_memory_bytes: peak_anon_bytes
+                    .filter(|_| peaks.len() >= MIN_SAMPLES)
+                    .map(|d| (d.p95 as f64 * SUGGEST_MARGIN).ceil() as u64),
+                peak_anon_bytes,
+                cpu_millicores: distribution(cpu),
+            }
+        })
+        .collect();
+    classes.sort_by(|a, b| b.n.cmp(&a.n));
+    classes
 }
 
 impl ReservationReport {

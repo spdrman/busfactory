@@ -481,7 +481,7 @@ async fn act(
                 }
             }
         }
-        Action::Tune { days, .. } => {
+        Action::Tune { days, reservations: true } => {
             let report = client.reservations(days).await?;
             if json {
                 say_json(&report);

@@ -6,6 +6,7 @@ const MIB: u64 = 1 << 20;
 
 fn sample(profile: Option<&str>, command: &str, reserved: u64, anon: Option<u64>, cpu: Option<u64>) -> ReservationSample {
     ReservationSample {
+        key: format!("{profile:?}|{command}"),
         profile: profile.map(Into::into),
         image: "rust".into(),
         command: command.into(),
@@ -78,6 +79,7 @@ fn profile_image_and_command_make_separate_classes_740() {
     ];
     let mut other_image = sample(Some("build"), "cargo test", 4096 * MIB, Some(MIB), None);
     other_image.image = "node".into();
+    other_image.key = "node".into();
     samples.push(other_image);
     let classes = summarize(&samples);
     assert_eq!(classes.len(), 4, "{classes:?}");
