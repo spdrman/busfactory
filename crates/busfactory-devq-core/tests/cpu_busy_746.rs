@@ -33,6 +33,12 @@ fn counters_that_went_backwards_give_no_figure() {
 }
 
 #[test]
+fn an_iowait_counter_that_drops_on_a_full_machine_still_gives_a_figure() {
+    let full = "cpu  1900 0 600 8000 495 0 0 0 0 0\n";
+    assert_eq!(NodeLoad::busy_between(BEFORE, full), Some(100));
+}
+
+#[test]
 fn an_old_report_without_the_busy_figure_still_parses() {
     let old: NodeLoad =
         serde_json::from_str(r#"{"cpu_pct":92,"io_pct":0,"memory_pct":0,"load1_x100":700}"#).unwrap();

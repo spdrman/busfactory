@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::Write;
 use std::path::Path;
@@ -59,6 +60,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("label-drift", "a guard runs on a node that has lost its devq label", "busfactory --devq node add <node> puts the label back (doctor --fix label-drift does this only for a node the roster has in), busfactory --devq node maintain <node> keeps the node out on purpose"),
     ("control-eligible", "the coordinator's own node takes jobs", "busfactory --devq node role <node> control keeps jobs off the node that runs the coordinator, busfactory --devq node role <node> worker (with server.reserve) lets it take jobs, which is also how to undo doctor --fix control-eligible, except that the fix sets a node the roster has in to out, so after the worker role run busfactory --devq node add <node>"),
     ("no-load-report", "a guard does not report load, so placement is blind", "the operator runs busfactory --devq guard update <node> on the manager, because it needs the docker CLI there and the coordinator's container has none, then watches busfactory --devq workers for the load column; a node with no devq-guard service gets one first, from the devq-setup join step or with docker service create as docs/devq/INSTALL.md shows"),
+    ("io-attribution", "io pressure stays high and nobody can say who writes, because the guard has no cgroup mount", "the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly devq-guard-<node> on the manager (the mount is read-only and the probe only reads io.stat), then busfactory --devq workers during the next plateau names the top users"),
     ("automatic-retries", "jobs retry again and again, or the retry brake holds them", "busfactory --devq workers and busfactory --devq list to see which node or image is failing jobs; limits.max_auto_retries_per_hour is the brake holding retries back"),
     ("restart-unexplained", "the coordinator restarted and nobody knows why", "busfactory --devq audit --since 1h to see what started and stopped the coordinator, restart with busfactory --devq restart --reason \"<why>\", and apply config changes with busfactory --devq reload instead of restarting"),
     ("roster-config-diff", "the roster and pool.expected_workers disagree", "busfactory doctor --devq --fix roster-config-diff=<node> runs busfactory --devq node add <node> through the coordinator for a Swarm node the roster does not know yet; for any other difference make [pool] expected_workers in the coordinator's config match the roster and run busfactory --devq reload (doctor never changes a node the roster has out or in maintenance)"),
@@ -257,6 +259,21 @@ fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: O
                 ),
                 fix,
             )
+        })
+        .collect()
+}
+
+fn io_attribution_checks(workers: &[WorkerInfo], io_top: &BTreeMap<String, busfactory_devq_core::io_attribution::IoTop>) -> Vec<Check> {
+    workers
+        .iter()
+        .filter_map(|w| {
+            let top = io_top.get(&w.id).filter(|top| top.users.is_none())?;
+            let host = &w.hostname;
+            let guard = crate::guard::names_of(w, workers).last().copied().unwrap_or(host);
+            Some(with_fix(
+                check("io attribution", Verdict::Warn, format!("{host}: {}", top.describe())),
+                format!("the operator runs docker service update --detach --mount-add type=bind,src=/sys/fs/cgroup,dst=/host/cgroup,readonly devq-guard-{guard} on the manager, then busfactory --devq workers during the next plateau names the top users"),
+            ))
         })
         .collect()
 }
@@ -910,6 +927,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
+    let mut io_top = BTreeMap::new();
     match (explained, seen) {
         (Some(Ok(found)), _) => {
             for (worker, why) in found {
@@ -929,6 +947,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                 checks.push(check("gone nodes", Verdict::Warn, gone.join("; ")));
             }
             every_worker = reply.workers.clone();
+            io_top = reply.io_top.clone();
             seen_workers.extend(reply.workers.iter().cloned());
             (nodes, takers) = from_coordinator(reply.workers);
         }
@@ -940,6 +959,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
     checks.extend(load_report_checks(&every_worker, &reported, local.is_ok().then_some(guard_names.as_slice())));
+    checks.extend(io_attribution_checks(&every_worker, &io_top));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -1573,6 +1593,7 @@ mod tests {
                 freed_bytes: None,
                 leftover_note: None,
                 cache_start: None,
+            reserved_memory_bytes: None,
             },
             request,
             principal: "alice".into(),

@@ -137,6 +137,8 @@ pub struct Pool {
     pub placement_cpu_weight: f64,
     pub unreported_max_jobs: Option<u32>,
     pub arch_share: BTreeMap<Arch, f64>,
+    pub io_attribution_percent: u32,
+    pub io_attribution_minutes: u64,
 }
 
 impl Pool {
@@ -184,6 +186,8 @@ impl Default for Pool {
             placement_cpu_weight: 0.5,
             unreported_max_jobs: None,
             arch_share: BTreeMap::new(),
+            io_attribution_percent: 15,
+            io_attribution_minutes: 5,
         }
     }
 }
@@ -851,6 +855,11 @@ impl DevqConfig {
                 "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
             ));
         }
+        if !(1..=100).contains(&self.pool.io_attribution_percent) || self.pool.io_attribution_minutes == 0 {
+            return Err(invalid(
+                "pool.io_attribution_percent must be 1 to 100 and pool.io_attribution_minutes at least 1".into(),
+            ));
+        }
         let cap = self.cap()?;
         for (name, node) in &self.nodes {
             if let Some(disk) = &node.disk {
@@ -1223,8 +1232,8 @@ impl DevqConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
-            class: spec.class,
             alternatives: Vec::new(),
+            class: spec.class,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())

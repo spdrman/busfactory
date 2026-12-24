@@ -34,7 +34,9 @@ impl Tally {
             .map_err(internal)?;
         for text in requests {
             if let Ok(request) = serde_json::from_str::<JobRequest>(&text.map_err(internal)?) {
-                tally.note(request.platform.arch);
+                if !request.alternatives.is_empty() {
+                    tally.note(request.platform.arch);
+                }
             }
         }
         Ok(tally)

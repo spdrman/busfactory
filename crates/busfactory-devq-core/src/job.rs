@@ -83,6 +83,8 @@ pub struct AttemptStatus {
     pub leftover_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_start: Option<crate::report::KeepStart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_memory_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

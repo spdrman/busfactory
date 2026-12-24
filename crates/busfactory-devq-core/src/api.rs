@@ -15,6 +15,7 @@
 //! | `GET /v1/jobs/{id}/artifacts` | | [`ArtifactList`] |
 //! | `GET /v1/jobs/{id}/artifacts/{artifact}` | | the bytes |
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
+//! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
 
 use std::collections::BTreeMap;
 
@@ -298,6 +299,8 @@ pub struct WorkersResponse {
     pub reapable: Vec<Reapable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<PoolLimits>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

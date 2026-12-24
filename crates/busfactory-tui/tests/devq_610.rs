@@ -60,6 +60,7 @@ fn job(
             freed_bytes: None,
             leftover_note: None,
             cache_start: None,
+            reserved_memory_bytes: None,
         },
         request,
         principal: "local".into(),
@@ -161,6 +162,7 @@ fn pool(argv: &[&str]) -> Pool {
             sweeps: Vec::new(),
             reapable: Vec::new(),
             limits: None,
+            io_top: Default::default(),
         },
         observed_at_ms: T0,
     }

@@ -989,7 +989,16 @@ impl SwarmBackend {
         let nodes = docker.list_nodes(None).await.map_err(unavailable("list nodes"))?;
         let node = nodes
             .into_iter()
-            .find(|n| n.description.as_ref().and_then(|d| d.hostname.as_deref()) == Some(hostname))
+            .filter(|n| {
+                n.description
+                    .as_ref()
+                    .and_then(|d| d.hostname.as_deref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(hostname))
+            })
+            .max_by_key(|n| {
+                let ready = n.status.as_ref().and_then(|s| s.state) == Some(NodeState::READY);
+                (ready, n.created_at.clone())
+            })
             .ok_or_else(|| BackendError::new(BackendErrorKind::Rejected, format!("no node named {hostname}")))?;
         let id = node.id.unwrap_or_default();
         let version = node.version.and_then(|v| v.index).unwrap_or_default();
