@@ -1718,6 +1718,22 @@ mod tests {
     }
 
     #[test]
+    fn a_long_cache_chain_makes_the_queue_check_warn_741() {
+        let mut queue = queue_with(None, None);
+        queue.cache_chains = vec![busfactory_devq_core::api::CacheChain {
+            principal: "local".into(),
+            cache_key: "pr-7".into(),
+            platform: busfactory_devq_core::Platform::default(),
+            waiting: 3,
+            oldest_wait_ms: 60_000,
+        }];
+        let found = queue_checks(&queue);
+        let check = found.iter().find(|c| c.id == "queue").expect("queue");
+        assert!(check.verdict == Verdict::Warn, "{}", check.detail);
+        assert!(check.detail.contains("pr-7"), "{}", check.detail);
+    }
+
+    #[test]
     fn a_stop_the_node_never_confirmed_is_its_own_check_and_not_a_stuck_job_674() {
         let now = 10_000_000;
         let mut unconfirmed = job(JobState::CancelRequested, now - 3_600_000);
