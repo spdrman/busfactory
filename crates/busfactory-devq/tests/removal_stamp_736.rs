@@ -146,3 +146,45 @@ async fn issue_736_a_failed_job_keeps_its_own_reason_through_a_stuck_removal() {
     rig.pass_after(61_000).await;
     assert_eq!(rig.reason(job), own);
 }
+
+#[tokio::test]
+async fn issue_736_a_removal_that_goes_on_the_second_try_is_never_counted_as_stuck() {
+    let rig = rig();
+    let (_, service) = rig.finish_with_a_stuck_removal(0).await;
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+    rig.backend.unstick_removal(&service);
+    rig.pass_after(2_000).await;
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_still_pending_inside_the_grace_is_not_counted() {
+    let rig = rig();
+    rig.finish_with_a_stuck_removal(0).await;
+    for _ in 0..4 {
+        rig.pass_after(STOP_GRACE_MS / 5).await;
+        assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+    }
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_past_the_grace_counts_once_however_many_passes_look_at_it() {
+    let rig = rig();
+    rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    for _ in 0..5 {
+        rig.pass_after(1_000).await;
+        assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 1);
+    }
+}
+
+#[tokio::test]
+async fn issue_736_a_counted_removal_drops_out_when_it_goes_through() {
+    let rig = rig();
+    let (_, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 1);
+    rig.backend.unstick_removal(&service);
+    rig.pass_after(61_000).await;
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+}

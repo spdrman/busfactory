@@ -116,7 +116,7 @@ pub struct Coordinator {
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
-    removal_failures: AtomicU64,
+    unremoved: Mutex<HashMap<String, u64>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -185,7 +185,6 @@ struct Move {
 }
 
 struct Hold {
-    since_ms: u64,
     next_ms: u64,
     step_ms: u64,
     error: BackendError,
@@ -441,7 +440,7 @@ impl Coordinator {
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
-            removal_failures: AtomicU64::new(0),
+            unremoved: Mutex::new(HashMap::new()),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
@@ -1874,7 +1873,10 @@ impl Coordinator {
             PoolStatus::default()
         });
         status.observed_at_ms = now;
-        status.stuck_removals = self.removal_failures.load(Ordering::Relaxed);
+        status.stuck_removals = lock(&self.unremoved)
+            .values()
+            .filter(|since| removal::is_stuck(**since, now))
+            .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         status.workers = reply.workers.iter().map(pool::worker_use).collect();
         status
@@ -2367,7 +2369,6 @@ impl Coordinator {
             match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
-                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
                     if self.news(&name, &e.message) {
                         tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
                     }
@@ -2763,18 +2764,18 @@ impl Coordinator {
         match self.backend.remove(name).await {
             Ok(()) => {
                 lock(&self.holding).remove(name);
+                lock(&self.unremoved).remove(name);
                 Ok(())
             }
             Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
                     .get(name)
                     .map_or(1_000, |h| h.step_ms.saturating_mul(2).min(60_000));
-                let since_ms = holding.get(name).map_or(now, |h| h.since_ms);
                 holding.insert(
                     name.to_string(),
                     Hold {
-                        since_ms,
                         next_ms: now.saturating_add(step_ms),
                         step_ms,
                         error: e.clone(),
@@ -2782,20 +2783,25 @@ impl Coordinator {
                 );
                 Err(e)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e.kind != BackendErrorKind::NotOwned {
+                    lock(&self.unremoved).entry(name.to_string()).or_insert(now);
+                }
+                Err(e)
+            }
         }
     }
 
     fn removal_stuck(&self, name: &str) -> bool {
         let now = self.clock.now_ms();
-        lock(&self.holding)
+        lock(&self.unremoved)
             .get(name)
-            .is_some_and(|h| removal::is_stuck(h.since_ms, now))
+            .is_some_and(|since| removal::is_stuck(*since, now))
     }
 
     fn removal_pending(&self, name: &str) -> bool {
-        let held = lock(&self.holding).contains_key(name);
-        held && !self.removal_stuck(name)
+        let failing = lock(&self.unremoved).contains_key(name);
+        failing && !self.removal_stuck(name)
     }
 
     fn stamp_leftover(
@@ -3285,7 +3291,6 @@ impl Coordinator {
                         }
                     }
                     Err(e) => {
-                        self.removal_failures.fetch_add(1, Ordering::Relaxed);
                         if self.removal_stuck(&seen.name) {
                             if let Some(worker) = &record.job.attempt.worker_id {
                                 self.stamp_leftover(job, attempt, &seen.name, worker)?;
