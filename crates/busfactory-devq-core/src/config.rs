@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
+use crate::client::DevqClient;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, Alternative, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
@@ -462,6 +463,16 @@ pub struct Profile {
     pub retries: u32,
     #[serde(default)]
     pub cache_key: Option<String>,
+    #[serde(default)]
+    pub platform: Option<ProfilePlatform>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfilePlatform {
+    Amd64,
+    Arm64,
+    Any,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1019,6 +1030,7 @@ impl DevqConfig {
                 gpus: 0,
                 retries: 0,
                 cache_key: None,
+                platform: None,
             })
             .ok_or_else(|| {
                 let mut names: Vec<&str> = STARTER_PROFILES.iter().map(|p| p.0).collect();
@@ -1157,8 +1169,15 @@ impl DevqConfig {
             .image
             .or_else(|| profile.as_ref().and_then(|p| p.image.clone()))
             .unwrap_or_else(|| DEFAULT_IMAGE.into());
+        let flagged = spec.platform.is_some();
+        let from_profile = profile.as_ref().and_then(|p| p.platform);
         let platform = spec
             .platform
+            .or(match from_profile {
+                Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
+                Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
+                _ => None,
+            })
             .or_else(|| self.images.get(&image).map(|i| i.platform))
             .unwrap_or_default();
         let request = JobRequest {
@@ -1223,11 +1242,34 @@ impl DevqConfig {
                 .transpose()?,
         };
         request.check()?;
+        let portable =
+            from_profile == Some(ProfilePlatform::Any) && !flagged && request.gpus == 0;
+        if portable {
+            return self.with_alternatives(request);
+        }
         Ok(request)
     }
 
+    pub async fn with_pool_images(&self, profile: Option<&str>, any: bool, client: &dyn DevqClient) -> Self {
+        let mut config = self.clone();
+        let portable = any
+            || profile
+                .and_then(|name| self.profile(name).ok())
+                .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
+        if portable {
+            if let Ok(pool) = client.images().await {
+                config.images = pool.images;
+            }
+        }
+        config
+    }
+
     pub fn any_arch(&self, spec: JobSpec) -> Result<JobRequest, DevqError> {
-        let mut request = self.request(spec)?;
+        let request = self.request(spec)?;
+        self.with_alternatives(request)
+    }
+
+    fn with_alternatives(&self, mut request: JobRequest) -> Result<JobRequest, DevqError> {
         let family = request.image.clone();
         let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {

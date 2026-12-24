@@ -1388,10 +1388,11 @@ async fn send(
         agent: job.agent,
         ..JobSpec::default()
     };
+    let known = config.with_pool_images(spec.profile.as_deref(), any, client).await;
     let mut request = if any {
-        config.any_arch(spec)?
+        known.any_arch(spec)?
     } else {
-        config.request(spec)?
+        known.request(spec)?
     };
     if let Ok(pool) = client.images().await {
         let wanted = std::iter::once(&request.image)

@@ -272,11 +272,19 @@ What I did on 2026-12-23 to move the live pool to a new build, in this order:
 
 Rolling back is the same in reverse: stop the new container and rename it, put the journal files, config, tokens and old binary back from the backup, rename the old container back and start it.
 
+### Before the first portable job
+
+A job with `--platform any`, or on a profile with `platform = "any"`, needs every part of the pool on a build that knows it, so the order matters:
+
+1. The coordinator. An older one refuses such a job, and the client says so.
+2. Every client: the binary on each machine, plus a restart of each `busfactory mcp --devq` and open devq screen, since those keep running the old build. An older client can't read a `status` or `list` that holds one portable job, so one such job breaks those commands for everybody who still has the old build.
+3. Only then `--platform any`, or `platform = "any"` in a profile. An older build, coordinator or client, refuses to load a config file with that key.
+
 ## arm64 workers and a node only benchmarks use
 
 On 2026-12-24 the live pool got two arm64 workers: the MacBook's Docker Desktop VM (`docker-desktop`, labelled `devq.host=macbook`) and Mercury's Colima VM (`colima`, `devq.host=mercury`). This is what I did and what to watch for.
 
-* Build arm64 images on an arm64 machine. I built `devq-rust-arm64` and `devq-pw-arm64` from the usual Dockerfiles with `--platform linux/arm64` and a `BASE` (and `RUST`) that was already on the machine, and the guard with `tools/devq-guard-image.sh --push arm64 <registry>` on Mercury. Approve each one by digest with `platform = { arch = "arm64" }`. A job gets there with `--platform arm64` or an arm64 image alias, never by default, unless it runs with `--platform any` and the pool sets `pool.arch_share = { arm64 = 0.25 }`, which steers about that share of such jobs to arm64 (see RUNBOOK.md, "How the queue behaves").
+* Build arm64 images on an arm64 machine. I built `devq-rust-arm64` and `devq-pw-arm64` from the usual Dockerfiles with `--platform linux/arm64` and a `BASE` (and `RUST`) that was already on the machine, and the guard with `tools/devq-guard-image.sh --push arm64 <registry>` on Mercury. Approve each one by digest with `platform = { arch = "arm64" }`. A job gets there with `--platform arm64` or an arm64 image alias, never by default, unless it is portable (`--platform any` or a profile with `platform = "any"`): then the coordinator picks the arch, and `pool.arch_share = { arm64 = 0.25 }` steers about that share of such jobs to arm64 (see RUNBOOK.md, "How the queue behaves").
 * Mercury is for benchmarks only. `[nodes.colima] labels = ["bench"]` says it carries the label and `exclusive = ["bench"]` says it takes only jobs that require it, so a job without `--require bench` never lands there, whatever its platform. An exclusive label has to be one of the node's `labels`. A coordinator older than this refuses the key, so deploy the build first and add the key after. `workers` then shows `[bench] only bench jobs`.
 * The node stays paused outside a benchmark turn. The benchmark queue (`bench-queue.sh` here) pauses it for the length of every turn, and `bench-queue.sh devq <job> -- <run args>` sets it active for its own turn, runs `busfactory --devq run --require bench` and pauses it again. Its CPU and memory default to the whole VM (`BENCH_DEVQ_CPU`, `BENCH_DEVQ_MEMORY`).
 * Colima's guard is `devq-guard-mercury` with no reservation: the queue ignores containers with that name, and a reservation would keep an 8 CPU benchmark from fitting. Created while the node is paused, its task waits as Pending until the next turn, and `busfactory --devq guard update mercury` returns at once instead of waiting for it. The MacBook's guard is `devq-guard-macbook` and holds back 2 CPUs and 8 GiB for the other docker work on that machine.
