@@ -6,7 +6,7 @@ use busfactory_devq_core::api::REPORT_FIELDS;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
-use busfactory_devq_core::{JobRequest, ResourceRequest};
+use busfactory_devq_core::{Arch, JobRequest, Platform, ResourceRequest};
 use serde_json::json;
 
 const GIB: u64 = 1 << 30;
@@ -23,14 +23,16 @@ fn pool() -> Pool {
     backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 16 * GIB });
     let mut config = DevqConfig::default();
     config.server.state_dir = dir.path().join("state");
-    config.images.insert(
-        "rust".into(),
-        Image {
-            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
-            platform: Default::default(),
-            toolchains: Vec::new(),
-        },
-    );
+    for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
+        config.images.insert(
+            alias.into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Platform { arch },
+                toolchains: Vec::new(),
+            },
+        );
+    }
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
     Pool { _dir: dir, coordinator }
 }
@@ -76,4 +78,34 @@ async fn the_coordinator_says_which_report_fields_it_sends_741() {
     for field in REPORT_FIELDS {
         assert!(status.report_fields.iter().any(|f| f == field), "{field}: {:?}", status.report_fields);
     }
+}
+
+#[tokio::test]
+async fn the_real_coordinator_counts_portable_and_pinned_waiters_of_one_key_together_741() {
+    let pool = pool();
+    let portable = |id: &str| {
+        let mut request = keyed(id, "pr-7");
+        request.alternatives = serde_json::from_value(json!([
+            {"image": "rust", "platform": {"arch": "amd64"}},
+            {"image": "rust-arm64", "platform": {"arch": "arm64"}},
+        ]))
+        .unwrap();
+        request
+    };
+    let mut arm = keyed("arm", "pr-7");
+    arm.image = "rust-arm64".into();
+    arm.platform = Platform { arch: Arch::Arm64 };
+    pool.coordinator.submit(&alice(), &portable("first")).unwrap();
+    for _ in 0..4 {
+        pool.coordinator.reconcile().await.unwrap();
+    }
+    for request in [keyed("amd", "pr-7"), arm, portable("second")] {
+        pool.coordinator.submit(&alice(), &request).unwrap();
+    }
+    for _ in 0..4 {
+        pool.coordinator.reconcile().await.unwrap();
+    }
+    let queue = pool.coordinator.queue().await.unwrap();
+    let waiting: Vec<u32> = queue.cache_chains.iter().map(|c| c.waiting).collect();
+    assert_eq!(waiting, [3], "{:?}", queue.cache_chains);
 }

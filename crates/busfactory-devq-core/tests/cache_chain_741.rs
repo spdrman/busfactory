@@ -2,6 +2,7 @@ use busfactory_devq_core::api::QueueResponse;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
+use busfactory_devq_core::request::Alternative;
 use busfactory_devq_core::{Arch, JobRequest, JobStatus, Platform};
 use serde_json::json;
 
@@ -120,4 +121,30 @@ async fn an_old_queue_reply_without_chains_still_parses_741() {
     assert!(parsed.cache_chains.is_empty());
     let sent = serde_json::to_value(&parsed).unwrap();
     assert!(sent.get("cache_chains").is_none());
+}
+
+#[tokio::test]
+async fn portable_jobs_and_pinned_ones_behind_one_key_are_one_chain_741() {
+    let portable = |mut job: JobStatus| {
+        job.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
+            .into_iter()
+            .map(|(image, arch)| Alternative { image: image.into(), platform: Platform { arch } })
+            .collect();
+        job
+    };
+    let jobs = vec![
+        waiting("pr-7", Arch::Amd64, MINUTE, true).await,
+        waiting("pr-7", Arch::Arm64, 2 * MINUTE, true).await,
+        portable(waiting("pr-7", Arch::Amd64, MINUTE, true).await),
+        waiting("pr-8", Arch::Arm64, MINUTE, true).await,
+    ];
+    let queue = queue(&jobs);
+    let counts: Vec<(&str, u32, u64)> = queue
+        .cache_chains
+        .iter()
+        .map(|c| (c.cache_key.as_str(), c.waiting, c.oldest_wait_ms))
+        .collect();
+    assert_eq!(counts, [("pr-7", 3, 2 * MINUTE), ("pr-8", 1, MINUTE)]);
+    let warning = queue.warning().unwrap_or_default();
+    assert!(warning.contains("pr-7 (amd64, arm64) has 3 waiting"), "{warning}");
 }

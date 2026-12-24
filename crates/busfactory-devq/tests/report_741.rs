@@ -14,8 +14,10 @@ use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
-    Arch, ErrorCode, JobRequest, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
+    Arch, Availability, ErrorCode, JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform,
+    ResourceRequest, WorkerInfo,
 };
+use busfactory_devq_core::request::Alternative;
 use clap::Parser;
 use serde_json::json;
 
@@ -576,4 +578,166 @@ fn the_report_lines_lead_with_the_flags_741() {
     let list = vec![worker("mars", "amd64", Some((0, 0)), None), worker("mercury", "amd64", Some((1, 15)), None)];
     let lines = report(list, &[]).lines();
     assert!(lines.iter().any(|l| l.contains("mars") && l.contains("idle")), "{lines:?}");
+}
+
+fn kept_for(mut node: WorkerInfo, label: &str) -> WorkerInfo {
+    node.labels = vec![label.into()];
+    node.exclusive = vec![label.into()];
+    node
+}
+
+fn portable(mut job: JobStatus) -> JobStatus {
+    job.request.alternatives = [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]
+        .into_iter()
+        .map(|(image, arch)| Alternative { image: image.into(), platform: Platform { arch } })
+        .collect();
+    job
+}
+
+#[tokio::test]
+async fn a_node_set_aside_on_purpose_is_never_flagged_741() {
+    let idle = || worker("mercury", "arm64", Some((0, 0)), None);
+    let mut paused = idle();
+    paused.availability = Availability::Draining;
+    let mut manager = idle();
+    manager.eligible = false;
+    manager.hosts_coordinator = true;
+    for aside in [kept_for(idle(), "bench"), paused, manager] {
+        let list = vec![worker("mars", "amd64", Some((1, 15)), None), aside];
+        let jobs = [queued(Arch::Amd64).await, queued(Arch::Arm64).await, portable(queued(Arch::Amd64).await)];
+        let report = report(list, &jobs);
+        assert!(idle_reasons(&report, "mercury").is_empty(), "{:?}", report.flags);
+    }
+}
+
+#[tokio::test]
+async fn an_exclusive_node_is_flagged_only_for_a_job_that_asks_for_its_label_741() {
+    let list = vec![kept_for(worker("mercury", "arm64", Some((0, 0)), None), "bench")];
+    let mut bench = queued(Arch::Arm64).await;
+    bench.request.requires = vec!["bench".into()];
+    let report = report(list, &[bench, queued(Arch::Amd64).await]);
+    assert_eq!(idle_reasons(&report, "mercury"), [IdleReason::FitsHereNotPlaced]);
+}
+
+#[tokio::test]
+async fn a_full_node_outside_the_general_pool_does_not_make_the_others_look_idle_741() {
+    let full = || worker("mercury", "arm64", Some((1, 15)), None);
+    let mut out = full();
+    out.eligible = false;
+    for other in [kept_for(full(), "bench"), out] {
+        let report = report(vec![worker("mars", "amd64", Some((0, 0)), None), other], &[]);
+        assert!(report.flags.is_empty(), "{:?}", report.flags);
+    }
+}
+
+#[tokio::test]
+async fn a_job_the_node_can_never_take_does_not_count_as_fitting_741() {
+    let mut labelled = queued(Arch::Amd64).await;
+    labelled.request.requires = vec!["gpu".into()];
+    let mut cards = queued(Arch::Amd64).await;
+    cards.request.gpus = 1;
+    let report = report(vec![worker("mars", "amd64", Some((0, 0)), None)], &[labelled, cards]);
+    assert!(report.flags.is_empty(), "{:?}", report.flags);
+}
+
+#[tokio::test]
+async fn a_portable_job_fits_an_idle_node_of_either_arch_741() {
+    for arch in ["amd64", "arm64"] {
+        let list = vec![worker("idle", arch, Some((0, 0)), None)];
+        let report = report(list, &[portable(queued(Arch::Amd64).await)]);
+        assert_eq!(idle_reasons(&report, "idle"), [IdleReason::FitsHereNotPlaced], "{arch}");
+    }
+}
+
+#[tokio::test]
+async fn a_queued_portable_job_is_counted_as_any_until_it_is_placed_741() {
+    let mut placed = portable(queued(Arch::Arm64).await);
+    placed.state = JobState::Running;
+    let report = report(vec![], &[portable(queued(Arch::Amd64).await), placed]);
+    assert_eq!((report.jobs["any"].queued_now, report.jobs["amd64"].queued_now), (1, 0));
+    assert_eq!(report.jobs["arm64"].running_now, 1);
+}
+
+#[tokio::test]
+async fn a_job_behind_its_cache_key_or_only_just_queued_is_not_a_placement_problem_741() {
+    let mut behind = queued(Arch::Amd64).await;
+    behind.request.cache_key = Some("pr-7".into());
+    behind.reason = Some(format!("waits for job {} on cache key pr-7; submit without the key to run now", behind.id));
+    let mut fresh = queued(Arch::Amd64).await;
+    fresh.attempt.created_at_ms = NOW - 2_000;
+    let list = vec![worker("mars", "amd64", Some((0, 0)), None), worker("mercury", "arm64", Some((0, 0)), None)];
+    let report = report(list, &[behind, fresh]);
+    assert!(report.flags.is_empty(), "{:?}", report.flags);
+}
+
+#[tokio::test]
+async fn the_peak_follows_the_reserve_and_a_killed_run_counts_by_its_memory_peak_741() {
+    let mut lean = finished_on("mars", 5).await;
+    lean.request.reserve_memory_bytes = Some(GIB / 2);
+    lean.attempt.peak_anon_bytes = Some(GIB / 2);
+    let mut killed = finished_on("mercury", 5).await;
+    killed.attempt.peak_anon_bytes = Some(GIB / 4);
+    killed.attempt.peak_memory_bytes = Some(GIB);
+    killed.attempt.outcome = Some(JobOutcome {
+        outcome: OutcomeKind::CommandFailed,
+        command_exit_code: Some(137),
+        error_code: Some(ErrorCode::OutOfMemory),
+        message: None,
+        oom: OomEvidence::Proven,
+    });
+    let report = report(vec![worker("mars", "amd64", None, None), worker("mercury", "amd64", None, None)], &[lean, killed]);
+    for node in &report.nodes {
+        assert_eq!(node.anon_peak_percent_of_reserved_hour, Spread { count: 1, p50: 100, p95: 100 }, "{}", node.hostname);
+    }
+}
+
+async fn busy_pool() -> FakeClient {
+    let client = FakeClient::default();
+    client.set_workers(vec![worker("mars", "amd64", Some((0, 0)), None)]);
+    let request: JobRequest = serde_json::from_value(json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "k",
+    }))
+    .unwrap();
+    client.submit(&request).await.unwrap();
+    client.clock.advance(2 * MINUTE);
+    client
+}
+
+#[tokio::test]
+async fn one_source_that_fails_is_named_and_the_rest_of_the_report_stays_741() {
+    for (call, section) in [("workers", "workers"), ("queue", "queue"), ("status", "status"), ("list", "jobs"), ("cache", "cache")] {
+        let client = busy_pool().await;
+        client.refuse(call, ErrorCode::Internal);
+        let report = collect(&client).await.unwrap_or_else(|e| panic!("{call}: {e}"));
+        assert!(report.unavailable.iter().any(|u| u.starts_with(section)), "{call}: {:?}", report.unavailable);
+        assert!(!report.unavailable.iter().any(|u| u.contains("too old")), "{call}: {:?}", report.unavailable);
+        assert_eq!(report.nodes.len(), usize::from(call != "workers"), "{call}");
+        assert_eq!(report.queue.queued, u32::from(call != "queue"), "{call}");
+        assert_eq!(report.jobs["amd64"].queued_now, u32::from(call != "list"), "{call}");
+        assert!(report.observed_at_ms > 0, "{call}");
+    }
+}
+
+#[tokio::test]
+async fn a_node_is_not_judged_idle_when_the_jobs_could_not_be_read_741() {
+    let client = busy_pool().await;
+    client.set_workers(vec![worker("mars", "amd64", Some((0, 0)), None), worker("mercury", "amd64", Some((1, 15)), None)]);
+    client.refuse("list", ErrorCode::Internal);
+    let report = collect(&client).await.unwrap();
+    assert!(report.flags.is_empty(), "{:?}", report.flags);
+    assert!(report.nodes.iter().all(|n| n.idle_ms.is_none()));
+}
+
+#[tokio::test]
+async fn a_caller_who_sees_only_their_own_jobs_is_told_so_and_gets_no_idle_flag_741() {
+    let client = busy_pool().await;
+    client.refuse("status", ErrorCode::PermissionDenied);
+    let report = collect(&client).await.unwrap();
+    assert!(report.unavailable.iter().any(|u| u.starts_with("jobs: only your own")), "{:?}", report.unavailable);
+    assert!(report.flags.is_empty(), "{:?}", report.flags);
+    assert_eq!(report.jobs["amd64"].queued_now, 1);
 }
