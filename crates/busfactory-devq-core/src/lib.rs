@@ -15,6 +15,7 @@ pub mod error;
 pub mod fake;
 pub mod fake_client;
 pub mod hardware;
+pub mod headroom;
 pub mod id;
 pub mod job;
 pub mod journal_disk;

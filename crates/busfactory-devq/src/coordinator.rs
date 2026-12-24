@@ -54,6 +54,7 @@ mod budget;
 mod cache;
 mod cleaning;
 mod gc;
+mod headroom;
 mod pool;
 mod pool_watch;
 mod reap;
@@ -103,6 +104,8 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    mem_available: Mutex<HashMap<String, (u64, u64)>>,
+    backoff: Mutex<busfactory_devq_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
@@ -387,6 +390,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let backoff = Self::restored_backoff(&db, clock.now_ms())?;
         for (job, number, nodes) in store::doubtful_removals(&db)? {
             backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
         }
@@ -433,6 +437,8 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            mem_available: Mutex::default(),
+            backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
             readers,
             janitor: Mutex::default(),
@@ -868,6 +874,9 @@ impl Coordinator {
         }
         if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
             store::settle_cache_key(db, &id, next, oomed)?;
+            if next.is_terminal() {
+                self.back_off_after(db, &id, oomed)?;
+            }
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -1105,8 +1114,8 @@ impl Coordinator {
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
             let mut stored = job.request.clone();
-            if request.reserve_memory_bytes.is_none() {
-                stored.reserve_memory_bytes = None;
+            if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
             if stored != *request {
                 return Err(DevqError::new(
@@ -1127,7 +1136,9 @@ impl Coordinator {
             });
         }
         let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
-        let derived = self.derived_reserve(request, &peaks);
+        let derived = self
+            .derived_reserve(request, &peaks)
+            .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
@@ -1314,9 +1325,12 @@ impl Coordinator {
     }
 
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
-        let overcommit = self.config().pool.max_memory_overcommit;
+        let config = self.config();
+        let overcommit = config.pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
             || overcommit <= 1.0
+            || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
+            || self.class_held(request)
             || peaks.len() < DERIVE_AFTER
         {
             return None;
@@ -3424,8 +3438,11 @@ impl Coordinator {
             disk_group: Option<String>,
             awaiting_reading: bool,
             jobs: u32,
+            mem_available: Option<u64>,
+            gaps: u64,
         }
         const DISK_SETTLE_MS: u64 = 10_000;
+        const HEADROOM_HOLD_MS: u64 = 600_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
             nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
             memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
@@ -3463,6 +3480,7 @@ impl Coordinator {
                 })
             })
         });
+        self.release_backed_off(&mut queued)?;
         if queued.is_empty() {
             return Ok(());
         }
@@ -3528,6 +3546,8 @@ impl Coordinator {
                     });
                 Node {
                     jobs: here.len() as u32,
+                    mem_available: self.memory_available(&w.id),
+                    gaps: here.iter().map(|job| busfactory_devq_core::headroom::gap(&job.request)).sum(),
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3578,7 +3598,8 @@ impl Coordinator {
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
-        for Record { job, .. } in queued {
+        let mut made_whole: Vec<JobId> = Vec::new();
+        for Record { mut job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
                     "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
@@ -3644,6 +3665,16 @@ impl Coordinator {
                     _ => None,
                 }
             };
+            let gap = busfactory_devq_core::headroom::gap(&job.request);
+            let whole = job.request.resources;
+            let held_too_long =
+                gap > 0 && now.saturating_sub(job.created_at_ms) >= HEADROOM_HOLD_MS;
+            let overcommit_wait = |n: &Node, gap: u64| -> Option<String> {
+                if gap == 0 {
+                    return None;
+                }
+                busfactory_devq_core::headroom::wait(&n.name, self.node_backoff_until(&n.id), n.mem_available, n.gaps, gap)
+            };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
                     store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
@@ -3651,7 +3682,7 @@ impl Coordinator {
                 None => None,
             }
             .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
-            let chosen = nodes
+            let pick = |want: ResourceRequest, gap: u64| nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
@@ -3660,6 +3691,7 @@ impl Coordinator {
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| disk_wait(n).is_none())
                 .filter(|(_, n)| unreported_wait(n).is_none())
+                .filter(|(_, n)| overcommit_wait(n, gap).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3675,6 +3707,13 @@ impl Coordinator {
                     )
                 })
                 .map(|(i, _)| i);
+            let overcommitted = pick(want, gap);
+            let at_full_limit = overcommitted.is_none() && held_too_long;
+            let chosen = if at_full_limit {
+                pick(whole, 0)
+            } else {
+                overcommitted
+            };
             let holder_waited_for = holder.as_ref().filter(|holder| {
                 let young = now.saturating_sub(job.created_at_ms)
                     < self.config().cache.affinity_wait_seconds * 1000;
@@ -3698,6 +3737,11 @@ impl Coordinator {
                             {
                                 return None;
                             }
+                            let want = if held_too_long && whole.fits(&n.total) {
+                                whole
+                            } else {
+                                want
+                            };
                             let mut held = n.held.clone();
                             held.sort_by_key(|(_, end)| *end);
                             let mut free = n.free;
@@ -3724,6 +3768,9 @@ impl Coordinator {
                         reason.push_str(&format!("; {wait}"));
                     }
                     if let Some(wait) = unreported_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
+                    if let Some(wait) = overcommit_wait(n, gap) {
                         reason.push_str(&format!("; {wait}"));
                     }
                     let missing: Vec<&str> = requires
@@ -3778,11 +3825,18 @@ impl Coordinator {
                 }
                 continue;
             };
+            let (want, gap) = if at_full_limit { (whole, 0) } else { (want, gap) };
+            if at_full_limit {
+                tracing::info!(job = %job.id, "held for memory headroom too long, placed at its full limit");
+                job.request.reserve_memory_bytes = None;
+                made_whole.push(job.id);
+            }
             let node = &mut nodes[i];
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
             node.jobs += 1;
+            node.gaps = node.gaps.saturating_add(gap);
             if heavy {
                 *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
                 node.awaiting_reading = node.load.is_some();
@@ -3800,7 +3854,7 @@ impl Coordinator {
             }
             places.push((job, node.id.clone()));
         }
-        let moved = self.journal_dispatch(&waits, &places)?;
+        let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
         let mut failed = None;
         let mut prepared = Vec::new();
         for ((job, node), moved) in places.iter().zip(moved) {
@@ -3837,6 +3891,7 @@ impl Coordinator {
         &self,
         waits: &[(AttemptId, String)],
         places: &[(JobStatus, String)],
+        made_whole: &[JobId],
     ) -> Result<Vec<bool>, DevqError> {
         if waits.is_empty() && places.is_empty() {
             return Ok(Vec::new());
@@ -3853,6 +3908,9 @@ impl Coordinator {
         }
         let mut moved = Vec::with_capacity(places.len());
         for (job, node) in places {
+            if made_whole.contains(&job.id) {
+                store::set_request(&tx, job.id, &job.request)?;
+            }
             let change = Change {
                 worker: Some(node),
                 ..Change::default()
@@ -4174,16 +4232,19 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
-    let marker = "io pressure ";
-    let mut steady = String::new();
-    let mut tail = rest;
-    while let Some(at) = tail.find(marker) {
-        let (head, after) = tail.split_at(at + marker.len());
-        steady.push_str(head);
-        tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
-    }
-    steady.push_str(tail);
-    steady
+    ["io pressure ", "memory headroom: "]
+        .into_iter()
+        .fold(rest.to_string(), |text, marker| {
+            let mut steady = String::new();
+            let mut tail = text.as_str();
+            while let Some(at) = tail.find(marker) {
+                let (head, after) = tail.split_at(at + marker.len());
+                steady.push_str(head);
+                tail = after.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            }
+            steady.push_str(tail);
+            steady
+        })
 }
 
 fn with_position(reason: &str, position: u32) -> String {

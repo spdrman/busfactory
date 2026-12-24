@@ -26,7 +26,11 @@ async fn finished(rig: &Rig, wanted: JobRequest, cache: u64, anon: Option<u64>) 
 }
 
 async fn pool() -> Rig {
-    rig_with(|config, _| config.pool.max_memory_overcommit = 4.0).await
+    rig_with(|config, _| {
+        config.pool.max_memory_overcommit = 4.0;
+        config.pool.derive_reserve = busfactory_devq_core::config::DeriveReserve::Apply;
+    })
+    .await
 }
 
 fn reserve_of(rig: &Rig, wanted: &JobRequest) -> Option<u64> {

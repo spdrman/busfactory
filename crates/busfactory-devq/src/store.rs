@@ -1085,7 +1085,21 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
     .transpose()
 }
 
+pub(crate) fn set_request(db: &Connection, job: JobId, request: &JobRequest) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE jobs SET request = ?2 WHERE id = ?1",
+        params![job.to_string(), serde_json::to_string(request).map_err(internal)?],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 const STARVED_PERCENT: u32 = 50;
+
+pub(crate) fn was_starved(report: &FinalReport) -> bool {
+    report.termination == Termination::MemoryStarved
+        || report.memory_stall_percent.unwrap_or(0) >= STARVED_PERCENT
+}
 
 pub fn recent_peaks(
     db: &Connection,
@@ -1116,11 +1130,8 @@ pub fn recent_peaks(
             continue;
         };
         let same = request.similarity_key() == like_key;
-        let stalled = report.memory_stall_percent.unwrap_or(0);
-        let was_starved =
-            report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
-        if same && was_starved {
-            starved.push(stalled);
+        if same && was_starved(&report) {
+            starved.push(report.memory_stall_percent.unwrap_or(0));
         } else if let (true, Some(peak)) = (
             same,
             report
