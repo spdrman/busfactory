@@ -55,6 +55,7 @@ mod cleaning;
 mod gc;
 mod pool;
 mod pool_watch;
+mod reap;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -2079,6 +2080,7 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
+            reapable: Vec::new(),
             limits: {
                 let config = self.config();
                 let pool = &config.pool;
@@ -2334,6 +2336,7 @@ impl Coordinator {
             }
             Phase::Cleanup => {
                 self.cleanup_pass().await;
+                self.reap_pass().await;
                 Ok(())
             }
             Phase::Watch => {

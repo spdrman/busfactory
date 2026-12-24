@@ -1,0 +1,467 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use busfactory_devq::auth::Principal;
+use busfactory_devq::cleanup::{Exited, ImageInfo, Janitor, NodeDocker, Policy, Resource};
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::backend::service_name;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image, ReapMode};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::{JobRequest, ResourceRequest};
+
+const GIB: u64 = 1 << 30;
+const BASE_MS: u64 = 864_000_000;
+const MINUTE_MS: u64 = 60_000;
+const NO_SUCH_ATTEMPT: &str = "00000000-0000-4000-8000-000000000000";
+
+#[derive(Default)]
+struct Node {
+    found: Mutex<Vec<Exited>>,
+    asked: AtomicUsize,
+    removed: Mutex<Vec<String>>,
+    refuse: AtomicBool,
+}
+
+#[async_trait]
+impl NodeDocker for Node {
+    async fn images(&self) -> Result<Vec<ImageInfo>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_image(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_container(&self, id: &str) -> Result<(), String> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err("refused".into());
+        }
+        self.removed.lock().unwrap().push(id.to_owned());
+        self.found.lock().unwrap().retain(|c| c.id != id);
+        Ok(())
+    }
+
+    async fn remove_volume(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn leftovers(&self, _service: &str) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn exited(&self) -> Result<Vec<Exited>, String> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(self.found.lock().unwrap().clone())
+    }
+}
+
+impl Node {
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    fn removed(&self) -> Vec<String> {
+        self.removed.lock().unwrap().clone()
+    }
+}
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    backend: Arc<FakeBackend>,
+    coordinator: Arc<Coordinator>,
+    node: Arc<Node>,
+    jobs: AtomicUsize,
+}
+
+fn alice() -> Principal {
+    Principal { name: "alice".into(), operator: false }
+}
+
+fn config(dir: &tempfile::TempDir, mode: ReapMode) -> DevqConfig {
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.cleanup.reap = mode;
+    config.images.insert(
+        "rust".into(),
+        Image { reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
+    );
+    config
+}
+
+fn rig(mode: ReapMode) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(BASE_MS));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+    let coordinator = Coordinator::open(config(&dir, mode), None, backend.clone(), clock.clone()).unwrap();
+    let node = Arc::new(Node::default());
+    let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+    nodes.insert("w1".into(), node.clone());
+    coordinator.set_janitor(Janitor {
+        nodes,
+        policy: Policy { approved: Vec::new(), keep_last: 3, pool_repos: Vec::new() },
+    });
+    Rig { _dir: dir, clock, backend, coordinator, node, jobs: AtomicUsize::new(0) }
+}
+
+struct Attempt {
+    id: String,
+    service: String,
+}
+
+impl Rig {
+    async fn tick(&self) {
+        self.coordinator.reconcile().await.unwrap();
+        self.coordinator.reconcile().await.unwrap();
+    }
+
+    async fn submit(&self) -> (busfactory_devq_core::JobId, Attempt) {
+        let n = self.jobs.fetch_add(1, Ordering::SeqCst);
+        let request: JobRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["cargo", "test"], "image": "rust",
+            "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+            "execution_timeout_seconds": 600, "idempotency_key": format!("k{n}"),
+        }))
+        .unwrap();
+        let job = self.coordinator.submit(&alice(), &request).unwrap().job_id;
+        self.tick().await;
+        let id = self.coordinator.status(&alice(), job).unwrap().attempt.id.to_string();
+        (job, Attempt { id, service: service_name("local", job, 1) })
+    }
+
+    async fn finished_attempt(&self) -> Attempt {
+        let (_, attempt) = self.submit().await;
+        self.backend.finish(&attempt.service, 0);
+        self.tick().await;
+        assert!(!self.backend.has_service(&attempt.service), "the finished job's service is still there");
+        attempt
+    }
+
+    async fn running_attempt(&self) -> Attempt {
+        self.submit().await.1
+    }
+
+    async fn finished_attempt_whose_service_stays(&self) -> Attempt {
+        let (_, attempt) = self.submit().await;
+        self.backend.stick_removal(&attempt.service);
+        self.backend.finish(&attempt.service, 0);
+        self.tick().await;
+        assert!(self.backend.has_service(&attempt.service), "the service went although its removal was stuck");
+        attempt
+    }
+
+    fn reload_cleanup(&self, settings: &str) {
+        let path = self._dir.path().join("config.toml");
+        std::fs::write(&path, format!("[cleanup]\n{settings}\n")).unwrap();
+        self.coordinator.set_config_path(Some(path));
+        self.coordinator.reload("operator").unwrap();
+        let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+        nodes.insert("w1".into(), self.node.clone());
+        self.coordinator.set_janitor(Janitor {
+            nodes,
+            policy: Policy { approved: Vec::new(), keep_last: 3, pool_repos: Vec::new() },
+        });
+    }
+
+    fn leave(&self, container: Exited) {
+        self.node.found.lock().unwrap().push(container);
+    }
+
+    async fn reap(&self) {
+        self.coordinator.reap_pass().await;
+    }
+
+    async fn reapable(&self) -> Vec<busfactory_devq_core::api::Reapable> {
+        self.coordinator.workers().await.reapable
+    }
+
+    fn reaped_entries(&self) -> Vec<busfactory_devq::audit::Entry> {
+        self.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind == "reaped").collect()
+    }
+}
+
+fn labels(attempt: &Attempt) -> BTreeMap<String, String> {
+    [
+        ("devq.managed", "true"),
+        ("devq.pool", "local"),
+        ("devq.attempt", attempt.id.as_str()),
+        ("devq.service", attempt.service.as_str()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+fn old(attempt: &Attempt) -> Exited {
+    Exited {
+        id: "c-old".into(),
+        name: format!("{}.1.abc", attempt.service),
+        bytes: 4096,
+        created_ms: BASE_MS - 31 * MINUTE_MS,
+        labels: labels(attempt),
+    }
+}
+
+async fn nothing_is_touched(rig: &Rig) {
+    assert!(rig.node.asked() > 0, "the pass never asked the node");
+    assert!(rig.node.removed().is_empty(), "removed {:?}", rig.node.removed());
+    assert!(rig.reapable().await.is_empty());
+    assert!(rig.reaped_entries().is_empty());
+}
+
+#[test]
+fn reaping_is_report_only_by_default_and_waits_half_an_hour() {
+    let cleanup = DevqConfig::default().cleanup;
+    assert_eq!(cleanup.reap, ReapMode::Report);
+    assert_eq!(cleanup.reap_min_age_minutes, 30);
+}
+
+#[test]
+fn the_three_modes_parse_and_anything_else_is_refused() {
+    for (text, mode) in [("off", ReapMode::Off), ("report", ReapMode::Report), ("on", ReapMode::On)] {
+        let parsed = DevqConfig::parse(&format!("[cleanup]\nreap = \"{text}\"\nreap_min_age_minutes = 5\n")).unwrap();
+        assert_eq!(parsed.cleanup.reap, mode);
+        assert_eq!(parsed.cleanup.reap_min_age_minutes, 5);
+    }
+    for bad in ["\"sometimes\"", "true", "\"ON\""] {
+        assert!(DevqConfig::parse(&format!("[cleanup]\nreap = {bad}\n")).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_reload_applies_a_changed_reap_mode_without_a_restart() {
+    let running = DevqConfig::default();
+    let mut edited = running.clone();
+    edited.cleanup.reap = ReapMode::On;
+    let reloaded = running.reloaded(edited);
+    assert_eq!(reloaded.config.cleanup.reap, ReapMode::On);
+    assert!(reloaded.changed.iter().any(|key| key == "cleanup.reap"), "{:?}", reloaded.changed);
+    assert!(reloaded.restart_needed.is_empty(), "{:?}", reloaded.restart_needed);
+}
+
+#[tokio::test]
+async fn in_report_mode_a_labelled_finished_old_container_is_listed_and_left_alone() {
+    let rig = rig(ReapMode::Report);
+    let attempt = rig.finished_attempt().await;
+    rig.leave(old(&attempt));
+    rig.reap().await;
+    let listed = rig.reapable().await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].node, "w1");
+    assert_eq!(listed[0].id, "c-old");
+    assert_eq!(listed[0].attempt, attempt.id);
+    assert_eq!(listed[0].bytes, 4096);
+    assert!(rig.node.removed().is_empty());
+    assert!(rig.reaped_entries().is_empty());
+}
+
+#[tokio::test]
+async fn in_on_mode_the_same_container_is_removed_and_audited_with_node_name_attempt_and_bytes() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let container = old(&attempt);
+    rig.leave(container.clone());
+    rig.reap().await;
+    assert_eq!(rig.node.removed(), ["c-old"]);
+    let entries = rig.reaped_entries();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].detail["node"], "w1");
+    assert_eq!(entries[0].detail["name"], container.name);
+    assert_eq!(entries[0].detail["attempt"], attempt.id);
+    assert_eq!(entries[0].detail["bytes"], 4096);
+    assert!(rig.reapable().await.is_empty());
+}
+
+#[tokio::test]
+async fn in_off_mode_the_node_is_not_even_asked() {
+    let rig = rig(ReapMode::Off);
+    let attempt = rig.finished_attempt().await;
+    rig.leave(old(&attempt));
+    rig.reap().await;
+    assert_eq!(rig.node.asked(), 0);
+    assert!(rig.node.removed().is_empty());
+    assert!(rig.reapable().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_container_with_no_labels_is_never_touched_whatever_its_name() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.labels.clear();
+    container.name = format!("{}.1.abc", attempt.service);
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn a_container_missing_either_ownership_label_is_never_touched() {
+    for missing in ["devq.managed", "devq.pool"] {
+        let rig = rig(ReapMode::On);
+        let attempt = rig.finished_attempt().await;
+        let mut container = old(&attempt);
+        container.labels.remove(missing);
+        rig.leave(container);
+        rig.reap().await;
+        nothing_is_touched(&rig).await;
+    }
+}
+
+#[tokio::test]
+async fn a_container_marked_managed_false_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.labels.insert("devq.managed".into(), "false".into());
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn another_pools_container_is_never_touched_even_with_a_journalled_attempt_id() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.labels.insert("devq.pool".into(), "somebody-else".into());
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn a_container_younger_than_the_minimum_age_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.created_ms = BASE_MS - 29 * MINUTE_MS;
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn the_minimum_age_is_the_configured_one() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.created_ms = BASE_MS - 31 * MINUTE_MS;
+    rig.leave(container);
+    rig.reload_cleanup("reap = \"on\"\nreap_min_age_minutes = 60");
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn a_container_whose_service_is_still_in_swarm_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt_whose_service_stays().await;
+    rig.leave(old(&attempt));
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn a_container_naming_no_service_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.labels.remove("devq.service");
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn an_attempt_the_journal_does_not_know_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let mut container = old(&attempt);
+    container.labels.insert("devq.attempt".into(), NO_SUCH_ATTEMPT.into());
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn an_attempt_label_that_is_not_an_attempt_id_or_is_missing_is_never_touched() {
+    for label in [Some("not-an-attempt"), Some(""), None] {
+        let rig = rig(ReapMode::On);
+        let attempt = rig.finished_attempt().await;
+        let mut container = old(&attempt);
+        match label {
+            Some(value) => container.labels.insert("devq.attempt".into(), value.into()),
+            None => container.labels.remove("devq.attempt"),
+        };
+        rig.leave(container);
+        rig.reap().await;
+        nothing_is_touched(&rig).await;
+    }
+}
+
+#[tokio::test]
+async fn an_attempt_that_has_not_finished_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.running_attempt().await;
+    rig.leave(Exited { created_ms: BASE_MS - 31 * MINUTE_MS, ..old(&attempt) });
+    rig.clock.advance(MINUTE_MS);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn only_the_container_that_meets_every_condition_goes_when_several_sit_on_a_node() {
+    let rig = rig(ReapMode::On);
+    let finished = rig.finished_attempt().await;
+    let running = rig.running_attempt().await;
+    rig.leave(Exited { id: "c-running".into(), ..old(&running) });
+    rig.leave(Exited { id: "c-unlabelled".into(), labels: BTreeMap::new(), ..old(&finished) });
+    rig.leave(old(&finished));
+    rig.reap().await;
+    assert_eq!(rig.node.removed(), ["c-old"]);
+    assert_eq!(rig.reaped_entries().len(), 1);
+}
+
+#[tokio::test]
+async fn a_node_that_refuses_keeps_the_container_listed_and_writes_no_reaped_entry() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    rig.leave(old(&attempt));
+    rig.node.refuse.store(true, Ordering::SeqCst);
+    rig.reap().await;
+    assert!(rig.reaped_entries().is_empty());
+    assert_eq!(rig.reapable().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_second_pass_inside_five_minutes_does_not_ask_the_node_again() {
+    let rig = rig(ReapMode::Report);
+    rig.reap().await;
+    rig.reap().await;
+    assert_eq!(rig.node.asked(), 1);
+    rig.clock.advance(5 * MINUTE_MS + 1);
+    rig.reap().await;
+    assert_eq!(rig.node.asked(), 2);
+}
+
+#[tokio::test]
+async fn switching_report_to_on_by_reload_starts_removing_on_the_next_pass() {
+    let rig = rig(ReapMode::Report);
+    let attempt = rig.finished_attempt().await;
+    rig.leave(old(&attempt));
+    rig.reap().await;
+    assert!(rig.node.removed().is_empty());
+    rig.reload_cleanup("reap = \"on\"");
+    rig.clock.advance(5 * MINUTE_MS + 1);
+    rig.reap().await;
+    assert_eq!(rig.node.removed(), ["c-old"]);
+}

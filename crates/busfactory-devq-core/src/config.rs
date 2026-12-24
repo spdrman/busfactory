@@ -282,6 +282,8 @@ pub struct Cleanup {
     pub keep_last_images: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
+    pub reap: ReapMode,
+    pub reap_min_age_minutes: u64,
 }
 
 impl Default for Cleanup {
@@ -290,8 +292,19 @@ impl Default for Cleanup {
             keep_last_images: 3,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
+            reap: ReapMode::Report,
+            reap_min_age_minutes: 30,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReapMode {
+    Off,
+    #[default]
+    Report,
+    On,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
