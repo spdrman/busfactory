@@ -17,6 +17,8 @@ fn coordinator_node(eligible: bool) -> WorkerInfo {
         labels: Vec::new(),
         exclusive: Vec::new(),
         hardware: None,
+        engine: None,
+        declared: None,
         gpus: Default::default(),
         load: None,
         held_back: None,

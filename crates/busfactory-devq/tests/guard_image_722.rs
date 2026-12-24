@@ -37,6 +37,8 @@ fn node(hostname: &str, label: Option<&str>, arch: Arch) -> WorkerInfo {
         labels: Vec::new(),
         exclusive: Vec::new(),
         hardware: None,
+        engine: None,
+        declared: None,
         gpus: Default::default(),
         host: label.map(str::to_owned),
         availability_reason: None,

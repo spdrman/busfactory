@@ -889,6 +889,8 @@ impl SwarmBackend {
                     labels: Vec::new(),
                     exclusive: Vec::new(),
                     hardware: None,
+                    engine: None,
+                    declared: None,
                     gpus: Gpus {
                         total: u32::try_from(advertised).unwrap_or(0),
                         ..Gpus::default()

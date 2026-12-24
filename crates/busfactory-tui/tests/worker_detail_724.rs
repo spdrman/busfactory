@@ -8,11 +8,13 @@ use busfactory_devq_core::config::{DevqConfig, JobSpec};
 use busfactory_devq_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
-use busfactory_tui::Theme;
-use busfactory_tui::app::{CtrlC, terminal_events};
+use busfactory_tui::app::{terminal_events, CtrlC};
 use busfactory_tui::devq::{Devq, Effect, Pool, Update};
+use busfactory_tui::Theme;
 use common::*;
-use crossterm::event::{Event, KeyCode as K, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode as K, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
 const T0: u64 = 1_000_000_000;
 
@@ -96,6 +98,8 @@ fn worker(
         labels: Vec::new(),
         exclusive: Vec::new(),
         hardware: None,
+        engine: None,
+        declared: None,
         gpus: Default::default(),
         load: None,
     }
@@ -144,6 +148,7 @@ fn with_worker() -> Pool {
             pool_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
             sweeps: Vec::new(),
+            limits: None,
         },
         observed_at_ms: T0,
     }
@@ -375,4 +380,131 @@ fn issue_724_a_node_with_a_guard_shows_what_the_guard_holds() {
     double_click_on(&mut r, BOX);
     let text = r.text();
     assert!(text.contains("1 cpu, 1 GiB held for the guard"), "{text}");
+}
+
+fn with_everything() -> Pool {
+    let mut pool = with_worker();
+    let w = pool.workers.workers.remove(0);
+    let mut value = serde_json::to_value(with_hardware(w)).unwrap();
+    value["hardware"]["kernel"] = serde_json::json!("6.8.0-49-generic");
+    value["hardware"]["arch"] = serde_json::json!("x86_64");
+    value["engine"] = serde_json::json!({
+        "version": "29.10.1", "os": "linux", "arch": "x86_64", "role": "worker",
+        "state": "ready", "availability": "active", "addr": "10.0.0.2",
+    });
+    value["declared"] = serde_json::json!({
+        "disk": "200GiB", "disk_slots": 2, "disk_group": "nas", "work_volume": "nfs",
+        "engine_tunnel": true, "gpus": 1,
+    });
+    pool.workers
+        .workers
+        .push(serde_json::from_value(value).unwrap());
+    pool.workers.limits = serde_json::from_value(serde_json::json!({
+        "max_cpu_pressure": 81, "max_io_pressure": 55, "max_memory_pressure": 33,
+        "unreported_max_jobs": 3,
+    }))
+    .unwrap();
+    pool
+}
+
+fn shown_with_everything() -> Rig {
+    let mut r = open((140, 44), Theme::recording());
+    show(&mut r, with_everything());
+    r
+}
+
+fn line_with(text: &str, needle: &str) -> String {
+    text.lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{text}"))
+        .to_owned()
+}
+
+#[test]
+fn issue_724_the_tree_has_network_and_runtime_from_the_engine() {
+    let mut r = shown_with_everything();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(
+        line_with(&text, "Runtime").contains("Docker 29.10.1"),
+        "{text}"
+    );
+    assert!(line_with(&text, "Network").contains("10.0.0.2"), "{text}");
+}
+
+#[test]
+fn issue_724_selecting_runtime_shows_the_engine_the_kernel_and_the_swarm_state() {
+    let mut r = shown_with_everything();
+    double_click_on(&mut r, BOX);
+    let (x, y) = r.find("Runtime").expect("the Runtime branch is shown");
+    press(&mut r, x, y);
+    let text = r.text();
+    assert!(text.contains("Runtime detail"), "{text}");
+    assert!(
+        line_with(&text, "kernel").contains("6.8.0-49-generic"),
+        "{text}"
+    );
+    assert!(line_with(&text, "swarm role").contains("worker"), "{text}");
+    assert!(line_with(&text, "swarm state").contains("ready"), "{text}");
+    assert!(
+        line_with(&text, "availability").contains("active"),
+        "{text}"
+    );
+}
+
+#[test]
+fn issue_724_the_root_detail_shows_the_declared_node_and_the_pool_limits() {
+    let mut r = shown_with_everything();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(line_with(&text, "disk slots").contains('2'), "{text}");
+    assert!(line_with(&text, "disk group").contains("nas"), "{text}");
+    assert!(line_with(&text, "work volume").contains("nfs"), "{text}");
+    assert!(line_with(&text, "engine tunnel").contains("yes"), "{text}");
+    assert!(line_with(&text, "cpu pressure").contains("81%"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.contains("io pressure") && l.contains("55%")),
+        "{text}"
+    );
+    assert!(line_with(&text, "unreported").contains('3'), "{text}");
+}
+
+#[test]
+fn issue_724_an_old_coordinator_without_the_new_fields_says_unknown() {
+    let mut r = shown_workers();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    for field in [
+        "disk slots",
+        "engine tunnel",
+        "cpu pressure",
+        "Runtime",
+        "Network",
+    ] {
+        assert!(
+            line_with(&text, field).contains("unknown"),
+            "{field}:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn issue_724_a_virtual_machine_says_so_with_the_host_it_runs_on() {
+    let mut pool = with_worker();
+    let w = pool.workers.workers.remove(0);
+    let mut value = serde_json::to_value(with_hardware(w)).unwrap();
+    value["host"] = serde_json::json!("macbook");
+    value["hardware"]["virtualized"] = serde_json::json!(true);
+    pool.workers
+        .workers
+        .push(serde_json::from_value(value).unwrap());
+    let mut r = open((140, 44), Theme::recording());
+    show(&mut r, pool);
+    double_click_on(&mut r, "macbook");
+    let text = r.text();
+    assert!(
+        line_with(&text, "Memory").contains("virtual, on macbook"),
+        "{text}"
+    );
 }

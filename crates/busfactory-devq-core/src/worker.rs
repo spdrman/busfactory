@@ -62,6 +62,8 @@ pub struct LoadReport {
     pub load: NodeLoad,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<GpuProbe>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<Hardware>,
 }
 
 impl NodeLoad {
@@ -106,6 +108,10 @@ pub struct WorkerInfo {
     pub exclusive: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hardware: Option<Hardware>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<EngineInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared: Option<DeclaredNode>,
     #[serde(default, skip_serializing_if = "Gpus::is_none")]
     pub gpus: Gpus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,7 +141,47 @@ pub struct Hardware {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub storage: Vec<StorageDevice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub virtual_on: Option<String>,
+    pub kernel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub virtualized: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EngineInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DeclaredNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_slots: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_volume: Option<String>,
+    #[serde(default)]
+    pub engine_tunnel: bool,
+    #[serde(default)]
+    pub gpus: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -156,6 +202,10 @@ pub struct MemoryInfo {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mt_s: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots_used: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

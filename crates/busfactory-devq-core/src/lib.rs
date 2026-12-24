@@ -14,6 +14,7 @@ pub mod defaults;
 pub mod error;
 pub mod fake;
 pub mod fake_client;
+pub mod hardware;
 pub mod id;
 pub mod job;
 pub mod journal_disk;

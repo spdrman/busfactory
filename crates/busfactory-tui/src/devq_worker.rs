@@ -160,8 +160,8 @@ fn cpu_summary(w: &WorkerInfo, hw: Option<&Hardware>) -> String {
 }
 
 fn memory_kind(hw: Option<&Hardware>) -> String {
-    if let Some(host) = hw.and_then(|h| h.virtual_on.as_deref()) {
-        return format!("virtual, on {}", clean(host, 40));
+    if hw.is_some_and(|h| h.virtualized) {
+        return "virtual".to_owned();
     }
     let memory = hw.and_then(|h| h.memory.as_ref());
     match (
@@ -192,8 +192,8 @@ fn card_summary(card: &GpuCard) -> String {
 }
 
 fn storage_kind(device: &StorageDevice, hw: &Hardware) -> String {
-    if let Some(host) = hw.virtual_on.as_deref() {
-        return format!("virtual, on {}", clean(host, 40));
+    if hw.virtualized {
+        return "virtual".to_owned();
     }
     match device.kind {
         Some(StorageKind::Nvme) => "NVMe".to_owned(),

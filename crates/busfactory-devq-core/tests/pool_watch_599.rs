@@ -18,6 +18,8 @@ fn worker(host: &str, availability: Availability, reasons: &[&str]) -> WorkerInf
         labels: Vec::new(),
         exclusive: Vec::new(),
         hardware: None,
+        engine: None,
+        declared: None,
         gpus: Default::default(),
         host: None,
         availability_reason: None,

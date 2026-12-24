@@ -201,6 +201,8 @@ impl FakeBackend {
             labels: Vec::new(),
             exclusive: Vec::new(),
             hardware: None,
+            engine: None,
+            declared: None,
             gpus: Default::default(),
             guard: None,
             held_back: None,

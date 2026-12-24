@@ -239,7 +239,7 @@ impl HttpClient {
         load: &NodeLoad,
         gpu: Option<GpuProbe>,
     ) -> Result<(), DevqError> {
-        let body = serde_json::to_vec(&LoadReport { load: *load, gpu })
+        let body = serde_json::to_vec(&LoadReport { load: *load, gpu, hardware: None })
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
         Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
             .await
