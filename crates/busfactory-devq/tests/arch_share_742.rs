@@ -64,6 +64,23 @@ struct Pool {
 }
 
 fn pool(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>, share: Option<f64>) -> Pool {
+    build(amd, arm, share, false)
+}
+
+fn keyed_pool(
+    amd: Option<ResourceRequest>,
+    arm: Option<ResourceRequest>,
+    share: Option<f64>,
+) -> Pool {
+    build(amd, arm, share, true)
+}
+
+fn build(
+    amd: Option<ResourceRequest>,
+    arm: Option<ResourceRequest>,
+    share: Option<f64>,
+    runners: bool,
+) -> Pool {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
@@ -76,12 +93,16 @@ fn pool(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>, share: Optio
     let share = share.map_or(String::new(), |s| {
         format!("arch_share = {{ arm64 = {s} }}\n")
     });
-    let mut config = DevqConfig::parse(&format!(
-        "[pool]\nnode_engines = {{ amd = \"tcp://127.0.0.1:1\", arm = \"tcp://127.0.0.1:1\" }}\n{share}"
-    ))
-    .unwrap();
+    let engines = if runners {
+        "node_engines = { amd = \"tcp://127.0.0.1:1\", arm = \"tcp://127.0.0.1:1\" }\n"
+    } else {
+        ""
+    };
+    let mut config = DevqConfig::parse(&format!("[pool]\n{engines}{share}")).unwrap();
     config.server.state_dir = dir.path().join("state");
-    config.server.worker_url = Some("https://coordinator.local:8787".into());
+    if runners {
+        config.server.worker_url = Some("https://coordinator.local:8787".into());
+    }
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
         config.images.insert(
             alias.into(),
@@ -412,7 +433,7 @@ async fn a_queued_any_job_survives_a_coordinator_restart_and_then_runs_742() {
 
 #[tokio::test]
 async fn one_cache_key_runs_one_job_at_a_time_across_both_arches_742() {
-    let pool = pool(big(), big(), Some(0.5));
+    let pool = keyed_pool(big(), big(), Some(0.5));
     let first = pool.keyed_any("first", "feature-x");
     let second = pool.keyed_any("second", "feature-x");
     pool.tick().await;
@@ -424,7 +445,7 @@ async fn one_cache_key_runs_one_job_at_a_time_across_both_arches_742() {
 
 #[tokio::test]
 async fn a_warm_cache_on_one_arch_attracts_the_next_job_over_the_share_742() {
-    let pool = pool(None, big(), Some(0.0));
+    let pool = keyed_pool(None, big(), Some(0.0));
     let first = pool.keyed_any("first", "feature-x");
     pool.tick().await;
     assert_eq!(pool.worker_of(first).as_deref(), Some("arm"));
@@ -442,11 +463,11 @@ async fn a_warm_cache_on_one_arch_attracts_the_next_job_over_the_share_742() {
 
 #[tokio::test]
 async fn a_job_is_unschedulable_only_when_neither_arch_could_ever_hold_it_742() {
-    let pool = pool(Some(size(2, 4)), Some(size(16, 32)), None);
-    let fits_arm = pool.any_job("fits-arm", 8);
+    let pool = pool(Some(size(2, 4)), Some(size(4, 8)), None);
+    let fits_arm = pool.any_job("fits-arm", 3);
     pool.tick().await;
     assert_eq!(pool.worker_of(fits_arm).as_deref(), Some("arm"));
-    let too_big = pool.any_job("too-big", 64);
+    let too_big = pool.any_job("too-big", 6);
     pool.tick().await;
     assert_eq!(pool.state(too_big), JobState::Unschedulable);
 }

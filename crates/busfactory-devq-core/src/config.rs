@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::backend::MAX_POOL_NAME;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
-use crate::request::{is_name, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
+use crate::request::{is_name, Alternative, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
 use crate::resources::{
     format_bytes, parse_bytes, parse_cpu, ResourceRequest, NANOS_PER_CPU,
 };
@@ -1171,7 +1171,7 @@ impl DevqConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
-            arch_group: None,
+            alternatives: Vec::new(),
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -1182,39 +1182,27 @@ impl DevqConfig {
         Ok(request)
     }
 
-    pub fn fan_out(&self, spec: JobSpec) -> Result<Vec<JobRequest>, DevqError> {
-        let key = spec.idempotency_key.clone();
-        let first = self.request(spec)?;
-        let family = first.image.clone();
-        let group = key.clone().unwrap_or_else(|| JobId::new().to_string());
-        let mut found: Vec<(String, Platform)> = Vec::new();
+    pub fn any_arch(&self, spec: JobSpec) -> Result<JobRequest, DevqError> {
+        let mut request = self.request(spec)?;
+        let family = request.image.clone();
+        let mut found: Vec<Alternative> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
             let suffixed = format!("{family}-{}", arch.as_str());
             let alias = [suffixed, family.clone()]
                 .into_iter()
                 .find(|a| self.images.get(a).is_some_and(|i| i.platform.arch == arch));
-            if let Some(alias) = alias.filter(|a| !found.iter().any(|(f, _)| f == a)) {
-                found.push((alias, Platform { arch }));
+            if let Some(image) = alias.filter(|a| !found.iter().any(|f| f.image == *a)) {
+                found.push(Alternative { image, platform: Platform { arch } });
             }
         }
         if found.len() < 2 {
-            return Ok(vec![first]);
+            return Ok(request);
         }
-        found
-            .into_iter()
-            .map(|(image, platform)| {
-                let mut request = first.clone();
-                request.image = image;
-                request.platform = platform;
-                request.arch_group = Some(group.clone());
-                request.idempotency_key = match &key {
-                    Some(k) => format!("{k}-{}", platform.arch.as_str()),
-                    None => JobId::new().to_string(),
-                };
-                request.check()?;
-                Ok(request)
-            })
-            .collect()
+        request.image = found[0].image.clone();
+        request.platform = found[0].platform;
+        request.alternatives = found;
+        request.check()?;
+        Ok(request)
     }
 
     /// The coordinator's admission check; returns the approved image the alias names.
@@ -1224,6 +1212,23 @@ impl DevqConfig {
             .images
             .get(&request.image)
             .ok_or_else(|| unknown_image_alias(&request.image, &self.images))?;
+        for alt in &request.alternatives {
+            let approved = self
+                .images
+                .get(&alt.image)
+                .ok_or_else(|| unknown_image_alias(&alt.image, &self.images))?;
+            if approved.platform != alt.platform {
+                return Err(DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "image {:?} is built for {}, not {}",
+                        alt.image,
+                        approved.platform.arch.as_str(),
+                        alt.platform.arch.as_str()
+                    ),
+                ));
+            }
+        }
         if image.platform != request.platform {
             return Err(DevqError::new(
                 ErrorCode::InvalidArgument,

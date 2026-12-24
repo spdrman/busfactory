@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{DevqError, ErrorCode};
 use crate::resources::ResourceRequest;
-use crate::worker::Platform;
+use crate::worker::{Arch, Platform};
 
 pub const MAX_ARGV_BYTES: usize = 64 * 1024;
 pub const MAX_ARTIFACT_PATTERNS: usize = 64;
@@ -132,8 +132,15 @@ pub struct JobRequest {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cache_reset: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arch_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<Alternative>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Alternative {
+    pub image: String,
+    pub platform: Platform,
 }
 
 pub fn is_zero(n: &u32) -> bool {
@@ -281,6 +288,28 @@ impl JobRequest {
         Ok(())
     }
 
+    pub fn arches(&self) -> Vec<Arch> {
+        if self.alternatives.is_empty() {
+            return vec![self.platform.arch];
+        }
+        self.alternatives.iter().map(|a| a.platform.arch).collect()
+    }
+
+    pub fn arms(&self) -> Vec<JobRequest> {
+        if self.alternatives.is_empty() {
+            return vec![self.clone()];
+        }
+        self.alternatives
+            .iter()
+            .map(|alt| JobRequest {
+                image: alt.image.clone(),
+                platform: alt.platform,
+                alternatives: Vec::new(),
+                ..self.clone()
+            })
+            .collect()
+    }
+
     pub fn check(&self) -> Result<(), DevqError> {
         let argv = |m: String| Err(DevqError::new(ErrorCode::InvalidArgv, m));
         let invalid = |m: String| Err(DevqError::new(ErrorCode::InvalidArgument, m));
@@ -307,6 +336,24 @@ impl JobRequest {
                 ErrorCode::UnknownImageAlias,
                 format!("{:?} is not an image alias (lower case letters, digits, `.`, `_`, `-`); image references are not accepted", self.image),
             ));
+        }
+        if !self.alternatives.is_empty() {
+            let arches = self.arches();
+            let distinct = arches
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let chosen = self
+                .alternatives
+                .iter()
+                .any(|a| a.image == self.image && a.platform == self.platform);
+            if self.alternatives.len() < 2
+                || distinct != arches.len()
+                || !chosen
+                || self.alternatives.iter().any(|a| !is_name(&a.image))
+            {
+                return invalid("alternatives need two or more image aliases of different architectures, one of them the job's own image and platform".into());
+            }
         }
         self.resources.check()?;
         if self.execution_timeout_seconds == 0 {
