@@ -574,7 +574,13 @@ impl Coordinator {
                 "the coordinator was started without a config file, so there is nothing to reload",
             )
         })?;
-        DevqConfig::load(Some(&path))
+        let mut next = DevqConfig::load(Some(&path))?;
+        for member in self.roster()? {
+            if let Some(role) = member.role {
+                next.set_node_role(&member.hostname, role);
+            }
+        }
+        Ok(next)
     }
 
     pub fn pending_reload(&self) -> Result<Reloaded, DevqError> {

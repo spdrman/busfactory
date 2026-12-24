@@ -139,7 +139,20 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
 }
 
 fn unapplied_check(answer: &Result<crate::restart::ConfigChanges, DevqError>) -> Option<Check> {
-    let changes = answer.as_ref().ok()?;
+    let changes = match answer {
+        Ok(changes) => changes,
+        Err(e) if e.code == ErrorCode::InvalidConfig => {
+            return Some(with_fix(
+                check(
+                    "config unapplied",
+                    Verdict::Warn,
+                    format!("the coordinator cannot load its config file, so the next reload keeps the old settings and a restart would not come up: {}", e.message),
+                ),
+                "fix the coordinator's config file where the message says, then busfactory --devq reload (or busfactory doctor --devq --fix config-unapplied once doctor sees the changes)".to_owned(),
+            ));
+        }
+        Err(_) => return None,
+    };
     let reloadable = !changes.changed.is_empty();
     let pinned = !changes.restart_needed.is_empty();
     if !reloadable && !pinned {
