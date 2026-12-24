@@ -709,6 +709,11 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
         } else {
             format!("  [{}]", plain(&w.labels.join(",")))
         };
+        let tags = if w.exclusive.is_empty() {
+            tags
+        } else {
+            format!("{tags} only {} jobs", plain(&w.exclusive.join(",")))
+        };
         let gpus = if w.gpus.is_none() {
             String::new()
         } else {
