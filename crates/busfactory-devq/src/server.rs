@@ -409,6 +409,11 @@ impl Api {
                 c.set_role(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
+            (&Method::POST, ["v1", "nodes", name, "role-lease"]) => {
+                let lease: crate::role_lease::RoleLeaseChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.lease_role(&who, name, &lease).await?;
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::GET | &Method::POST, ["v1", "reload"]) => {
                 if !who.operator {
                     return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token reloads the coordinator's config"));

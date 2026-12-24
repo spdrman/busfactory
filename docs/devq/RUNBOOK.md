@@ -109,7 +109,7 @@ busfactory --devq node maintain <node> --why "disk swap"   # no new jobs; runnin
 busfactory --devq node add <node>                          # back in the pool
 ```
 
-`node role <node> control|worker --why "..."` sets the node's role in the roster: a control node is never in the pool, and making a node control takes it out of the roster and drops its label. `node maintain` keeps the node in the roster, takes its label off, and records why and who in the roster and the audit. Don't remove the label with `docker node update --label-rm` by hand: with `restore_label = true` the coordinator reports that as drift at once (with the command to make it stick) and puts the label back after `pool.label_drift_grace_seconds` (default 600).
+`node role <node> control|worker --why "..."` sets the node's role in the roster: a control node is never in the pool, and making a node control takes it out of the roster and drops its label. `node role <node> control|worker --for 45m` holds the role for that long and then puts the old one back (see OPERATIONS.md). `node maintain` keeps the node in the roster, takes its label off, and records why and who in the roster and the audit. Don't remove the label with `docker node update --label-rm` by hand: with `restore_label = true` the coordinator reports that as drift at once (with the command to make it stick) and puts the label back after `pool.label_drift_grace_seconds` (default 600).
 
 Prefer maintenance and waiting. Draining stops running jobs, and those end `outcome_unknown`.
 

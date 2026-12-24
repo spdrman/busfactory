@@ -231,21 +231,32 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
     }
 }
 
-fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, lease: Option<&str>, config_path: Option<&Path>, json: bool) -> u8 {
     let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         let change = crate::roster::RoleChange { role, why: why.to_owned() };
-        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_role(name, &change).await })
+        let for_seconds = lease.map(busfactory_devq_core::config::parse_duration_seconds).transpose()?;
+        runtime.block_on(async {
+            let client = HttpClient::connect_following(&config).await?;
+            match for_seconds {
+                Some(for_seconds) => client.lease_role(name, &crate::role_lease::RoleLeaseChange { role, why: why.to_owned(), for_seconds }).await,
+                None => client.set_role(name, &change).await,
+            }
+        })
     });
     match done {
         Ok(()) => {
             if json {
                 say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
             } else {
-                say(&format!("{name} is now a {} node in the roster", serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+                let role_name = serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                match lease {
+                    Some(lease) => say(&format!("{name} is a {role_name} node for {lease}, then it goes back to the role it had")),
+                    None => say(&format!("{name} is now a {role_name} node in the roster")),
+                }
             }
             0
         }
@@ -261,7 +272,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         use crate::cli::NodeAction;
         use crate::roster::Standing;
         let (name, standing, why) = match node {
-            NodeAction::Role { name, role, why } => return change_role(name, *role, why, config, json),
+            NodeAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),

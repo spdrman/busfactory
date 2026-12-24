@@ -301,7 +301,18 @@ pub enum NodeAction {
         role: busfactory_devq_core::config::Role,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
+        #[arg(
+            long = "for",
+            value_name = "DURATION",
+            value_parser = parse_lease,
+            help = "Hold the role for this long (90, 45s, 30m, 2h; at most 24h), then put back the one the node had; run it again to renew"
+        )]
+        lease: Option<String>,
     },
+}
+
+fn parse_lease(text: &str) -> Result<String, String> {
+    busfactory_devq_core::config::parse_duration_seconds(text).map(|_| text.to_owned()).map_err(|e| e.message)
 }
 
 fn parse_role(text: &str) -> Result<busfactory_devq_core::config::Role, String> {

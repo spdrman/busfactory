@@ -44,6 +44,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::role_lease::{self, RoleLeaseChange};
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -358,6 +359,9 @@ impl Coordinator {
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
             tracing::warn!(error = %e, "could not seed the node roster");
         }
+        if let Err(e) = role_lease::ensure(&db).and_then(|()| role_lease::lapse(&db, clock.now_ms()).map(drop)) {
+            tracing::warn!(error = %e, "could not read the role leases");
+        }
         let roster_roles: Vec<_> = roster::all(&db).unwrap_or_default().into_iter().filter_map(|m| Some((m.hostname, m.role?))).collect();
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
@@ -517,6 +521,7 @@ impl Coordinator {
         {
             let db = lock(&self.db);
             roster::set_role(&db, self.clock.now_ms(), name, change, &who.name)?;
+            role_lease::release(&db, name)?;
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let mut next = (**current).clone();
             next.set_node_role(name, change.role);
@@ -529,8 +534,45 @@ impl Coordinator {
         Ok(())
     }
 
-    pub async fn lease_role(&self, _who: &Principal, _name: &str, _lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DevqError> {
-        Ok(())
+    pub async fn lease_role(&self, who: &Principal, name: &str, lease: &RoleLeaseChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
+        if lease.for_seconds == 0 || lease.for_seconds > role_lease::MAX_LEASE_SECONDS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("a role lease lasts from 1 second to {} hours", role_lease::MAX_LEASE_SECONDS / 3600),
+            ));
+        }
+        let held = role_lease::previous(&lock(&self.db), name)?;
+        let previous = held.unwrap_or_else(|| self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role));
+        self.set_role(who, name, &roster::RoleChange { role: lease.role, why: lease.why.clone() }).await?;
+        role_lease::grant(&lock(&self.db), self.clock.now_ms(), name, lease, previous, &who.name)
+    }
+
+    async fn end_lapsed_role_leases(&self) {
+        let lapsed = match role_lease::lapse(&lock(&self.db), self.clock.now_ms()) {
+            Ok(lapsed) => lapsed,
+            Err(e) => {
+                tracing::warn!(error = %e, "could not end the role leases that ran out");
+                return;
+            }
+        };
+        for (name, role) in lapsed {
+            {
+                let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+                let mut next = (**current).clone();
+                match role {
+                    Some(role) => next.set_node_role(&name, role),
+                    None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
+                }
+                *current = Arc::new(next);
+            }
+            if role == Some(busfactory_devq_core::config::Role::Control) {
+                if let Err(e) = self.backend.drop_node_label(&name).await {
+                    tracing::warn!(error = %e.message, node = %name, "could not drop the node label when its role lease ended");
+                }
+            }
+            self.wake.notify_one();
+        }
     }
 
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
@@ -2163,6 +2205,7 @@ impl Coordinator {
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
+        self.end_lapsed_role_leases().await;
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
