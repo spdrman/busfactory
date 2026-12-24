@@ -54,6 +54,8 @@ pub struct NodeLoad {
     pub io_pct: u32,
     pub memory_pct: u32,
     pub load1_x100: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +69,10 @@ pub struct LoadReport {
 }
 
 impl NodeLoad {
+    pub fn busy_between(_before: &str, _after: &str) -> Option<u32> {
+        None
+    }
+
     pub fn from_proc(cpu: &str, io: &str, memory: &str, loadavg: &str) -> Option<Self> {
         let some_avg10 = |text: &str| -> Option<u32> {
             let line = text.lines().find(|l| l.starts_with("some "))?;
@@ -83,6 +89,7 @@ impl NodeLoad {
             io_pct: some_avg10(io)?,
             memory_pct: some_avg10(memory)?,
             load1_x100: (load1 * 100.0).round() as u32,
+            cpu_busy_pct: None,
         })
     }
 }
@@ -146,6 +153,12 @@ pub struct Hardware {
     pub arch: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub virtualized: bool,
+}
+
+impl Hardware {
+    pub fn threads(&self) -> Option<u32> {
+        self.cpu.as_ref().and_then(|cpu| cpu.threads)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

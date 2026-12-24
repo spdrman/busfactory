@@ -296,7 +296,7 @@ fn a_named_coordinator_beats_the_environment_and_the_environment_beats_the_clien
 #[test]
 fn workers_shows_the_measured_pressure_next_to_the_reservations_667() {
     let mut busy = worker("n1", "higara", Arch::Amd64);
-    busy.load = Some(busfactory_devq_core::worker::NodeLoad { cpu_pct: 12, io_pct: 55, memory_pct: 3, load1_x100: 120 });
+    busy.load = Some(busfactory_devq_core::worker::NodeLoad { cpu_pct: 12, io_pct: 55, memory_pct: 3, load1_x100: 120, cpu_busy_pct: None });
     let silent = worker("n2", "mars", Arch::Amd64);
     let lines = worker_lines(&WorkersResponse { workers: vec![busy, silent], ..WorkersResponse::default() });
     let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();

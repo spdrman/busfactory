@@ -1984,7 +1984,7 @@ impl Coordinator {
     }
 
     fn pressure_held(&self, load: Option<&NodeLoad>) -> Option<String> {
-        load.and_then(|load| self.config().pool.holds_back(load))
+        load.and_then(|load| self.config().pool.holds_back(load, None))
             .map(|why| {
                 if why.starts_with("io ") {
                     format!("waits for disk ({why})")

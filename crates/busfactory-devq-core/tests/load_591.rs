@@ -18,6 +18,7 @@ fn pressure_and_load_are_read_from_proc() {
             io_pct: 52,
             memory_pct: 0,
             load1_x100: 2745,
+            cpu_busy_pct: None,
         }
     );
 }
@@ -35,7 +36,7 @@ fn io_pressure_over_the_limit_holds_a_node_back_in_words() {
         io_pct: 52,
         ..NodeLoad::default()
     };
-    assert_eq!(pool.holds_back(&load).as_deref(), Some("io pressure 52%"));
+    assert_eq!(pool.holds_back(&load, None).as_deref(), Some("io pressure 52%"));
 }
 
 #[test]
@@ -49,8 +50,8 @@ fn cpu_and_memory_pressure_hold_a_node_back_too() {
         memory_pct: 45,
         ..NodeLoad::default()
     };
-    assert_eq!(pool.holds_back(&cpu).as_deref(), Some("cpu pressure 91%"));
-    assert_eq!(pool.holds_back(&memory).as_deref(), Some("memory pressure 45%"));
+    assert_eq!(pool.holds_back(&cpu, None).as_deref(), Some("cpu pressure 91%"));
+    assert_eq!(pool.holds_back(&memory, None).as_deref(), Some("memory pressure 45%"));
 }
 
 #[test]
@@ -61,8 +62,9 @@ fn a_calm_node_is_not_held_back() {
         io_pct: 30,
         memory_pct: 30,
         load1_x100: 9900,
+        cpu_busy_pct: None,
     };
-    assert_eq!(pool.holds_back(&load), None);
+    assert_eq!(pool.holds_back(&load, None), None);
 }
 
 #[test]
@@ -73,5 +75,5 @@ fn the_limits_come_from_the_pool_table() {
         io_pct: 11,
         ..NodeLoad::default()
     };
-    assert_eq!(config.pool.holds_back(&load).as_deref(), Some("io pressure 11%"));
+    assert_eq!(config.pool.holds_back(&load, None).as_deref(), Some("io pressure 11%"));
 }

@@ -130,7 +130,7 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn holds_back(&self, load: &NodeLoad) -> Option<String> {
+    pub fn holds_back(&self, load: &NodeLoad, _threads: Option<u32>) -> Option<String> {
         [
             ("io", load.io_pct, self.max_io_pressure),
             ("cpu", load.cpu_pct, self.max_cpu_pressure),
