@@ -133,16 +133,16 @@ When the pull request ends, its whole cache goes. `busfactory --devq cache drop 
 
 | Section | What it holds |
 |---|---|
-| `nodes` | per node: capacity, `reserved` and the percent of cpu and memory it is, what binds first, the `measured` load report (cpu, io and memory pressure, load), running jobs and `idle_ms` |
-| `passes` | the last pass in ms, the hold-back text and the slow-pass text from `queue` |
+| `nodes` | per node: capacity, `reserved` and the percent of cpu and memory it is, what binds first, the `measured` load report (cpu, io and memory pressure, load), `io_top` (what reads and writes the disk, when the node reports it), the anonymous memory peak of its jobs in the last hour as a percent of what they reserved, running jobs and `idle_ms` |
+| `passes` | the last pass in ms, the hold-back text and the slow-pass text from `queue`, and `slow_pass`, the phase breakdown behind it |
 | `queue` | queued and outstanding, the oldest pending age, jobs per state, the oldest wait per profile, and the cache keys with jobs waiting behind another job |
 | `waits` | queue wait and run time as p50 and p95 for the hour and the day, side by side |
-| `leftovers` | saved cache volumes with no cache key, and attempts that left a container behind |
-| `pending_removals` | container removals that are stuck, and cache keys whose destroy has not finished, with the nodes still holding a copy |
+| `leftovers` | saved cache volumes with no cache key, attempts that left a container behind, and `reapable`, the exited task containers a node still holds |
+| `pending_removals` | `stuck_container_removals_now`, a gauge of the removals stuck right now (not a running total), and cache keys whose destroy has not finished, with the nodes still holding a copy |
 | `jobs` | per arch: running and queued now, and submitted, started and finished in the last 15 minutes and the last hour |
 | `flags` | what looks wrong, see below |
-| `unavailable` | sections the report could not read (the cache list needs an operator token), so a missing section is never silent |
+| `unavailable` | what the report could not read: the cache list needs an operator token, and a coordinator too old to send `slow_pass`, `io_top`, `reapable` or `peak_anon_bytes` is named here instead of showing an empty value |
 
-Two flags. `idle_node`: a ready node has run nothing for 30 minutes while another node of its arch has 90% or more of its memory reserved, or jobs for its arch are waiting. That is a placement problem to look at, though a job's labels can keep it off the idle node. `idle_ms` is capped at one hour, which is as far back as the report looks. `cache_key_chain`: one cache key has 3 or more jobs waiting behind another job on it, or the oldest of them has waited over 10 minutes. The same rule puts a warning in `busfactory --devq queue` and in the `queue` check of `busfactory doctor --devq`; the per-job "waits for job X on cache key Y" message names the holder, and `submit` without the key runs now.
+Two flags. `idle_node`: a ready node ran nothing for 30 minutes and at least one of three things holds, and `reasons` and the message say which: `memory_bound_elsewhere` (any other node, of any arch, has 90% or more of its memory reserved), `fits_here_not_placed` (a queued job of this node's arch fits its capacity and nothing placed it, so look at labels, holds and the head of the queue), `other_arch_backed_up` (jobs of another arch are queued; when no job of this arch exists the message says so, and the fix is more capacity for the other arch, not this node). `idle_ms` is capped at one hour, which is as far back as the report looks. `cache_key_chain`: one cache key has 3 or more jobs waiting behind another job on it, or the oldest of them has waited over 10 minutes. The same rule puts a warning in `busfactory --devq queue` and in the `queue` check of `busfactory doctor --devq`; the chain count reads the coordinator's per-job "waits for job X on cache key Y" reason, and a test runs a real coordinator to catch the day that wording changes.
 
 The report reads the job list back to the hour plus `limits.queue_timeout_seconds`, at most 20 pages of 500, and says in `unavailable` when it stopped early. Jobs older than that and still running are added from a list of running jobs.

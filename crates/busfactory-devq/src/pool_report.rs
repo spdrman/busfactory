@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use busfactory_devq_core::api::{
-    CacheChain, CacheLeftover, CacheStatus, ListQuery, PoolStatus, ProfileQueue, QueueResponse, Spread,
-    WorkersResponse, MAX_LIST_LIMIT,
+    CacheChain, CacheLeftover, CacheStatus, ListQuery, PoolStatus, ProfileQueue, QueueResponse, Reapable, Spread,
+    WorkersResponse, MAX_LIST_LIMIT, REPORT_FIELDS,
 };
+use busfactory_devq_core::io_attribution::IoTop;
+use busfactory_devq_core::slow_pass::SlowPass;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{Availability, DevqError, JobId, JobState, JobStatus, ResourceRequest, WorkerInfo};
@@ -25,6 +27,8 @@ pub struct NodeReport {
     pub reserved_memory_percent: Option<u32>,
     pub binds_first: Option<String>,
     pub measured: Option<NodeLoad>,
+    pub io_top: Option<IoTop>,
+    pub anon_peak_percent_of_reserved_hour: Spread,
     pub running_jobs: u32,
     pub idle_ms: Option<u64>,
 }
@@ -34,6 +38,7 @@ pub struct PassReport {
     pub last_ms: Option<u64>,
     pub held: Option<String>,
     pub slow: Option<String>,
+    pub slow_pass: Option<SlowPass>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +70,7 @@ pub struct ContainerLeftover {
 pub struct LeftoverReport {
     pub cache_volumes: Vec<CacheLeftover>,
     pub containers: Vec<ContainerLeftover>,
+    pub reapable: Vec<Reapable>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +82,7 @@ pub struct CacheRemoval {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovalReport {
-    pub stuck_container_removals: u64,
+    pub stuck_container_removals_now: u64,
     pub cache_keys: Vec<CacheRemoval>,
 }
 
@@ -102,9 +108,19 @@ pub enum FlagKind {
     CacheKeyChain,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdleReason {
+    MemoryBoundElsewhere,
+    FitsHereNotPlaced,
+    OtherArchBackedUp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Flag {
     pub kind: FlagKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<IdleReason>,
     pub node: Option<String>,
     pub cache_key: Option<String>,
     pub message: String,
@@ -125,7 +141,17 @@ pub struct PoolReport {
     pub unavailable: Vec<String>,
 }
 
-fn node(now: u64, w: &WorkerInfo, pool: &PoolStatus, jobs: &[JobStatus]) -> NodeReport {
+fn spread(mut values: Vec<u64>) -> Spread {
+    values.sort_unstable();
+    let n = values.len();
+    if n == 0 {
+        return Spread::default();
+    }
+    let at = |percent: usize| values[(n * percent).div_ceil(100).max(1) - 1];
+    Spread { count: u32::try_from(n).unwrap_or(u32::MAX), p50: at(50), p95: at(95) }
+}
+
+fn node(now: u64, w: &WorkerInfo, workers: &WorkersResponse, pool: &PoolStatus, jobs: &[JobStatus]) -> NodeReport {
     let here = || {
         jobs.iter()
             .filter(|j| j.attempt.worker_id.as_deref() == Some(w.id.as_str()))
@@ -159,6 +185,17 @@ fn node(now: u64, w: &WorkerInfo, pool: &PoolStatus, jobs: &[JobStatus]) -> Node
             .find(|u| u.id == w.id)
             .and_then(|u| u.binds_first.clone()),
         measured: w.load,
+        io_top: workers.io_top.get(&w.id).cloned(),
+        anon_peak_percent_of_reserved_hour: spread(
+            here()
+                .filter(|j| j.attempt.finished_at_ms.is_none_or(|at| at >= now.saturating_sub(HOUR_MS)))
+                .filter_map(|j| {
+                    let reserved = j.request.resources.memory_bytes;
+                    let peak = j.attempt.peak_anon_bytes?;
+                    (reserved > 0).then(|| peak.saturating_mul(100) / reserved)
+                })
+                .collect(),
+        ),
         running_jobs,
         idle_ms,
     }
@@ -173,32 +210,48 @@ fn idle_flags(nodes: &[NodeReport], jobs: &[JobStatus]) -> Vec<Flag> {
         }
         let bound = nodes.iter().find(|n| {
             n.id != idle.id
-                && n.arch == idle.arch
                 && n.availability == Availability::Ready
                 && n.reserved_memory_percent.is_some_and(|p| p >= 90)
         });
-        let waiting = jobs
-            .iter()
-            .filter(|j| j.state == JobState::Queued && j.request.platform.arch.as_str() == idle.arch)
+        let queued = || jobs.iter().filter(|j| j.state == JobState::Queued);
+        let own_arch = |j: &&JobStatus| j.request.platform.arch.as_str() == idle.arch;
+        let fits = queued()
+            .filter(own_arch)
+            .filter(|j| {
+                j.request.resources.nano_cpus <= idle.capacity.nano_cpus
+                    && j.request.resources.memory_bytes <= idle.capacity.memory_bytes
+            })
             .count();
-        let why = match (bound, waiting) {
-            (Some(n), _) => format!(
+        let own = queued().filter(own_arch).count();
+        let other = queued().count() - own;
+        let mut reasons = Vec::new();
+        let mut parts = Vec::new();
+        if let Some(n) = bound {
+            reasons.push(IdleReason::MemoryBoundElsewhere);
+            parts.push(format!(
                 "{} binds on memory ({}% reserved)",
                 n.hostname,
                 n.reserved_memory_percent.unwrap_or(0)
-            ),
-            (None, 0) => continue,
-            (None, n) => format!("{n} {} job(s) wait", idle.arch),
-        };
+            ));
+        }
+        if fits > 0 {
+            reasons.push(IdleReason::FitsHereNotPlaced);
+            parts.push(format!("{fits} {} job(s) wait that fit here and are not placed", idle.arch));
+        }
+        if other > 0 {
+            reasons.push(IdleReason::OtherArchBackedUp);
+            let none_here = if own == 0 { format!("; no {} job exists", idle.arch) } else { String::new() };
+            parts.push(format!("{other} job(s) of another arch are queued{none_here}"));
+        }
+        if reasons.is_empty() {
+            continue;
+        }
         flags.push(Flag {
             kind: FlagKind::IdleNode,
+            reasons,
             node: Some(idle.hostname.clone()),
             cache_key: None,
-            message: format!(
-                "{} has been idle for {} min while {why}",
-                idle.hostname,
-                idle_for / MINUTE_MS
-            ),
+            message: format!("{} has been idle for {} min while {}", idle.hostname, idle_for / MINUTE_MS, parts.join(", ")),
         });
     }
     flags
@@ -212,7 +265,7 @@ pub fn build(
     cache: Option<&CacheStatus>,
     jobs: &[JobStatus],
 ) -> PoolReport {
-    let mut nodes: Vec<NodeReport> = workers.workers.iter().map(|w| node(now, w, pool, jobs)).collect();
+    let mut nodes: Vec<NodeReport> = workers.workers.iter().map(|w| node(now, w, workers, pool, jobs)).collect();
     nodes.sort_by(|a, b| (&a.hostname, &a.id).cmp(&(&b.hostname, &b.id)));
 
     let mut per_arch: BTreeMap<String, ArchJobs> = ["amd64", "arm64"]
@@ -241,6 +294,7 @@ pub fn build(
         kind: FlagKind::CacheKeyChain,
         node: None,
         cache_key: Some(c.cache_key.clone()),
+        reasons: Vec::new(),
         message: c.describe(),
     }));
 
@@ -270,6 +324,7 @@ pub fn build(
             last_ms: pool.pass_duration_ms,
             held: queue.held.clone(),
             slow: queue.slow_passes.clone(),
+            slow_pass: queue.slow_pass.clone(),
         },
         queue: QueueReport {
             queued: queue.queued,
@@ -297,14 +352,19 @@ pub fn build(
                     })
                 })
                 .collect(),
+            reapable: workers.reapable.clone(),
         },
         pending_removals: RemovalReport {
-            stuck_container_removals: pool.stuck_removals,
+            stuck_container_removals_now: pool.stuck_removals,
             cache_keys,
         },
         jobs: per_arch,
         flags,
-        unavailable: Vec::new(),
+        unavailable: REPORT_FIELDS
+            .iter()
+            .filter(|field| !pool.report_fields.iter().any(|sent| sent == *field))
+            .map(|field| format!("{field}: this coordinator is too old to send it"))
+            .collect(),
     }
 }
 
@@ -354,7 +414,7 @@ pub async fn collect(client: &dyn DevqClient) -> Result<PoolReport, DevqError> {
     let known: BTreeSet<JobId> = jobs.iter().map(|j| j.id).collect();
     jobs.extend(running.jobs.into_iter().filter(|j| !known.contains(&j.id)));
     let mut report = build(now, &workers, &queue, &pool, cache.as_ref(), &jobs);
-    report.unavailable = unavailable;
+    report.unavailable.extend(unavailable);
     Ok(report)
 }
 

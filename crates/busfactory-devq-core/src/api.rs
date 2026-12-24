@@ -31,6 +31,7 @@ use crate::state::JobState;
 use crate::worker::{Availability, Platform, WorkerInfo};
 
 pub const API_VERSION: &str = "v1";
+pub const REPORT_FIELDS: [&str; 4] = ["slow_pass", "io_top", "reapable", "peak_anon_bytes"];
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
 pub const MAX_WAIT_JOBS: usize = 64;
@@ -471,6 +472,8 @@ pub struct PoolStatus {
     pub pass_duration_ms: Option<u64>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub workers: Vec<WorkerUse>,
+    #[serde(default)]
+    pub report_fields: Vec<String>,
 }
 
 impl PoolStatus {

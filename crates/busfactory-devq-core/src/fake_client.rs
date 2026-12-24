@@ -464,6 +464,7 @@ impl DevqClient for FakeClient {
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
         Ok(PoolStatus {
             observed_at_ms: self.clock.now_ms(),
+            report_fields: crate::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
             ..PoolStatus::default()
         })
     }
