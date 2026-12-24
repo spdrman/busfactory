@@ -1108,9 +1108,13 @@ pub fn recent_peaks(
             report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
         if same && was_starved {
             starved.push(stalled);
-        } else if let (true, Some(peak)) =
-            (same, report.peak_anon_bytes.or(report.peak_memory_bytes))
-        {
+        } else if let (true, Some(peak)) = (
+            same,
+            report
+                .peak_anon_bytes
+                .filter(|_| !report.oom_killed)
+                .or(report.peak_memory_bytes),
+        ) {
             peaks.push(peak);
         }
         if peaks.len() + starved.len() == limit {

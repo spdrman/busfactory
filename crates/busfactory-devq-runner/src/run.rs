@@ -5,7 +5,6 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -135,7 +134,7 @@ pub async fn attempt() -> Result<u8, String> {
             let cpu_before = cpu_usec();
             let stall_before = memory_stall_usec();
             let refaults_before = refault_pages();
-            let anon_peak = AtomicU64::new(0);
+            let anon_samples = Mutex::new(Vec::new());
             let command_began = Instant::now();
             match spawn(&manifest, &dir, &source, &target) {
                 Err(message) => {
@@ -232,7 +231,7 @@ pub async fn attempt() -> Result<u8, String> {
                             manifest.max_memory_stall_seconds,
                             stall_before.unwrap_or(0),
                             refaults_before.unwrap_or(0),
-                            &anon_peak,
+                            &anon_samples,
                             warnings,
                         ) => {
                             starved_message = Some(message);
@@ -304,7 +303,14 @@ pub async fn attempt() -> Result<u8, String> {
                 .map(|(after, before)| after.saturating_sub(before) * PAGE_BYTES);
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
-            report.peak_anon_bytes = anon_bytes().map(|last| last.max(anon_peak.load(Ordering::Relaxed)));
+            const MIN_ANON_SAMPLES: usize = 2;
+            let mut sampled = anon_samples.into_inner().unwrap_or_else(PoisonError::into_inner);
+            report.peak_anon_bytes = if sampled.len() < MIN_ANON_SAMPLES {
+                None
+            } else {
+                sampled.extend(anon_bytes());
+                sampled.into_iter().max()
+            };
             report.cpu_usec = cpu_usec()
                 .zip(cpu_before)
                 .map(|(after, before)| after.saturating_sub(before));
@@ -900,7 +906,7 @@ async fn starvation(
     limit_seconds: Option<u64>,
     stall_base: u64,
     refault_base: u64,
-    anon_peak: &AtomicU64,
+    anon_samples: &Mutex<Vec<u64>>,
     warnings: mpsc::Sender<(LogStream, String)>,
 ) -> String {
     let poll = Duration::from_millis(
@@ -917,7 +923,10 @@ async fn starvation(
     loop {
         tokio::time::sleep(poll).await;
         if let Some(anon) = anon_bytes() {
-            anon_peak.fetch_max(anon, Ordering::Relaxed);
+            anon_samples
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(anon);
         }
         let (Some(stall), refaults) =
             (memory_stall_usec(), refault_pages().unwrap_or(refault_base))
