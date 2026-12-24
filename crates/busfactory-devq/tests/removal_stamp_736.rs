@@ -1,0 +1,148 @@
+use std::sync::Arc;
+
+use busfactory_devq::auth::Principal;
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::backend::service_name;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
+
+const GIB: u64 = 1 << 30;
+const STOP_GRACE_MS: u64 = 120_000;
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    backend: Arc<FakeBackend>,
+    coordinator: Arc<Coordinator>,
+}
+
+fn alice() -> Principal {
+    Principal { name: "alice".into(), operator: false }
+}
+
+fn rig() -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
+    Rig { _dir: dir, clock, backend, coordinator }
+}
+
+fn request() -> JobRequest {
+    serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"], "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600, "idempotency_key": "k1",
+    }))
+    .unwrap()
+}
+
+impl Rig {
+    async fn tick(&self) {
+        self.coordinator.reconcile().await.unwrap();
+        self.coordinator.reconcile().await.unwrap();
+    }
+
+    async fn finish_with_a_stuck_removal(&self, exit: i32) -> (JobId, String) {
+        let job = self.coordinator.submit(&alice(), &request()).unwrap().job_id;
+        self.tick().await;
+        let service = service_name("local", job, 1);
+        self.backend.stick_removal(&service);
+        self.backend.finish(&service, exit);
+        self.tick().await;
+        (job, service)
+    }
+
+    async fn pass_after(&self, ms: u64) {
+        self.clock.advance(ms);
+        self.tick().await;
+    }
+
+    fn reason(&self, job: JobId) -> Option<String> {
+        self.coordinator.status(&alice(), job).unwrap().reason
+    }
+
+    fn state(&self, job: JobId) -> JobState {
+        self.coordinator.status(&alice(), job).unwrap().state
+    }
+}
+
+#[tokio::test]
+async fn issue_736_the_first_failed_removal_leaves_the_job_without_a_stamp() {
+    let rig = rig();
+    let (job, _) = rig.finish_with_a_stuck_removal(0).await;
+    assert_eq!(rig.state(job), JobState::Succeeded);
+    assert_eq!(rig.reason(job), None);
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_that_goes_on_the_second_try_never_stamps_the_job() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.backend.unstick_removal(&service);
+    rig.pass_after(2_000).await;
+    assert!(!rig.backend.has_service(&service));
+    assert_eq!(rig.state(job), JobState::Succeeded);
+    assert_eq!(rig.reason(job), None);
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_still_pending_inside_the_grace_stays_unstamped() {
+    let rig = rig();
+    let (job, _) = rig.finish_with_a_stuck_removal(0).await;
+    for _ in 0..4 {
+        rig.pass_after(STOP_GRACE_MS / 5).await;
+        assert_eq!(rig.reason(job), None);
+    }
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_that_never_goes_is_stamped_once_the_grace_has_passed() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    rig.pass_after(1_000).await;
+    let reason = rig.reason(job).expect("a stamp after the grace");
+    assert!(reason.contains("check worker w1 for a leftover container of"), "{reason}");
+    assert!(reason.contains(&service), "{reason}");
+    assert_eq!(rig.state(job), JobState::Succeeded);
+}
+
+#[tokio::test]
+async fn issue_736_the_stamp_is_cleared_when_the_removal_finally_goes() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    rig.pass_after(1_000).await;
+    assert!(rig.reason(job).is_some());
+    rig.backend.unstick_removal(&service);
+    rig.pass_after(61_000).await;
+    assert!(!rig.backend.has_service(&service));
+    assert_eq!(rig.reason(job), None);
+    assert_eq!(rig.state(job), JobState::Succeeded);
+}
+
+#[tokio::test]
+async fn issue_736_a_failed_job_keeps_its_own_reason_through_a_stuck_removal() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(3).await;
+    let own = rig.reason(job);
+    assert_eq!(rig.state(job), JobState::Failed);
+    rig.pass_after(STOP_GRACE_MS + 2_000).await;
+    rig.backend.unstick_removal(&service);
+    rig.pass_after(61_000).await;
+    assert_eq!(rig.reason(job), own);
+}
