@@ -35,6 +35,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(true)
+}
+
+fn rig_with(images_in_client_config: bool) -> Rig {
     let (server, home) = common::server(common::caps(), Redactor::new());
     let project: PathBuf = home.path().join("proj").canonicalize().unwrap();
     std::fs::create_dir_all(project.join(".git")).unwrap();
@@ -51,6 +55,9 @@ fn rig() -> Rig {
     }
     let pool = Arc::new(FakeClient::new(config.clone()));
     let staging = pool.clone();
+    if !images_in_client_config {
+        config.images.clear();
+    }
     let server = server.with_devq(Devq {
         client: pool.clone(),
         config,
@@ -125,4 +132,12 @@ fn an_explicit_platform_or_a_plain_profile_stays_pinned_through_the_mcp_server_7
         json!({"workspace": ".", "argv": ["true"], "profile": "plain", "idempotency_key": "c"}),
     );
     assert!(plain.is_empty());
+}
+
+#[test]
+fn a_server_without_an_image_list_uses_the_pools_pair_747() {
+    let alternatives = rig_with(false).submitted(
+        json!({"workspace": ".", "argv": ["true"], "profile": "portable", "idempotency_key": "d"}),
+    );
+    assert_eq!(alternatives.len(), 2, "{alternatives:?}");
 }

@@ -1,14 +1,20 @@
 use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
+use busfactory_devq::cli::{Action, DevqCli};
+use busfactory_devq::commands::run_with;
 use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::api::ListQuery;
+use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, JobSpec};
 use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
     Arch, Availability, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
 };
+use clap::Parser;
 
 const GIB: u64 = 1 << 30;
 
@@ -375,5 +381,78 @@ async fn a_pinned_job_never_runs_on_the_other_arch_when_its_own_is_gone_747() {
         pool.tick().await;
         assert_ne!(pool.state(pinned), JobState::Running, "{profile}");
         assert_eq!(pool.worker_of(pinned), None, "{profile}");
+    }
+}
+
+async fn submitted_with(client_images: &[(&str, Arch)], flags: &[&str]) -> JobRequest {
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("main.rs"), "fn main() {}").unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(source.path())
+        .status()
+        .unwrap()
+        .success());
+    let fake = FakeClient::new(config());
+    let mut mine = config();
+    let known = std::mem::take(&mut mine.images);
+    for (alias, arch) in client_images {
+        let image = known.values().find(|i| i.platform.arch == *arch).unwrap();
+        mine.images.insert((*alias).into(), image.clone());
+    }
+    mine.client.workspace_roots = vec![source.path().to_path_buf()];
+    let workspace = source.path().to_str().unwrap();
+    let args = ["devq", "submit", "--workspace", workspace]
+        .into_iter()
+        .chain(flags.iter().copied())
+        .chain(["--", "cargo", "test"]);
+    let action: Action = DevqCli::try_parse_from(args).unwrap().action.unwrap();
+    let sessions = tempfile::tempdir().unwrap();
+    assert_eq!(
+        run_with(action, &mine, &fake, true, sessions.path()).await,
+        0
+    );
+    let mut page = fake.list(&ListQuery::default()).await.unwrap();
+    assert_eq!(page.jobs.len(), 1);
+    page.jobs.remove(0).request
+}
+
+#[tokio::test]
+async fn a_client_without_an_image_list_uses_the_pools_pair_747() {
+    let pair = [
+        ("rust".to_string(), Arch::Amd64),
+        ("rust-arm64".to_string(), Arch::Arm64),
+    ];
+    for client_images in [&[][..], &[("rust", Arch::Amd64)][..]] {
+        let by_profile = submitted_with(client_images, &["--profile", "portable"]).await;
+        assert_eq!(alternatives(&by_profile), pair);
+        let by_flag =
+            submitted_with(client_images, &["--profile", "plain", "--platform", "any"]).await;
+        assert_eq!(alternatives(&by_flag), pair);
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_lists_a_pair_the_pool_dropped_still_gets_its_job_in_747() {
+    let request = submitted_with(
+        &[("lonely", Arch::Amd64), ("lonely-arm64", Arch::Arm64)],
+        &["--profile", "portable-lonely"],
+    )
+    .await;
+    assert!(request.alternatives.is_empty());
+    assert_eq!(request.image, "lonely");
+}
+
+#[tokio::test]
+async fn a_client_without_an_image_list_keeps_its_pinned_jobs_as_they_were_747() {
+    for flags in [
+        &["--profile", "plain"][..],
+        &["--profile", "portable", "--platform", "amd64"],
+        &["--profile", "portable-gpu"],
+        &["--profile", "portable-lonely"],
+    ] {
+        let request = submitted_with(&[], flags).await;
+        assert!(request.alternatives.is_empty(), "{flags:?}");
+        assert_eq!(request.platform.arch, Arch::Amd64, "{flags:?}");
     }
 }
