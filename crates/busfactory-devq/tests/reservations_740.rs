@@ -183,6 +183,7 @@ async fn any_client_gets_the_same_report_through_the_api_740() {
 #[tokio::test]
 async fn list_json_carries_the_reserved_memory_and_the_anonymous_peak_per_job_740() {
     let rig = rig_with(|config, _| config.pool.max_memory_overcommit = 8.0).await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
     let mut explicit = wanted("explicit", Some("build"), "cargo test");
     explicit.reserve_memory_bytes = Some(512 * MIB);
     let with_reserve = done(&rig, explicit, 300 * MIB, 1, 1000).await;
