@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -567,8 +567,23 @@ impl Coordinator {
         *lock(&self.config_path) = path;
     }
 
-    pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
-        let next = DevqConfig::load(discover(path).as_deref())?;
+    fn config_file(&self) -> Result<DevqConfig, DevqError> {
+        let path = lock(&self.config_path).clone().ok_or_else(|| {
+            DevqError::new(
+                ErrorCode::InvalidState,
+                "the coordinator was started without a config file, so there is nothing to reload",
+            )
+        })?;
+        DevqConfig::load(Some(&path))
+    }
+
+    pub fn pending_reload(&self) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
+        Ok(self.config().reloaded(next))
+    }
+
+    pub fn reload(&self, actor: &str) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
         let reloaded = {
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let reloaded = current.reloaded(next);
@@ -579,7 +594,7 @@ impl Coordinator {
         };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
             self.audit(
-                "coordinator",
+                actor,
                 "config_reload",
                 &reloaded.config.pool.name,
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
@@ -589,7 +604,6 @@ impl Coordinator {
         Ok(reloaded)
     }
 
-    /// Reconciles until the future is dropped.
     pub async fn run(&self) {
         tokio::join!(self.dispatch_loop(), self.upkeep_loop());
     }
