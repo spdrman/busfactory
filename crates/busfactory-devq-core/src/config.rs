@@ -127,6 +127,7 @@ pub struct Pool {
     pub placement_io_weight: f64,
     pub placement_cpu_weight: f64,
     pub unreported_max_jobs: Option<u32>,
+    pub arch_share: BTreeMap<Arch, f64>,
 }
 
 impl Pool {
@@ -162,6 +163,7 @@ impl Default for Pool {
             placement_io_weight: 1.0,
             placement_cpu_weight: 0.5,
             unreported_max_jobs: None,
+            arch_share: BTreeMap::new(),
         }
     }
 }
@@ -794,6 +796,12 @@ impl DevqConfig {
                 "pool.max_memory_overcommit must be a number of at least 1".into(),
             ));
         }
+        let shares = self.pool.arch_share.values();
+        if shares.clone().any(|s| !(0.0..=1.0).contains(s)) || shares.sum::<f64>() > 1.0 {
+            return Err(invalid(
+                "pool.arch_share takes a share from 0 to 1 per arch, adding up to at most 1".into(),
+            ));
+        }
         if self.pool.unreported_max_jobs == Some(0) {
             return Err(invalid(
                 "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
@@ -1163,6 +1171,7 @@ impl DevqConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
+            arch_group: None,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
@@ -1177,6 +1186,7 @@ impl DevqConfig {
         let key = spec.idempotency_key.clone();
         let first = self.request(spec)?;
         let family = first.image.clone();
+        let group = key.clone().unwrap_or_else(|| JobId::new().to_string());
         let mut found: Vec<(String, Platform)> = Vec::new();
         for arch in [Arch::Amd64, Arch::Arm64] {
             let suffixed = format!("{family}-{}", arch.as_str());
@@ -1196,6 +1206,7 @@ impl DevqConfig {
                 let mut request = first.clone();
                 request.image = image;
                 request.platform = platform;
+                request.arch_group = Some(group.clone());
                 request.idempotency_key = match &key {
                     Some(k) => format!("{k}-{}", platform.arch.as_str()),
                     None => JobId::new().to_string(),

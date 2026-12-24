@@ -79,6 +79,7 @@ fn request() -> JobRequest {
         pr: None,
         repo: None,
         cache_reset: false,
+        arch_group: None,
         reserve_memory_bytes: None,
     }
 }

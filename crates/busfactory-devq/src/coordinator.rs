@@ -49,6 +49,7 @@ use crate::store::{self, int, internal, Record};
 use crate::tuning;
 use budget::{elapsed_ms, Phase};
 
+mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
@@ -3430,6 +3431,13 @@ impl Coordinator {
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
+        let mut tally = arch_share::Tally::read(
+            &*self.readers.get()?,
+            &self.config().pool.arch_share,
+            &placed,
+            &queued,
+            now.saturating_sub(arch_share::WINDOW_MS),
+        )?;
         for Record { job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
@@ -3503,6 +3511,21 @@ impl Coordinator {
                 None => None,
             }
             .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
+            let pair_wait = tally.hold(&self.config().pool.arch_share, &job.request, |arch| {
+                nodes.iter().any(|n| {
+                    n.platform.arch == arch
+                        && carries(n)
+                        && gpus <= n.gpus_free
+                        && want.fits(&n.free)
+                        && disk_short(n).is_none()
+                })
+            });
+            if let Some(reason) = pair_wait {
+                if steady_reason(job.reason.as_deref().unwrap_or_default()) != steady_reason(&reason) {
+                    waits.push((job.attempt.id, reason));
+                }
+                continue;
+            }
             let chosen = nodes
                 .iter()
                 .enumerate()
@@ -3650,6 +3673,7 @@ impl Coordinator {
             if let Some(key) = key_of(&job) {
                 key_holder.insert(key, job.id);
             }
+            tally.note(&job.request);
             places.push((job, node.id.clone()));
         }
         let moved = self.journal_dispatch(&waits, &places)?;

@@ -132,6 +132,8 @@ pub struct JobRequest {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cache_reset: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch_group: Option<String>,
 }
 
 pub fn is_zero(n: &u32) -> bool {
