@@ -617,7 +617,7 @@ impl Coordinator {
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
     }
 
     async fn upkeep_loop(&self) {
@@ -2338,7 +2338,6 @@ impl Coordinator {
             }
             Phase::Cleanup => {
                 self.cleanup_pass().await;
-                self.reap_pass().await;
                 Ok(())
             }
             Phase::Watch => {

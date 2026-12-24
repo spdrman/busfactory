@@ -1,7 +1,7 @@
 use busfactory_devq_core::api::Reapable;
-use busfactory_devq_core::backend::{LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL};
+use busfactory_devq_core::backend::{service_name, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL};
 use busfactory_devq_core::config::ReapMode;
-use busfactory_devq_core::AttemptId;
+use busfactory_devq_core::{AttemptId, JobId};
 
 use super::cleaning::NODE_CALL_TIMEOUT;
 use super::{lock, Coordinator};
@@ -23,6 +23,13 @@ impl Reaping {
 }
 
 impl Coordinator {
+    pub(super) async fn reap_loop(&self) {
+        loop {
+            self.reap_pass().await;
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    }
+
     pub async fn reap_pass(&self) {
         let config = self.config();
         let now = self.clock.now_ms();
@@ -70,7 +77,7 @@ impl Coordinator {
                     attempt: attempt.to_string(),
                     bytes: container.bytes,
                 };
-                if config.cleanup.reap == ReapMode::Report {
+                if self.config().cleanup.reap != ReapMode::On {
                     found.push(item);
                     continue;
                 }
@@ -109,22 +116,24 @@ impl Coordinator {
         if label(LABEL_MANAGED) != Some("true") || label(LABEL_POOL) != Some(pool) {
             return None;
         }
-        if now.saturating_sub(container.created_ms) < min_age_ms {
-            return None;
-        }
         let attempt: AttemptId = label(LABEL_ATTEMPT)?.parse().ok()?;
         let service = label(SERVICE_LABEL)?;
-        let finished: bool = self
+        let (job, number, finished_ms): (String, u32, i64) = self
             .readers
             .get()
             .ok()?
             .query_row(
-                "SELECT finished_ms IS NOT NULL FROM attempts WHERE id = ?1",
+                "SELECT job_id, number, finished_ms FROM attempts
+                 WHERE id = ?1 AND finished_ms IS NOT NULL",
                 [attempt.to_string()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .ok()?;
-        if !finished {
+        if service != service_name(pool, job.parse::<JobId>().ok()?, number) {
+            return None;
+        }
+        let ended_ms = container.created_ms.max(u64::try_from(finished_ms).ok()?);
+        if now.saturating_sub(ended_ms) < min_age_ms {
             return None;
         }
         match self.backend.inspect(service).await {
