@@ -213,15 +213,16 @@ fn load_report_checks(workers: &[WorkerInfo], guards: Option<&[String]>) -> Vec<
         .filter_map(|why| workers.iter().find(|w| why.starts_with(&format!("{} ", w.hostname))))
         .map(|w| {
             let host = &w.hostname;
+            let arch = w.platform.arch.as_str();
             let service = guards.map(|names| {
                 names
                     .iter()
                     .find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(host)))
             });
             let fix = match service {
-                Some(Some(node)) => format!("the operator runs busfactory --devq guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none, then watches busfactory --devq workers for the load column"),
+                Some(Some(node)) => format!("the operator runs busfactory --devq guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none (with --image <digest-pinned guard image for {arch}> when setup.toml beside the config lists no guard_images entry for {arch}), then watches busfactory --devq workers for the load column"),
                 Some(None) => format!("{host} has no devq-guard service, so there is no guard to update: the operator creates devq-guard-{host} {on} with the devq-setup join step for {host} and a guard image for its architecture in setup.toml, or with docker service create as docs/devq/INSTALL.md shows"),
-                None => format!("the operator runs busfactory --devq guard update {host} {on} since it needs the docker CLI there and the coordinator's container has none, then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
+                None => format!("the operator runs busfactory --devq guard update {host} {on} since it needs the docker CLI there and the coordinator's container has none (with --image <digest-pinned guard image for {arch}> when setup.toml beside the config lists no guard_images entry for {arch}), then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
             };
             with_fix(
                 check(
@@ -1298,6 +1299,13 @@ mod tests {
         let checks = [drift("MARS"), drift("NAS")];
         let said = choose(&checks, "label-drift").unwrap_err();
         assert!(said.contains("MARS") && said.contains("NAS") && said.contains("label-drift=MARS"), "{said}");
+    }
+
+    #[test]
+    fn a_fix_doctor_does_not_run_lists_every_failing_node_s_command_674() {
+        let checks = load_report_checks(&[silent("MARS"), silent("NAS")], None);
+        let said = choose(&checks, "no-load-report").unwrap_err();
+        assert!(said.contains("guard update MARS") && said.contains("guard update NAS"), "{said}");
     }
 
     #[test]
