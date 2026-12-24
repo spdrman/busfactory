@@ -74,6 +74,10 @@ pub trait DevqClient: Send + Sync {
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError>;
 
+    async fn reservations(&self, _days: u32) -> Result<crate::reservations::ReservationReport, DevqError> {
+        Err(DevqError::new(crate::ErrorCode::NotImplemented, "this client cannot report reservations"))
+    }
+
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError>;
 
     /// Streams one artifact into `out`. The caller checks the digest and owns the destination.

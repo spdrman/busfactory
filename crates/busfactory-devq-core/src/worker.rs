@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Arch {
     #[default]
@@ -54,6 +56,8 @@ pub struct NodeLoad {
     pub io_pct: u32,
     pub memory_pct: u32,
     pub load1_x100: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +75,24 @@ pub struct LoadReport {
 }
 
 impl NodeLoad {
+    pub fn busy_between(before: &str, after: &str) -> Option<u32> {
+        let totals = |text: &str| -> Option<(u64, u64)> {
+            let line = text.lines().find(|l| l.starts_with("cpu "))?;
+            let ticks = line
+                .split_whitespace()
+                .skip(1)
+                .take(8)
+                .map(|field| field.parse::<u64>().ok())
+                .collect::<Option<Vec<_>>>()?;
+            (ticks.len() >= 4).then(|| (ticks.iter().sum(), ticks[3] + ticks.get(4).copied().unwrap_or(0)))
+        };
+        let (total_before, idle_before) = totals(before)?;
+        let (total_after, idle_after) = totals(after)?;
+        let total = total_after.checked_sub(total_before).filter(|t| *t > 0)?;
+        let idle = idle_after.saturating_sub(idle_before).min(total);
+        Some(((total - idle) * 100 + total / 2).div_euclid(total) as u32)
+    }
+
     pub fn from_proc(cpu: &str, io: &str, memory: &str, loadavg: &str) -> Option<Self> {
         let some_avg10 = |text: &str| -> Option<u32> {
             let line = text.lines().find(|l| l.starts_with("some "))?;
@@ -87,6 +109,7 @@ impl NodeLoad {
             io_pct: some_avg10(io)?,
             memory_pct: some_avg10(memory)?,
             load1_x100: (load1 * 100.0).round() as u32,
+            cpu_busy_pct: None,
         })
     }
 }
@@ -150,6 +173,12 @@ pub struct Hardware {
     pub arch: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub virtualized: bool,
+}
+
+impl Hardware {
+    pub fn threads(&self) -> Option<u32> {
+        self.cpu.as_ref().and_then(|cpu| cpu.threads)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

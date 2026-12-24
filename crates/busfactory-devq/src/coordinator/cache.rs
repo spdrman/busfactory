@@ -43,12 +43,18 @@ impl Coordinator {
             .into_iter()
             .filter_map(|r| {
                 let key = r.job.request.cache_key.clone()?;
-                Some((
-                    r.job.principal.clone(),
-                    r.job.request.platform.arch.as_str().to_string(),
-                    key,
-                ))
+                Some(
+                    r.job
+                        .request
+                        .arches()
+                        .into_iter()
+                        .map(move |arch| {
+                            (r.job.principal.clone(), arch.as_str().to_string(), key.clone())
+                        })
+                        .collect::<Vec<_>>(),
+                )
             })
+            .flatten()
             .collect())
     }
 
@@ -350,7 +356,7 @@ impl Coordinator {
             .filter(|r| {
                 r.job.principal == key.principal
                     && r.job.request.cache_key.as_deref() == Some(key.key.as_str())
-                    && r.job.request.platform.arch.as_str() == key.platform
+                    && r.job.request.arches().iter().any(|a| a.as_str() == key.platform)
             })
             .map(|r| (r.job.id, r.job.state))
             .collect())

@@ -112,7 +112,7 @@ fn flags(report: &PoolReport, kind: FlagKind) -> Vec<(Option<&str>, &str)> {
 
 #[test]
 fn a_node_shows_what_is_reserved_next_to_what_is_measured_741() {
-    let load = NodeLoad { cpu_pct: 40, io_pct: 5, memory_pct: 10, load1_x100: 150 };
+    let load = NodeLoad { cpu_pct: 40, io_pct: 5, memory_pct: 10, load1_x100: 150, ..NodeLoad::default() };
     let report = report(vec![worker("mars", "amd64", Some((2, 4)), Some(load))], &[]);
     let node = &report.nodes[0];
     assert_eq!(node.hostname, "mars");

@@ -79,6 +79,7 @@ fn request() -> JobRequest {
         pr: None,
         repo: None,
         cache_reset: false,
+        alternatives: Vec::new(),
         reserve_memory_bytes: None,
         class: None,
     }
@@ -100,6 +101,7 @@ fn status() -> JobStatus {
             freed_bytes: None,
             leftover_note: None,
             cache_start: None,
+            reserved_memory_bytes: None,
             outcome: Some(JobOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),

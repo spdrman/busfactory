@@ -232,21 +232,32 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
     }
 }
 
-fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, lease: Option<&str>, config_path: Option<&Path>, json: bool) -> u8 {
     let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         let change = crate::roster::RoleChange { role, why: why.to_owned() };
-        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_role(name, &change).await })
+        let for_seconds = lease.map(busfactory_devq_core::config::parse_duration_seconds).transpose()?;
+        runtime.block_on(async {
+            let client = HttpClient::connect_following(&config).await?;
+            match for_seconds {
+                Some(for_seconds) => client.lease_role(name, &crate::role_lease::RoleLeaseChange { role, why: why.to_owned(), for_seconds }).await,
+                None => client.set_role(name, &change).await,
+            }
+        })
     });
     match done {
         Ok(()) => {
             if json {
                 say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
             } else {
-                say(&format!("{name} is now a {} node in the roster", serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+                let role_name = serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                match lease {
+                    Some(lease) => say(&format!("{name} is a {role_name} node for {lease}, then it goes back to the role it had")),
+                    None => say(&format!("{name} is now a {role_name} node in the roster")),
+                }
             }
             0
         }
@@ -262,7 +273,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         use crate::cli::NodeAction;
         use crate::roster::Standing;
         let (name, standing, why) = match node {
-            NodeAction::Role { name, role, why } => return change_role(name, *role, why, config, json),
+            NodeAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),
@@ -482,6 +493,16 @@ async fn act(
                 }
             }
         }
+        Action::Tune { days, reservations: true } => {
+            let report = client.reservations(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&plain(&line));
+                }
+            }
+        }
         Action::Status { job: None } => {
             let pool = client.pool_status().await?;
             if json {
@@ -680,7 +701,7 @@ async fn act(
         Action::Serve
         | Action::State(_)
         | Action::Config(_)
-        | Action::Tune
+        | Action::Tune { reservations: false, .. }
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
         | Action::BackupDrill { .. }
@@ -736,9 +757,12 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             gpus
         };
         let measured = w.load.map_or_else(String::new, |l| {
+            let cpu = match l.cpu_busy_pct {
+                Some(busy) => format!("{busy}% busy, pressure {}%", l.cpu_pct),
+                None => format!("pressure {}%", l.cpu_pct),
+            };
             format!(
-                "  measured cpu {}% io {}% mem {}% load {:.2}",
-                l.cpu_pct,
+                "  measured cpu {cpu} io {}% mem {}% load {:.2}",
                 l.io_pct,
                 l.memory_pct,
                 f64::from(l.load1_x100) / 100.0
@@ -817,7 +841,12 @@ pub async fn probe(
                 .collect::<Vec<_>>()
         })
     };
+    let read_stat = || std::fs::read_to_string(proc_root.join("stat")).ok();
+    let mut previous_stat = read_stat();
     loop {
+        if once && previous_stat.is_some() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let Some(load) = read_load(proc_root) else {
             if once {
                 return Err(DevqError::new(
@@ -829,6 +858,15 @@ pub async fn probe(
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
             continue;
         };
+        let stat = read_stat();
+        let load = NodeLoad {
+            cpu_busy_pct: previous_stat
+                .as_deref()
+                .zip(stat.as_deref())
+                .and_then(|(before, after)| NodeLoad::busy_between(before, after)),
+            ..load
+        };
+        previous_stat = stat;
         if pending.is_none() {
             pending = cards.map(|(query, _)| query.list());
         }
@@ -883,7 +921,8 @@ pub async fn probe(
                         hardware.gpus = cards;
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
-                    if let (false, Some(load)) = (hold, read_load(proc_root)) {
+                    if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
+                        let load = NodeLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
                         let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
                         if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
@@ -960,7 +999,11 @@ fn node_lines(placement: &Placement) -> Vec<String> {
         let scored = node.score.map_or_else(String::new, |s| {
             let mut parts = vec![format!("room {}", s.room_permille)];
             parts.extend(s.io_pct.map(|p| format!("io {p}%")));
-            parts.extend(s.cpu_pct.map(|p| format!("cpu {p}%")));
+            parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
+                (Some(busy), Some(p)) => Some(format!("cpu {busy}% busy, pressure {p}%")),
+                (None, Some(p)) => Some(format!("cpu pressure {p}%")),
+                _ => None,
+            });
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
         format!("node     {}: {why}{scored}", plain(&node.worker))
@@ -1227,21 +1270,6 @@ async fn send(
     config: &DevqConfig,
     client: &dyn DevqClient,
 ) -> Result<(SubmitResponse, String), DevqError> {
-    if job.platform == Some(PlatformChoice::Any) {
-        return Err(DevqError::new(
-            ErrorCode::InvalidArgument,
-            "--platform any needs run: it follows the first job to finish",
-        ));
-    }
-    let (mut replies, shown) = send_all(job, config, client).await?;
-    Ok((replies.remove(0), shown))
-}
-
-async fn send_all(
-    job: JobArgs,
-    config: &DevqConfig,
-    client: &dyn DevqClient,
-) -> Result<(Vec<SubmitResponse>, String), DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -1360,30 +1388,30 @@ async fn send_all(
         agent: job.agent,
         ..JobSpec::default()
     };
-    let mut requests = if any {
-        config.fan_out(spec)?
+    let mut request = if any {
+        config.any_arch(spec)?
     } else {
-        vec![config.request(spec)?]
+        config.request(spec)?
     };
     if let Ok(pool) = client.images().await {
-        for request in &requests {
-            if !pool.images.contains_key(&request.image) {
-                return Err(unknown_image_alias(&request.image, &pool.images));
+        let wanted = std::iter::once(&request.image)
+            .chain(request.alternatives.iter().map(|a| &a.image));
+        for image in wanted {
+            if !pool.images.contains_key(image) {
+                return Err(unknown_image_alias(image, &pool.images));
             }
         }
     }
     if let Some(said) = root
         .as_deref()
-        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &requests[0].image, root))
+        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &request.image, root))
     {
         eprintln!("devq: warning: {said}");
     }
     match root {
         Some(root) => {
             let digest = stage_workspace(client, config, root).await?;
-            for request in &mut requests {
-                request.snapshot = Some(digest.clone());
-            }
+            request.snapshot = Some(digest);
         }
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
@@ -1391,60 +1419,17 @@ async fn send_all(
     }
     for (name, tree) in extras {
         let digest = stage_workspace(client, config, tree).await?;
-        for request in &mut requests {
-            request.extra_snapshots.insert(name.clone(), digest.clone());
-        }
+        request.extra_snapshots.insert(name, digest);
     }
-    let mut replies = Vec::new();
-    for request in &requests {
-        let reply = client.submit(request).await.inspect_err(|e| {
-            if e.code == ErrorCode::CoordinatorUnavailable {
-                eprintln!(
-                    "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
-                    request.idempotency_key
-                );
-            }
-        })?;
-        replies.push(reply);
-    }
-    Ok((replies, shown))
-}
-
-async fn first_finished(
-    client: &dyn DevqClient,
-    mut pending: Vec<SubmitResponse>,
-) -> Result<SubmitResponse, DevqError> {
-    let ids: Vec<String> = pending.iter().map(|r| r.job_id.to_string()).collect();
-    eprintln!(
-        "devq: one job per architecture, the first to succeed wins: {}",
-        ids.join(" ")
-    );
-    let mut failed: Vec<SubmitResponse> = Vec::new();
-    loop {
-        let round = tokio::time::Instant::now();
-        let mut at = 0;
-        while at < pending.len() {
-            let waited = client.wait(pending[at].job_id, 300).await?;
-            if !waited.terminal {
-                at += 1;
-                continue;
-            }
-            let done = pending.remove(at);
-            if waited.job.state == JobState::Succeeded {
-                for other in &pending {
-                    let _ = client.cancel(other.job_id).await;
-                }
-                return Ok(done);
-            }
-            failed.push(done);
+    let reply = client.submit(&request).await.inspect_err(|e| {
+        if e.code == ErrorCode::CoordinatorUnavailable {
+            eprintln!(
+                "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
+                request.idempotency_key
+            );
         }
-        if pending.is_empty() {
-            return Ok(failed.remove(0));
-        }
-        if round.elapsed() < Duration::from_millis(200) {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    }
+    })?;
+    Ok((reply, shown))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1553,12 +1538,7 @@ async fn run_job(
         Ok(pending) => pending,
         Err(code) => return Ok(code),
     };
-    let (mut replies, workspace) = send_all(job, config, client).await?;
-    let reply = if replies.len() > 1 {
-        first_finished(client, replies).await?
-    } else {
-        replies.remove(0)
-    };
+    let (reply, workspace) = send(job, config, client).await?;
     let id = reply.job_id;
     let registered = match pending.after(&reply, &workspace) {
         Ok(registered) => registered,

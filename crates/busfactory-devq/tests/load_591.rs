@@ -12,12 +12,14 @@ const BUSY: NodeLoad = NodeLoad {
     io_pct: 52,
     memory_pct: 1,
     load1_x100: 4900,
+    cpu_busy_pct: None,
 };
 const CALM: NodeLoad = NodeLoad {
     cpu_pct: 3,
     io_pct: 2,
     memory_pct: 1,
     load1_x100: 100,
+    cpu_busy_pct: None,
 };
 
 #[tokio::test]

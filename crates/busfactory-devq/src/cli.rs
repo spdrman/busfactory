@@ -192,7 +192,14 @@ pub enum Action {
         dry_run: bool,
     },
     /// What the recorded durations say about the timeouts and the report wait
-    Tune,
+    Tune {
+        /// Per job class: reserved memory against the anonymous peak, CPU, and a suggested reserve_memory
+        #[arg(long)]
+        reservations: bool,
+        /// How many days of finished jobs to read (with --reservations)
+        #[arg(long, value_name = "DAYS", requires = "reservations", default_value_t = busfactory_devq_core::reservations::DEFAULT_DAYS)]
+        days: u32,
+    },
     /// Time each candidate volume for the coordinator's journal and say which one to use
     DiskProbe {
         /// A volume to time (repeatable; default the disks mounted here)
@@ -303,7 +310,18 @@ pub enum NodeAction {
         role: busfactory_devq_core::config::Role,
         #[arg(long, value_name = "TEXT", default_value = "by hand", help = "Why, kept in the roster and the audit")]
         why: String,
+        #[arg(
+            long = "for",
+            value_name = "DURATION",
+            value_parser = parse_lease,
+            help = "Hold the role for this long (90, 45s, 30m, 2h; at most 24h), then put back the one the node had; run it again to renew"
+        )]
+        lease: Option<String>,
     },
+}
+
+fn parse_lease(text: &str) -> Result<String, String> {
+    busfactory_devq_core::config::parse_duration_seconds(text).map(|_| text.to_owned()).map_err(|e| e.message)
 }
 
 fn parse_role(text: &str) -> Result<busfactory_devq_core::config::Role, String> {
@@ -547,7 +565,7 @@ pub fn run(cli: DevqCli) -> u8 {
             crate::state_move::run(cli.config.as_deref(), &to, blobs.as_deref(), cli.json)
         }
         Some(Action::Reload) => crate::restart::reload(cli.config.as_deref()),
-        Some(Action::Tune) => crate::tuning::run(cli.config.as_deref(), cli.json),
+        Some(Action::Tune { reservations: false, .. }) => crate::tuning::run(cli.config.as_deref(), cli.json),
         Some(Action::LabHost {
             inventory,
             privileged_ok,

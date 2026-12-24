@@ -49,6 +49,8 @@ pub struct NodeScore {
     pub io_pct: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_pct: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<u32>,
     pub total_permille: i32,
 }
 
@@ -81,6 +83,8 @@ pub struct AttemptStatus {
     pub leftover_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_start: Option<crate::report::KeepStart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_memory_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

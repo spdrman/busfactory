@@ -415,6 +415,11 @@ impl Api {
                 c.set_role(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
             }
+            (&Method::POST, ["v1", "nodes", name, "role-lease"]) => {
+                let lease: crate::role_lease::RoleLeaseChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
+                c.lease_role(&who, name, &lease).await?;
+                Ok(bytes(Bytes::new()))
+            }
             (&Method::GET | &Method::POST, ["v1", "reload"]) => {
                 if !who.operator {
                     return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token reloads the coordinator's config"));
@@ -438,6 +443,10 @@ impl Api {
                 "the pool status and metrics are for operators",
             )),
             (&Method::GET, ["v1", "pool"]) => ok(&c.pool_status().await),
+            (&Method::GET, ["v1", "reservations"]) => {
+                let days = number("days")?.map_or(busfactory_devq_core::reservations::DEFAULT_DAYS, |n| u32::try_from(n).unwrap_or(u32::MAX));
+                ok(&c.reservations(&who, days)?)
+            }
             (&Method::GET, ["metrics"]) => {
                 let mut reply = bytes(c.pool_status().await.prometheus());
                 reply.headers_mut().insert(

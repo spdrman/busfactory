@@ -282,6 +282,12 @@ impl HttpClient {
         Self::send(self.call(Method::POST, &["nodes", name, "role"]).body(body)).await.map(drop)
     }
 
+    pub async fn lease_role(&self, name: &str, lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(lease)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("node: {e}")))?;
+        Self::send(self.call(Method::POST, &["nodes", name, "role-lease"]).body(body)).await.map(drop)
+    }
+
     pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DevqError> {
         Self::json(self.call(Method::GET, &["reload"])).await
     }
@@ -364,7 +370,15 @@ impl DevqClient for HttpClient {
     async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DevqError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["jobs"]).body(body)).await
+        Self::json(self.call(Method::POST, &["jobs"]).body(body)).await.map_err(|e| {
+            if e.message.contains("unknown field `alternatives`") {
+                return DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    "this pool's coordinator is older than this client and cannot place --platform any as one job; update the coordinator, or pin --platform amd64 or arm64",
+                );
+            }
+            e
+        })
     }
 
     async fn status(&self, job: JobId) -> Result<JobStatus, DevqError> {
@@ -483,6 +497,17 @@ impl DevqClient for HttpClient {
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
         Self::json(self.call(Method::GET, &["pool"])).await
+    }
+
+    async fn reservations(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_devq_core::reservations::ReservationReport, DevqError> {
+        Self::json(
+            self.call(Method::GET, &["reservations"])
+                .query(&[("days", days)]),
+        )
+        .await
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

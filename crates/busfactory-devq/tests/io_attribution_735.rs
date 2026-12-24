@@ -14,10 +14,9 @@ const MIN: u64 = 60_000;
 
 fn io(pct: u32) -> NodeLoad {
     NodeLoad {
-        cpu_pct: 1,
         io_pct: pct,
-        memory_pct: 1,
         load1_x100: 100,
+        ..NodeLoad::default()
     }
 }
 
@@ -50,20 +49,36 @@ fn plateaus(rig: &Rig) -> Vec<serde_json::Value> {
         .collect()
 }
 
+fn keep_reporting(rig: &Rig, pct: u32, for_ms: u64) {
+    rig.coordinator.report_load("w1", io(pct));
+    for _ in 0..for_ms / 30_000 {
+        rig.clock.advance(30_000);
+        rig.coordinator.report_load("w1", io(pct));
+    }
+}
+
 async fn plateau_started(rig: &Rig) {
     rig.tick().await;
+    keep_reporting(rig, 20, 5 * MIN);
+}
+
+#[tokio::test]
+async fn issue_735_two_high_reports_with_silence_between_them_are_no_plateau() {
+    let rig = rig().await;
+    rig.tick().await;
     rig.coordinator.report_load("w1", io(20));
-    rig.clock.advance(5 * MIN);
+    rig.clock.advance(10 * MIN);
     rig.coordinator.report_load("w1", io(20));
+    assert!(plateaus(&rig).is_empty());
+    keep_reporting(&rig, 20, 5 * MIN);
+    assert_eq!(plateaus(&rig).len(), 1);
 }
 
 #[tokio::test]
 async fn issue_735_pressure_over_the_percent_for_the_minutes_writes_one_io_plateau_started_entry() {
     let rig = rig().await;
     rig.tick().await;
-    rig.coordinator.report_load("w1", io(20));
-    rig.clock.advance(4 * MIN);
-    rig.coordinator.report_load("w1", io(20));
+    keep_reporting(&rig, 20, 4 * MIN);
     assert!(plateaus(&rig).is_empty());
     assert!(!rig.coordinator.sampling_io("w1"));
     rig.clock.advance(MIN);
@@ -143,8 +158,7 @@ async fn issue_735_a_node_back_after_silence_needs_a_whole_new_plateau() {
     rig.tick().await;
     rig.coordinator.report_load("w1", io(20));
     assert!(!rig.coordinator.sampling_io("w1"));
-    rig.clock.advance(5 * MIN);
-    rig.coordinator.report_load("w1", io(20));
+    keep_reporting(&rig, 20, 5 * MIN);
     assert!(rig.coordinator.sampling_io("w1"));
     assert_eq!(plateaus(&rig).len(), 3);
 }
@@ -248,9 +262,7 @@ async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_node_under_
     let rig = rig_with(|config, _| config.limits.pass_budget_ms = 20).await;
     rig.backend.delay("health", Duration::from_millis(120));
     rig.tick().await;
-    rig.coordinator.report_load("w1", io(20));
-    rig.clock.advance(5 * MIN + 1_000);
-    rig.coordinator.report_load("w1", io(20));
+    keep_reporting(&rig, 20, 5 * MIN + 30_000);
     rig.coordinator.report_io_top("w1", top(Some(writer())));
     rig.tick().await;
     let line = rig.coordinator.queue().await.unwrap().slow_passes.unwrap();

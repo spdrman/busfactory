@@ -312,7 +312,7 @@ fn node_role_is_a_devq_action_with_a_name_a_role_and_a_reason() {
     use clap::Parser;
     let cli = DevqCli::try_parse_from(["devq", "node", "role", "HIGARA", "control", "--why", "registry"]).unwrap();
     match cli.action {
-        Some(Action::Node(NodeAction::Role { name, role, why })) => {
+        Some(Action::Node(NodeAction::Role { name, role, why, .. })) => {
             assert_eq!((name.as_str(), role, why.as_str()), ("HIGARA", Role::Control, "registry"))
         }
         other => panic!("{other:?}"),

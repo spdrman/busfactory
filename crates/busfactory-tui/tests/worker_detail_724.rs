@@ -64,6 +64,7 @@ fn job(
             freed_bytes: None,
             leftover_note: None,
             cache_start: None,
+            reserved_memory_bytes: None,
         },
         request,
         principal: "local".into(),
@@ -222,6 +223,26 @@ fn issue_724_the_detail_shows_labels_load_and_why_the_node_is_held_back() {
     assert!(text.contains("bench"), "{text}");
     assert!(text.contains("waits for disk (io pressure 52%)"), "{text}");
     assert!(text.contains("no load report"), "{text}");
+}
+
+#[test]
+fn issue_746_the_detail_shows_the_busy_share_of_the_cpus_next_to_their_pressure() {
+    let shown = |busy: serde_json::Value| {
+        let mut pool = with_worker();
+        pool.workers.workers[0].load = serde_json::from_value(serde_json::json!({
+            "cpu_pct": 92, "io_pct": 3, "memory_pct": 1, "load1_x100": 705, "cpu_busy_pct": busy,
+        }))
+        .unwrap();
+        let mut r = open((140, 44), Theme::recording());
+        show(&mut r, pool);
+        double_click_on(&mut r, BOX);
+        r.text()
+    };
+    let text = shown(serde_json::json!(29));
+    assert!(text.contains("cpu 29% busy, pressure 92%, io 3%"), "{text}");
+    let old = shown(serde_json::Value::Null);
+    assert!(old.contains("cpu pressure 92%, io 3%"), "{old}");
+    assert!(!old.contains("busy"), "{old}");
 }
 
 #[test]

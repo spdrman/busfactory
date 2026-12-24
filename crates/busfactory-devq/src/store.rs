@@ -337,6 +337,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
+                reserved_memory_bytes: Some(request.reservation().memory_bytes),
             },
             request,
             principal: r.get(1)?,
@@ -1101,13 +1102,20 @@ pub(crate) fn was_starved(report: &FinalReport) -> bool {
         || report.memory_stall_percent.unwrap_or(0) >= STARVED_PERCENT
 }
 
+pub(crate) fn measured_peak(report: &FinalReport) -> Option<u64> {
+    report
+        .peak_anon_bytes
+        .filter(|_| !report.oom_killed)
+        .or(report.peak_memory_bytes)
+}
+
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
     like: &JobRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
-    let like_key = like.similarity_key();
+    let like_keys: Vec<String> = like.arms().iter().map(JobRequest::similarity_key).collect();
     let mut statement = db
         .prepare(
             "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
@@ -1129,16 +1137,10 @@ pub fn recent_peaks(
         ) else {
             continue;
         };
-        let same = request.similarity_key() == like_key;
+        let same = like_keys.contains(&request.similarity_key());
         if same && was_starved(&report) {
             starved.push(report.memory_stall_percent.unwrap_or(0));
-        } else if let (true, Some(peak)) = (
-            same,
-            report
-                .peak_anon_bytes
-                .filter(|_| !report.oom_killed)
-                .or(report.peak_memory_bytes),
-        ) {
+        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
             peaks.push(peak);
         }
         if peaks.len() + starved.len() == limit {

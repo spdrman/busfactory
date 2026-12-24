@@ -505,8 +505,11 @@ fn root_detail(w: &WorkerInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, Str
     let load = w.load.map_or_else(
         || "no load report".to_owned(),
         |l| {
+            let busy = l
+                .cpu_busy_pct
+                .map_or_else(String::new, |b| format!("{b}% busy, "));
             format!(
-                "cpu {}%, io {}%, memory {}%, load {}.{:02}",
+                "cpu {busy}pressure {}%, io {}%, memory {}%, load {}.{:02}",
                 l.cpu_pct,
                 l.io_pct,
                 l.memory_pct,
