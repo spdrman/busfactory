@@ -19,11 +19,16 @@ use busfactory_devq_core::{JobRequest, ResourceRequest};
 const GIB: u64 = 1 << 30;
 const BASE_MS: u64 = 864_000_000;
 const MINUTE_MS: u64 = 60_000;
-const NOW_MS: u64 = BASE_MS + 5 * MINUTE_MS + 1000;
+const SETTLED_MS: u64 = 31 * MINUTE_MS;
+const NOW_MS: u64 = BASE_MS + SETTLED_MS;
 const NO_SUCH_ATTEMPT: &str = "00000000-0000-4000-8000-000000000000";
+
+type Hook = Box<dyn Fn() + Send>;
 
 #[derive(Default)]
 struct Node {
+    hang: AtomicBool,
+    on_remove: Mutex<Option<Hook>>,
     found: Mutex<Vec<Exited>>,
     asked: AtomicUsize,
     removed: Mutex<Vec<String>>,
@@ -49,6 +54,9 @@ impl NodeDocker for Node {
             return Err("refused".into());
         }
         self.removed.lock().unwrap().push(id.to_owned());
+        if let Some(hook) = self.on_remove.lock().unwrap().as_ref() {
+            hook();
+        }
         self.found.lock().unwrap().retain(|c| c.id != id);
         Ok(())
     }
@@ -63,6 +71,9 @@ impl NodeDocker for Node {
 
     async fn exited(&self) -> Result<Vec<Exited>, String> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(self.found.lock().unwrap().clone())
     }
 }
@@ -197,13 +208,13 @@ impl Rig {
             !self.backend.has_service(&attempt.service),
             "the finished job's service is still there"
         );
-        self.clock.advance(5 * MINUTE_MS + 1000);
+        self.clock.advance(SETTLED_MS);
         attempt
     }
 
     async fn running_attempt(&self) -> Attempt {
         let attempt = self.submit().await.1;
-        self.clock.advance(5 * MINUTE_MS + 1000);
+        self.clock.advance(SETTLED_MS);
         attempt
     }
 
@@ -216,7 +227,7 @@ impl Rig {
             self.backend.has_service(&attempt.service),
             "the service went although its removal was stuck"
         );
-        self.clock.advance(5 * MINUTE_MS + 1000);
+        self.clock.advance(SETTLED_MS);
         attempt
     }
 
@@ -639,5 +650,99 @@ async fn a_node_known_only_through_node_engines_has_just_the_safe_container_remo
         removed[0].starts_with("c-old?") && removed[0].contains("force=false"),
         "{removed:?}"
     );
+    assert!(engine.lock().unwrap().removed_volumes.is_empty());
+    assert!(engine
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|call| !call.starts_with("DELETE /volumes")));
     assert_eq!(rig.reaped_entries().len(), 1);
+}
+
+#[tokio::test]
+async fn a_long_job_waits_the_minimum_age_from_its_end_not_from_its_start() {
+    let rig = rig(ReapMode::On);
+    let (_, attempt) = rig.submit().await;
+    rig.backend.finish(&attempt.service, 0);
+    rig.tick().await;
+    rig.leave(Exited {
+        created_ms: BASE_MS - 120 * MINUTE_MS,
+        ..old(&attempt)
+    });
+    rig.clock.advance(29 * MINUTE_MS);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+    rig.clock.advance(5 * MINUTE_MS + 1);
+    rig.reap().await;
+    assert_eq!(rig.node.removed(), ["c-old"]);
+}
+
+#[tokio::test]
+async fn a_container_naming_a_service_that_is_not_its_attempts_is_never_touched() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt_whose_service_stays().await;
+    let mut container = old(&attempt);
+    container
+        .labels
+        .insert("devq.service".into(), "devq-local-long-gone-a1".into());
+    rig.leave(container);
+    rig.reap().await;
+    nothing_is_touched(&rig).await;
+}
+
+#[tokio::test]
+async fn a_container_whose_creation_time_the_engine_does_not_say_is_never_touched() {
+    let (rig, engine) = engine_rig(ReapMode::On, |attempt| {
+        let mut container = engine_container("c-undated", "exited", &labels(attempt), 31);
+        container.as_object_mut().unwrap().remove("Created");
+        vec![container]
+    })
+    .await;
+    rig.reap().await;
+    assert!(engine.lock().unwrap().removed_containers.is_empty());
+    assert!(rig.reapable().await.is_empty());
+}
+
+#[tokio::test]
+async fn switching_reap_off_stops_a_pass_that_is_already_removing() {
+    let rig = rig(ReapMode::On);
+    let attempt = rig.finished_attempt().await;
+    let path = rig._dir.path().join("config.toml");
+    std::fs::write(&path, "[cleanup]\nreap = \"off\"\n").unwrap();
+    rig.coordinator.set_config_path(Some(path));
+    let coordinator = rig.coordinator.clone();
+    *rig.node.on_remove.lock().unwrap() = Some(Box::new(move || {
+        coordinator.reload("operator").unwrap();
+    }));
+    rig.leave(old(&attempt));
+    rig.leave(Exited {
+        id: "c-second".into(),
+        ..old(&attempt)
+    });
+    rig.reap().await;
+    *rig.node.on_remove.lock().unwrap() = None;
+    assert_eq!(rig.node.removed(), ["c-old"]);
+}
+
+#[tokio::test]
+async fn a_node_that_does_not_answer_holds_up_no_job() {
+    let rig = rig(ReapMode::Report);
+    rig.node.hang.store(true, Ordering::SeqCst);
+    let coordinator = rig.coordinator.clone();
+    let running = tokio::spawn(async move { coordinator.run().await });
+    let asked = async {
+        while rig.node.asked() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), asked)
+        .await
+        .expect("the running coordinator asks the node");
+    let pass = rig.coordinator.reconcile();
+    tokio::time::timeout(std::time::Duration::from_secs(10), pass)
+        .await
+        .expect("a pass goes on while the node hangs")
+        .unwrap();
+    running.abort();
 }
