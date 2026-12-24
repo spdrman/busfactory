@@ -215,6 +215,59 @@ busfactory --devq run --profile unit-test -- cargo test
 
 The node reasons and the registry check in `doctor` only work on the manager. Once `run` works, [ROUTING.md](ROUTING.md) makes agents use it.
 
+## 8. A worker's Docker API over ssh (the engine tunnel)
+
+Saved build caches and the work volume sweep talk to each worker's own engine, through `pool.node_engines`. The Docker API has no password, so I never open a TCP port for it. On the live pool the coordinator reaches MARS through an ssh-forwarded unix socket, run by a small service next to it on the manager. This is how I set it up on 2026-12-23, without the key or any token in it.
+
+1. Build an image with nothing but the ssh client in it and push it (`FROM alpine:3.20`, `RUN apk add --no-cache openssh-client`, `ENTRYPOINT ["ssh"]`). On the live pool that's `192.168.0.10:5000/devq-engine-tunnel:1`.
+2. Make a key for the tunnel alone, in a throw-away container that writes it into a mode 700 directory: `ssh-keygen -q -t ed25519 -N "" -C devq-engine-tunnel@<manager> -f <dir>/engine_key`. Take the worker's host key with `ssh-keyscan -t ed25519 <worker>` and check its fingerprint against one you already trust.
+3. Put the private key in the swarm and the host key in a config, piping the key so it never sits in a file the host account can read: `docker run --rm -v <dir>:/k:ro alpine cat /k/engine_key | docker secret create devq-engine-key -` and `docker config create devq-engine-known-hosts <known_hosts file>`. Then remove the key file.
+4. On the worker, back up `~/.ssh/authorized_keys` of an account in the `docker` group and add the public key with these options:
+
+   ```
+   from="<manager address>",restrict,port-forwarding,permitlisten="127.0.0.1:9",command="/bin/false" ssh-ed25519 AAAA... devq-engine-tunnel@<manager>
+   ```
+
+   `restrict` turns everything off, `port-forwarding` turns forwarding back on, `command="/bin/false"` means a login gets no shell, and `from=` means the key only works from the manager. I tried `permitopen` to shut TCP forwarding as well, and it can't be done: OpenSSH checks `permitopen` for unix socket forwards too, and there's no way to name a socket path in it, so with it set the socket forward fails with `open failed: connect failed`. So the key can also forward TCP from the worker. It's root on the worker anyway through the Docker socket, so that adds little, but it's why `from=` is there.
+5. Check it from a throw-away container on the manager: `ssh -i <key> devshell@<worker> id` exits 1 with no output, `-L 127.0.0.1:2222:127.0.0.1:22` is refused (`administratively prohibited`) only while `permitopen` is set, and `-N -L /tmp/w.sock:/var/run/docker.sock` gives a socket that `curl --unix-socket /tmp/w.sock http://d/version` answers.
+6. Make a named volume and the service, on the manager:
+
+   ```sh
+   docker volume create devq-engines
+   docker service create --detach --name devq-engine-tunnel --constraint node.hostname==<manager> \
+     --restart-condition any --restart-delay 10s \
+     --secret source=devq-engine-key,target=devq-engine-key,mode=0400 \
+     --config source=devq-engine-known-hosts,target=/etc/devq-engine/known_hosts,mode=0444 \
+     --mount type=volume,src=devq-engines,dst=/run/devq-engines \
+     <registry>/devq-engine-tunnel@sha256:<digest> -N -i /run/secrets/devq-engine-key -o IdentitiesOnly=yes \
+     -o UserKnownHostsFile=/etc/devq-engine/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes \
+     -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StreamLocalBindUnlink=yes \
+     -L /run/devq-engines/<worker>.sock:/var/run/docker.sock devshell@<worker>
+   ```
+
+   A secret only reaches a service, which is why this is a service and not a plain container. `ExitOnForwardFailure` plus the restart condition means a dropped link comes back by itself, and `StreamLocalBindUnlink` clears the old socket first.
+7. Mount the same volume in the coordinator (`-v devq-engines:/run/devq-engines`, which needs the container made again, see below) and name the socket in the config, then restart, since `node_engines` is one of the keys a reload doesn't take:
+
+   ```toml
+   [pool.node_engines]
+   MARS = "unix:///run/devq-engines/mars.sock"
+   ```
+
+   The key is the hostname as Swarm shows it.
+
+## Deploying a new build
+
+What I did on 2026-12-23 to move the live pool to a new build, in this order:
+
+1. Build the binary and the images while the pool keeps running. On the NAS, `docker build -f docker/devq-guard/Dockerfile --target build - < src.tar` builds `busfactory` with `cargo build --release --locked -p busfactory` (a `git archive` tarball as the context, so nothing is unpacked on the host), `docker create` plus `docker cp` take the binary out, and the full guard build reuses that stage. Then `devq-rust`, push, `devq-gpu` on the pushed rust tag, and `devq-pw`. For `devq-pw` I passed the previous `devq-pw` tag as `BASE`, since its Dockerfile only adds `/work` and the runner on top, and that saved pulling the Playwright image again.
+2. Wait for the pool to go quiet: `busfactory --devq queue` shows `0 queued, 0 running or starting`.
+3. Stop the coordinator (`docker stop -t 30 devq-coordinator`) and copy `journal.sqlite` with its `-wal` and `-shm`, `runner.key`, `tokens.json`, `config.toml` and the old binary into one backup directory. Migrations only go forward, so that copy is the rollback.
+4. Rename the old container (`docker rename devq-coordinator devq-coordinator-<old build>`) instead of removing it, put the new binary in place, and `docker run` the coordinator again with the same flags plus any new mount. `docker inspect` of the old one has them all.
+5. `busfactory --devq restart --reason "deploy <build>: <what changed>"`, so the start that runs the new build carries a reason. It needs the docker CLI and an operator token, so I run it from a throw-away container on the manager with the host's `docker` binary and socket mounted. `busfactory --devq audit` then shows the `restart_intent` and a `start` whose `intent` has the reason.
+6. Approve the new image digests and make other reloadable changes with a reload (`busfactory --devq reload` or `docker kill --signal=HUP devq-coordinator`). Each shows as its own `config_reload` entry.
+
+Rolling back is the same in reverse: stop the new container and rename it, put the journal files, config, tokens and old binary back from the backup, rename the old container back and start it.
+
 ## Resource profiles
 
 | Profile | CPUs | Memory | Execution timeout |
