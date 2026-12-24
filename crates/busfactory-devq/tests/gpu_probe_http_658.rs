@@ -15,6 +15,7 @@ const CALM: NodeLoad = NodeLoad {
     io_pct: 2,
     memory_pct: 1,
     load1_x100: 100,
+    cpu_busy_pct: None,
 };
 
 fn failing(why: &str) -> GpuProbe {

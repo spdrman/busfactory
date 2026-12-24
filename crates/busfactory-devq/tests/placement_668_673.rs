@@ -32,6 +32,7 @@ fn load(io_pct: u32, cpu_pct: u32) -> NodeLoad {
         io_pct,
         memory_pct: 1,
         load1_x100: 100,
+        cpu_busy_pct: None,
     }
 }
 

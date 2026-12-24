@@ -101,6 +101,7 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    hold_log: crate::holdback::HoldLog,
     hardware: Mutex<HashMap<String, Hardware>>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
@@ -430,6 +431,7 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            hold_log: Default::default(),
             hardware: Mutex::default(),
             readers,
             janitor: Mutex::default(),
@@ -1900,6 +1902,7 @@ impl Coordinator {
         let heavy_used = self.heavy_in_use(&placed, &workers);
         let unreported_max_jobs = self.config().pool.unreported_max_jobs;
         let loads = lock(&self.loads);
+        let mut hold_changes = Vec::new();
         let hardware = {
             let mut known = lock(&self.hardware);
             known.retain(|node, _| workers.iter().any(|w| &w.id == node || &w.hostname == node));
@@ -1915,7 +1918,13 @@ impl Coordinator {
                 .filter(|r| r.job.attempt.worker_id.as_deref() == Some(worker.id.as_str()))
                 .count() as u32;
             let unreported = unreported_wait_words(&worker.hostname, worker.load.is_none(), jobs, unreported_max_jobs);
-            worker.held_back = self.pressure_held(worker.load.as_ref()).or(unreported).or_else(|| {
+            let threads = hardware
+                .get(&worker.id)
+                .or_else(|| hardware.get(&worker.hostname))
+                .and_then(Hardware::threads);
+            let pressure_held = self.pressure_held(worker.load.as_ref(), threads);
+            hold_changes.extend(self.hold_log.observe(&worker.id, pressure_held.as_deref(), worker.load.as_ref(), now));
+            worker.held_back = pressure_held.or(unreported).or_else(|| {
                 let (key, slots, group) = self.disk_seat(worker);
                 let used = heavy_used.get(&key).copied().unwrap_or(0);
                 slots.filter(|slots| used >= *slots).map(|slots| {
@@ -1975,6 +1984,10 @@ impl Coordinator {
                     }),
             };
         }
+        drop(loads);
+        for (kind, node, detail) in hold_changes {
+            self.audit("coordinator", kind, &node, detail);
+        }
         workers
     }
 
@@ -1982,8 +1995,8 @@ impl Coordinator {
         lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
     }
 
-    fn pressure_held(&self, load: Option<&NodeLoad>) -> Option<String> {
-        load.and_then(|load| self.config().pool.holds_back(load))
+    fn pressure_held(&self, load: Option<&NodeLoad>, threads: Option<u32>) -> Option<String> {
+        load.and_then(|load| self.config().pool.holds_back(load, threads))
             .map(|why| {
                 if why.starts_with("io ") {
                     format!("waits for disk ({why})")
@@ -3331,7 +3344,7 @@ impl Coordinator {
             .iter()
             .filter(|w| w.eligible)
             .filter_map(|w| {
-                self.pressure_held(w.load.as_ref()).map(|why| match why.strip_prefix("waits for disk") {
+                self.pressure_held(w.load.as_ref(), w.hardware.as_ref().and_then(Hardware::threads)).map(|why| match why.strip_prefix("waits for disk") {
                     Some(rest) => format!("waits for disk on {}{rest}", w.hostname),
                     None => format!("{} {why}", w.hostname),
                 })
@@ -3343,7 +3356,9 @@ impl Coordinator {
             .filter(|w| {
                 w.eligible
                     && w.availability == Availability::Ready
-                    && self.pressure_held(w.load.as_ref()).is_none()
+                    && self
+                        .pressure_held(w.load.as_ref(), w.hardware.as_ref().and_then(Hardware::threads))
+                        .is_none()
             })
             .filter(|w| {
                 lock(&self.cooling)
@@ -4062,12 +4077,14 @@ fn placement_score(
         .min(share(free_after.memory_bytes, total.memory_bytes));
     let io_pct = load.map(|l| l.io_pct);
     let cpu_pct = load.map(|l| l.cpu_pct);
+    let cpu_busy_pct = load.and_then(|l| l.cpu_busy_pct);
     let pressure = pool.placement_io_weight * f64::from(io_pct.unwrap_or(0)) / 100.0
-        + pool.placement_cpu_weight * f64::from(cpu_pct.unwrap_or(0)) / 100.0;
+        + pool.placement_cpu_weight * f64::from(cpu_busy_pct.unwrap_or(0)) / 100.0;
     NodeScore {
         room_permille: (room * 1000.0).round() as i32,
         io_pct,
         cpu_pct,
+        cpu_busy_pct,
         total_permille: ((room - pressure) * 1000.0).round() as i32,
     }
 }
