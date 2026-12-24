@@ -25,12 +25,16 @@ impl IoWatch {
         node: &str,
         now_ms: u64,
         io_pct: u32,
+        stale_ms: u64,
         pool: &Pool,
     ) -> Option<serde_json::Value> {
         if self.nodes.len() >= MAX_NODES && !self.nodes.contains_key(node) {
             return None;
         }
         let watched = self.nodes.entry(node.to_string()).or_default();
+        if !watched.plateau.active() && now_ms.saturating_sub(watched.last_seen_ms) > stale_ms {
+            watched.plateau.end();
+        }
         watched.last_seen_ms = now_ms;
         let change = watched.plateau.observe(
             now_ms,
