@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use busfactory_devq_core::worker::Arch;
+use busfactory_devq_core::worker::{Arch, WorkerInfo};
 
 use crate::bootstrap::{word, API_PORT};
 use crate::join::plain;
@@ -41,6 +41,28 @@ pub fn material_command(scratch: &str, name: &str) -> String {
     )
 }
 
+pub fn names_of<'a>(worker: &'a WorkerInfo, workers: &[WorkerInfo]) -> Vec<&'a str> {
+    let label = worker
+        .host
+        .as_deref()
+        .filter(|label| workers.iter().filter(|w| w.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
+    std::iter::once(worker.hostname.as_str()).chain(label).collect()
+}
+
+pub fn target(node: &str, workers: &[WorkerInfo], services: &[String]) -> (String, Option<Arch>) {
+    let labelled: Vec<&WorkerInfo> = workers.iter().filter(|w| w.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(node))).collect();
+    let worker = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)).or(match labelled[..] {
+        [one] => Some(one),
+        _ => None,
+    });
+    let names: Vec<&str> = std::iter::once(node).chain(worker.map(|w| names_of(w, workers)).unwrap_or_default()).collect();
+    let guard = names
+        .iter()
+        .find_map(|name| services.iter().find_map(|s| s.strip_prefix("devq-guard-").filter(|listed| listed.eq_ignore_ascii_case(name))))
+        .unwrap_or(node);
+    (guard.to_owned(), worker.map(|w| w.platform.arch))
+}
+
 pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {
     arch.and_then(|a| images.get(a.as_str()).cloned()).or_else(|| single.map(str::to_owned))
 }
@@ -49,7 +71,7 @@ pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, singl
     let image = match flag {
         Some(flag) => flag.to_owned(),
         None => image_for(arch, images, single).ok_or_else(|| match arch {
-            Some(arch) => format!("no guard image for {}: pass --image, or list one under guard_images in setup.toml", arch.as_str()),
+            Some(arch) => format!("no guard image for {arch}: build and push one with tools/devq-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch} in setup.toml, or pass that digest as --image", arch = arch.as_str()),
             None => "the node's architecture is not known, so pass --image".to_owned(),
         })?,
     };

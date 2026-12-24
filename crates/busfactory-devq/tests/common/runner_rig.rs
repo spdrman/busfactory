@@ -9,12 +9,12 @@ use busfactory_devq::client::HttpClient;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::server;
 use busfactory_devq_core::api::ArtifactInfo;
-use busfactory_devq_core::backend::{service_name, ServiceSpec};
+use busfactory_devq_core::backend::{ServiceSpec, service_name};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::report::{
-    FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV, RUNNER_API,
+    ATTEMPT_ENV, FinalReport, LogChunk, LogStream, RUNNER_API, Termination,
 };
 use busfactory_devq_core::{
     ArtifactPattern, JobId, JobRequest, JobState, JobStatus, ResourceRequest,

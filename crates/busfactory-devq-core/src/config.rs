@@ -126,6 +126,7 @@ pub struct Pool {
     pub max_memory_pressure: u32,
     pub placement_io_weight: f64,
     pub placement_cpu_weight: f64,
+    pub unreported_max_jobs: Option<u32>,
 }
 
 impl Pool {
@@ -160,6 +161,7 @@ impl Default for Pool {
             max_memory_pressure: 30,
             placement_io_weight: 1.0,
             placement_cpu_weight: 0.5,
+            unreported_max_jobs: None,
         }
     }
 }
@@ -790,6 +792,11 @@ impl DevqConfig {
         if !overcommit.is_finite() || overcommit < 1.0 {
             return Err(invalid(
                 "pool.max_memory_overcommit must be a number of at least 1".into(),
+            ));
+        }
+        if self.pool.unreported_max_jobs == Some(0) {
+            return Err(invalid(
+                "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
             ));
         }
         let cap = self.cap()?;
