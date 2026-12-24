@@ -138,7 +138,8 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
-fn unapplied_check(changes: &crate::restart::ConfigChanges) -> Option<Check> {
+fn unapplied_check(answer: &Result<crate::restart::ConfigChanges, DevqError>) -> Option<Check> {
+    let changes = answer.as_ref().ok()?;
     let reloadable = !changes.changed.is_empty();
     let pinned = !changes.restart_needed.is_empty();
     if !reloadable && !pinned {
@@ -746,8 +747,8 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     if let Ok(Ok(queue)) = tokio::time::timeout(PROBE, client.queue()).await {
                         checks.extend(queue_checks(&queue));
                     }
-                    if let Ok(Ok(pending)) = tokio::time::timeout(PROBE, client.pending_reload()).await {
-                        checks.extend(unapplied_check(&pending));
+                    if let Ok(answer) = tokio::time::timeout(PROBE, client.pending_reload()).await {
+                        checks.extend(unapplied_check(&answer));
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
                         cache_in_use = !cache.keys.is_empty();
@@ -1760,8 +1761,8 @@ mod tests {
 
     #[test]
     fn a_changed_file_the_coordinator_has_not_reloaded_is_a_warning_with_the_reload_as_its_fix_674() {
-        assert!(unapplied_check(&changes(&[], &[])).is_none());
-        let found = unapplied_check(&changes(&["limits.retention_days"], &[])).unwrap();
+        assert!(unapplied_check(&Ok(changes(&[], &[]))).is_none());
+        let found = unapplied_check(&Ok(changes(&["limits.retention_days"], &[]))).unwrap();
         assert_eq!(found.id, "config-unapplied");
         assert!(found.verdict == Verdict::Warn);
         assert!(found.detail.contains("limits.retention_days"), "{}", found.detail);
@@ -1771,12 +1772,30 @@ mod tests {
     }
 
     #[test]
+    fn a_config_file_the_coordinator_cannot_load_is_a_warning_and_not_a_reload_674() {
+        let broken = Err(DevqError::new(ErrorCode::InvalidConfig, "devq config: TOML parse error at line 3"));
+        let found = unapplied_check(&broken).unwrap();
+        assert_eq!(found.id, "config-unapplied");
+        assert!(found.verdict == Verdict::Warn);
+        assert!(found.auto.is_none());
+        assert!(found.detail.contains("TOML parse error at line 3"), "{}", found.detail);
+        assert!(found.fix.contains("busfactory --devq reload"), "{}", found.fix);
+    }
+
+    #[test]
+    fn an_older_coordinator_or_a_token_that_may_not_ask_says_nothing_674() {
+        for code in [ErrorCode::NotFound, ErrorCode::PermissionDenied, ErrorCode::InvalidState] {
+            assert!(unapplied_check(&Err(DevqError::new(code, "x"))).is_none());
+        }
+    }
+
+    #[test]
     fn keys_that_need_a_restart_are_named_and_never_reloaded_by_doctor_674() {
-        let found = unapplied_check(&changes(&[], &["server.listen"])).unwrap();
+        let found = unapplied_check(&Ok(changes(&[], &["server.listen"]))).unwrap();
         assert!(found.auto.is_none());
         assert!(found.detail.contains("server.listen"), "{}", found.detail);
         assert!(found.fix.contains("busfactory --devq restart --reason"), "{}", found.fix);
-        let both = unapplied_check(&changes(&["pool.max_cpu_pressure"], &["server.listen"])).unwrap();
+        let both = unapplied_check(&Ok(changes(&["pool.max_cpu_pressure"], &["server.listen"]))).unwrap();
         assert!(matches!(both.auto, Some(Auto::Reload)));
         assert!(both.fix.contains("--fix config-unapplied") && both.fix.contains("restart --reason"), "{}", both.fix);
     }

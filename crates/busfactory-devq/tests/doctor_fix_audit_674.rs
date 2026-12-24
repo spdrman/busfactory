@@ -284,3 +284,28 @@ async fn roster_config_diff_fix_never_adds_the_coordinator_s_control_node_674() 
     assert!(roster_of(&config).await.iter().all(|m| m.standing != Standing::In));
     assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_the_roster_holds_is_not_an_unapplied_change_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "")));
+    let client = HttpClient::connect(&config).unwrap();
+    client.reload().await.unwrap();
+    fix_node(&config, "control-eligible", "MARS").await.unwrap();
+    let pending = client.pending_reload().await.unwrap();
+    assert!(pending.changed.is_empty() && pending.restart_needed.is_empty(), "{pending:?}");
+    let reloaded = client.reload().await.unwrap();
+    assert!(reloaded.restart_needed.is_empty(), "{reloaded:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_coordinator_file_that_does_not_load_is_reported_as_invalid_config_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "[limits\nretention_days = 9\n")));
+    let refused = HttpClient::connect(&config).unwrap().pending_reload().await.unwrap_err();
+    assert_eq!(refused.code, busfactory_devq_core::ErrorCode::InvalidConfig, "{}", refused.message);
+}
