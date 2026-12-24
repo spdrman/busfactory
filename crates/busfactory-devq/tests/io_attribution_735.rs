@@ -96,6 +96,59 @@ async fn issue_735_the_plateau_ends_with_an_entry_that_carries_the_last_top() {
 }
 
 #[tokio::test]
+async fn issue_735_a_node_that_stops_reporting_mid_plateau_gets_an_end_entry_saying_why() {
+    let rig = rig().await;
+    plateau_started(&rig).await;
+    rig.coordinator.report_io_top("w1", top(Some(writer())));
+    let last_report = rig.clock.now_ms();
+    rig.clock.advance(61_000);
+    rig.tick().await;
+    let found = plateaus(&rig);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[1]["state"], "ended");
+    assert_eq!(found[1]["reason"], "reports_stopped");
+    assert_eq!(found[1]["ended_ms"], last_report);
+    assert_eq!(found[1]["io_top"]["users"][0]["name"], "system.slice/docker-ab12cd34ef56.scope");
+    assert!(!rig.coordinator.sampling_io("w1"));
+}
+
+#[tokio::test]
+async fn issue_735_a_node_that_reported_within_the_load_staleness_keeps_its_plateau() {
+    let rig = rig().await;
+    plateau_started(&rig).await;
+    rig.clock.advance(60_000);
+    rig.tick().await;
+    assert_eq!(plateaus(&rig).len(), 1);
+    assert!(rig.coordinator.sampling_io("w1"));
+}
+
+#[tokio::test]
+async fn issue_735_a_node_that_keeps_reporting_never_ends_by_silence() {
+    let rig = rig().await;
+    plateau_started(&rig).await;
+    for _ in 0..6 {
+        rig.clock.advance(30_000);
+        rig.coordinator.report_load("w1", io(20));
+        rig.tick().await;
+    }
+    assert_eq!(plateaus(&rig).len(), 1);
+}
+
+#[tokio::test]
+async fn issue_735_a_node_back_after_silence_needs_a_whole_new_plateau() {
+    let rig = rig().await;
+    plateau_started(&rig).await;
+    rig.clock.advance(61_000);
+    rig.tick().await;
+    rig.coordinator.report_load("w1", io(20));
+    assert!(!rig.coordinator.sampling_io("w1"));
+    rig.clock.advance(5 * MIN);
+    rig.coordinator.report_load("w1", io(20));
+    assert!(rig.coordinator.sampling_io("w1"));
+    assert_eq!(plateaus(&rig).len(), 3);
+}
+
+#[tokio::test]
 async fn issue_735_the_thresholds_come_from_the_pool_settings() {
     let rig = rig_with(|config, _| {
         config.pool =
