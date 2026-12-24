@@ -8,6 +8,44 @@ use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::{JobId, JobRequest, JobState, ResourceRequest};
 
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct Captured;
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        CAPTURED.with(|log| log.borrow_mut().extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture_warnings() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(|| Captured)
+            .init();
+    });
+    CAPTURED.with(|log| log.borrow_mut().clear());
+}
+
+fn warnings_about_removals() -> usize {
+    CAPTURED.with(|log| {
+        String::from_utf8_lossy(&log.borrow())
+            .lines()
+            .filter(|line| line.contains("could not remove a finished service"))
+            .count()
+    })
+}
+
 const GIB: u64 = 1 << 30;
 const STOP_GRACE_MS: u64 = 120_000;
 
@@ -187,4 +225,42 @@ async fn issue_736_a_counted_removal_drops_out_when_it_goes_through() {
     rig.backend.unstick_removal(&service);
     rig.pass_after(61_000).await;
     assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+}
+
+#[tokio::test]
+async fn issue_736_a_service_swarm_drops_by_itself_is_never_counted_as_stuck() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.backend.lose_service(&service);
+    rig.pass_after(2_000).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+    assert_eq!(rig.reason(job), None);
+}
+
+#[tokio::test]
+async fn issue_736_the_stamp_and_the_count_go_when_swarm_drops_a_stuck_service_by_itself() {
+    let rig = rig();
+    let (job, service) = rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    rig.pass_after(1_000).await;
+    assert!(rig.reason(job).is_some());
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 1);
+    rig.backend.lose_service(&service);
+    rig.pass_after(61_000).await;
+    assert_eq!(rig.reason(job), None);
+    assert_eq!(rig.coordinator.pool_status().await.stuck_removals, 0);
+}
+
+#[tokio::test]
+async fn issue_736_a_removal_is_warned_about_once_and_only_past_the_grace() {
+    capture_warnings();
+    let rig = rig();
+    rig.finish_with_a_stuck_removal(0).await;
+    rig.pass_after(2_000).await;
+    assert_eq!(warnings_about_removals(), 0);
+    rig.pass_after(STOP_GRACE_MS + 1_000).await;
+    rig.pass_after(1_000).await;
+    rig.pass_after(61_000).await;
+    assert_eq!(warnings_about_removals(), 1);
 }
