@@ -260,6 +260,7 @@ impl Pool {
                     missing_artifacts: Vec::new(),
                     oom_killed: false,
                     peak_memory_bytes: None,
+                    peak_anon_bytes: None,
                     cpu_usec: None,
                     memory_stall_percent: None,
                     refault_bytes: None,

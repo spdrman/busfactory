@@ -509,6 +509,7 @@ pub struct JobSpec {
     pub repo: Option<String>,
     pub cache_reset: bool,
     pub branch: Option<String>,
+    pub class: Option<String>,
 }
 
 /// `90`, `45s`, `30m`, `2h` into seconds.
@@ -1173,6 +1174,7 @@ impl DevqConfig {
             pr: spec.pr,
             repo: spec.repo,
             cache_reset: spec.cache_reset,
+            class: spec.class,
             reserve_memory_bytes: profile
                 .as_ref()
                 .and_then(|p| p.reserve_memory.as_deref())
