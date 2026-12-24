@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use crate::resources::{format_bytes, ResourceRequest};
 
 /// `linux/amd64` is qualified first; `linux/arm64` is accepted but not qualified yet.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Arch {
     #[default]

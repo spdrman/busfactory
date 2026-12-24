@@ -49,6 +49,7 @@ use crate::store::{self, int, internal, Record};
 use crate::tuning;
 use budget::{elapsed_ms, Phase};
 
+mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
@@ -1107,6 +1108,10 @@ impl Coordinator {
             if request.reserve_memory_bytes.is_none() {
                 stored.reserve_memory_bytes = None;
             }
+            if !stored.alternatives.is_empty() {
+                stored.image = request.image.clone();
+                stored.platform = request.platform;
+            }
             if stored != *request {
                 return Err(DevqError::new(
                     ErrorCode::IdempotencyConflict,
@@ -1190,24 +1195,26 @@ impl Coordinator {
         )
         .map_err(internal)?;
         if let Some(key) = &request.cache_key {
-            store::check_key_may_run(&tx, &who.name, request.platform.arch.as_str(), key)?;
-            tx.execute(
-                "INSERT INTO cache_keys (principal, platform, key, pr, repo, created_ms, last_used_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
-                 ON CONFLICT (principal, platform, key) DO UPDATE SET
-                    last_used_ms = excluded.last_used_ms,
-                    pr = COALESCE(excluded.pr, pr),
-                    repo = COALESCE(excluded.repo, repo)",
-                params![
-                    who.name,
-                    request.platform.arch.as_str(),
-                    key,
-                    request.pr.map(int),
-                    request.repo,
-                    int(self.clock.now_ms()),
-                ],
-            )
-            .map_err(internal)?;
+            for arch in request.arches() {
+                store::check_key_may_run(&tx, &who.name, arch.as_str(), key)?;
+                tx.execute(
+                    "INSERT INTO cache_keys (principal, platform, key, pr, repo, created_ms, last_used_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+                     ON CONFLICT (principal, platform, key) DO UPDATE SET
+                        last_used_ms = excluded.last_used_ms,
+                        pr = COALESCE(excluded.pr, pr),
+                        repo = COALESCE(excluded.repo, repo)",
+                    params![
+                        who.name,
+                        arch.as_str(),
+                        key,
+                        request.pr.map(int),
+                        request.repo,
+                        int(self.clock.now_ms()),
+                    ],
+                )
+                .map_err(internal)?;
+            }
         }
         let attempt = self.insert_attempt(&tx, job, 1)?;
         tx.execute(
@@ -1261,9 +1268,13 @@ impl Coordinator {
     }
 
     fn placement_of(&self, request: &JobRequest, queue_position: Option<u32>) -> Placement {
+        let arms = request.arms();
         let nodes = lock(&self.seen_workers)
             .iter()
-            .map(|w| node_fit(&self.config().pool, w, request))
+            .map(|w| {
+                let arm = arms.iter().find(|a| a.platform == w.platform);
+                node_fit(&self.config().pool, w, arm.unwrap_or(&arms[0]))
+            })
             .collect();
         Placement {
             queue_position,
@@ -3322,7 +3333,7 @@ impl Coordinator {
             r.job.request.cache_key.as_ref().is_none_or(|key| {
                 !destroying.iter().any(|(principal, platform, k, _)| {
                     *principal == r.job.principal
-                        && platform == r.job.request.platform.arch.as_str()
+                        && r.job.request.arches().iter().any(|a| platform == a.as_str())
                         && k == key
                 })
             })
@@ -3429,21 +3440,29 @@ impl Coordinator {
             |n: &Node| unreported_wait_words(&n.name, n.load.is_none(), n.jobs, unreported_max_jobs);
         let mut outstanding = placed.len();
         let mut waiting = 0;
-        let key_of = |job: &JobStatus| {
-            job.request.cache_key.as_ref().map(|key| {
-                (
-                    job.principal.clone(),
-                    job.request.platform.arch.as_str(),
-                    key.clone(),
-                )
-            })
+        let keys_of = |job: &JobStatus| -> Vec<(String, &'static str, String)> {
+            job.request
+                .cache_key
+                .iter()
+                .flat_map(|key| {
+                    job.request
+                        .arches()
+                        .into_iter()
+                        .map(|arch| (job.principal.clone(), arch.as_str(), key.clone()))
+                })
+                .collect()
         };
         let mut key_holder: HashMap<_, JobId> = placed
             .iter()
-            .filter_map(|r| key_of(&r.job).map(|key| (key, r.job.id)))
+            .flat_map(|r| keys_of(&r.job).into_iter().map(|key| (key, r.job.id)))
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
+        let mut tally = arch_share::Tally::read(
+            &*self.readers.get()?,
+            &self.config().pool.arch_share,
+            now.saturating_sub(arch_share::WINDOW_MS),
+        )?;
         for Record { job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
@@ -3453,7 +3472,7 @@ impl Coordinator {
                 )
                 .map_err(internal)?;
             if not_before.is_some_and(|until| until > int(now)) {
-                if let Some(key) = key_of(&job) {
+                for key in keys_of(&job) {
                     key_holder.entry(key).or_insert(job.id);
                 }
                 continue;
@@ -3467,9 +3486,10 @@ impl Coordinator {
                 self.finish(job.attempt.id, JobState::Unschedulable, &message, outcome)?;
                 continue;
             }
-            if let Some((holder, key)) = key_of(&job).and_then(|key| {
-                key_holder.get(&key).map(|holder| (*holder, key.2))
-            }) {
+            if let Some((holder, key)) = keys_of(&job)
+                .into_iter()
+                .find_map(|key| key_holder.get(&key).map(|holder| (*holder, key.2)))
+            {
                 let reason = format!(
                     "waits for job {holder} on cache key {key}; submit without the key to run now"
                 );
@@ -3479,7 +3499,7 @@ impl Coordinator {
                 continue;
             }
             let want = job.request.reservation();
-            let platform = job.request.platform;
+            let arches = job.request.arches();
             let requires = &job.request.requires;
             let gpus = job.request.gpus;
             let carries = |n: &Node| {
@@ -3510,17 +3530,28 @@ impl Coordinator {
                     _ => None,
                 }
             };
-            let holder = match key_of(&job) {
-                Some((principal, arch, key)) => {
-                    store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
-                }
-                None => None,
+            let mut holders = Vec::new();
+            for (principal, arch, key) in keys_of(&job) {
+                holders.extend(store::cache_holder(
+                    &*self.readers.get()?,
+                    &principal,
+                    arch,
+                    &key,
+                )?);
             }
-            .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
+            holders.retain(|holder| avoid.as_deref() != Some(holder.as_str()));
+            let holder = holders
+                .iter()
+                .find(|h| nodes.iter().any(|n| n.id == **h))
+                .or(holders.first())
+                .cloned();
+            let preferred = tally
+                .preferred(&self.config().pool.arch_share)
+                .filter(|_| !job.request.alternatives.is_empty());
             let chosen = nodes
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
+                .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
                 .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| disk_short(n).is_none())
@@ -3534,6 +3565,7 @@ impl Coordinator {
                     (
                         avoid.as_deref() == Some(n.id.as_str()),
                         holder.as_deref() != Some(n.id.as_str()),
+                        preferred.is_some_and(|arch| n.platform.arch != arch),
                         Reverse(
                         placement_score(&self.config().pool, n.total, minus(n.free, want), n.load)
                             .total_permille,
@@ -3550,14 +3582,14 @@ impl Coordinator {
             });
             let chosen = chosen.filter(|_| holder_waited_for.is_none());
             let Some(i) = chosen else {
-                if let Some(key) = key_of(&job) {
+                for key in keys_of(&job) {
                     key_holder.entry(key).or_insert(job.id);
                 }
                 if waiting == 0 {
                     let shadows: Vec<Option<(u64, ResourceRequest)>> = nodes
                         .iter()
                         .map(|n| {
-                            if n.platform != platform
+                            if !arches.contains(&n.platform.arch)
                                 || !carries(n)
                                 || gpus > n.gpus
                                 || !want.fits(&n.total)
@@ -3585,7 +3617,7 @@ impl Coordinator {
                 waiting += 1;
                 let mut reason =
                     format!("number {waiting} in the queue, waiting for room on a worker");
-                for n in nodes.iter().filter(|n| n.platform == platform) {
+                for n in nodes.iter().filter(|n| arches.contains(&n.platform.arch)) {
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
@@ -3661,8 +3693,20 @@ impl Coordinator {
             }
             node.held.push((want, ends_at));
             outstanding += 1;
-            if let Some(key) = key_of(&job) {
+            for key in keys_of(&job) {
                 key_holder.insert(key, job.id);
+            }
+            let mut job = job;
+            let chosen_alternative = job
+                .request
+                .alternatives
+                .iter()
+                .find(|a| a.platform == node.platform)
+                .cloned();
+            if let Some(alternative) = chosen_alternative {
+                job.request.image = alternative.image;
+                job.request.platform = alternative.platform;
+                tally.note(node.platform.arch);
             }
             places.push((job, node.id.clone()));
         }
@@ -3723,7 +3767,18 @@ impl Coordinator {
                 worker: Some(node),
                 ..Change::default()
             };
-            moved.push(self.advance(&tx, job.attempt.id, JobState::Submitted, change)?);
+            let advanced = self.advance(&tx, job.attempt.id, JobState::Submitted, change)?;
+            if advanced && !job.request.alternatives.is_empty() {
+                tx.execute(
+                    "UPDATE jobs SET request = ?2 WHERE id = ?1",
+                    params![
+                        job.id.to_string(),
+                        serde_json::to_string(&job.request).map_err(internal)?
+                    ],
+                )
+                .map_err(internal)?;
+            }
+            moved.push(advanced);
         }
         let committing = std::time::Instant::now();
         tx.commit().map_err(internal)?;
@@ -4159,6 +4214,13 @@ fn out_nodes_holding(
     expected: &[String],
     request: &JobRequest,
 ) -> Vec<(String, String)> {
+    if !request.alternatives.is_empty() {
+        return request
+            .arms()
+            .iter()
+            .flat_map(|arm| out_nodes_holding(workers, expected, arm))
+            .collect();
+    }
     if workers
         .iter()
         .any(|w| w.could_fit(&request.reservation(), request.platform, &request.requires, request.gpus))
@@ -4175,6 +4237,17 @@ fn out_nodes_holding(
 }
 
 fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest) -> Option<String> {
+    if !request.alternatives.is_empty() {
+        let reasons: Vec<Option<String>> = request
+            .arms()
+            .iter()
+            .map(|arm| never_fits(workers, expected, arm))
+            .collect();
+        return reasons
+            .iter()
+            .all(Option::is_some)
+            .then(|| reasons.into_iter().flatten().collect::<Vec<_>>().join("; "));
+    }
     let mut eligible = on_roster(workers, expected).peekable();
     eligible.peek()?;
     let eligible: Vec<&WorkerInfo> = eligible.collect();

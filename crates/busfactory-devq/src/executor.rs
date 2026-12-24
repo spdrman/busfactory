@@ -258,6 +258,7 @@ impl ClientCheck {
 
 fn throw_away(alias: &str, arch: Arch, key: &str, argv: &[&str], nano_cpus: u64) -> JobRequest {
     JobRequest {
+        alternatives: Vec::new(),
         argv: argv.iter().map(|a| (*a).to_owned()).collect(),
         cwd: ".".into(),
         image: alias.to_owned(),

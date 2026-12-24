@@ -79,6 +79,7 @@ fn request() -> JobRequest {
         pr: None,
         repo: None,
         cache_reset: false,
+        alternatives: Vec::new(),
         reserve_memory_bytes: None,
         class: None,
     }

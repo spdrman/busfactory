@@ -134,98 +134,70 @@ fn the_flag_names_the_platform_and_a_clash_with_the_alias_is_refused_before_a_jo
 }
 
 #[test]
-fn any_is_for_run_and_submit_refuses_it_without_making_a_job() {
+fn any_works_for_submit_and_makes_one_job_with_both_images() {
     let rig = rig();
-    assert_ne!(
+    assert_eq!(
         execute(
             &rig,
             Action::Submit(job(&rig, Some(PlatformChoice::Any), "rust"))
         ),
         0
     );
-    assert!(jobs(&rig).is_empty());
+    let all = jobs(&rig);
+    assert_eq!(all.len(), 1);
+    let images: Vec<&str> = all[0]
+        .request
+        .alternatives
+        .iter()
+        .map(|a| a.image.as_str())
+        .collect();
+    assert_eq!(images, ["rust", "rust-arm64"]);
 }
 
-fn drive(rig: &Rig, winner: Arch, outcome: JobState) {
+fn settle_the_only_job(rig: &Rig, outcome: JobState) {
     let started = std::time::Instant::now();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
     loop {
         let all = jobs(rig);
-        if all.len() == 2 {
-            let target = all
-                .iter()
-                .find(|j| j.request.platform.arch == winner)
-                .unwrap()
-                .id;
-            settle(rig, target, outcome);
-            drop(rt);
+        if let [only] = all.as_slice() {
+            settle(rig, only.id, outcome);
             return;
         }
-        assert!(
-            started.elapsed().as_secs() < 20,
-            "the two jobs never appeared"
-        );
+        assert!(started.elapsed().as_secs() < 20, "the job never appeared");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
-#[test]
-fn run_with_any_fans_out_takes_the_first_success_and_cancels_the_other() {
-    let rig = rig();
-    let code = std::thread::scope(|s| {
-        let driver = s.spawn(|| drive(&rig, Arch::Arm64, JobState::Succeeded));
+fn run_any(rig: &Rig, outcome: JobState) -> u8 {
+    std::thread::scope(|s| {
+        let driver = s.spawn(|| settle_the_only_job(rig, outcome));
         let code = execute(
-            &rig,
+            rig,
             Action::Run {
-                job: job(&rig, Some(PlatformChoice::Any), "rust"),
+                job: job(rig, Some(PlatformChoice::Any), "rust"),
                 cancel_on_interrupt: false,
             },
         );
         driver.join().unwrap();
         code
-    });
-    assert_eq!(code, 0);
-    let all = jobs(&rig);
-    let other = all
-        .iter()
-        .find(|j| j.request.platform.arch == Arch::Amd64)
-        .unwrap();
-    assert_eq!(other.state, JobState::CancelRequested);
-    let won = all
-        .iter()
-        .find(|j| j.request.platform.arch == Arch::Arm64)
-        .unwrap();
-    assert_eq!(won.state, JobState::Succeeded);
+    })
 }
 
 #[test]
-fn a_failure_on_one_architecture_does_not_end_the_run_while_the_other_may_still_succeed() {
+fn run_with_any_makes_one_job_and_returns_its_outcome() {
     let rig = rig();
-    let code = std::thread::scope(|s| {
-        let driver = s.spawn(|| {
-            drive(&rig, Arch::Amd64, JobState::Failed);
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            let other = jobs(&rig)
-                .into_iter()
-                .find(|j| j.request.platform.arch == Arch::Arm64)
-                .unwrap()
-                .id;
-            settle(&rig, other, JobState::Succeeded);
-        });
-        let code = execute(
-            &rig,
-            Action::Run {
-                job: job(&rig, Some(PlatformChoice::Any), "rust"),
-                cancel_on_interrupt: false,
-            },
-        );
-        driver.join().unwrap();
-        code
-    });
-    assert_eq!(code, 0);
+    assert_eq!(run_any(&rig, JobState::Succeeded), 0);
+    let all = jobs(&rig);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].state, JobState::Succeeded);
+}
+
+#[test]
+fn a_red_command_under_any_ends_the_run_red_and_makes_no_second_job() {
+    let rig = rig();
+    assert_ne!(run_any(&rig, JobState::Failed), 0);
+    let all = jobs(&rig);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].state, JobState::Failed);
 }
 
 fn settle(rig: &Rig, id: busfactory_devq_core::JobId, last: JobState) {
