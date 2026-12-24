@@ -15,6 +15,7 @@ fn rig(text: &str) -> (tempfile::TempDir, std::path::PathBuf, Arc<Coordinator>) 
     std::fs::write(&path, &text).unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let coordinator = Coordinator::open(DevqConfig::parse(&text).unwrap(), None, Arc::new(FakeBackend::new(clock.clone())), clock).unwrap();
+    coordinator.set_config_path(Some(path.clone()));
     (dir, path, coordinator)
 }
 
@@ -24,7 +25,7 @@ fn a_reload_applies_the_new_limits_without_a_restart() {
     assert_eq!(coordinator.config().limits.retention_days, 3);
     let state = coordinator.config().server.state_dir.clone();
     std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\n[limits]\nretention_days = 9\n[pool]\nexpected_workers = [\"MARS\"]\n")).unwrap();
-    let reloaded = coordinator.reload(Some(&path)).unwrap();
+    let reloaded = coordinator.reload("coordinator").unwrap();
     assert_eq!(coordinator.config().limits.retention_days, 9);
     assert_eq!(coordinator.config().pool.expected_workers, ["MARS"]);
     assert_eq!(reloaded.changed, ["limits.retention_days", "pool.expected_workers"]);
@@ -34,7 +35,7 @@ fn a_reload_applies_the_new_limits_without_a_restart() {
 fn a_file_that_does_not_parse_leaves_the_running_config_alone() {
     let (_dir, path, coordinator) = rig("[limits]\nretention_days = 3\n");
     std::fs::write(&path, "[limits\nretention_days = 9\n").unwrap();
-    assert!(coordinator.reload(Some(&path)).is_err());
+    assert!(coordinator.reload("coordinator").is_err());
     assert_eq!(coordinator.config().limits.retention_days, 3);
 }
 
@@ -43,7 +44,7 @@ fn a_server_change_is_reported_and_not_applied() {
     let (_dir, path, coordinator) = rig("");
     let state = coordinator.config().server.state_dir.clone();
     std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\nlisten = \"127.0.0.1:9999\"\n")).unwrap();
-    let reloaded = coordinator.reload(Some(&path)).unwrap();
+    let reloaded = coordinator.reload("coordinator").unwrap();
     assert_eq!(reloaded.restart_needed, ["server.listen"]);
     assert_eq!(coordinator.config().server.listen, "127.0.0.1:8787");
 }
@@ -77,7 +78,7 @@ fn a_reload_records_the_changed_and_restart_needed_keys_in_the_audit() {
     let (_dir, path, coordinator) = rig("[limits]\nretention_days = 3\n");
     let state = coordinator.config().server.state_dir.clone();
     std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\nlisten = \"127.0.0.1:9999\"\n[limits]\nretention_days = 9\n")).unwrap();
-    coordinator.reload(Some(&path)).unwrap();
+    coordinator.reload("coordinator").unwrap();
     let entry = coordinator.audit_since(0).unwrap().into_iter().find(|e| e.kind == "config_reload").unwrap();
     assert_eq!(entry.detail["changed"], serde_json::json!(["limits.retention_days"]));
     assert_eq!(entry.detail["restart_needed"], serde_json::json!(["server.listen"]));
@@ -100,13 +101,13 @@ async fn a_role_set_while_the_config_reloads_is_never_lost_from_the_running_conf
     use busfactory_devq::auth::Principal;
     use busfactory_devq::roster::RoleChange;
     use busfactory_devq_core::config::Role;
-    let (_dir, path, coordinator) = rig("");
+    let (_dir, _path, coordinator) = rig("");
     let reloading = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let reloader = {
-        let (coordinator, path, reloading) = (coordinator.clone(), path.clone(), reloading.clone());
+        let (coordinator, reloading) = (coordinator.clone(), reloading.clone());
         std::thread::spawn(move || {
             while reloading.load(std::sync::atomic::Ordering::Relaxed) {
-                coordinator.reload(Some(&path)).unwrap();
+                coordinator.reload("coordinator").unwrap();
             }
         })
     };

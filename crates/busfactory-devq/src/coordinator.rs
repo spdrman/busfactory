@@ -22,7 +22,7 @@ use busfactory_devq_core::backend::{
 };
 use busfactory_devq_core::cache::CacheMount;
 use busfactory_devq_core::clock::Clock;
-use busfactory_devq_core::config::{discover, parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
+use busfactory_devq_core::config::{parse_duration_seconds, DevqConfig, DiskUse, Pool, Reloaded, RETRY_BRAKE_REASON};
 use busfactory_devq_core::error::RETRY_AFTER_SECONDS;
 use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
@@ -106,6 +106,7 @@ pub struct Coordinator {
     /// The CA handed to workers, when `server.worker_ca` names one.
     worker_ca: Option<String>,
     janitor: Mutex<Option<Arc<crate::cleanup::Janitor>>>,
+    config_path: Mutex<Option<PathBuf>>,
     last_cleanup_ms: Mutex<Option<u64>>,
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
@@ -429,6 +430,7 @@ impl Coordinator {
             loads: Mutex::default(),
             readers,
             janitor: Mutex::default(),
+            config_path: Mutex::default(),
             last_cleanup_ms: Mutex::default(),
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
@@ -561,8 +563,33 @@ impl Coordinator {
         self.config.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub fn reload(&self, path: Option<&Path>) -> Result<Reloaded, DevqError> {
-        let next = DevqConfig::load(discover(path).as_deref())?;
+    pub fn set_config_path(&self, path: Option<PathBuf>) {
+        *lock(&self.config_path) = path;
+    }
+
+    fn config_file(&self) -> Result<DevqConfig, DevqError> {
+        let path = lock(&self.config_path).clone().ok_or_else(|| {
+            DevqError::new(
+                ErrorCode::InvalidState,
+                "the coordinator was started without a config file, so there is nothing to reload",
+            )
+        })?;
+        let mut next = DevqConfig::load(Some(&path))?;
+        for member in self.roster()? {
+            if let Some(role) = member.role {
+                next.set_node_role(&member.hostname, role);
+            }
+        }
+        Ok(next)
+    }
+
+    pub fn pending_reload(&self) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
+        Ok(self.config().reloaded(next))
+    }
+
+    pub fn reload(&self, actor: &str) -> Result<Reloaded, DevqError> {
+        let next = self.config_file()?;
         let reloaded = {
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let reloaded = current.reloaded(next);
@@ -573,7 +600,7 @@ impl Coordinator {
         };
         if !reloaded.changed.is_empty() || !reloaded.restart_needed.is_empty() {
             self.audit(
-                "coordinator",
+                actor,
                 "config_reload",
                 &reloaded.config.pool.name,
                 serde_json::json!({ "changed": reloaded.changed, "restart_needed": reloaded.restart_needed }),
@@ -583,7 +610,6 @@ impl Coordinator {
         Ok(reloaded)
     }
 
-    /// Reconciles until the future is dropped.
     pub async fn run(&self) {
         tokio::join!(self.dispatch_loop(), self.upkeep_loop());
     }
