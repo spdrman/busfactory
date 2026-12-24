@@ -1108,7 +1108,7 @@ pub fn recent_peaks(
     like: &JobRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
-    let like_key = like.similarity_key();
+    let like_keys: Vec<String> = like.arms().iter().map(JobRequest::similarity_key).collect();
     let mut statement = db
         .prepare(
             "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
@@ -1130,7 +1130,7 @@ pub fn recent_peaks(
         ) else {
             continue;
         };
-        let same = request.similarity_key() == like_key;
+        let same = like_keys.contains(&request.similarity_key());
         if same && was_starved(&report) {
             starved.push(report.memory_stall_percent.unwrap_or(0));
         } else if let (true, Some(peak)) = (

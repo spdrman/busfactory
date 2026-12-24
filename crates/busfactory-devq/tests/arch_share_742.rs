@@ -494,3 +494,48 @@ async fn the_head_of_the_queue_explains_room_on_both_arches_and_not_a_platform_c
         assert!(!kinds.is_empty(), "{node}");
     }
 }
+
+#[tokio::test]
+async fn pinned_jobs_that_only_mention_alternatives_do_not_count_for_the_share_742() {
+    let pool = pool(big(), big(), Some(0.25));
+    for n in 0..2 {
+        let mut pinned = pool
+            .config
+            .request(spec(&format!("pinned-{n}"), 1))
+            .unwrap();
+        pinned.argv = vec!["grep".into(), "alternatives".into()];
+        pool.submit(&pinned);
+    }
+    pool.tick().await;
+    let job = pool.any_job("any", 1);
+    pool.tick().await;
+    assert_eq!(pool.worker_of(job).as_deref(), Some("amd"));
+}
+
+#[tokio::test]
+async fn a_queued_any_job_still_runs_after_the_image_of_the_other_arch_is_gone_742() {
+    let pool = pool(None, big(), None);
+    let job = pool.any_job("waits", 1);
+    let Pool {
+        dir,
+        clock,
+        backend,
+        mut config,
+        coordinator,
+    } = pool;
+    drop(coordinator);
+    config.images.remove("rust");
+    let reopened = Coordinator::open(config, None, backend.clone(), clock).unwrap();
+    for _ in 0..3 {
+        reopened.reconcile().await.unwrap();
+    }
+    let status = reopened.status(&alice(), job).unwrap();
+    assert_eq!(
+        status.attempt.worker_id.as_deref(),
+        Some("arm"),
+        "{:?}",
+        status.reason
+    );
+    assert_eq!(backend.creates(), 1);
+    drop(dir);
+}

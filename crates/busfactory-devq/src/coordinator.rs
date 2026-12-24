@@ -3716,11 +3716,15 @@ impl Coordinator {
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
-        let mut tally = arch_share::Tally::read(
-            &*self.readers.get()?,
-            &self.config().pool.arch_share,
-            now.saturating_sub(arch_share::WINDOW_MS),
-        )?;
+        let mut tally = if queued.iter().any(|r| !r.job.request.alternatives.is_empty()) {
+            arch_share::Tally::read(
+                &*self.readers.get()?,
+                &self.config().pool.arch_share,
+                now.saturating_sub(arch_share::WINDOW_MS),
+            )?
+        } else {
+            arch_share::Tally::default()
+        };
         let mut made_whole: Vec<JobId> = Vec::new();
         for Record { mut job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
@@ -4064,14 +4068,7 @@ impl Coordinator {
             };
             let advanced = self.advance(&tx, job.attempt.id, JobState::Submitted, change)?;
             if advanced && !job.request.alternatives.is_empty() {
-                tx.execute(
-                    "UPDATE jobs SET request = ?2 WHERE id = ?1",
-                    params![
-                        job.id.to_string(),
-                        serde_json::to_string(&job.request).map_err(internal)?
-                    ],
-                )
-                .map_err(internal)?;
+                store::set_request(&tx, job.id, &job.request)?;
             }
             moved.push(advanced);
         }
@@ -4145,7 +4142,8 @@ impl Coordinator {
     ) -> Result<Option<(ServiceSpec, Option<CacheNote>)>, DevqError> {
         let attempt = job.attempt.id;
         let request = &job.request;
-        let image = match self.config().admit(request) {
+        let placed = JobRequest { alternatives: Vec::new(), ..request.clone() };
+        let image = match self.config().admit(&placed) {
             Ok(image) => image.reference.clone(),
             Err(e) => {
                 self.refuse(attempt, e.message, e.code)?;

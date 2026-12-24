@@ -370,7 +370,15 @@ impl DevqClient for HttpClient {
     async fn submit(&self, request: &JobRequest) -> Result<SubmitResponse, DevqError> {
         let body = serde_json::to_vec(request)
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("request: {e}")))?;
-        Self::json(self.call(Method::POST, &["jobs"]).body(body)).await
+        Self::json(self.call(Method::POST, &["jobs"]).body(body)).await.map_err(|e| {
+            if e.message.contains("unknown field `alternatives`") {
+                return DevqError::new(
+                    ErrorCode::InvalidArgument,
+                    "this pool's coordinator is older than this client and cannot place --platform any as one job; update the coordinator, or pin --platform amd64 or arm64",
+                );
+            }
+            e
+        })
     }
 
     async fn status(&self, job: JobId) -> Result<JobStatus, DevqError> {

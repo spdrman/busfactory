@@ -1418,12 +1418,6 @@ async fn send(
                 request.idempotency_key
             );
         }
-        if !request.alternatives.is_empty() && e.message.contains("alternatives") {
-            return DevqError::new(
-                ErrorCode::InvalidArgument,
-                "this pool's coordinator is older than this client and cannot place --platform any as one job; update the coordinator, or pin --platform amd64 or arm64",
-            );
-        }
         e
     })?;
     Ok((reply, shown))
