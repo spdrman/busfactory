@@ -474,6 +474,7 @@ impl DevqClient for FakeClient {
             over_budget: Vec::new(),
             idle_days: 7,
             max_bytes_per_node: 0,
+            engine_nodes: None,
         }))
     }
 
@@ -486,7 +487,7 @@ impl DevqClient for FakeClient {
             return Err(DevqError::new(ErrorCode::NotFound, "no such cache key"));
         }
         state.dropped.push(drop.clone());
-        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0, jobs_cancelled: 0 })
+        Ok(crate::api::CacheDropped { keys: drop.key.iter().cloned().collect(), volumes: 0, bytes: 0, jobs_cancelled: 0, destroying: Vec::new() })
     }
 
     async fn queue(&self) -> Result<QueueResponse, DevqError> {

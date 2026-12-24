@@ -610,12 +610,7 @@ async fn act(
                     if json {
                         say_json(&done);
                     } else {
-                        say(&format!(
-                            "dropped {}: {} volumes, {} freed",
-                            done.keys.join(", "),
-                            done.volumes,
-                            format_bytes(done.bytes)
-                        ));
+                        say(&dropped_line(&done));
                     }
                 }
             }
@@ -837,6 +832,23 @@ fn size(r: &ResourceRequest) -> String {
         "{} cpu, {}",
         r.nano_cpus as f64 / 1e9,
         format_memory(r.memory_bytes)
+    )
+}
+
+pub fn dropped_line(done: &busfactory_devq_core::api::CacheDropped) -> String {
+    if done.destroying.is_empty() {
+        return format!(
+            "dropped {}: {} volumes, {} freed",
+            done.keys.join(", "),
+            done.volumes,
+            format_bytes(done.bytes)
+        );
+    }
+    format!(
+        "destroying {}: {} volumes ({}) not removed yet because a node has not answered; it keeps trying, and busfactory --devq cache list shows the key until they are gone",
+        done.destroying.join(", "),
+        done.volumes,
+        format_bytes(done.bytes)
     )
 }
 

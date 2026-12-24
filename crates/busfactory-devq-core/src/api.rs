@@ -548,6 +548,8 @@ pub struct CacheStatus {
     pub over_budget: Vec<CacheOverBudget>,
     pub idle_days: u32,
     pub max_bytes_per_node: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_nodes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -571,4 +573,6 @@ pub struct CacheDropped {
     pub bytes: u64,
     #[serde(default)]
     pub jobs_cancelled: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destroying: Vec<String>,
 }

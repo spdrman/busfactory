@@ -188,6 +188,7 @@ impl Coordinator {
             over_budget,
             idle_days: u32::try_from(idle_ms / DAY_MS).unwrap_or(u32::MAX),
             max_bytes_per_node: max_bytes,
+            engine_nodes: Some(self.engine_hostnames()),
         })
     }
 
@@ -282,6 +283,7 @@ impl Coordinator {
             volumes,
             bytes,
             jobs_cancelled: 0,
+            destroying: Vec::new(),
         })
     }
 
@@ -331,6 +333,7 @@ impl Coordinator {
             volumes: u32::try_from(gone.len()).unwrap_or(u32::MAX),
             bytes: 0,
             jobs_cancelled: 0,
+            destroying: Vec::new(),
         })
     }
 
@@ -408,11 +411,17 @@ impl Coordinator {
         }
         self.wake.notify_one();
         self.destroy_step().await?;
+        let destroying = store::cache_overview(&*self.readers.get()?)?
+            .into_iter()
+            .filter(|left| keys.iter().any(|k| identity(k) == identity(left)))
+            .map(|left| left.key)
+            .collect();
         Ok(CacheDropped {
             keys: named,
             volumes,
             bytes,
             jobs_cancelled: cancelled,
+            destroying,
         })
     }
 
