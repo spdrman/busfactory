@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use busfactory_devq_core::worker::Arch;
+use busfactory_devq_core::worker::{Arch, WorkerInfo};
 
 use crate::bootstrap::{word, API_PORT};
 use crate::join::plain;
@@ -39,6 +39,28 @@ pub fn material_command(scratch: &str, name: &str) -> String {
         read("state/guard.token"),
         read("tls/ca.crt"),
     )
+}
+
+pub fn names_of<'a>(worker: &'a WorkerInfo, workers: &[WorkerInfo]) -> Vec<&'a str> {
+    let label = worker
+        .host
+        .as_deref()
+        .filter(|label| workers.iter().filter(|w| w.host.as_deref().is_some_and(|other| other.eq_ignore_ascii_case(label))).count() == 1);
+    std::iter::once(worker.hostname.as_str()).chain(label).collect()
+}
+
+pub fn target(node: &str, workers: &[WorkerInfo], services: &[String]) -> (String, Option<Arch>) {
+    let labelled: Vec<&WorkerInfo> = workers.iter().filter(|w| w.host.as_deref().is_some_and(|label| label.eq_ignore_ascii_case(node))).collect();
+    let worker = workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)).or(match labelled[..] {
+        [one] => Some(one),
+        _ => None,
+    });
+    let names: Vec<&str> = std::iter::once(node).chain(worker.map(|w| names_of(w, workers)).unwrap_or_default()).collect();
+    let guard = names
+        .iter()
+        .find(|name| services.iter().any(|s| s.eq_ignore_ascii_case(&format!("devq-guard-{name}"))))
+        .unwrap_or(&node);
+    ((*guard).to_owned(), worker.map(|w| w.platform.arch))
 }
 
 pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {

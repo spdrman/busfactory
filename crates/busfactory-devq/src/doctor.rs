@@ -235,17 +235,18 @@ fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: O
         .map(|w| {
             let host = &w.hostname;
             let arch = w.platform.arch.as_str();
+            let candidates = crate::guard::names_of(w, workers);
             let service = guards.map(|names| {
-                names
+                candidates
                     .iter()
-                    .find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(host) || w.host.as_deref().is_some_and(|label| node.eq_ignore_ascii_case(label))))
+                    .find_map(|wanted| names.iter().find_map(|n| n.strip_prefix("devq-guard-").filter(|node| node.eq_ignore_ascii_case(wanted))))
             });
             let image = format!("(when setup.toml beside the config lists no guard_images entry for {arch}, first build and push one with tools/devq-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch}, or pass that digest as --image)");
-            let named = w.host.as_deref().unwrap_or(host);
+            let named = candidates.last().copied().unwrap_or(host);
             let fix = match service {
                 Some(Some(node)) => format!("the operator runs busfactory --devq guard update {node} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column"),
-                Some(None) => format!("{host} has no devq-guard service, so there is no guard to update: the operator creates devq-guard-{host} {on} with the devq-setup join step for {host} and a guard image for {arch} under [guard_images] in setup.toml (tools/devq-guard-image.sh --push {arch} <registry> builds one), or with docker service create as docs/devq/INSTALL.md shows"),
-                None => format!("the operator runs busfactory --devq guard update {named} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column; when it says {host} has no guard service, create devq-guard-{host} as docs/devq/INSTALL.md shows"),
+                Some(None) => format!("{host} has no devq-guard service, so there is no guard to update: the operator creates devq-guard-{named} {on} with the devq-setup join step for {named} and a guard image for {arch} under [guard_images] in setup.toml (tools/devq-guard-image.sh --push {arch} <registry> builds one), or with docker service create as docs/devq/INSTALL.md shows"),
+                None => format!("the operator runs busfactory --devq guard update {named} {on} since it needs the docker CLI there and the coordinator's container has none {image}, then watches busfactory --devq workers for the load column; when it says {named} has no guard service, create devq-guard-{named} as docs/devq/INSTALL.md shows"),
             };
             with_fix(
                 check(
@@ -1877,6 +1878,43 @@ mod tests {
             assert!(checks[0].fix.contains("[guard_images] arm64"), "{}", checks[0].fix);
             assert!(checks[0].fix.contains("busfactory --devq guard update mercury"), "{}", checks[0].fix);
         }
+    }
+
+    #[test]
+    fn a_guard_named_after_the_hostname_wins_over_one_named_after_the_label_722() {
+        let mut colima = silent("colima");
+        colima.host = Some("mercury".into());
+        let guards = ["devq-guard-mercury".to_owned(), "devq-guard-colima".to_owned()];
+        let checks = load_report_checks(&[colima, manager()], &[], Some(&guards));
+        assert!(checks[0].fix.contains("guard update colima"), "{}", checks[0].fix);
+        assert!(!checks[0].fix.contains("guard update mercury"), "{}", checks[0].fix);
+    }
+
+    #[test]
+    fn two_nodes_sharing_a_label_are_not_both_pointed_at_its_guard_722() {
+        let mut a = silent("a");
+        a.id = "a".into();
+        a.host = Some("shared".into());
+        let mut b = silent("b");
+        b.id = "b".into();
+        b.host = Some("shared".into());
+        let guards = ["devq-guard-shared".to_owned()];
+        let checks = load_report_checks(&[a, b, manager()], &[], Some(&guards));
+        assert_eq!(checks.len(), 2);
+        for (check, host) in checks.iter().zip(["a", "b"]) {
+            assert!(!check.fix.contains("guard update shared"), "{}", check.fix);
+            assert!(check.fix.contains(&format!("devq-guard-{host} ")), "{}", check.fix);
+        }
+    }
+
+    #[test]
+    fn a_labelled_node_with_no_guard_is_told_to_create_it_under_its_label_722() {
+        let mut colima = silent("colima");
+        colima.host = Some("mercury".into());
+        let guards = ["devq-guard-mars".to_owned()];
+        let checks = load_report_checks(&[colima, manager()], &[], Some(&guards));
+        assert!(checks[0].fix.contains("devq-guard-mercury"), "{}", checks[0].fix);
+        assert!(!checks[0].fix.contains("devq-guard-colima"), "{}", checks[0].fix);
     }
 
     fn member(hostname: &str, standing: crate::roster::Standing) -> crate::roster::Member {

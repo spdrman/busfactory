@@ -185,29 +185,28 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
             Some(name) => config.select(name)?,
             None => config,
         };
-        let arch = match flag {
-            Some(_) => None,
+        let workers = match flag {
+            Some(_) => Vec::new(),
             None => {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
                     .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
-                runtime.block_on(async {
-                    let workers = HttpClient::connect_following(&config).await?.workers().await?;
-                    Ok::<_, DevqError>(workers.workers.iter().find(|w| w.hostname.eq_ignore_ascii_case(node)).map(|w| w.platform.arch))
-                })?
+                runtime.block_on(async { Ok::<_, DevqError>(HttpClient::connect_following(&config).await?.workers().await?.workers) })?
             }
         };
+        let listed: Vec<String> = std::process::Command::new("docker")
+            .args(["service", "ls", "--format", "{{.Name}}"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let (guard_node, arch) = crate::guard::target(node, &workers, &listed);
         let empty = BTreeMap::new();
         let (images, single) = settings.as_ref().map_or((&empty, None), |s| (&s.guard_images, s.guard_image.as_deref()));
         let image = crate::guard::choose_image(flag, images, single, arch).map_err(invalid)?;
-        let command = crate::guard::update_node(node, &image, gpu).map_err(invalid)?;
-        let wanted = format!("devq-guard-{node}");
-        let service = std::process::Command::new("docker")
-            .args(["service", "ls", "--format", "{{.Name}}"])
-            .output()
-            .ok()
-            .and_then(|listed| String::from_utf8_lossy(&listed.stdout).lines().find(|name| name.eq_ignore_ascii_case(&wanted)).map(str::to_owned));
+        let command = crate::guard::update_node(&guard_node, &image, gpu).map_err(invalid)?;
+        let wanted = format!("devq-guard-{guard_node}");
+        let service = listed.iter().find(|name| name.eq_ignore_ascii_case(&wanted)).cloned();
         let status = std::process::Command::new("sh")
             .args(["-c", &command])
             .status()
