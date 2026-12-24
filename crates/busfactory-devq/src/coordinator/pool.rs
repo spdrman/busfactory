@@ -92,13 +92,17 @@ impl Coordinator {
                     .map_err(internal)?;
             }
         }
-        for w in workers.iter().filter(|w| !known.contains_key(&w.id)) {
+        for w in workers {
+            let newcomer = !known.contains_key(&w.id);
             let old: Option<(String, i64)> = tx
                 .query_row(
                     "SELECT id, last_seen_ms FROM nodes
                      WHERE gone = 1 AND hostname = ?1 AND id != ?2
+                       AND (?3 OR (last_state IN ('down', 'unknown')
+                            AND (SELECT first_seen_ms FROM nodes WHERE id = ?2)
+                                BETWEEN first_seen_ms AND last_seen_ms))
                      ORDER BY last_seen_ms DESC LIMIT 1",
-                    params![w.hostname, w.id],
+                    params![w.hostname, w.id, newcomer],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
