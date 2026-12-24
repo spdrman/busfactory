@@ -671,6 +671,17 @@ async fn a_job_behind_its_cache_key_or_only_just_queued_is_not_a_placement_probl
 }
 
 #[tokio::test]
+async fn the_message_does_not_deny_a_job_that_waits_behind_its_cache_key_741() {
+    let mut behind = queued(Arch::Amd64).await;
+    behind.request.cache_key = Some("pr-7".into());
+    behind.reason = Some(format!("waits for job {} on cache key pr-7; submit without the key to run now", behind.id));
+    let report = report(vec![worker("mars", "amd64", Some((0, 0)), None)], &[behind, queued(Arch::Arm64).await]);
+    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::OtherArchBackedUp]);
+    let message = idle_message(&report, "mars");
+    assert!(!message.contains("no amd64 job"), "{message}");
+}
+
+#[tokio::test]
 async fn the_peak_follows_the_reserve_and_a_killed_run_counts_by_its_memory_peak_741() {
     let mut lean = finished_on("mars", 5).await;
     lean.request.reserve_memory_bytes = Some(GIB / 2);
