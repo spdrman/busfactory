@@ -92,6 +92,7 @@ fn worker(
         availability_reason: None,
         disk: None,
         labels: Vec::new(),
+        exclusive: Vec::new(),
         gpus: Default::default(),
         load: None,
     }

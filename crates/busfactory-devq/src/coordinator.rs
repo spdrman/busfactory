@@ -1906,6 +1906,7 @@ impl Coordinator {
                 .get(&worker.hostname)
                 .or_else(|| config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
+            worker.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
             let wanted = declared.map_or(0, |n| n.gpus);
             let advertised = worker.gpus.total;
             let total = if wanted == 0 {
@@ -3204,6 +3205,7 @@ impl Coordinator {
             id: String,
             name: String,
             labels: Vec<String>,
+            exclusive: Vec<String>,
             gpus: u32,
             gpus_free: u32,
             gpu_fault: Option<String>,
@@ -3328,6 +3330,7 @@ impl Coordinator {
                     id: w.id.clone(),
                     name: w.hostname.clone(),
                     labels: w.labels.clone(),
+                    exclusive: w.exclusive.clone(),
                     gpus: w.gpus.total,
                     gpus_free: if w.gpus.unhealthy.is_some() {
                         0
@@ -3405,7 +3408,10 @@ impl Coordinator {
             let platform = job.request.platform;
             let requires = &job.request.requires;
             let gpus = job.request.gpus;
-            let carries = |n: &Node| requires.iter().all(|r| n.labels.contains(r));
+            let carries = |n: &Node| {
+                requires.iter().all(|r| n.labels.contains(r))
+                    && n.exclusive.iter().all(|e| requires.contains(e))
+            };
             let ends_at = ends(&job);
             let disk = job.request.disk_bytes;
             let disk_short = |n: &Node| disk.zip(n.disk_free).filter(|(d, free)| d > free);
@@ -3515,6 +3521,19 @@ impl Coordinator {
                         .collect();
                     if !missing.is_empty() {
                         reason.push_str(&format!("; {} lacks {}", n.name, missing.join(", ")));
+                    }
+                    let kept_for: Vec<&str> = n
+                        .exclusive
+                        .iter()
+                        .filter(|e| !requires.contains(e))
+                        .map(String::as_str)
+                        .collect();
+                    if !kept_for.is_empty() {
+                        reason.push_str(&format!(
+                            "; {} takes only jobs that require {}",
+                            n.name,
+                            kept_for.join(", ")
+                        ));
                     }
                     if let (true, Some(fault)) = (gpus > 0, &n.gpu_fault) {
                         reason.push_str(&format!("; {} gpu probe failed: {fault}", n.name));
@@ -4111,6 +4130,18 @@ fn never_fits(workers: &[WorkerInfo], expected: &[String], request: &JobRequest)
             "no eligible worker carries every label the job requires: {}",
             request.requires.join(", ")
         ));
+    }
+    let kept_for: Vec<String> = eligible
+        .iter()
+        .filter(|w| !w.exclusive.is_empty())
+        .filter(|w| {
+            let wanted: Vec<String> = request.requires.iter().chain(&w.exclusive).cloned().collect();
+            holds(w, &wanted, request.gpus)
+        })
+        .map(|w| format!("{} takes only jobs that require {}", w.hostname, w.exclusive.join(", ")))
+        .collect();
+    if !kept_for.is_empty() {
+        return Some(format!("no eligible worker takes it: {}", kept_for.join("; ")));
     }
     Some(format!(
         "no eligible worker can ever hold {} CPUs and {} on {:?}",

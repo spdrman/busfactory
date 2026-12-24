@@ -28,6 +28,7 @@ fn worker(total: ResourceRequest, reserved: Option<ResourceRequest>) -> WorkerIn
         availability_reason: None,
         disk: None,
         labels: Vec::new(),
+        exclusive: Vec::new(),
         gpus: Default::default(),
         load: None,
         ineligible_reasons: Vec::new(),

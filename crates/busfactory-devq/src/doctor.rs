@@ -1299,6 +1299,7 @@ mod tests {
             reserved: None,
             observed_at_ms: 0,
             labels: Vec::new(),
+            exclusive: Vec::new(),
             gpus: Default::default(),
             guard: None,
             held_back: None,
