@@ -190,6 +190,31 @@ async fn issue_735_a_report_with_io_top_reaches_workers_over_http() {
 }
 
 #[tokio::test]
+async fn issue_735_the_slow_pass_warning_names_the_top_io_users_of_a_node_under_a_plateau() {
+    let rig = rig_with(|config, _| config.limits.pass_budget_ms = 20).await;
+    rig.backend.delay("health", Duration::from_millis(120));
+    rig.tick().await;
+    rig.coordinator.report_load("w1", io(20));
+    rig.clock.advance(5 * MIN + 1_000);
+    rig.coordinator.report_load("w1", io(20));
+    rig.coordinator.report_io_top("w1", top(Some(writer())));
+    rig.tick().await;
+    let line = rig.coordinator.queue().await.unwrap().slow_passes.unwrap();
+    assert!(line.contains("io 42.0 MB/s, top: system.slice/docker-ab12cd34ef56.scope"), "{line}");
+}
+
+#[tokio::test]
+async fn issue_735_the_slow_pass_warning_stays_as_it_was_when_no_node_has_a_plateau() {
+    let rig = rig_with(|config, _| config.limits.pass_budget_ms = 20).await;
+    rig.backend.delay("health", Duration::from_millis(120));
+    rig.tick().await;
+    rig.clock.advance(5 * MIN + 1_000);
+    rig.tick().await;
+    let line = rig.coordinator.queue().await.unwrap().slow_passes.unwrap();
+    assert!(!line.contains("io plateau"), "{line}");
+}
+
+#[tokio::test]
 async fn issue_735_the_probe_samples_diskstats_and_cgroups_while_asked_and_reports_the_top() {
     let rig = rig().await;
     plateau_started(&rig).await;

@@ -727,8 +727,11 @@ impl Coordinator {
         if minutes < SLOW_PASSES_MINUTES {
             return None;
         }
+        let io = lock(&self.io_watch)
+            .warning(self.clock.now_ms(), &lock(&self.seen_workers))
+            .map_or_else(String::new, |said| format!("; io plateau on {said}"));
         let line = format!(
-            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes; {}",
+            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes; {}{io}",
             self.config().limits.pass_budget_ms,
             slow.detail()
         );

@@ -131,7 +131,7 @@ pub fn read_snapshot(
 fn shorten(path: &str) -> String {
     let mut out = String::new();
     let mut run = String::new();
-    let mut flush = |run: &mut String, out: &mut String| {
+    let flush = |run: &mut String, out: &mut String| {
         out.push_str(if run.len() == 64 { &run[..12] } else { run });
         run.clear();
     };
