@@ -434,6 +434,12 @@ pub struct JobArgs {
     pub repo: Option<String>,
     #[arg(long, help = "Throw the saved build cache of the key away before this job starts")]
     pub cache_reset: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Name the kind of job (lower case letters, digits, . _ -), so jobs of one kind share what the queue learns about their memory"
+    )]
+    pub class: Option<String>,
     #[arg(long, value_name = "NAME")]
     pub project: Option<String>,
     #[arg(long, value_name = "NAME")]

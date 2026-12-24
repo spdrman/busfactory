@@ -202,6 +202,7 @@ impl FakeClient {
             reserved_memory_bytes: None,
             cpu_usec: None,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
         }
     }
 }

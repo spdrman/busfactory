@@ -59,6 +59,7 @@ fn job(
             finished_at_ms: state.is_terminal().then_some(created + 65_000),
             outcome: None,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
             cpu_usec: None,
             freed_bytes: None,
             leftover_note: None,

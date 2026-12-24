@@ -332,6 +332,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 finished_at_ms: maybe_ms(12)?,
                 outcome,
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
+                peak_anon_bytes: report.as_ref().and_then(|r| r.peak_anon_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
