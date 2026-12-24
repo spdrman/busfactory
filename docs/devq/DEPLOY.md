@@ -29,6 +29,8 @@ I've run devq on a two node lab (Docker-in-Docker on one x86_64 box) and not on 
 
 Open them to those machines only. Never expose the Docker API over TCP.
 
+On the UGREEN NAS (HIGARA) the firewall's `UG_FORWARD` chain sits first in `DOCKER-USER` and drops new outbound connections from bridge containers, so a container on a bridge can reach the NAS itself but not MARS or the router. Connections that were already open keep working, which hides it until something restarts. That's why the engine tunnel service runs with `--network host` (`docker service create --network host ...`, plus `--constraint node.hostname==HIGARA` and `--restart-condition any`); the socket it makes still lands in the `devq-engines` volume at `/run/devq-engines/mars.sock`, so nothing changes for the coordinator. I left the firewall alone. On 2026-12-24 a scale to 0 and back with the bridge network gave `ssh: connect to host 192.168.0.100 port 22: Operation timed out` on every retry, and after the move to host network each scale 0 and 1 brought a new task up with the socket answering `/version`.
+
 ## 1. The Swarm
 
 ```sh
