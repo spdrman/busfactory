@@ -21,7 +21,7 @@ use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::{JobId, ResourceRequest};
 use busfactory_testkit::xdg_temp;
 use common::mcp_client::{lines_that_are_not_json_rpc, mcp_command, McpClient, Protocol};
@@ -154,7 +154,7 @@ fn an_agent_builds_its_own_worktree_and_reads_the_result() {
         .runner(&spec.env[ATTEMPT_ENV], Some(&authorization))
         .unwrap();
     let manifest = coordinator.runner_snapshot(&status, "json").unwrap();
-    let manifest: SnapshotManifest =
+    let manifest: LuggageManifest =
         serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(paths, ["new.txt", "tracked.txt"]);

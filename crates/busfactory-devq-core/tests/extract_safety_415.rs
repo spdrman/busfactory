@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::snapshot::{
-    unpack, EntryKind, ManifestEntry, SnapshotLimits, SnapshotManifest,
+    unpack, EntryKind, ManifestEntry, SnapshotLimits, LuggageManifest,
 };
 use busfactory_devq_core::{DevqError, ErrorCode};
 use sha2::{Digest, Sha256};
@@ -56,7 +56,7 @@ fn archive(dir: &Path, records: &[(EntryType, &str, &[u8])]) -> PathBuf {
 /// Extracts into `<tmp>/dest` and expects a refusal that leaves no `dest` behind.
 fn refused(
     tmp: &TempDir,
-    manifest: &SnapshotManifest,
+    manifest: &LuggageManifest,
     records: &[(EntryType, &str, &[u8])],
 ) -> DevqError {
     let archive = archive(tmp.path(), records);
@@ -78,8 +78,8 @@ fn refused(
     error
 }
 
-fn manifest(entries: Vec<ManifestEntry>) -> SnapshotManifest {
-    SnapshotManifest::new(entries)
+fn manifest(entries: Vec<ManifestEntry>) -> LuggageManifest {
+    LuggageManifest::new(entries)
 }
 
 #[test]

@@ -13,7 +13,7 @@ use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::snapshot::{
-    pack, EntryKind, ManifestEntry, PackOptions, SnapshotManifest,
+    pack, EntryKind, ManifestEntry, PackOptions, LuggageManifest,
 };
 use busfactory_devq_core::{
     ErrorCode, JobId, JobRequest, JobState, OomEvidence, OutcomeKind, ResourceRequest,
@@ -681,7 +681,7 @@ async fn staging_is_bounded_addressed_by_digest_and_required() {
         .unwrap()
         .manifest;
     let manifest = |size| {
-        SnapshotManifest::new(vec![ManifestEntry {
+        LuggageManifest::new(vec![ManifestEntry {
             path: "src/lib.rs".into(),
             kind: EntryKind::File {
                 size,

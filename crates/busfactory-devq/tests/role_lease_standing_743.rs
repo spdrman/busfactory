@@ -6,7 +6,7 @@ use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::role_lease::RoleLeaseChange;
 use busfactory_devq::roster::{NodeChange, RoleChange, Standing};
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, Snapshot,
+    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, FleetObservation,
 };
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Role};
@@ -50,8 +50,8 @@ impl Backend for Labels {
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError> {
         Ok(Vec::new())
     }
-    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
-        Ok(Snapshot {
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
+        Ok(FleetObservation {
             workers: Vec::new(),
             services: self.inner.list_owned().await?,
         })

@@ -9,7 +9,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::probe::{HostReport, HostShell, HostSpec, INFO_COMMAND};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_mcp::{Caps, Devq, Server, Setup};
 use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
@@ -72,7 +72,7 @@ fn server(devq_setup: bool, backend: Arc<Backend>) -> (Server, busfactory_testki
             stage: Box::new(move |_root| {
                 let pool = staging.clone();
                 Box::pin(async move {
-                    pool.stage(&SnapshotManifest::new(Vec::new()), std::path::Path::new("unused"))
+                    pool.stage(&LuggageManifest::new(Vec::new()), std::path::Path::new("unused"))
                         .await
                         .map(|s| s.digest)
                 })

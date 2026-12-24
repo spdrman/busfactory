@@ -19,7 +19,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::outcome::exit;
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::{
     DevqError, ErrorCode, JobId, JobOutcome, JobState, JobStatus, OomEvidence, OutcomeKind,
 };
@@ -216,7 +216,7 @@ struct Counting {
 impl DevqClient for Counting {
     async fn stage(
         &self,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         archive: &std::path::Path,
     ) -> Result<StageResponse, DevqError> {
         self.inner.stage(manifest, archive).await

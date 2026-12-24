@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use busfactory_devq_core::report::{RunnerManifest, ATTEMPT_ENV, URL_ENV};
+use busfactory_devq_core::report::{PassengerManifest, ATTEMPT_ENV, URL_ENV};
 use busfactory_devq_core::snapshot::{pack, PackOptions};
 use busfactory_devq_core::{AttemptId, JobId};
 use serde_json::Value;
@@ -80,7 +80,7 @@ impl Volume {
         .unwrap();
         let attempt_id = AttemptId::new();
         let id = attempt_id.to_string();
-        let manifest = RunnerManifest {
+        let manifest = PassengerManifest {
             job_id: JobId::new(),
             attempt_id,
             argv: vec!["sh".into(), "-c".into(), command.into()],

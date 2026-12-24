@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use busfactory_devq_core::report::{FinalReport, RunnerManifest, ATTEMPT_ENV, URL_ENV};
+use busfactory_devq_core::report::{FinalReport, PassengerManifest, ATTEMPT_ENV, URL_ENV};
 use busfactory_devq_core::{AttemptId, JobId};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -27,7 +27,7 @@ impl Job {
         std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
         let attempt_id = AttemptId::new();
         let id = attempt_id.to_string();
-        let manifest = RunnerManifest {
+        let manifest = PassengerManifest {
             job_id: JobId::new(),
             attempt_id,
             argv: vec!["sh".into(), "-c".into(), script.into()],

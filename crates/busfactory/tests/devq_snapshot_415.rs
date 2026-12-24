@@ -16,7 +16,7 @@ use busfactory_devq::server;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
-use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, LuggageManifest};
 use serde_json::Value;
 
 const TOKEN: &str = "alice-token-0123456789";
@@ -115,7 +115,7 @@ impl Pool {
     /// What the coordinator kept under `digest`, extracted as a worker would.
     fn extracted(&self, digest: &str, name: &str) -> PathBuf {
         let kept = self.dir.path().join("state/snapshots");
-        let manifest: SnapshotManifest =
+        let manifest: LuggageManifest =
             serde_json::from_slice(&std::fs::read(kept.join(format!("{digest}.json"))).unwrap())
                 .unwrap();
         let dest = self.dir.path().join(name);

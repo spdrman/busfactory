@@ -54,7 +54,7 @@ pub struct Workflow {
     /// The author's label for this version of the file (`revision = "1.0.0"`), shown in a plan.
     pub revision: Option<String>,
     /// `[[route]]`: explicit, typed edges. With none, the steps are the chain they always were.
-    pub routes: Vec<Route>,
+    pub routes: Vec<Connection>,
     /// `[limits]`: the envelope a scheduler holds the whole workflow to.
     pub limits: Option<WorkflowLimits>,
     /// `[approvals] required_for`: what needs a person's yes before it happens.
@@ -204,7 +204,7 @@ pub struct WorkflowLimits {
 /// One `[[route]]`: control passes `from` -> `to` when `when` holds. A route back to an earlier
 /// step is a loop and needs `max_iterations`.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Route {
+pub struct Connection {
     pub from: String,
     pub to: String,
     pub when: graph::Cond,
@@ -458,7 +458,7 @@ impl Workflow {
                     WorkflowError::Invalid(format!("route {}: when: {why}", i + 1))
                 })?
             };
-            routes.push(Route {
+            routes.push(Connection {
                 from: r.from,
                 to: r.to,
                 when,

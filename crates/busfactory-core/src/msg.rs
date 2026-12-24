@@ -626,7 +626,7 @@ pub enum SessionsQuery {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RunsQuery {
     /// Every run, one line each.
-    Fleet,
+    All,
     /// One run's graph and timeline, or with `node` the inspector of one agent, tool use or
     /// attempt.
     Inspect { run: String, node: Option<String> },

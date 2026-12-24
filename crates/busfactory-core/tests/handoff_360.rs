@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use busfactory_core::agent::discover::discover;
 use busfactory_core::workflow::compile::compile;
 use busfactory_core::workflow::handoff::{
-    deliver, item, needs_consent, preview, preview_sha256, record, Artifact, Context, Decision,
-    HandoffError, Party, State, Transfer,
+    deliver, item, needs_consent, preview, preview_sha256, record, TransferRecord, Context, Decision,
+    HandoffError, Party, State, DriverTransfer,
 };
 use busfactory_core::workflow::{Runtime, Workflow};
 use busfactory_core::Redactor;
@@ -49,8 +49,8 @@ fn ctx(from: Party, to: Party) -> Context {
 const SUMMARY: &[u8] = b"a short draft";
 const NOTES: &[u8] = b"some notes";
 
-fn transfer(to: Party) -> Transfer {
-    Transfer {
+fn transfer(to: Party) -> DriverTransfer {
+    DriverTransfer {
         context: ctx(codex(), to),
         items: vec![
             item("prev.summary", "step_output", SUMMARY),
@@ -66,7 +66,7 @@ fn contents() -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-fn granted(t: &Transfer) -> Artifact {
+fn granted(t: &DriverTransfer) -> TransferRecord {
     let shown = preview_sha256(&preview(t));
     record(
         t.clone(),
@@ -79,7 +79,7 @@ fn granted(t: &Transfer) -> Artifact {
 }
 
 fn deliver_once(
-    a: &Artifact,
+    a: &TransferRecord,
     now: &Context,
     c: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<(String, Vec<u8>)>, HandoffError> {
@@ -251,7 +251,7 @@ fn the_record_needs_a_real_uuid_v7_a_name_and_the_hash_of_the_preview_that_was_s
     );
 }
 
-fn tampered(a: &Artifact, edit: impl FnOnce(&mut Value)) -> Option<Artifact> {
+fn tampered(a: &TransferRecord, edit: impl FnOnce(&mut Value)) -> Option<TransferRecord> {
     let mut v = serde_json::to_value(a).unwrap();
     edit(&mut v);
     serde_json::from_value(v).ok()
@@ -356,7 +356,7 @@ fn an_empty_or_placeholder_party_always_needs_consent_and_is_never_not_needed() 
         let to = party("b", Runtime::Busfactory, "anthropic", account);
         let c = ctx(from, to);
         assert!(needs_consent(&c), "account {account:?}");
-        let t = Transfer {
+        let t = DriverTransfer {
             context: c.clone(),
             items: transfer(claude()).items,
         };
@@ -392,7 +392,7 @@ fn a_move_that_stays_with_one_receiver_needs_no_yes_and_cannot_borrow_one() {
         claude(),
         party("b", Runtime::Busfactory, "anthropic", "claude-1"),
     );
-    let t = Transfer {
+    let t = DriverTransfer {
         context: same.clone(),
         items: transfer(claude()).items,
     };

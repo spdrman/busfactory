@@ -37,7 +37,7 @@ pub struct Session {
 /// One line of the run screen's queue: the step, where it stands and which session holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub ticket: u64,
+    pub slot: u64,
     pub step: String,
     pub state: State,
     pub session: Option<String>,
@@ -48,7 +48,7 @@ pub struct Pool {
     max_running: usize,
     sessions: Vec<Session>,
     rows: Vec<(Row, Option<String>)>,
-    /// The last ticket handed out: tickets never repeat, whatever `prune` has dropped.
+    /// The last slot handed out: slots never repeat, whatever `prune` has dropped.
     next: u64,
 }
 
@@ -74,9 +74,9 @@ impl Shared {
         out
     }
 
-    /// Waits until the step's ticket is running on a session (`Some(name)`), or can never be: it
+    /// Waits until the step's slot is running on a session (`Some(name)`), or can never be: it
     /// failed, or no registered session matches it any more (`None`).
-    pub async fn placed(&self, ticket: u64) -> Option<String> {
+    pub async fn placed(&self, slot: u64) -> Option<String> {
         loop {
             let woken = self.changed.notified();
             tokio::pin!(woken);
@@ -88,12 +88,12 @@ impl Shared {
                 let stuck = p
                     .rows
                     .iter()
-                    .find(|(r, _)| r.ticket == ticket && r.state == State::Queued)
+                    .find(|(r, _)| r.slot == slot && r.state == State::Queued)
                     .is_some_and(|(_, pattern)| {
                         !p.sessions.iter().any(|s| fits(pattern.as_deref(), s))
                     });
                 (
-                    p.rows().into_iter().find(|r| r.ticket == ticket),
+                    p.rows().into_iter().find(|r| r.slot == slot),
                     stuck,
                     !placed.is_empty(),
                 )
@@ -176,16 +176,16 @@ impl Pool {
         &self.sessions
     }
 
-    /// Queues a step. Returns its ticket.
+    /// Queues a step. Returns its slot.
     pub fn submit(&mut self, step: &str, attach_to: Option<&str>) -> Result<u64, String> {
         if let Some(p) = attach_to {
             check_attach_to(p)?;
         }
         self.next += 1;
-        let ticket = self.next;
+        let slot = self.next;
         self.rows.push((
             Row {
-                ticket,
+                slot,
                 step: step.to_owned(),
                 state: State::Queued,
                 session: None,
@@ -193,7 +193,7 @@ impl Pool {
             },
             attach_to.map(str::to_owned),
         ));
-        Ok(ticket)
+        Ok(slot)
     }
 
     fn load(&self, session: &str) -> usize {
@@ -204,7 +204,7 @@ impl Pool {
     }
 
     /// Hands queued steps to free matching sessions, oldest first, up to the run cap. A step nobody
-    /// matches stays queued. Returns the (ticket, session) pairs that were just handed out.
+    /// matches stays queued. Returns the (slot, session) pairs that were just handed out.
     pub fn assign(&mut self) -> Vec<(u64, String)> {
         let mut placed = Vec::new();
         for i in 0..self.rows.len() {
@@ -232,29 +232,29 @@ impl Pool {
             row.state = State::Running;
             row.attempts += 1;
             row.session = Some(name.clone());
-            placed.push((row.ticket, name));
+            placed.push((row.slot, name));
         }
         placed
     }
 
     /// The step ended, as reported by whoever runs it. Whatever its row says (a session that answered
     /// and left may have put it back in the queue first), an end that was reported closes it.
-    pub fn finish(&mut self, ticket: u64, ok: bool) {
+    pub fn finish(&mut self, slot: u64, ok: bool) {
         if let Some((r, _)) = self
             .rows
             .iter_mut()
-            .find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running))
+            .find(|(r, _)| r.slot == slot && matches!(r.state, State::Queued | State::Running))
         {
             r.state = if ok { State::Done } else { State::Failed };
         }
     }
 
     /// The step's workflow stopped waiting for it (a cancel): it leaves the queue or frees its place.
-    pub fn withdraw(&mut self, ticket: u64) {
+    pub fn withdraw(&mut self, slot: u64) {
         if let Some((r, _)) = self
             .rows
             .iter_mut()
-            .find(|(r, _)| r.ticket == ticket && matches!(r.state, State::Queued | State::Running))
+            .find(|(r, _)| r.slot == slot && matches!(r.state, State::Queued | State::Running))
         {
             r.state = State::Failed;
         }
@@ -262,12 +262,12 @@ impl Pool {
 
     /// Like `finish`, but only when `session` is the one holding the step: a session that dropped
     /// and answers late is refused. False when it was refused.
-    pub fn finish_by(&mut self, session: &str, ticket: u64, ok: bool) -> bool {
+    pub fn finish_by(&mut self, session: &str, slot: u64, ok: bool) -> bool {
         let held = self.rows.iter().any(|(r, _)| {
-            r.ticket == ticket && r.state == State::Running && r.session.as_deref() == Some(session)
+            r.slot == slot && r.state == State::Running && r.session.as_deref() == Some(session)
         });
         if held {
-            self.finish(ticket, ok);
+            self.finish(slot, ok);
         }
         held
     }

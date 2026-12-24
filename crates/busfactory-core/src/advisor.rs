@@ -1,8 +1,8 @@
 //! The advisor's side of the engine (01 section 7.1): which events are checkpoints, and the
 //! packet the advisor reads when one fires.
 //!
-//! `Triggers` is a plain state machine over the lead's events, `Ledger` is what every run of the
-//! session writes its compacted transcript into, and `Ledger::packet` turns that into the text
+//! `Triggers` is a plain state machine over the lead's events, `ShiftLog` is what every run of the
+//! session writes its compacted transcript into, and `ShiftLog::packet` turns that into the text
 //! the advisor sees. The call itself is made by the lead's run task (`run/assist.rs`).
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -275,7 +275,7 @@ impl RunLog {
 /// Every run's transcript, compacted as it happens: user and assistant text, and for each tool
 /// call its name, an arguments summary and the head of its result.
 #[derive(Default)]
-pub struct Ledger(Mutex<Inner>);
+pub struct ShiftLog(Mutex<Inner>);
 
 /// What the advisor reads.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -288,7 +288,7 @@ fn tokens_of(chars: usize) -> u64 {
     (chars as f64 / CHARS_PER_TOKEN * 1.1).ceil() as u64
 }
 
-impl Ledger {
+impl ShiftLog {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

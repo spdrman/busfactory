@@ -9,9 +9,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use busfactory_devq_core::report::{
-    FinalReport, RunnerManifest, Termination, ATTEMPT_ENV, URL_ENV,
+    FinalReport, PassengerManifest, Termination, ATTEMPT_ENV, URL_ENV,
 };
-use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
+use busfactory_devq_core::snapshot::{pack, PackOptions, LuggageManifest};
 use busfactory_devq_core::{
     ArtifactPattern, AttemptId, ErrorCode, JobId, OomEvidence, OutcomeKind,
 };
@@ -35,7 +35,7 @@ impl Job {
         }
         let attempt_id = AttemptId::new();
         let id = attempt_id.to_string();
-        let manifest = RunnerManifest {
+        let manifest = PassengerManifest {
             job_id: JobId::new(),
             attempt_id,
             argv: argv.iter().map(|a| a.to_string()).collect(),
@@ -61,7 +61,7 @@ impl Job {
         Self { stub, id, dir }
     }
 
-    fn edit(&self, change: impl FnOnce(&mut RunnerManifest)) {
+    fn edit(&self, change: impl FnOnce(&mut PassengerManifest)) {
         let mut attempts = self.stub.attempts.lock().unwrap();
         change(
             attempts
@@ -73,13 +73,13 @@ impl Job {
         );
     }
 
-    fn snapshot(&self, manifest: SnapshotManifest, archive: Vec<u8>) {
+    fn snapshot(&self, manifest: LuggageManifest, archive: Vec<u8>) {
         self.edit(|m| m.snapshot = Some(manifest.digest()));
         let mut attempts = self.stub.attempts.lock().unwrap();
         attempts.get_mut(&self.id).unwrap().snapshot = Some((manifest, archive));
     }
 
-    fn extra(&self, name: &str, manifest: SnapshotManifest, archive: Vec<u8>) {
+    fn extra(&self, name: &str, manifest: LuggageManifest, archive: Vec<u8>) {
         self.edit(|m| {
             m.extra_snapshots
                 .insert(name.to_string(), manifest.digest());
@@ -166,7 +166,7 @@ fn worktree() -> TempDir {
     dir
 }
 
-fn packed(tree: &Path) -> (SnapshotManifest, Vec<u8>) {
+fn packed(tree: &Path) -> (LuggageManifest, Vec<u8>) {
     let out = tempfile::tempdir().unwrap();
     let archive = out.path().join("a.tar.zst");
     let packed = pack(

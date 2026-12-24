@@ -27,7 +27,7 @@ use bollard::query_parameters::{
 use bollard::Docker;
 use busfactory_devq_core::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, Snapshot, TaskState, GPU_RESOURCE, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL,
+    ServiceSpec, FleetObservation, TaskState, GPU_RESOURCE, LABEL_ATTEMPT, LABEL_MANAGED, LABEL_POOL,
 };
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::config::Role;
@@ -1139,7 +1139,7 @@ impl Backend for SwarmBackend {
         Ok(self.nodes().await?.into_iter().map(|(w, _)| w).collect())
     }
 
-    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
         let nodes = self
@@ -1199,7 +1199,7 @@ impl Backend for SwarmBackend {
                 seen.push(removed_view(&name, task, &ready));
             }
         }
-        Ok(Snapshot {
+        Ok(FleetObservation {
             workers,
             services: seen,
         })

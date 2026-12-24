@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::durable::{DurableError, Input, Run};
-use super::handoff::{self, Context, Decision, Party, Transfer};
+use super::handoff::{self, Context, Decision, Party, DriverTransfer};
 use super::sched::{Action, EventKind, Outcome, RunState, Status};
 use super::{
     compile, render, tail, Attempt, Ending, GateCall, GateVerdict, HostError, Report, Runtime,
@@ -416,7 +416,7 @@ pub async fn run(
                     .cloned()
                     .unwrap_or_default()
                     .into_bytes();
-                let transfer = Transfer {
+                let transfer = DriverTransfer {
                     context: Context {
                         run_id: run.run_id().to_string(),
                         plan_hash: run.scheduler().plan_hash().to_owned(),
@@ -606,7 +606,7 @@ pub async fn run(
                     {
                         if let Some(j) = wf.index(from) {
                             let text = summaries.get(from).map_or("", String::as_str);
-                            let transfer = Transfer {
+                            let transfer = DriverTransfer {
                                 context: Context {
                                     run_id: run.run_id().to_string(),
                                     plan_hash: sched.plan_hash().to_owned(),

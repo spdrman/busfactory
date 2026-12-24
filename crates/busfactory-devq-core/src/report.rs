@@ -4,8 +4,8 @@
 //!
 //! | Method and path | Request | Response |
 //! |---|---|---|
-//! | `GET /manifest` | | [`RunnerManifest`] |
-//! | `GET /snapshot/manifest` | | [`crate::snapshot::SnapshotManifest`] |
+//! | `GET /manifest` | | [`PassengerManifest`] |
+//! | `GET /snapshot/manifest` | | [`crate::snapshot::LuggageManifest`] |
 //! | `GET /snapshot/archive` | | the tar.zst bytes |
 //! | `POST /logs` | a JSON array of [`LogChunk`] | |
 //! | `PUT /artifacts/{sha256}` | the file's bytes (#417) | |
@@ -47,7 +47,7 @@ pub const REPORT_LINE_PREFIX: &str = "devq-report ";
 pub const DEFAULT_REPORT_RETRY_SECONDS: u64 = 1800;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RunnerManifest {
+pub struct PassengerManifest {
     pub job_id: JobId,
     pub attempt_id: AttemptId,
     pub argv: Vec<String>,

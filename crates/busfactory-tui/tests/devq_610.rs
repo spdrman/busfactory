@@ -7,7 +7,7 @@ use busfactory_devq_core::config::{DevqConfig, JobSpec};
 use busfactory_devq_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
-use busfactory_tui::devq::{Devq, Effect, Pool, Update};
+use busfactory_tui::devq::{Devq, Effect, DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{KeyCode as K, MouseEventKind};
@@ -112,7 +112,7 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
     r
 }
 
-fn show(r: &mut Rig, pool: Pool) {
+fn show(r: &mut Rig, pool: DepotView) {
     r.ui.devq.apply(Update::Pool(Ok(pool)));
     r.settle();
 }
@@ -139,9 +139,9 @@ fn long_command() -> Vec<&'static str> {
     all
 }
 
-fn pool(argv: &[&str]) -> Pool {
+fn pool(argv: &[&str]) -> DepotView {
     let reason = format!("no report from the runner: task: non-zero exit (205) and then some more words to pad it out until it is long {REASON_TAIL}");
-    Pool {
+    DepotView {
         jobs: vec![job(
             1,
             JobState::InfrastructureFailed,

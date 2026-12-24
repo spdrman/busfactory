@@ -7,7 +7,7 @@ use busfactory_core::agent::discover::discover;
 use busfactory_core::workflow::compile::compile;
 use busfactory_core::workflow::durable::{attempts, trace, DurableError, Input, Run};
 use busfactory_core::workflow::handoff::{
-    item, preview, preview_sha256, record, Context, Decision, HandoffError, Party, Transfer,
+    item, preview, preview_sha256, record, Context, Decision, HandoffError, Party, DriverTransfer,
 };
 use busfactory_core::workflow::sched::{Action, EventKind, Outcome, RunState, Status};
 use busfactory_core::workflow::{Runtime, Workflow};
@@ -416,7 +416,7 @@ fn a_spent_handoff_stays_spent_across_a_restart_and_a_retry() {
         provider: provider.into(),
         account: account.into(),
     };
-    let t = Transfer {
+    let t = DriverTransfer {
         context: Context {
             run_id: "run-1".into(),
             plan_hash: "sha256:plan-1".into(),

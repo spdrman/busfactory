@@ -24,7 +24,7 @@ use crate::job::{AttemptStatus, JobStatus};
 use crate::outcome::JobOutcome;
 use crate::report::{LogChunk, LogStream};
 use crate::request::JobRequest;
-use crate::snapshot::SnapshotManifest;
+use crate::snapshot::LuggageManifest;
 use crate::state::JobState;
 use crate::worker::WorkerInfo;
 
@@ -224,7 +224,7 @@ impl FakeClient {
 impl DevqClient for FakeClient {
     async fn stage(
         &self,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         _archive: &Path,
     ) -> Result<StageResponse, DevqError> {
         let digest = manifest.digest();

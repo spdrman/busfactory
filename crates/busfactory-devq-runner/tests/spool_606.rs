@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
-use busfactory_devq_core::report::{RunnerManifest, ATTEMPT_ENV, URL_ENV};
+use busfactory_devq_core::report::{PassengerManifest, ATTEMPT_ENV, URL_ENV};
 use busfactory_devq_core::{AttemptId, JobId};
 use tempfile::TempDir;
 
@@ -24,7 +24,7 @@ fn job() -> Job {
     std::fs::write(dir.path().join("token"), format!("{TOKEN}\n")).unwrap();
     let attempt_id = AttemptId::new();
     let id = attempt_id.to_string();
-    let manifest = RunnerManifest {
+    let manifest = PassengerManifest {
         job_id: JobId::new(),
         attempt_id,
         argv: vec!["true".into()],

@@ -28,7 +28,7 @@ use busfactory_devq_core::report::{
     verify_report_line, FinalReport, LogChunk, LogStream, Termination, REPORT_LINE_PREFIX,
 };
 use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
-use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, LuggageManifest};
 use busfactory_devq_core::api::PoolLimits;
 use busfactory_devq_core::worker::{DeclaredNode, DiskInfo, Hardware, NodeLoad};
 use busfactory_devq_core::{
@@ -2278,7 +2278,7 @@ impl Coordinator {
     pub fn stage(
         &self,
         digest: &str,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         archive: &Path,
         bytes: u64,
     ) -> Result<StageResponse, DevqError> {

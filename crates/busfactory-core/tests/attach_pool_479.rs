@@ -25,7 +25,7 @@ fn running(p: &Pool) -> Vec<(String, String)> {
 #[test]
 fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
     let mut p = pool_of_two();
-    let tickets: Vec<u64> = (1..=4)
+    let slots: Vec<u64> = (1..=4)
         .map(|i| p.submit(&format!("lane-{i}"), None).unwrap())
         .collect();
     let first = p.assign();
@@ -53,11 +53,11 @@ fn j479_four_parallel_steps_on_two_sessions_run_in_turn_and_all_finish() {
             "the freed session takes the next queued step"
         );
     }
-    for t in &tickets {
+    for t in &slots {
         // finish whatever is still running, in turn
         if p.rows()
             .iter()
-            .any(|r| r.ticket == *t && r.state == State::Running)
+            .any(|r| r.slot == *t && r.state == State::Running)
         {
             p.finish(*t, true);
         }
@@ -267,17 +267,17 @@ fn j479_tickets_stay_unique_after_a_prune_while_a_step_still_runs() {
     assert_ne!(
         t3,
         t2,
-        "a new step got the ticket of a step that is still running: {:?}",
+        "a new step got the slot of a step that is still running: {:?}",
         p.rows()
     );
-    let tickets: Vec<u64> = p.rows().iter().map(|r| r.ticket).collect();
+    let slots: Vec<u64> = p.rows().iter().map(|r| r.slot).collect();
     assert_eq!(
-        tickets
+        slots
             .iter()
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        tickets.len(),
-        "{tickets:?}"
+        slots.len(),
+        "{slots:?}"
     );
 }
 
@@ -297,9 +297,9 @@ fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_reque
         att.accept(asked["code"].as_str().unwrap(), now).unwrap();
     }
     // What the workflow does: submit, get placed, hand the step to that session.
-    let ticket = pool.with(|p| p.submit("lane", None)).unwrap();
+    let slot = pool.with(|p| p.submit("lane", None)).unwrap();
     let placed = pool.with(|p| p.assign());
-    assert_eq!(placed, vec![(ticket, "a".to_owned())]);
+    assert_eq!(placed, vec![(slot, "a".to_owned())]);
     let (reply, mut ended) = tokio::sync::oneshot::channel();
     att.handle(
         Dispatch::Step {
@@ -321,8 +321,8 @@ fn j479_a_session_that_answers_then_leaves_does_not_have_its_finished_step_reque
     att.detach("a");
     let end = ended.try_recv().unwrap().unwrap();
     assert_eq!(end.state, StepState::Done);
-    // Whatever state the row is in by now, a step that ended Done is closed by its ticket.
-    pool.with(|p| p.finish(ticket, end.state == StepState::Done));
+    // Whatever state the row is in by now, a step that ended Done is closed by its slot.
+    pool.with(|p| p.finish(slot, end.state == StepState::Done));
     let rows = pool.with(|p| p.rows());
     assert_eq!(
         rows[0].state,

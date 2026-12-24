@@ -12,11 +12,11 @@ use busfactory_devq_core::api::ArtifactInfo;
 use busfactory_devq_core::cache::{parse_sccache_stats, CacheReport};
 use busfactory_devq_core::outcome::exit;
 use busfactory_devq_core::report::{
-    artifact_matcher, FinalReport, LogChunk, LogStream, RunnerManifest, Termination, ATTEMPT_ENV,
+    artifact_matcher, FinalReport, LogChunk, LogStream, PassengerManifest, Termination, ATTEMPT_ENV,
     DEFAULT_REPORT_RETRY_SECONDS, MAX_ARTIFACT_FILES, URL_ENV,
 };
 use busfactory_devq_core::request::is_env_name;
-use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
+use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, LuggageManifest};
 use rustix::process::{kill_process_group, Pid, Signal};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -51,7 +51,7 @@ pub async fn attempt() -> Result<u8, String> {
     let coordinator = Coordinator::connect(&var(URL_ENV)?, &id)?;
     let begun = Instant::now();
     let startup = begun + Duration::from_secs(DEFAULT_REPORT_RETRY_SECONDS);
-    let manifest: RunnerManifest = coordinator.get("manifest", startup).await?;
+    let manifest: PassengerManifest = coordinator.get("manifest", startup).await?;
     if manifest.attempt_id.to_string() != id {
         return Err("the manifest is for another attempt".into());
     }
@@ -387,7 +387,7 @@ pub async fn attempt() -> Result<u8, String> {
     })
 }
 
-async fn cache_stats(manifest: &RunnerManifest, dir: &Path) -> Option<CacheReport> {
+async fn cache_stats(manifest: &PassengerManifest, dir: &Path) -> Option<CacheReport> {
     let mut command = Command::new("sccache");
     command
         .args(["--show-stats", "--stats-format", "json"])
@@ -414,7 +414,7 @@ enum Unready {
 
 async fn fetch_source(
     coordinator: &Coordinator,
-    manifest: &RunnerManifest,
+    manifest: &PassengerManifest,
     dir: &Path,
     source: &Path,
     keep: Option<&Path>,
@@ -426,7 +426,7 @@ async fn fetch_source(
         }
         (None, Some(work)) => crate::keep::sync(
             &dir.join("staged"),
-            &SnapshotManifest::new(Vec::new()),
+            &LuggageManifest::new(Vec::new()),
             work,
         )
         .map_err(Unready::Unavailable)?,
@@ -462,7 +462,7 @@ async fn fetch_tree(
     until: Instant,
 ) -> Result<(), Unready> {
     let limits = SnapshotLimits::default();
-    let files: SnapshotManifest = coordinator
+    let files: LuggageManifest = coordinator
         .get(&format!("{path}/manifest"), until)
         .await
         .map_err(Unready::Unavailable)?;
@@ -507,7 +507,7 @@ fn assigned_gpus(vars: impl Iterator<Item = (String, String)>) -> Option<String>
 
 /// The argv as it was given, with no shell, in its own process group.
 fn spawn(
-    manifest: &RunnerManifest,
+    manifest: &PassengerManifest,
     dir: &Path,
     source: &Path,
     target: &Path,
@@ -552,7 +552,7 @@ fn spawn(
 
 async fn artifacts(
     coordinator: &Coordinator,
-    manifest: &RunnerManifest,
+    manifest: &PassengerManifest,
     source: &Path,
     report: &mut FinalReport,
     until: Instant,

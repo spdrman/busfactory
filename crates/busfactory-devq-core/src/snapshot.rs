@@ -62,13 +62,13 @@ pub struct ManifestEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SnapshotManifest {
+pub struct LuggageManifest {
     pub version: u32,
     /// Sorted by path, so equal trees give equal digests.
     pub entries: Vec<ManifestEntry>,
 }
 
-impl SnapshotManifest {
+impl LuggageManifest {
     pub fn new(mut entries: Vec<ManifestEntry>) -> Self {
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         Self {

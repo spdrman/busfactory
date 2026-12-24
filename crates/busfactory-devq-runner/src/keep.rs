@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use busfactory_devq_core::report::{KeepReport, KeepStart};
-use busfactory_devq_core::snapshot::{EntryKind, SnapshotManifest};
+use busfactory_devq_core::snapshot::{EntryKind, LuggageManifest};
 use serde::{Deserialize, Serialize};
 
 pub const STATE_FILE: &str = ".devq/manifest.json";
@@ -153,7 +153,7 @@ pub fn end(work: &Path, clean: bool) -> Result<u64, String> {
 
 #[derive(Serialize, Deserialize)]
 struct State {
-    manifest: SnapshotManifest,
+    manifest: LuggageManifest,
     stamps: BTreeMap<String, (u64, i64, i64)>,
 }
 
@@ -190,7 +190,7 @@ pub fn clear_scratch(work: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn sync(staged: &Path, manifest: &SnapshotManifest, work: &Path) -> Result<(), String> {
+pub fn sync(staged: &Path, manifest: &LuggageManifest, work: &Path) -> Result<(), String> {
     let source = work.join(SOURCE_DIR);
     let state_path = work.join(STATE_FILE);
     let previous: Option<State> = fs::read(&state_path)

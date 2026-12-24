@@ -22,7 +22,7 @@ pub fn apply(query: &RunsQuery, root: &Path) -> Vec<Msg> {
         Ok((name, rec))
     };
     let shown = match query {
-        RunsQuery::Fleet => Ok((
+        RunsQuery::All => Ok((
             "recorded runs".to_owned(),
             view::render_fleet(&view::fleet(root)),
         )),

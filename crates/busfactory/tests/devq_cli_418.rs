@@ -21,7 +21,7 @@ use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::report::{FinalReport, LogChunk, LogStream, Termination, ATTEMPT_ENV};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::{JobId, JobStatus, ResourceRequest};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -318,7 +318,7 @@ fn run_sends_the_worktree_follows_both_streams_and_exits_with_the_commands_code(
     assert_eq!(status.request.cwd, "sub");
     // The worktree as it is now, without the secret.
     let manifest = pool.coordinator.runner_snapshot(&status, "json").unwrap();
-    let manifest: SnapshotManifest =
+    let manifest: LuggageManifest =
         serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     let paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(paths, ["sub/new.txt", "tracked.txt"]);

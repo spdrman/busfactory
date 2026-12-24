@@ -20,9 +20,9 @@ use bollard::models::{
 use bollard::query_parameters::ListTasksOptionsBuilder;
 use bollard::{Docker, API_DEFAULT_VERSION};
 use busfactory_devq_core::report::{
-    FinalReport, LogStream, RunnerManifest, Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV,
+    FinalReport, LogStream, PassengerManifest, Termination, ATTEMPT_ENV, RUNNER_PATH, URL_ENV,
 };
-use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
+use busfactory_devq_core::snapshot::{pack, PackOptions, LuggageManifest};
 use busfactory_devq_core::{AttemptId, JobId, OutcomeKind};
 
 const PORT: u16 = 8443;
@@ -57,7 +57,7 @@ impl Lab {
     async fn run(
         &self,
         argv: &[&str],
-        snapshot: Option<&(SnapshotManifest, Vec<u8>)>,
+        snapshot: Option<&(LuggageManifest, Vec<u8>)>,
         timeout: u64,
         image: &str,
     ) -> Ran {
@@ -69,7 +69,7 @@ impl Lab {
             id.clone(),
             stub::Attempt {
                 token: token.clone(),
-                manifest: Some(RunnerManifest {
+                manifest: Some(PassengerManifest {
                     job_id: JobId::new(),
                     attempt_id,
                     argv: argv.iter().map(|a| a.to_string()).collect(),
@@ -231,7 +231,7 @@ fn base64(bytes: &[u8]) -> String {
 
 /// A crate with a committed test that fails and an uncommitted fix, plus an untracked test. Nothing
 /// is ever pushed: there is no remote.
-fn fixture(root: &Path) -> (SnapshotManifest, Vec<u8>) {
+fn fixture(root: &Path) -> (LuggageManifest, Vec<u8>) {
     let tree = root.join("tree");
     std::fs::create_dir_all(tree.join("src")).unwrap();
     std::fs::create_dir_all(tree.join("tests")).unwrap();

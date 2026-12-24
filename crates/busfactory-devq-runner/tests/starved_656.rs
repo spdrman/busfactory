@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use busfactory_devq_core::report::{
-    FinalReport, RunnerManifest, Termination, ATTEMPT_ENV, URL_ENV,
+    FinalReport, PassengerManifest, Termination, ATTEMPT_ENV, URL_ENV,
 };
 use busfactory_devq_core::{AttemptId, ErrorCode, JobId, OomEvidence, OutcomeKind};
 use tempfile::TempDir;
@@ -37,7 +37,7 @@ fn job(script: &str, limit: Option<u64>) -> Job {
     .unwrap();
     let attempt_id = AttemptId::new();
     let id = attempt_id.to_string();
-    let manifest = RunnerManifest {
+    let manifest = PassengerManifest {
         job_id: JobId::new(),
         attempt_id,
         argv: vec!["sh".into(), "-c".into(), script.into()],

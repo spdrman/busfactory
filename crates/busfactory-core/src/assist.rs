@@ -13,7 +13,7 @@ use busfactory_provider::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::advisor::Ledger;
+use crate::advisor::ShiftLog;
 use crate::agent::AgentDef;
 use crate::credentials::CredentialSource;
 use crate::ids::{AccountName, ForkId, ModelId};
@@ -57,7 +57,7 @@ pub struct RouterSeat {
 pub struct Assist {
     pub advisor: Option<AdvisorSeat>,
     pub router: Option<RouterSeat>,
-    pub ledger: Ledger,
+    pub ledger: ShiftLog,
     forks: AtomicU64,
     /// What `/advisor` and `/router` chose, over the seats above: `None` is no choice yet,
     /// `Some(None)` is the seat turned off.
@@ -70,7 +70,7 @@ impl Assist {
         Arc::new(Self {
             advisor,
             router,
-            ledger: Ledger::default(),
+            ledger: ShiftLog::default(),
             forks: AtomicU64::new(0),
             chosen_advisor: Mutex::default(),
             chosen_router: Mutex::default(),

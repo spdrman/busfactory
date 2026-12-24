@@ -7,7 +7,7 @@ use busfactory_devq_core::api::WorkersResponse;
 use busfactory_devq_core::config::{DevqConfig, JobSpec};
 use busfactory_devq_core::{AttemptStatus, JobState, JobStatus};
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::devq::{Column, Devq, Direction, Pool, Update};
+use busfactory_tui::devq::{Column, Devq, Direction, DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
@@ -71,7 +71,7 @@ fn job(s: &Spec) -> JobStatus {
     }
 }
 
-fn pool() -> Pool {
+fn pool() -> DepotView {
     let t = T0;
     let specs = [
         Spec {
@@ -115,7 +115,7 @@ fn pool() -> Pool {
             finished: Some(t - 680_000),
         },
     ];
-    Pool {
+    DepotView {
         jobs: specs.iter().map(job).collect(),
         more: false,
         workers: WorkersResponse {

@@ -100,7 +100,7 @@ pub struct JobRequest {
     pub artifacts: Vec<ArtifactPattern>,
     /// Scoped to the authenticated principal. The same key with different content is a conflict.
     pub idempotency_key: String,
-    /// Digest of a staged [`crate::snapshot::SnapshotManifest`]; `None` runs on the image alone.
+    /// Digest of a staged [`crate::snapshot::LuggageManifest`]; `None` runs on the image alone.
     #[serde(default)]
     pub snapshot: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

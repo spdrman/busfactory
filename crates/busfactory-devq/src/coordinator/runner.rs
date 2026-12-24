@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use busfactory_devq_core::api::{ArtifactInfo, ArtifactList};
 use busfactory_devq_core::backend::{SecretMount, ServiceObservation, ServiceSpec, TaskState};
 use busfactory_devq_core::report::{
-    artifact_matcher, FinalReport, LogAck, LogChunk, RunnerManifest, ATTEMPT_ENV,
+    artifact_matcher, FinalReport, LogAck, LogChunk, PassengerManifest, ATTEMPT_ENV,
     MAX_ARTIFACT_FILES, RUNNER_PATH, URL_ENV,
 };
 use busfactory_devq_core::request::is_safe_relative;
@@ -137,10 +137,10 @@ impl Coordinator {
         Ok(job)
     }
 
-    pub fn runner_manifest(&self, job: &JobStatus) -> Result<RunnerManifest, DevqError> {
+    pub fn runner_manifest(&self, job: &JobStatus) -> Result<PassengerManifest, DevqError> {
         let request = &job.request;
         let (_, cache_env) = self.cache_plan(job);
-        Ok(RunnerManifest {
+        Ok(PassengerManifest {
             job_id: job.id,
             attempt_id: job.attempt.id,
             argv: request.argv.clone(),

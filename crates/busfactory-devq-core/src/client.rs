@@ -15,14 +15,14 @@ use crate::error::DevqError;
 use crate::id::JobId;
 use crate::job::JobStatus;
 use crate::request::JobRequest;
-use crate::snapshot::SnapshotManifest;
+use crate::snapshot::LuggageManifest;
 
 #[async_trait]
 pub trait DevqClient: Send + Sync {
     /// Uploads a packed snapshot. Do this before `submit`; a failed upload leaves no job.
     async fn stage(
         &self,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         archive: &Path,
     ) -> Result<StageResponse, DevqError>;
 

@@ -10,7 +10,7 @@ use busfactory_devq_core::api::{
 };
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{discover, DevqConfig};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::{DevqError, JobId, JobRequest, JobStatus};
 
 use crate::client::HttpClient;
@@ -88,7 +88,7 @@ macro_rules! through {
 impl DevqClient for ReloadingClient {
     async fn stage(
         &self,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         archive: &Path,
     ) -> Result<StageResponse, DevqError> {
         through!(self, stage(manifest, archive))

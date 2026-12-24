@@ -15,7 +15,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::WalkBuilder;
 use sha2::{Digest, Sha256};
 
-use super::{invalid, EntryKind, ManifestEntry, SnapshotLimits, SnapshotManifest};
+use super::{invalid, EntryKind, ManifestEntry, SnapshotLimits, LuggageManifest};
 use crate::error::{DevqError, ErrorCode};
 
 /// Gitignore lines that always apply. `client.exclude` is read after them, so a `!pattern` there
@@ -74,7 +74,7 @@ pub struct PackOptions<'a> {
 
 #[derive(Clone, Debug)]
 pub struct Packed {
-    pub manifest: SnapshotManifest,
+    pub manifest: LuggageManifest,
     /// Left out on purpose, so the client can say so: secret patterns, and nested repositories
     /// (ending in `/`) that are not submodules.
     pub excluded: Vec<String>,
@@ -160,7 +160,7 @@ fn pack_once(
 
     // Refuse on shape and size before reading any content.
     let unread = "0".repeat(64);
-    let mut manifest = SnapshotManifest::new(
+    let mut manifest = LuggageManifest::new(
         stamps
             .iter()
             .map(|(path, stamp)| ManifestEntry {

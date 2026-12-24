@@ -35,7 +35,7 @@ use super::{
     AccountName, AgentName, ContentBlock, Conversation, Message, MessageRole, ModelId, RunError,
     RunErrorKind, RunId, RunResult, RunStatus,
 };
-use assist::{LeadAssist, Route};
+use assist::{LeadAssist, RetryDecision};
 
 use crate::agent::{AgentDef, HookKind, HookSet, HookSpec, PermissionMode, Role};
 use crate::assist::Assist;
@@ -1551,7 +1551,7 @@ async fn drive(
                     let refused = matches!(e, ToolError::Denied { .. } | ToolError::Blocked { .. });
                     if let (false, Some(la)) = (refused, lead.as_mut()) {
                         match la.retry_or_stop(t, &name, &result.content).await {
-                            Route::Retry => {
+                            RetryDecision::Retry => {
                                 let no = |_: String| async { Decision::Deny };
                                 let again = deps
                                     .tools
@@ -1567,8 +1567,8 @@ async fn drive(
                                     response.insert("tool_response".into(), json!(result.content));
                                 }
                             }
-                            Route::Stop => stop_after = Some(result.content.clone()),
-                            Route::Carry => {}
+                            RetryDecision::Stop => stop_after = Some(result.content.clone()),
+                            RetryDecision::Carry => {}
                         }
                     }
                 }

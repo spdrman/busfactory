@@ -5,7 +5,7 @@ use busfactory_devq::audit;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq::roster::{Member, NodeChange, RoleChange, Standing};
-use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, Snapshot};
+use busfactory_devq_core::backend::{Backend, BackendError, ServiceObservation, ServiceSpec, FleetObservation};
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Role};
 use busfactory_devq_core::fake::FakeBackend;
@@ -64,9 +64,9 @@ impl Backend for Scripted {
         }
         Ok(self.workers.lock().unwrap().clone())
     }
-    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
         let workers = self.workers.lock().unwrap().clone();
-        Ok(Snapshot { workers, services: self.inner.list_owned().await? })
+        Ok(FleetObservation { workers, services: self.inner.list_owned().await? })
     }
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError> {
         self.inner.create(spec).await

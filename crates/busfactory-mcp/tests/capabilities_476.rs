@@ -17,7 +17,7 @@ use busfactory_core::Redactor;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_mcp::{Caps, Devq, Server, SessionLink};
 use rmcp::model::{CallToolResult, Implementation};
 use rmcp::ErrorData;
@@ -133,7 +133,7 @@ fn rig() -> (Server, Arc<Tui>, busfactory_testkit::Xdg) {
         stage: Box::new(move |_root| {
             let pool = staging.clone();
             Box::pin(async move {
-                pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused"))
+                pool.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })

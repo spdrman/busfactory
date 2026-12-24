@@ -12,7 +12,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::probe::{HostShell, HostSpec, INFO_COMMAND};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_mcp::{Devq, Server, SshShell};
 use rmcp::model::CallToolResult;
 use rmcp::ErrorData;
@@ -55,7 +55,7 @@ fn server(shell: Option<Arc<Fake>>) -> (Server, busfactory_testkit::Xdg) {
         stage: Box::new(move |_root| {
             let pool = staging.clone();
             Box::pin(async move {
-                pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused"))
+                pool.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })

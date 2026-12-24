@@ -13,7 +13,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::report::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use busfactory_devq_core::request::is_safe_relative;
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{
     AttemptId, DevqError, ErrorCode, GpuProbe, JobId, JobRequest, JobStatus, LoadReport,
@@ -341,7 +341,7 @@ impl HttpClient {
 impl DevqClient for HttpClient {
     async fn stage(
         &self,
-        manifest: &SnapshotManifest,
+        manifest: &LuggageManifest,
         archive: &Path,
     ) -> Result<StageResponse, DevqError> {
         let digest = manifest.digest();

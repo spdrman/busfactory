@@ -15,7 +15,7 @@ use busfactory_devq_core::report::{
     FinalReport, LogChunk, PROTOCOL_HEADER, PROTOCOL_VERSION, RUNNER_API,
 };
 use busfactory_devq_core::resources::parse_bytes;
-use busfactory_devq_core::snapshot::{is_digest, SnapshotManifest};
+use busfactory_devq_core::snapshot::{is_digest, LuggageManifest};
 use busfactory_devq_core::{
     AttemptId, DevqError, ErrorCode, JobId, JobRequest, JobStatus, LoadReport,
 };
@@ -786,7 +786,7 @@ impl Api {
         };
         let mut file = tokio::fs::File::create(&temp.0).await.map_err(io)?;
         let mut head = Vec::new();
-        let mut manifest: Option<SnapshotManifest> = None;
+        let mut manifest: Option<LuggageManifest> = None;
         let mut stored = 0u64;
         loop {
             let frame = tokio::time::timeout(IDLE, body.frame())
@@ -825,8 +825,8 @@ impl Api {
                     ErrorCode::PayloadTooLarge,
                     format!(
                         "the snapshot ({} bytes in {} files) is over limits.max_snapshot ({limit} bytes)",
-                        manifest.as_ref().map_or(0, SnapshotManifest::total_bytes),
-                        manifest.as_ref().map_or(0, SnapshotManifest::file_count),
+                        manifest.as_ref().map_or(0, LuggageManifest::total_bytes),
+                        manifest.as_ref().map_or(0, LuggageManifest::file_count),
                     ),
                 ));
             }

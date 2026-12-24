@@ -17,7 +17,7 @@ use busfactory_devq_core::{
     ResourceRequest, WorkerInfo,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::devq::{fetch, spawn, Devq, Effect, Pool, Update};
+use busfactory_tui::devq::{fetch, spawn, Devq, Effect, DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -113,8 +113,8 @@ fn worker(
     }
 }
 
-fn pool() -> Pool {
-    Pool {
+fn pool() -> DepotView {
+    DepotView {
         jobs: vec![
             job(
                 5,
@@ -183,7 +183,7 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
     r
 }
 
-fn show(r: &mut Rig, pool: Pool) {
+fn show(r: &mut Rig, pool: DepotView) {
     r.ui.devq.apply(Update::Pool(Ok(pool)));
     r.settle();
 }

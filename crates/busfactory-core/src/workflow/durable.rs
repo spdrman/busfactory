@@ -29,7 +29,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::compile::content_hash;
-use super::handoff::{self, Artifact, Context, HandoffError};
+use super::handoff::{self, TransferRecord, Context, HandoffError};
 use super::sched::{Action, Outcome, RunState, Scheduler, Status};
 use crate::persist::fs::create_private_dir;
 
@@ -695,7 +695,7 @@ impl Run {
     /// before returning them, so a restart (or a retry of the run) never delivers it twice.
     pub fn deliver(
         &mut self,
-        a: &Artifact,
+        a: &TransferRecord,
         now: &Context,
         contents: Vec<(String, Vec<u8>)>,
     ) -> Result<Vec<(String, Vec<u8>)>, DurableError> {

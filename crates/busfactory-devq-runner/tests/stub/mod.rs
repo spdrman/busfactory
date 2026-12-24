@@ -7,16 +7,16 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 
-use busfactory_devq_core::report::{FinalReport, LogChunk, RunnerManifest, RUNNER_API};
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::report::{FinalReport, LogChunk, PassengerManifest, RUNNER_API};
+use busfactory_devq_core::snapshot::LuggageManifest;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 #[derive(Default)]
 pub struct Attempt {
     pub token: String,
-    pub manifest: Option<RunnerManifest>,
-    pub snapshot: Option<(SnapshotManifest, Vec<u8>)>,
-    pub extras: std::collections::BTreeMap<String, (SnapshotManifest, Vec<u8>)>,
+    pub manifest: Option<PassengerManifest>,
+    pub snapshot: Option<(LuggageManifest, Vec<u8>)>,
+    pub extras: std::collections::BTreeMap<String, (LuggageManifest, Vec<u8>)>,
     pub logs: Vec<LogChunk>,
     pub reports: Vec<FinalReport>,
     /// Answer the report with a 500, as a coordinator that cannot store it.

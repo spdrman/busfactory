@@ -1,5 +1,5 @@
 use busfactory_devq_core::config::DevqConfig;
-use busfactory_devq_core::report::{FinalReport, RunnerManifest};
+use busfactory_devq_core::report::{FinalReport, PassengerManifest};
 use busfactory_devq_core::ErrorCode;
 
 fn golden(name: &str) -> String {
@@ -13,7 +13,7 @@ fn golden(name: &str) -> String {
 
 #[test]
 fn a_manifest_from_a_coordinator_without_the_new_fields_gets_the_default_report_retry() {
-    let manifest: RunnerManifest = serde_json::from_str(&golden("runner_manifest.json")).unwrap();
+    let manifest: PassengerManifest = serde_json::from_str(&golden("runner_manifest.json")).unwrap();
     let value = serde_json::to_value(&manifest).unwrap();
     assert_eq!(value["report_retry_seconds"], 1800);
 }

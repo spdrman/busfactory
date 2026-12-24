@@ -26,7 +26,7 @@ use crate::tool::ToolCx;
 use crate::tools::effective_tools;
 
 /// What `retry_or_stop` decided for a failed call.
-pub(super) enum Route {
+pub(super) enum RetryDecision {
     Retry,
     Stop,
     Carry,
@@ -247,25 +247,25 @@ impl<'a> LeadAssist<'a> {
     }
 
     /// A tool call failed. Sharp `retry once` and `stop + ask` are for the loop to carry out.
-    pub(super) async fn retry_or_stop(&mut self, t: &Task<'_>, tool: &str, error: &str) -> Route {
+    pub(super) async fn retry_or_stop(&mut self, t: &Task<'_>, tool: &str, error: &str) -> RetryDecision {
         let q = RouterQuestion {
             kind: RouterKind::RetryOrStop,
             context: format!("The tool `{tool}` failed with:\n{}", head(error, 300)),
             choices: RETRY_CHOICES.map(String::from).to_vec(),
         };
         let Some(a) = self.consult(t, q).await else {
-            return Route::Carry;
+            return RetryDecision::Carry;
         };
         let tag = self.tag();
         match (a.verdict, a.choice.as_str()) {
-            (Verdict::Sharp, "retry once") => Route::Retry,
-            (Verdict::Sharp, "stop + ask") => Route::Stop,
+            (Verdict::Sharp, "retry once") => RetryDecision::Retry,
+            (Verdict::Sharp, "stop + ask") => RetryDecision::Stop,
             (Verdict::Sharp, _) => {
                 self.notes.push(format!(
                     "{tag} retry_or_stop: {} (p={:.2}, sharp). Try another tool for what `{tool}` was doing.",
                     a.choice, a.p
                 ));
-                Route::Carry
+                RetryDecision::Carry
             }
             (Verdict::Split, _) => {
                 self.notes.push(format!(
@@ -273,7 +273,7 @@ impl<'a> LeadAssist<'a> {
                      You decide.",
                     a.choice, a.p
                 ));
-                Route::Carry
+                RetryDecision::Carry
             }
         }
     }

@@ -56,7 +56,7 @@ fn graph(bridge: &mut Bridge, run: &str) -> GraphDelta {
 
 #[test]
 fn the_run_list_matches_the_fleet_the_tui_shows_313() {
-    let fleet = tui(RunsQuery::Fleet);
+    let fleet = tui(RunsQuery::All);
     let listed = runs(&mut Bridge::new(traces()));
     assert!(listed.len() >= 10, "{listed:?}");
     let rows: Vec<Vec<&str>> = fleet

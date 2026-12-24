@@ -108,7 +108,7 @@ fn custom_checkpoints_match_the_tool_or_the_result_and_builtins_can_be_left_off(
     assert!(t.on_result("x", "e", true).is_empty() && t.on_result("x", "e", true).is_empty());
 }
 
-fn session(l: &Ledger, big: usize) -> (RunId, RunId) {
+fn session(l: &ShiftLog, big: usize) -> (RunId, RunId) {
     let (lead, worker) = (RunId::new(), RunId::new());
     l.begin(lead, &"lead".parse().unwrap(), Role::Lead, "fix it", 1);
     l.begin(
@@ -152,7 +152,7 @@ fn session(l: &Ledger, big: usize) -> (RunId, RunId) {
 
 #[test]
 fn the_packet_keeps_the_leads_text_whole_and_cuts_results_and_worker_text() {
-    let l = Ledger::default();
+    let l = ShiftLog::default();
     session(&l, 5000);
     let p = l.packet(400_000);
     assert!(
@@ -171,7 +171,7 @@ fn the_packet_keeps_the_leads_text_whole_and_cuts_results_and_worker_text() {
 
 #[test]
 fn a_big_session_loses_old_results_first_and_then_old_messages() {
-    let l = Ledger::default();
+    let l = ShiftLog::default();
     let (lead, _) = session(&l, 5000);
     let full = l.packet(400_000);
     // Room for everything but the results.
@@ -188,7 +188,7 @@ fn a_big_session_loses_old_results_first_and_then_old_messages() {
 
 #[test]
 fn completed_workers_counts_only_workers_that_completed() {
-    let l = Ledger::default();
+    let l = ShiftLog::default();
     let (lead, worker) = session(&l, 10);
     assert_eq!(l.completed_workers(), 0);
     l.finish(lead, RunStatus::Completed);

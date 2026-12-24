@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use crate::backend::{
     Backend, BackendError, BackendErrorKind, Leftover, PendingReason, Pull, ServiceObservation,
-    ServiceSpec, Snapshot, TaskState,
+    ServiceSpec, FleetObservation, TaskState,
 };
 use crate::clock::{Clock, FakeClock};
 use crate::report::{LogChunk, LogStream};
@@ -448,11 +448,11 @@ impl Backend for FakeBackend {
         Ok(self.workers_of(&state))
     }
 
-    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
         self.stall().await;
         self.lag("snapshot");
         let state = self.up()?;
-        Ok(Snapshot {
+        Ok(FleetObservation {
             workers: self.workers_of(&state),
             services: state
                 .services

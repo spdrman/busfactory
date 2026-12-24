@@ -13,7 +13,7 @@ use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{DevqConfig, JobSpec};
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::report::LogStream;
-use busfactory_devq_core::snapshot::SnapshotManifest;
+use busfactory_devq_core::snapshot::LuggageManifest;
 use busfactory_devq_core::{JobId, JobState};
 use busfactory_mcp::{Devq, Server, DEVQ_LOG_MAX_BYTES};
 use rmcp::model::CallToolResult;
@@ -63,7 +63,7 @@ fn rig_with(allow: &[&str]) -> Rig {
         stage: Box::new(move |_root| {
             let pool = staging.clone();
             Box::pin(async move {
-                pool.stage(&SnapshotManifest::new(Vec::new()), Path::new("unused"))
+                pool.stage(&LuggageManifest::new(Vec::new()), Path::new("unused"))
                     .await
                     .map(|s| s.digest)
             })

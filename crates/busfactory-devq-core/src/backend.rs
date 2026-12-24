@@ -152,7 +152,7 @@ impl TaskState {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Snapshot {
+pub struct FleetObservation {
     pub workers: Vec<WorkerInfo>,
     pub services: Vec<ServiceObservation>,
 }
@@ -223,7 +223,7 @@ pub trait Backend: Send + Sync {
 
     async fn workers(&self) -> Result<Vec<WorkerInfo>, BackendError>;
 
-    async fn snapshot(&self) -> Result<Snapshot, BackendError>;
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError>;
 
     async fn create(&self, spec: &ServiceSpec) -> Result<(), BackendError>;
 

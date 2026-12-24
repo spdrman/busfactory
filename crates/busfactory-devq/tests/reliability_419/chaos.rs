@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use busfactory_devq_core::backend::{
-    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, Snapshot,
+    Backend, BackendError, BackendErrorKind, ServiceObservation, ServiceSpec, FleetObservation,
 };
 use busfactory_devq_core::report::LogChunk;
 use busfactory_devq_core::WorkerInfo;
@@ -148,7 +148,7 @@ impl Backend for Chaos {
         self.inner.workers().await
     }
 
-    async fn snapshot(&self) -> Result<Snapshot, BackendError> {
+    async fn snapshot(&self) -> Result<FleetObservation, BackendError> {
         self.reach()?;
         let mut seen = self.inner.snapshot().await?;
         seen.services = seen.services.into_iter().map(|o| self.look(o)).collect();

@@ -1,5 +1,5 @@
 use busfactory_devq_core::config::Limits;
-use busfactory_devq_core::report::{FinalReport, RunnerManifest, Termination};
+use busfactory_devq_core::report::{FinalReport, PassengerManifest, Termination};
 
 #[test]
 fn the_default_limit_is_fifteen_minutes() {
@@ -28,7 +28,7 @@ fn an_old_report_and_an_old_manifest_still_parse() {
         (parsed.memory_stall_percent, parsed.refault_bytes),
         (None, None)
     );
-    let manifest: RunnerManifest =
+    let manifest: PassengerManifest =
         serde_json::from_str(include_str!("golden/runner_manifest.json")).unwrap();
     assert_eq!(manifest.max_memory_stall_seconds, None);
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use busfactory_core::workflow::compile::content_hash;
 use busfactory_core::workflow::handoff::{
-    deliver, item, preview, preview_sha256, record, Context, Decision, Party, Transfer,
+    deliver, item, preview, preview_sha256, record, Context, Decision, Party, DriverTransfer,
 };
 use busfactory_core::workflow::Runtime;
 use busfactory_core::Redactor;
@@ -137,7 +137,7 @@ async fn live_codex_to_claude_with_a_recorded_consent() {
             account: "claude-code sign-in".into(),
         },
     };
-    let transfer = Transfer {
+    let transfer = DriverTransfer {
         context: context.clone(),
         items: vec![item("prev.summary", "step_output", text.as_bytes())],
     };

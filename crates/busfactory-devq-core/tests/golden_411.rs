@@ -8,9 +8,9 @@ use busfactory_devq_core::api::{
     ArtifactInfo, ListPage, LogPage, RetryResponse, SubmitResponse, WaitResponse, WorkersResponse,
 };
 use busfactory_devq_core::report::{
-    FinalReport, LogAck, LogChunk, LogStream, RunnerManifest, Termination,
+    FinalReport, LogAck, LogChunk, LogStream, PassengerManifest, Termination,
 };
-use busfactory_devq_core::snapshot::{EntryKind, ManifestEntry, SnapshotManifest};
+use busfactory_devq_core::snapshot::{EntryKind, ManifestEntry, LuggageManifest};
 use busfactory_devq_core::{
     Arch, ArtifactPattern, AttemptId, AttemptStatus, Availability, DevqError, ErrorCode, JobId,
     JobOutcome, JobRequest, JobState, JobStatus, OomEvidence, OutcomeKind, Platform, Priority,
@@ -239,7 +239,7 @@ fn api_bodies() {
 fn runner_protocol_and_snapshot() {
     golden(
         "runner_manifest",
-        &RunnerManifest {
+        &PassengerManifest {
             job_id: job_id(),
             attempt_id: attempt_id(),
             argv: request().argv,
@@ -283,7 +283,7 @@ fn runner_protocol_and_snapshot() {
             keep: None,
         },
     );
-    let manifest = SnapshotManifest::new(vec![
+    let manifest = LuggageManifest::new(vec![
         ManifestEntry {
             path: "src/main.rs".into(),
             kind: EntryKind::File {

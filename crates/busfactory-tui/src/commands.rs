@@ -968,7 +968,7 @@ fn workflow(c: &Call, out: &mut Out) -> Result<(), String> {
 fn recorded(c: &Call, out: &mut Out) -> Result<(), String> {
     let words: Vec<&str> = c.args.split_whitespace().collect();
     let query = match words.as_slice() {
-        [] => RunsQuery::Fleet,
+        [] => RunsQuery::All,
         ["inspect", run] => RunsQuery::Inspect { run: (*run).to_owned(), node: None },
         ["inspect", run, node] => RunsQuery::Inspect { run: (*run).to_owned(), node: Some((*node).to_owned()) },
         ["replay", run] => RunsQuery::Replay((*run).to_owned()),

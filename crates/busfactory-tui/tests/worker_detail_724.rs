@@ -9,7 +9,7 @@ use busfactory_devq_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::devq::{Pool, Update};
+use busfactory_tui::devq::{DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
@@ -116,19 +116,19 @@ fn open(size: (u16, u16), theme: Theme) -> Rig {
     r
 }
 
-fn show(r: &mut Rig, pool: Pool) {
+fn show(r: &mut Rig, pool: DepotView) {
     r.ui.devq.apply(Update::Pool(Ok(pool)));
     r.settle();
 }
 
 const BOX: &str = "bench-box";
 
-fn with_worker() -> Pool {
+fn with_worker() -> DepotView {
     let mut w = worker("w9", BOX, Availability::Ready, Some(res("2", "4GiB")));
     w.labels = vec!["bench".to_owned()];
     w.held_back = Some("waits for disk (io pressure 52%)".to_owned());
     w.ineligible_reasons = Vec::new();
-    Pool {
+    DepotView {
         jobs: vec![job(1, JobState::Succeeded, &["cargo", "test"], None, None)],
         more: false,
         workers: WorkersResponse {
@@ -397,7 +397,7 @@ fn issue_724_a_node_with_a_guard_shows_what_the_guard_holds() {
     assert!(text.contains("1 cpu, 1 GiB held for the guard"), "{text}");
 }
 
-fn with_everything() -> Pool {
+fn with_everything() -> DepotView {
     let mut pool = with_worker();
     let w = pool.workers.workers.remove(0);
     let mut value = serde_json::to_value(with_hardware(w)).unwrap();

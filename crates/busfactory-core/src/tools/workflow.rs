@@ -402,20 +402,20 @@ impl StepHost for Host<'_> {
         };
         // Queue, wait for a free matching session, hand the step over; a session that dropped
         // had its step put back in the queue by the registry, so it is placed again (once).
-        let ticket = pool
+        let slot = pool
             .with(|p| p.submit(agent.as_str(), attach_to))
             .map_err(HostError::Failed)?;
         let end = loop {
             let placed = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => {
-                    pool.with(|p| p.withdraw(ticket));
+                    pool.with(|p| p.withdraw(slot));
                     return Err(HostError::Cancelled);
                 }
-                s = pool.placed(ticket) => s,
+                s = pool.placed(slot) => s,
             };
             let Some(session) = placed else {
-                pool.with(|p| p.withdraw(ticket));
+                pool.with(|p| p.withdraw(slot));
                 return Err(HostError::Failed(format!(
                     "no attached session is left that step {agent} may use{}",
                     attach_to.map_or_else(String::new, |p| format!(" (attach_to {p})"))
@@ -425,7 +425,7 @@ impl StepHost for Host<'_> {
                 pool.with(|p| {
                     p.rows()
                         .iter()
-                        .any(|r| r.ticket == ticket && r.state == crate::attach_pool::State::Queued)
+                        .any(|r| r.slot == slot && r.state == crate::attach_pool::State::Queued)
                 })
             };
             let end = match self.ask(Some(session.clone()), agent, key, prompt.clone()).await {
@@ -436,18 +436,18 @@ impl StepHost for Host<'_> {
                     if requeued() {
                         continue;
                     }
-                    pool.with(|p| p.withdraw(ticket));
+                    pool.with(|p| p.withdraw(slot));
                     return Err(e);
                 }
             };
             if end.state != StepState::Unavailable {
                 // The session answered. It may have left since, and the registry may have queued the
-                // row again; a step that ended is closed by its ticket whatever its row says.
-                pool.with(|p| p.finish(ticket, end.state == StepState::Done));
+                // row again; a step that ended is closed by its slot whatever its row says.
+                pool.with(|p| p.finish(slot, end.state == StepState::Done));
                 break end;
             }
             // The session went away before it answered: the step is placed again once, or ends.
-            let held = pool.with(|p| p.finish_by(&session, ticket, false));
+            let held = pool.with(|p| p.finish_by(&session, slot, false));
             if held || !requeued() {
                 break end;
             }

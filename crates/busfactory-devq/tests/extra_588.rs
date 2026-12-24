@@ -10,14 +10,14 @@ use busfactory_devq::commands::run_with;
 use busfactory_devq_core::client::DevqClient;
 use busfactory_devq_core::config::{DevqConfig, Image};
 use busfactory_devq_core::fake_client::FakeClient;
-use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotManifest};
+use busfactory_devq_core::snapshot::{pack, PackOptions, LuggageManifest};
 use busfactory_devq_core::{ErrorCode, JobState};
 use reqwest::StatusCode;
 use rig::{request, rig, Rig};
 
 const DAY_MS: u64 = 86_400_000;
 
-fn tree(rig: &Rig, name: &str, content: &str) -> (SnapshotManifest, PathBuf) {
+fn tree(rig: &Rig, name: &str, content: &str) -> (LuggageManifest, PathBuf) {
     let source = rig.dir.path().join(format!("tree-{name}"));
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(source.join("file"), content).unwrap();
@@ -80,7 +80,7 @@ async fn j588_the_runner_is_told_about_the_extras_and_can_fetch_each_by_name() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let served: SnapshotManifest = serde_json::from_slice(&body).unwrap();
+    let served: LuggageManifest = serde_json::from_slice(&body).unwrap();
     assert_eq!(served.digest(), app);
 
     let (status, body) = get(

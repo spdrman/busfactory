@@ -5,7 +5,7 @@ mod stub;
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 
-use busfactory_devq_core::report::{FinalReport, RunnerManifest, ATTEMPT_ENV, URL_ENV};
+use busfactory_devq_core::report::{FinalReport, PassengerManifest, ATTEMPT_ENV, URL_ENV};
 use busfactory_devq_core::{AttemptId, JobId};
 use tempfile::TempDir;
 
@@ -33,7 +33,7 @@ fn job(script: &str) -> Job {
     .unwrap();
     let attempt_id = AttemptId::new();
     let id = attempt_id.to_string();
-    let manifest = RunnerManifest {
+    let manifest = PassengerManifest {
         job_id: JobId::new(),
         attempt_id,
         argv: vec!["sh".into(), "-c".into(), script.into()],

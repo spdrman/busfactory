@@ -36,7 +36,7 @@ pub struct Context {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Transfer {
+pub struct DriverTransfer {
     pub context: Context,
     pub items: Vec<Item>,
 }
@@ -62,10 +62,10 @@ pub struct Consent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Artifact {
+pub struct TransferRecord {
     pub kind: String,
     pub id: String,
-    pub transfer: Transfer,
+    pub transfer: DriverTransfer,
     pub preview_sha256: String,
     pub consent: Consent,
 }
@@ -153,7 +153,7 @@ pub fn item(name: &str, kind: &str, bytes: &[u8]) -> Item {
 /// What the user is shown before anything moves: the run and plan, from whom to whom, each item by
 /// name, size and hash (never its content), and who receives and bills it. The hash of this value
 /// is in the record, so the answer is tied to this exact text.
-pub fn preview(t: &Transfer) -> Value {
+pub fn preview(t: &DriverTransfer) -> Value {
     let total: u64 = t.items.iter().map(|i| i.bytes).sum();
     let to = &t.context.to;
     let receives = match to.runtime {
@@ -186,12 +186,12 @@ pub fn preview_sha256(preview: &Value) -> String {
 /// preview they actually saw, and has to be this transfer's. `id` is a uuid v7 (D-319), in its
 /// canonical lower-case form. A transfer that stays with one party is recorded `not_needed`.
 pub fn record(
-    t: Transfer,
+    t: DriverTransfer,
     d: Decision,
     shown_sha256: &str,
     id: &str,
     at_unix: u64,
-) -> Result<Artifact, HandoffError> {
+) -> Result<TransferRecord, HandoffError> {
     let v7 = uuid::Uuid::parse_str(id).ok().filter(|u| {
         u.get_version_num() == 7
             && u.get_variant() == uuid::Variant::RFC4122
@@ -213,7 +213,7 @@ pub fn record(
         (true, Decision::Granted { .. }) => State::Granted,
         (true, Decision::Declined { .. }) => State::Declined,
     };
-    Ok(Artifact {
+    Ok(TransferRecord {
         kind: "busfactory.workflow.handoff".into(),
         id: id.to_owned(),
         preview_sha256,
@@ -233,7 +233,7 @@ pub fn record(
 /// multiset. The bytes returned are the ones hashed, so there is no second read to change. A
 /// refusal does not use the consent up; a delivery does (`spent` holds the ids).
 pub fn deliver(
-    a: &Artifact,
+    a: &TransferRecord,
     now: &Context,
     contents: Vec<(String, Vec<u8>)>,
     spent: &mut BTreeSet<String>,

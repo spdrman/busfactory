@@ -7,7 +7,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::{invalid, EntryKind, SnapshotLimits, SnapshotManifest, MAX_PATH_BYTES};
+use super::{invalid, EntryKind, SnapshotLimits, LuggageManifest, MAX_PATH_BYTES};
 use crate::error::{DevqError, ErrorCode};
 
 /// The largest window a decoder may be asked to hold (8 MiB; `pack` uses far less).
@@ -19,7 +19,7 @@ const WINDOW_LOG_MAX: u32 = 23;
 /// an upload. Memory use does not grow with the size of the snapshot's files.
 pub fn unpack(
     archive: &Path,
-    manifest: &SnapshotManifest,
+    manifest: &LuggageManifest,
     digest: &str,
     dest: Option<&Path>,
     limits: &SnapshotLimits,
@@ -56,7 +56,7 @@ fn written(path: &str, error: io::Error) -> DevqError {
 
 fn entries(
     archive: &Path,
-    manifest: &SnapshotManifest,
+    manifest: &LuggageManifest,
     dest: Option<&Path>,
 ) -> Result<(), DevqError> {
     let file = File::open(archive).map_err(corrupt)?;

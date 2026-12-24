@@ -46,7 +46,7 @@ pub struct Setup {
 
 /// One look at the pool.
 #[derive(Clone, Debug)]
-pub struct Pool {
+pub struct DepotView {
     /// Newest first, as the API lists them.
     pub jobs: Vec<JobStatus>,
     /// There are older jobs than the ones listed.
@@ -59,7 +59,7 @@ pub struct Pool {
 /// What the I/O side sends the screen.
 #[derive(Debug)]
 pub enum Update {
-    Pool(Result<Pool, DevqError>),
+    Pool(Result<DepotView, DevqError>),
     /// A look at the watched job.
     Job {
         job: JobId,
@@ -178,7 +178,7 @@ fn waiting(s: JobState) -> bool {
 /// The screen's state.
 #[derive(Debug, Default)]
 pub struct Devq {
-    pool: Option<Pool>,
+    pool: Option<DepotView>,
     /// This machine's clock when `pool` arrived.
     received_ms: u64,
     now_ms: u64,
@@ -1251,14 +1251,14 @@ impl Link {
 }
 
 /// One look at the pool.
-pub async fn fetch(client: &dyn DevqClient) -> Result<Pool, DevqError> {
+pub async fn fetch(client: &dyn DevqClient) -> Result<DepotView, DevqError> {
     let query = ListQuery {
         limit: Some(MAX_LIST_LIMIT),
         ..ListQuery::default()
     };
     let page = client.list(&query).await?;
     let workers = client.workers().await?;
-    Ok(Pool {
+    Ok(DepotView {
         jobs: page.jobs,
         more: page.next_cursor.is_some(),
         workers,
