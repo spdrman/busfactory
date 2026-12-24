@@ -2017,6 +2017,7 @@ impl Coordinator {
             .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         status.workers = reply.workers.iter().map(pool::worker_use).collect();
+        status.report_fields = busfactory_devq_core::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect();
         status
     }
 

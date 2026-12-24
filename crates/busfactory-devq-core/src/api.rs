@@ -17,7 +17,7 @@
 //! | `GET /v1/workers` | | [`WorkersResponse`] |
 //! | `GET /v1/reservations?days=` | | [`crate::reservations::ReservationReport`] |
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,9 +29,10 @@ use crate::report::LogChunk;
 use crate::request::JobRequest;
 use crate::resources::ResourceRequest;
 use crate::state::JobState;
-use crate::worker::{Availability, Platform, WorkerInfo};
+use crate::worker::{Arch, Availability, Platform, WorkerInfo};
 
 pub const API_VERSION: &str = "v1";
+pub const REPORT_FIELDS: [&str; 4] = ["slow_pass", "io_top", "reapable", "peak_anon_bytes"];
 /// The longest one wait request blocks. Longer waits are repeated requests.
 pub const MAX_WAIT_MS: u64 = 30_000;
 pub const MAX_WAIT_JOBS: usize = 64;
@@ -196,6 +197,33 @@ pub struct QueueResponse {
     pub slow_passes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_pass: Option<crate::slow_pass::SlowPass>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_chains: Vec<CacheChain>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CacheChain {
+    pub principal: String,
+    pub cache_key: String,
+    pub arches: BTreeSet<Arch>,
+    pub waiting: u32,
+    pub oldest_wait_ms: u64,
+}
+
+impl CacheChain {
+    pub fn is_long(&self) -> bool {
+        self.waiting >= 3 || self.oldest_wait_ms > 10 * 60_000
+    }
+
+    pub fn describe(&self) -> String {
+        format!(
+            "cache key {} ({}) has {} waiting job(s), the oldest for {}",
+            self.cache_key,
+            self.arches.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", "),
+            self.waiting,
+            span(self.oldest_wait_ms)
+        )
+    }
 }
 
 impl QueueResponse {
@@ -226,6 +254,38 @@ impl QueueResponse {
             }
         }
         profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+        let mut cache_chains: Vec<CacheChain> = Vec::new();
+        for job in &queued {
+            let Some(key) = &job.request.cache_key else {
+                continue;
+            };
+            if !job.waits_on_cache_key() {
+                continue;
+            }
+            let mut chain = CacheChain {
+                principal: job.principal.clone(),
+                cache_key: key.clone(),
+                arches: job.request.arches().into_iter().collect(),
+                waiting: 1,
+                oldest_wait_ms: now.saturating_sub(job.attempt.created_at_ms),
+            };
+            cache_chains.retain(|c| {
+                let joined = c.principal == chain.principal
+                    && c.cache_key == chain.cache_key
+                    && !c.arches.is_disjoint(&chain.arches);
+                if joined {
+                    chain.arches.extend(&c.arches);
+                    chain.waiting += c.waiting;
+                    chain.oldest_wait_ms = chain.oldest_wait_ms.max(c.oldest_wait_ms);
+                }
+                !joined
+            });
+            cache_chains.push(chain);
+        }
+        cache_chains.sort_by(|a, b| {
+            (&a.cache_key, &a.principal, &a.arches)
+                .cmp(&(&b.cache_key, &b.principal, &b.arches))
+        });
         let timeout = config.limits.queue_timeout_seconds;
         let startable = if queued.is_empty() {
             0
@@ -257,6 +317,7 @@ impl QueueResponse {
             held: None,
             slow_passes: None,
             slow_pass: None,
+            cache_chains,
         }
     }
 
@@ -267,14 +328,30 @@ impl QueueResponse {
         if let Some(slow) = &self.slow_passes {
             return Some(slow.clone());
         }
-        (self.queued > self.startable_within_timeout).then(|| {
+        let chains: Vec<String> = self
+            .cache_chains
+            .iter()
+            .filter(|c| c.is_long())
+            .map(CacheChain::describe)
+            .collect();
+        let chains = (!chains.is_empty()).then(|| {
+            format!(
+                "jobs are piling up behind a cache key: {}; submit without the key to run now",
+                chains.join("; ")
+            )
+        });
+        let capacity = (self.queued > self.startable_within_timeout).then(|| {
             format!(
                 "{} jobs are queued and the pool can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
                 self.queued,
                 self.startable_within_timeout,
                 self.queue_timeout_seconds / 60
             )
-        })
+        });
+        match (chains, capacity) {
+            (Some(chains), Some(capacity)) => Some(format!("{chains}; {capacity}")),
+            (chains, capacity) => chains.or(capacity),
+        }
     }
 }
 
@@ -397,6 +474,8 @@ pub struct PoolStatus {
     pub pass_duration_ms: Option<u64>,
     pub memory_peak_percent_of_reserved_day: Spread,
     pub workers: Vec<WorkerUse>,
+    #[serde(default)]
+    pub report_fields: Vec<String>,
 }
 
 impl PoolStatus {

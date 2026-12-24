@@ -16,6 +16,7 @@ pub mod executor;
 pub mod connect;
 pub mod coordinator;
 pub mod nodes;
+pub mod pool_report;
 pub mod images;
 mod backup_cli;
 mod disk_probe;
