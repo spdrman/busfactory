@@ -829,9 +829,17 @@ fn size(r: &ResourceRequest) -> String {
 }
 
 pub fn dropped_line(done: &busfactory_devq_core::api::CacheDropped) -> String {
+    if done.destroying.is_empty() {
+        return format!(
+            "dropped {}: {} volumes, {} freed",
+            done.keys.join(", "),
+            done.volumes,
+            format_bytes(done.bytes)
+        );
+    }
     format!(
-        "dropped {}: {} volumes, {} freed",
-        done.keys.join(", "),
+        "destroying {}: {} volumes ({}) not removed yet because a node has not answered; it keeps trying, and busfactory --devq cache list shows the key until they are gone",
+        done.destroying.join(", "),
         done.volumes,
         format_bytes(done.bytes)
     )

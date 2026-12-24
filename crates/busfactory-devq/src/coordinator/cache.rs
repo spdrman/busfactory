@@ -411,12 +411,17 @@ impl Coordinator {
         }
         self.wake.notify_one();
         self.destroy_step().await?;
+        let destroying = store::cache_overview(&*self.readers.get()?)?
+            .into_iter()
+            .filter(|left| keys.iter().any(|k| identity(k) == identity(left)))
+            .map(|left| left.key)
+            .collect();
         Ok(CacheDropped {
             keys: named,
             volumes,
             bytes,
             jobs_cancelled: cancelled,
-            destroying: Vec::new(),
+            destroying,
         })
     }
 
