@@ -128,6 +128,22 @@ pub struct Pool {
     pub placement_cpu_weight: f64,
     pub unreported_max_jobs: Option<u32>,
     pub arch_share: BTreeMap<Arch, f64>,
+    pub router: Router,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Router {
+    #[default]
+    Room,
+}
+
+impl Router {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Router::Room => "room",
+        }
+    }
 }
 
 impl Pool {
@@ -174,6 +190,7 @@ impl Default for Pool {
             placement_cpu_weight: 0.5,
             unreported_max_jobs: None,
             arch_share: BTreeMap::new(),
+            router: Router::Room,
         }
     }
 }

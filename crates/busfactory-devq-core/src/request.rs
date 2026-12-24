@@ -441,6 +441,17 @@ impl JobRequest {
         Ok(())
     }
 
+    pub fn route_class(&self) -> String {
+        match self.alternatives.first() {
+            Some(first) => JobRequest {
+                image: first.image.clone(),
+                ..self.clone()
+            }
+            .similarity_key(),
+            None => self.similarity_key(),
+        }
+    }
+
     pub fn similarity_key(&self) -> String {
         match (&self.class, &self.profile) {
             (Some(class), profile) => format!("{:?}", ("class", class, profile, &self.image)),

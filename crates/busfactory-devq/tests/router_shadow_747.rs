@@ -99,9 +99,7 @@ impl Pool {
         }
     }
 
-    fn both(&self) {
-        self.backend
-            .add_worker_info(worker("amd", Arch::Amd64, size(2, 4)));
+    fn add_arm(&self) {
         self.backend
             .add_worker_info(worker("arm", Arch::Arm64, size(8, 16)));
     }
@@ -193,8 +191,11 @@ async fn with_history(reopen: bool) -> (Pool, JobId) {
     }
     let blocker = pool.submit("blocker", 2);
     pool.tick().await;
-    assert_eq!(pool.status(blocker).attempt.worker_id.as_deref(), Some("amd"));
-    pool.both();
+    assert_eq!(
+        pool.status(blocker).attempt.worker_id.as_deref(),
+        Some("amd")
+    );
+    pool.add_arm();
     pool.clock.advance(5_000);
     let target = pool.submit("target", 1);
     pool.tick().await;
@@ -236,7 +237,8 @@ async fn every_placement_is_compared_and_agreeing_ones_are_not_audited_747() {
 }
 
 #[tokio::test]
-async fn finish_would_wait_for_the_fast_arch_and_the_count_and_audit_say_so_without_moving_the_job_747() {
+async fn finish_would_wait_for_the_fast_arch_and_the_count_and_audit_say_so_without_moving_the_job_747(
+) {
     let (pool, target) = with_history(false).await;
     let status = pool.status(target);
     assert_eq!(status.attempt.worker_id.as_deref(), Some("arm"));
@@ -260,7 +262,10 @@ async fn finish_would_wait_for_the_fast_arch_and_the_count_and_audit_say_so_with
 #[tokio::test]
 async fn the_run_time_history_is_read_back_from_the_journal_after_a_restart_747() {
     let (pool, target) = with_history(true).await;
-    assert_eq!(pool.status(target).attempt.worker_id.as_deref(), Some("arm"));
+    assert_eq!(
+        pool.status(target).attempt.worker_id.as_deref(),
+        Some("arm")
+    );
     assert_eq!(pool.differences().len(), 1);
 }
 
@@ -274,9 +279,13 @@ async fn a_class_with_too_few_runs_is_not_trusted_and_agrees_with_the_room_rule_
     pool.only(Some(("amd", Arch::Amd64, size(2, 4))));
     pool.submit("blocker", 2);
     pool.tick().await;
-    pool.both();
+    pool.add_arm();
     let target = pool.submit("target", 1);
     pool.tick().await;
-    assert_eq!(pool.status(target).attempt.worker_id.as_deref(), Some("arm"));
-    assert!(pool.differences().len() <= 1);
+    assert_eq!(
+        pool.status(target).attempt.worker_id.as_deref(),
+        Some("arm")
+    );
+    assert_eq!(pool.queue().await["router"]["differed"], 0);
+    assert!(pool.differences().is_empty());
 }

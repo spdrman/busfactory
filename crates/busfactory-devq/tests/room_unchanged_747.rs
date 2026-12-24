@@ -141,15 +141,26 @@ async fn trace_of(pool_table: &str) -> String {
             let key = format!("job-{wave}-{n}");
             let cpus = 1 + dice.next(3);
             let request = match dice.next(4) {
-                0 => pool.config.any_arch(job_spec(&key, 1, "rust", None)).unwrap(),
-                1 => pool.config.request(job_spec(&key, 2, "rust", None)).unwrap(),
+                0 => pool
+                    .config
+                    .any_arch(job_spec(&key, 1, "rust", None))
+                    .unwrap(),
+                1 => pool
+                    .config
+                    .request(job_spec(&key, 2, "rust", None))
+                    .unwrap(),
                 2 => pool
                     .config
                     .request(job_spec(&key, 1, "rust-arm64", None))
                     .unwrap(),
                 _ => pool
                     .config
-                    .any_arch(job_spec(&key, cpus, "rust", Some(&format!("cache-{}", dice.next(3)))))
+                    .any_arch(job_spec(
+                        &key,
+                        cpus,
+                        "rust",
+                        Some(&format!("cache-{}", dice.next(3))),
+                    ))
                     .unwrap(),
             };
             let id = pool.coordinator.submit(&alice(), &request).unwrap().job_id;
@@ -195,11 +206,7 @@ const BEFORE_747: &str = "job-0-0=arm-mid@0 job-0-1=arm-mid@0 job-0-2=amd-big@0 
 
 #[tokio::test]
 async fn the_default_router_places_every_job_as_the_rule_before_747_did() {
-    let trace = trace_of("").await;
-    println!("TRACE747 {trace}");
-    if !BEFORE_747.is_empty() {
-        assert_eq!(trace, BEFORE_747);
-    }
+    assert_eq!(trace_of("").await, BEFORE_747);
 }
 
 #[tokio::test]

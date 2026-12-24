@@ -193,6 +193,15 @@ pub struct QueueResponse {
     pub held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_passes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<RouterReport>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RouterReport {
+    pub router: String,
+    pub compared: u64,
+    pub differed: u64,
 }
 
 impl QueueResponse {
@@ -253,6 +262,7 @@ impl QueueResponse {
             observed_at_ms: now,
             held: None,
             slow_passes: None,
+            router: None,
         }
     }
 
