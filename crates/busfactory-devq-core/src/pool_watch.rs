@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DevqError, ErrorCode};
-use crate::worker::{Availability, WorkerInfo};
+use crate::worker::{Arch, Availability, WorkerInfo};
 
 pub const REPEAT_WARN_MS: u64 = 1_800_000;
 
@@ -113,8 +113,12 @@ pub fn silent_nodes(workers: &[WorkerInfo]) -> Vec<String> {
         .iter()
         .filter(|w| w.eligible && w.availability == Availability::Ready && w.load.is_none())
         .map(|w| {
+            let build_first = match w.platform.arch {
+                Arch::Arm64 => "when setup.toml lists no arm64 entry under [guard_images], build one first with tools/devq-guard-image.sh --push arm64 <registry> on an arm64 machine and put the digest it prints there, then ",
+                Arch::Amd64 => "",
+            };
             format!(
-                "{} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it: on the manager run busfactory --devq guard update {}",
+                "{} takes jobs but sent no load report in the last minute, so the pressure limits do not apply to it: {build_first}on the manager run busfactory --devq guard update {}",
                 w.hostname, w.hostname
             )
         })

@@ -49,7 +49,7 @@ pub fn choose_image(flag: Option<&str>, images: &BTreeMap<String, String>, singl
     let image = match flag {
         Some(flag) => flag.to_owned(),
         None => image_for(arch, images, single).ok_or_else(|| match arch {
-            Some(arch) => format!("no guard image for {}: pass --image, or list one under guard_images in setup.toml", arch.as_str()),
+            Some(arch) => format!("no guard image for {arch}: build and push one with tools/devq-guard-image.sh --push {arch} <registry> on an {arch} machine and list the digest it prints under [guard_images] {arch} in setup.toml, or pass that digest as --image", arch = arch.as_str()),
             None => "the node's architecture is not known, so pass --image".to_owned(),
         })?,
     };
