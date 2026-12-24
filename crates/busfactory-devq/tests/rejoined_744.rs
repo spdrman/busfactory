@@ -151,3 +151,56 @@ async fn a_node_that_returns_under_its_own_id_is_not_called_a_rejoin_744() {
     assert!(pool.coordinator.workers().await.gone.is_empty());
     assert!(rejoins(&pool).is_empty());
 }
+
+#[tokio::test]
+async fn a_node_that_leaves_and_rejoins_between_two_looks_is_not_listed_as_gone_744() {
+    let pool = pool(&[]);
+    pool.backend.add_worker_info(host("old-id", "MARS"));
+    pool.tick().await;
+    pool.backend.remove_worker("old-id");
+    pool.backend.add_worker_info(host("new-id", "MARS"));
+    step(&pool).await;
+
+    assert!(pool.coordinator.workers().await.gone.is_empty());
+    let said = rejoins(&pool);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].detail["old_id"], "old-id");
+}
+
+#[tokio::test]
+async fn a_down_record_removed_after_the_host_rejoined_is_not_listed_as_gone_744() {
+    let pool = pool(&[]);
+    pool.backend.add_worker_info(host("old-id", "MARS"));
+    pool.tick().await;
+    pool.backend
+        .set_availability("old-id", busfactory_devq_core::Availability::Down);
+    step(&pool).await;
+    pool.backend.add_worker_info(host("new-id", "MARS"));
+    step(&pool).await;
+    assert!(rejoins(&pool).is_empty());
+    pool.backend.remove_worker("old-id");
+    step(&pool).await;
+    step(&pool).await;
+
+    let later = pool.coordinator.workers().await;
+    assert!(later.gone.is_empty(), "{:?}", later.gone);
+    let said = rejoins(&pool);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].detail["old_id"], "old-id");
+    assert_eq!(said[0].detail["new_id"], "new-id");
+}
+
+#[tokio::test]
+async fn a_newcomer_beside_two_live_nodes_of_its_hostname_clears_nothing_744() {
+    let pool = pool(&[]);
+    pool.backend.add_worker_info(host("first", "colima"));
+    pool.backend.add_worker_info(host("second", "colima"));
+    pool.tick().await;
+    pool.backend.add_worker_info(host("third", "colima"));
+    step(&pool).await;
+
+    let later = pool.coordinator.workers().await;
+    assert_eq!(later.workers.len(), 3);
+    assert!(later.gone.is_empty());
+    assert!(rejoins(&pool).is_empty());
+}
