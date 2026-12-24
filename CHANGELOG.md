@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+devq grows from a job runner into a work queue for a pool of machines, set up and run from busfactory itself. The minor number moves because of that, and nothing from 0.3.0 has to be migrated. A pool that already runs 0.3.0 only needs the new coordinator binary and the new guard images.
+
 ### Changed
 * devq places heavy work one reading at a time (#700). Every job is heavy unless its profile says `disk_use = "light"`, so on a node that reports its load a heavy job now waits for a load reading taken at least 10 seconds after the last heavy placement there. Existing configs get this without changing anything. A job whose runner has reported its command's end now reads `collecting`, and settles with the reported exit after `limits.report_settle_seconds` (120).
 
@@ -12,6 +16,24 @@ uses as the release notes, so every release needs its entry before it is merged 
 * `disk_slots` per node, `disk_group` and `[disk_groups.<name>] disk_slots` cap heavy jobs per disk (#700). A group that is not declared, `disk_slots = 0`, or a node with both `disk_group` and `disk_slots` fails when the config loads.
 * A workflow can be pinned to the main screen (#528): `/workflow pin <name>` and the `pin` argument of `workflow_show_in_session` keep its step graph, and a run's live states, beside the prompt. Esc no longer closes it, `/workflow unpin` does. `F6` gives it the paging keys and `F7` folds it to one line.
 * A diagram shown while a workflow is pinned (`workflow_show_in_session` without `pin`, or `/workflow show`) opens above the pinned pane instead of replacing it, and the pinned heading now says `/workflow unpin` (#539). `tools/tui-gif.sh` turns a recording of the TUI into a GIF.
+
+### Added (devq)
+
+* A pool of machines behind one coordinator: jobs are admitted in priority and submission order (#600), placement spreads by free room and pressure (#677), and a job that cannot be placed says per node why, with its queue position (#637). Workers say why they are ineligible (#617) and a node that falls out of the pool is warned about (#650).
+* Setup from the tool: bootstrap the coordinator, CA, tokens and TLS registry (#631), registry trust on every node (#634), joining nodes with guard services and a proof job before the label (#635), runner images per architecture approved by digest (#638), and a guided, resumable setup flow with an acceptance record (#647, #651).
+* Labels and GPUs: workers carry labels and jobs can require them (#603), a node can be kept for the jobs that require its label (#720), and jobs request GPUs that workers advertise (#641, #601, #602). A GPU image ships for the pool (#659, #681).
+* Guards report each node's load and the pressure limits hold jobs back (#667, #683, #693). A node that sends no load report can be capped with `pool.unreported_max_jobs` (#723), and the arm64 guard image and its hint are covered (#722). `guard update` finds a node by its hostname or its `devq.host` label.
+* Disk: budgets for the pool and a cap per job (#630), cleanup after every task with a disk ceiling per host (#648), a journal disk probe and ranking (#614), `state move` and `blob_dir` for job output (#671, #692), an online backup and a restore drill (#622).
+* Caches: named cargo and sccache caches per principal (#640), a saved volume per cache key with one job at a time per key, soft affinity to the node that holds it, a budget, and destruction when a PR merges or closes (#697).
+* Reliability: lossless coordinator restarts (#611), stop intents kept in the journal (#672), automatic retry of infrastructure failures (#675), memory starvation stopped in the runner (#676), cancel --force (#619), and a journal that is written by one commit per pass (#666).
+* Operations: `doctor` checks carry an id and a fix, and `doctor --fix` runs the safe ones (#688, #694, #710, #730). Node roles, live config reload (#664, #665), an audit trail (#663), a node roster (#669), and pool and queue telemetry from any coordinator (#623).
+* The devq screen: a tooltip with the full text of anything cut off (#627), sortable headings and a duration column (#696), jobs registered from the shell (#553, #557), and a worker detail pop-up opened with a double click that shows the node's hardware as a tree (#724).
+* `busfactory --devq run` derives the platform from the image alias (#636), routes one command to both architectures (#644), takes `--register` (#565), per-attempt work volumes at `/work` (#661) and extra worktrees (#632).
+
+### Fixed (devq)
+
+* A job that was stuck as running after its container had finished settles (#700, #701), a cancel whose stop never confirms settles (#616), and a job that does not start in time goes back in the queue (#626).
+* Memory is shown as whole GiB, never KiB (#613).
 
 ## [0.3.0] - 2026-12-11
 
