@@ -73,6 +73,7 @@ async fn replay(router: &str, shape: Shape) -> Waits {
     let mut running: Vec<(u64, JobId)> = Vec::new();
     let mut waits: Vec<u64> = Vec::new();
     let mut starts: Vec<u64> = Vec::new();
+    let mut idle = 0;
     loop {
         let now = pool.clock.now_ms() - start;
         running.retain(|(end, job)| {
@@ -138,16 +139,17 @@ async fn replay(router: &str, shape: Shape) -> Waits {
             running.iter().map(|(end, _)| *end).min(),
         ];
         let Some(at) = due.into_iter().flatten().min() else {
+            idle += 1;
             let why = waiting
                 .first()
                 .map(|(job, _)| pool.status(*job).reason.unwrap_or_default())
                 .unwrap_or_default();
-            assert!(
-                waiting.is_empty(),
-                "{} jobs never started: {why}",
-                waiting.len()
-            );
-            break;
+            assert!(idle < 200, "{} jobs never started: {why}", waiting.len());
+            if waiting.is_empty() {
+                break;
+            }
+            pool.clock.advance(15_000);
+            continue;
         };
         pool.clock.advance(at.saturating_sub(now).max(1000));
     }

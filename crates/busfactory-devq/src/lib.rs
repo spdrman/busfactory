@@ -29,6 +29,7 @@ mod holdback;
 pub mod register;
 pub mod roster;
 pub mod reload;
+mod removal;
 pub mod restart;
 pub mod serve;
 pub mod server;

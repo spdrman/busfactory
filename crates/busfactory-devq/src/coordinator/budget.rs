@@ -9,6 +9,9 @@ pub(super) enum Phase {
     Sweep,
     Cleanup,
     Watch,
+    Lock,
+    Health,
+    Snapshot,
 }
 
 impl Phase {

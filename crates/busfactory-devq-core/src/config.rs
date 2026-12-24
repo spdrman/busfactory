@@ -106,6 +106,14 @@ pub struct Node {
     pub disk_group: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeriveReserve {
+    #[default]
+    Suggest,
+    Apply,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pool {
@@ -120,6 +128,7 @@ pub struct Pool {
     pub label_drift_grace_seconds: u64,
     pub max_jobs_per_project: u32,
     pub max_memory_overcommit: f64,
+    pub derive_reserve: DeriveReserve,
     pub manager_takes_jobs: bool,
     pub max_cpu_pressure: u32,
     pub max_io_pressure: u32,
@@ -184,6 +193,7 @@ impl Default for Pool {
             label_drift_grace_seconds: 600,
             max_jobs_per_project: 500,
             max_memory_overcommit: 1.0,
+            derive_reserve: DeriveReserve::Suggest,
             manager_takes_jobs: false,
             max_cpu_pressure: 80,
             max_io_pressure: 30,
@@ -313,6 +323,8 @@ pub struct Cleanup {
     pub keep_last_images: u32,
     pub state_dir_ceiling: String,
     pub docker_hosts: BTreeMap<String, String>,
+    pub reap: ReapMode,
+    pub reap_min_age_minutes: u64,
 }
 
 impl Default for Cleanup {
@@ -321,8 +333,19 @@ impl Default for Cleanup {
             keep_last_images: 3,
             state_dir_ceiling: "50GiB".into(),
             docker_hosts: BTreeMap::new(),
+            reap: ReapMode::Report,
+            reap_min_age_minutes: 30,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReapMode {
+    Off,
+    #[default]
+    Report,
+    On,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
