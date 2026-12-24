@@ -24,7 +24,7 @@ pub fn update_command(guard: &str, reservation: &str, image: &str, quiet: bool, 
     let reservation = if reservation.is_empty() { String::new() } else { format!("{reservation} ") };
     let silence = if quiet { " >/dev/null 2>&1" } else { "" };
     format!(
-        "docker service update --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update {reservation}{socket}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
+        "docker service update --detach --secret-rm devq-guard-token {guard} >/dev/null 2>&1; docker service update --detach --config-rm devq-guard-config {guard} >/dev/null 2>&1; docker service update --detach --config-rm devq-ca {guard} >/dev/null 2>&1; docker service update --detach {reservation}{socket}--image {image} --args \"sh -c 'busfactory --devq probe --node \\\"\\$NODE_ID\\\"{cards}'\" --env-add NODE_ID={{{{.Node.ID}}}} --env-add DEVQ_CONFIG=/etc/devq/config.toml --secret-add source=devq-guard-token,target=devq-guard-token --config-add source=devq-guard-config,target=/etc/devq/config.toml --config-add source=devq-ca,target=/etc/devq/ca.pem {guard}{silence}"
     )
 }
 
