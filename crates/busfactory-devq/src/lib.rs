@@ -21,6 +21,7 @@ mod backup_cli;
 mod disk_probe;
 pub mod join;
 pub mod doctor;
+mod io_watch;
 mod journal_health;
 mod lab_hosts;
 pub mod gpu_probe;

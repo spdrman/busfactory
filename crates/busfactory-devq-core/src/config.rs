@@ -136,6 +136,8 @@ pub struct Pool {
     pub placement_io_weight: f64,
     pub placement_cpu_weight: f64,
     pub unreported_max_jobs: Option<u32>,
+    pub io_attribution_percent: u32,
+    pub io_attribution_minutes: u64,
 }
 
 impl Pool {
@@ -172,6 +174,8 @@ impl Default for Pool {
             placement_io_weight: 1.0,
             placement_cpu_weight: 0.5,
             unreported_max_jobs: None,
+            io_attribution_percent: 15,
+            io_attribution_minutes: 5,
         }
     }
 }
@@ -821,6 +825,11 @@ impl DevqConfig {
         if self.pool.unreported_max_jobs == Some(0) {
             return Err(invalid(
                 "pool.unreported_max_jobs must be at least 1; leave it out to not cap a node that sends no load report".into(),
+            ));
+        }
+        if !(1..=100).contains(&self.pool.io_attribution_percent) || self.pool.io_attribution_minutes == 0 {
+            return Err(invalid(
+                "pool.io_attribution_percent must be 1 to 100 and pool.io_attribution_minutes at least 1".into(),
             ));
         }
         let cap = self.cap()?;

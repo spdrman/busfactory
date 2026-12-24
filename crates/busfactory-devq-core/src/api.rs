@@ -298,6 +298,8 @@ pub struct WorkersResponse {
     pub reapable: Vec<Reapable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<PoolLimits>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub io_top: BTreeMap<String, crate::io_attribution::IoTop>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
