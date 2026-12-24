@@ -11,6 +11,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 * Exited task containers are found on every node in `pool.node_engines` or `cleanup.docker_hosts` (#737). `cleanup.reap` is `report` by default, which only lists them in `workers --json` and `doctor --devq`; `on` removes them, `off` never asks. `cleanup.reap_min_age_minutes` (30) counts from the end of the attempt.
 * The runner reports `peak_anon_bytes`, the memory peak without page cache, and the derived reserve uses it (#738). Jobs without a profile get a derived reserve too, and `--class NAME` tells `bash -c` jobs apart. The runner images have to be rebuilt for it.
 * `pool.derive_reserve` is `suggest` by default, which changes no reservation; a derived reserve needs `apply` and `pool.max_memory_overcommit` above 1 (#739). An overcommitted job, one with a reserve set by hand included, goes only to a node with enough `MemAvailable`, and an OOM kill or a memory stall puts its class back to the full limit for 24 hours and keeps overcommit off the node for an hour. After ten minutes without headroom a job goes out at its full limit. The guard images have to be updated for the memory reading.
+* A profile can say `platform = "any"` (#747): its jobs are portable like `--platform any`, for `run`, `submit` and the MCP tool. `--platform`, `--gpus` and an image with no pair still pin a job, and `platform = "amd64"` or `"arm64"` in a profile is a pin. Update the coordinator and the clients before one config carries the key.
 
 ### Fixed (devq)
 

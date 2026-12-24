@@ -64,6 +64,7 @@ fn pool(worker_url: Option<&str>) -> Pool {
             gpus: 0,
         retries: 0,
         cache_key: None,
+        platform: None,
         disk_use: Default::default(),
             disk: None,
             caches: vec!["cargo-registry".into(), "sccache".into()],

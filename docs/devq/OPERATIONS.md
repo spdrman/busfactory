@@ -31,6 +31,22 @@ A node that sends no load report (no guard yet, as on the arm64 laptops, or a gu
 * `busfactory --devq queue` and `--json` show `router`: the setting, how many placements were compared and how many differed since the coordinator started. The count starts again at zero after a restart. Each difference writes one `router_differs` line to the audit, with the node the job was placed on, the node the other rule would have used (or the node it would have waited for and the seconds it would have gained) and the terms of both.
 * `pool.router` reloads with SIGHUP like the rest of `[pool]`, and any other value is refused when the config loads.
 
+## Profiles that run on either arch
+
+A profile can say `platform = "any"`:
+
+```toml
+[profiles.build]
+image = "rust"
+platform = "any"
+```
+
+A job on that profile is the same job `--platform any` makes: one request that carries both images of the family (`rust` and `rust-arm64`), and the coordinator picks the arch when it places it. It goes to the other arch when its own is full, held back or gone. This works for `run`, `submit`, the MCP `devq_submit` tool and the `devq_route` lines of a config, since they all build the request from the profile. Without the line nothing changes.
+
+Four things still pin a job to one arch: `--platform amd64` or `--platform arm64` on the command line (or the tool's `platform`), `--gpus` or a profile with `gpus` above 0, an image with no partner for the other arch (`--image` or the profile's `image`), and a profile that says `platform = "amd64"` or `"arm64"`. That last form is a pin, not a no-op: the job takes that arch, and the pool refuses it with the usual "pass --platform" message when the profile's image is built for the other one. A value other than `amd64`, `arm64` and `any` stops the config from loading. `--platform any` on the command line still makes a pinned profile portable.
+
+The client reads the profile and builds the request, so the setting is read from the config of the machine that submits. The coordinator only sees the finished request with its two images. The `platform` key is new, and both the client and the coordinator refuse a config with an unknown profile key, so update the coordinator and every client before one config file carries it.
+
 ## Node roles, reload and restart
 
 A node can say `[nodes.<name>] role = "control"` or `"worker"`. The node the coordinator runs on is a control node unless its role says `worker`; a control node is never eligible, `pool.expected_workers` may not name one (a config error), and the coordinator never puts the node label back on it and takes the label off if it finds one. `doctor --devq` fails when the coordinator's node is eligible. It is a failure when `doctor` runs on the manager and only a warning from a client, because a client cannot see the coordinator's own role settings. Setup writes `role = "control"` for the manager.

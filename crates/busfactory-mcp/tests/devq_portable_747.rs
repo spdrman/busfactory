@@ -49,7 +49,7 @@ fn rig() -> Rig {
             },
         );
     }
-    let pool = Arc::new(FakeClient::default());
+    let pool = Arc::new(FakeClient::new(config.clone()));
     let staging = pool.clone();
     let server = server.with_devq(Devq {
         client: pool.clone(),

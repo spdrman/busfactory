@@ -172,7 +172,7 @@ fn an_image_without_a_pair_pins_a_job_whose_profile_says_any_747() {
 fn an_explicit_image_that_has_a_pair_stays_portable_747() {
     let request = config()
         .request(JobSpec {
-            image: Some("rust-arm64".into()),
+            image: Some("rust".into()),
             ..spec("portable")
         })
         .unwrap();
