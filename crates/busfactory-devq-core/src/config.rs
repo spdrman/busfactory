@@ -1163,7 +1163,7 @@ impl DevqConfig {
         let from_profile = profile.as_ref().and_then(|p| p.platform);
         let platform = spec
             .platform
-            .or_else(|| match from_profile {
+            .or(match from_profile {
                 Some(ProfilePlatform::Amd64) => Some(Platform { arch: Arch::Amd64 }),
                 Some(ProfilePlatform::Arm64) => Some(Platform { arch: Arch::Arm64 }),
                 _ => None,
