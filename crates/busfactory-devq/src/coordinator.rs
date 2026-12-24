@@ -1316,7 +1316,6 @@ impl Coordinator {
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
         let overcommit = self.config().pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
-            || request.profile.is_none()
             || overcommit <= 1.0
             || peaks.len() < DERIVE_AFTER
         {

@@ -1019,6 +1019,9 @@ pub fn describe_lines(job: &JobStatus) -> Vec<String> {
     if let Some(peak) = job.attempt.peak_memory_bytes {
         say(&format!("peak     {}", format_bytes(peak)));
     }
+    if let Some(anon) = job.attempt.peak_anon_bytes {
+        say(&format!("anon     {}", format_bytes(anon)));
+    }
     if let Some(usec) = job.attempt.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
     }
@@ -1309,6 +1312,7 @@ async fn send_all(
         pr: job.pr,
         repo: job.repo,
         cache_reset: job.cache_reset,
+        class: job.class,
         branch,
         project: job.project,
         agent: job.agent,

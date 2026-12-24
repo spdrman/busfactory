@@ -1568,6 +1568,7 @@ mod tests {
                 finished_at_ms: None,
                 outcome: None,
                 peak_memory_bytes: None,
+                peak_anon_bytes: None,
                 cpu_usec: None,
                 freed_bytes: None,
                 leftover_note: None,
