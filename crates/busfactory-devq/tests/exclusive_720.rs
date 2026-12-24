@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
+use busfactory_devq::commands::worker_lines;
 use busfactory_devq::coordinator::Coordinator;
 use busfactory_devq_core::backend::{ServiceSpec, service_name};
 use busfactory_devq_core::clock::FakeClock;
@@ -13,7 +14,7 @@ const GIB: u64 = 1 << 30;
 const BENCH_NODE: &str = r#"
 [nodes.bench]
 labels = ["bench"]
-reserved_for = ["bench"]
+exclusive = ["bench"]
 "#;
 
 fn alice() -> Principal {
@@ -105,7 +106,7 @@ impl Pool {
 }
 
 #[tokio::test]
-async fn issue_720_a_reserved_node_takes_a_job_that_requires_its_labels() {
+async fn issue_720_an_exclusive_node_takes_a_job_that_requires_its_labels() {
     let pool = pool(BENCH_NODE, &["open", "bench"]);
     let job = pool.submit("bench-720", 1, &["bench"]);
     pool.tick().await;
@@ -119,13 +120,16 @@ async fn issue_720_a_reserved_node_takes_a_job_that_requires_its_labels() {
 }
 
 #[tokio::test]
-async fn issue_720_a_job_with_no_requirement_never_lands_on_a_reserved_node() {
+async fn issue_720_a_job_with_no_requirement_never_lands_on_an_exclusive_node() {
     let pool = pool(BENCH_NODE, &["bench"]);
     let job = pool.submit("plain-720", 1, &[]);
     pool.tick().await;
     assert_eq!(pool.state(job), JobState::Unschedulable);
     let reason = pool.reason(job);
-    assert!(reason.contains("reserved"), "{reason}");
+    assert!(
+        reason.contains("bench takes only jobs that require bench"),
+        "{reason}"
+    );
     assert!(pool.placed_on(job).is_none());
 }
 
@@ -144,7 +148,7 @@ async fn issue_720_a_job_with_no_requirement_goes_to_the_open_worker_instead() {
 }
 
 #[tokio::test]
-async fn issue_720_a_busy_open_worker_does_not_push_jobs_onto_the_reserved_one() {
+async fn issue_720_a_busy_open_worker_does_not_push_jobs_onto_the_exclusive_one() {
     let pool = pool(BENCH_NODE, &["open", "bench"]);
     let first = pool.submit("first-720", 4, &[]);
     pool.tick().await;
@@ -156,12 +160,12 @@ async fn issue_720_a_busy_open_worker_does_not_push_jobs_onto_the_reserved_one()
 }
 
 #[tokio::test]
-async fn issue_720_a_job_must_require_every_reserved_label_to_use_the_node() {
+async fn issue_720_a_job_must_require_every_exclusive_label_to_use_the_node() {
     let pool = pool(
         r#"
 [nodes.both]
 labels = ["gpu", "bench"]
-reserved_for = ["gpu", "bench"]
+exclusive = ["gpu", "bench"]
 "#,
         &["both"],
     );
@@ -169,30 +173,36 @@ reserved_for = ["gpu", "bench"]
     pool.tick().await;
     assert_eq!(pool.state(job), JobState::Unschedulable);
     let reason = pool.reason(job);
-    assert!(reason.contains("reserved"), "{reason}");
+    assert!(
+        reason.contains("both takes only jobs that require gpu, bench"),
+        "{reason}"
+    );
 }
 
 #[test]
-fn issue_720_reserved_for_must_name_labels_the_node_has() {
+fn issue_720_exclusive_must_name_labels_the_node_has() {
     let refused = DevqConfig::parse(
         r#"
 [nodes.bench]
 labels = ["fast-disk"]
-reserved_for = ["bench"]
+exclusive = ["bench"]
 "#,
     )
     .unwrap_err()
     .to_string();
-    assert!(refused.contains("reserved_for"), "{refused}");
     assert!(
-        refused.contains("must be one of the node's labels"),
+        refused.contains("nodes.bench: exclusive label \"bench\" is not one of its labels"),
         "{refused}"
     );
 }
 
 #[tokio::test]
-async fn issue_720_workers_say_a_node_is_reserved_and_for_what() {
+async fn issue_720_workers_say_a_node_takes_only_its_label_and_which() {
     let pool = pool(BENCH_NODE, &["open", "bench"]);
-    let listed = serde_json::to_string(&pool.coordinator.workers().await).unwrap();
-    assert!(listed.contains("reserved for bench"), "{listed}");
+    let reply = pool.coordinator.workers().await;
+    let lines = worker_lines(&reply);
+    let bench = lines.iter().find(|l| l.starts_with("bench")).unwrap();
+    assert!(bench.contains("[bench] only bench jobs"), "{bench}");
+    let open = lines.iter().find(|l| l.starts_with("open")).unwrap();
+    assert!(!open.contains("only"), "{open}");
 }
