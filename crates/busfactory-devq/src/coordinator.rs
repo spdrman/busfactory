@@ -1886,14 +1886,21 @@ impl Coordinator {
             HashMap::new()
         });
         let reports = lock(&self.gpu_reports).clone();
-        let heavy_used = self.heavy_in_use(&self.placed(), &workers);
+        let placed = self.placed();
+        let heavy_used = self.heavy_in_use(&placed, &workers);
+        let unreported_max_jobs = self.config().pool.unreported_max_jobs;
         let loads = lock(&self.loads);
         for worker in &mut workers {
             let fresh = loads
                 .get(&worker.id)
                 .filter(|(_, at)| now.saturating_sub(*at) <= LOAD_TTL_MS);
             worker.load = fresh.map(|(load, _)| *load);
-            worker.held_back = self.pressure_held(worker.load.as_ref()).or_else(|| {
+            let jobs = placed
+                .iter()
+                .filter(|r| r.job.attempt.worker_id.as_deref() == Some(worker.id.as_str()))
+                .count() as u32;
+            let unreported = unreported_wait_words(&worker.hostname, worker.load.is_none(), jobs, unreported_max_jobs);
+            worker.held_back = self.pressure_held(worker.load.as_ref()).or(unreported).or_else(|| {
                 let (key, slots, group) = self.disk_seat(worker);
                 let used = heavy_used.get(&key).copied().unwrap_or(0);
                 slots.filter(|slots| used >= *slots).map(|slots| {
@@ -3220,6 +3227,7 @@ impl Coordinator {
             disk_slots: Option<u32>,
             disk_group: Option<String>,
             awaiting_reading: bool,
+            jobs: u32,
         }
         const DISK_SETTLE_MS: u64 = 10_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
@@ -3323,6 +3331,7 @@ impl Coordinator {
                             .is_some_and(|(_, at)| *at <= placed_at.saturating_add(DISK_SETTLE_MS))
                     });
                 Node {
+                    jobs: here.len() as u32,
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3353,6 +3362,9 @@ impl Coordinator {
             })
             .collect();
         let ceiling = self.config().pool.max_outstanding_services as usize;
+        let unreported_max_jobs = self.config().pool.unreported_max_jobs;
+        let unreported_wait =
+            |n: &Node| unreported_wait_words(&n.name, n.load.is_none(), n.jobs, unreported_max_jobs);
         let mut outstanding = placed.len();
         let mut waiting = 0;
         let key_of = |job: &JobStatus| {
@@ -3451,6 +3463,7 @@ impl Coordinator {
                 .filter(|(_, n)| want.fits(&n.free))
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| disk_wait(n).is_none())
+                .filter(|(_, n)| unreported_wait(n).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3514,6 +3527,9 @@ impl Coordinator {
                     if let Some(wait) = disk_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
+                    if let Some(wait) = unreported_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
                     let missing: Vec<&str> = requires
                         .iter()
                         .filter(|r| !n.labels.contains(r))
@@ -3570,6 +3586,7 @@ impl Coordinator {
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
+            node.jobs += 1;
             if heavy {
                 *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
                 node.awaiting_reading = node.load.is_some();
@@ -3921,6 +3938,12 @@ fn engine_result(job: &JobStatus, seen: Option<&ServiceObservation>) -> (JobStat
         JobState::Failed
     };
     (state, outcome)
+}
+
+fn unreported_wait_words(host: &str, silent: bool, jobs: u32, cap: Option<u32>) -> Option<String> {
+    cap.filter(|cap| silent && jobs >= *cap).map(|cap| {
+        format!("{host} runs {jobs} of {cap} jobs, the cap while it sends no load report (pool.unreported_max_jobs)")
+    })
 }
 
 fn disk_wait_words(
