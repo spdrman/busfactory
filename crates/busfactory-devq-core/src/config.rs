@@ -98,6 +98,7 @@ pub enum Role {
 pub struct Node {
     pub role: Option<Role>,
     pub labels: Vec<String>,
+    pub exclusive: Vec<String>,
     pub disk: Option<String>,
     pub gpus: u32,
     pub work_volume: Option<BTreeMap<String, String>>,
@@ -865,6 +866,11 @@ impl DevqConfig {
             if let Some(label) = node.labels.iter().find(|l| !is_name(l)) {
                 return Err(invalid(format!(
                     "nodes.{name}: label {label:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`)"
+                )));
+            }
+            if let Some(label) = node.exclusive.iter().find(|l| !node.labels.contains(l)) {
+                return Err(invalid(format!(
+                    "nodes.{name}: exclusive label {label:?} is not one of its labels"
                 )));
             }
         }

@@ -62,6 +62,7 @@ fn worker(id: &str, total: ResourceRequest) -> WorkerInfo {
         availability_reason: None,
         disk: None,
         labels: Vec::new(),
+        exclusive: Vec::new(),
         gpus: Default::default(),
         guard: None,
         held_back: None,

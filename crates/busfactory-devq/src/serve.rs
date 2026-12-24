@@ -1,5 +1,3 @@
-//! `busfactory --devq serve`: the coordinator in the foreground.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,13 +39,13 @@ pub fn serve(config_flag: Option<&Path>) -> Result<(), DevqError> {
         if let Some(janitor) = crate::cleanup_docker::janitor(&coordinator.config())? {
             coordinator.set_janitor(janitor);
         }
-        let config_path = discover(config_flag);
+        coordinator.set_config_path(discover(config_flag));
         let reloading = coordinator.clone();
         tokio::spawn(async move {
             #[cfg(unix)]
             if let Ok(mut hup) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
                 while hup.recv().await.is_some() {
-                    match reloading.reload(config_path.as_deref()) {
+                    match reloading.reload("coordinator") {
                         Ok(done) => tracing::info!(changed = %done.changed.join(", "), restart_needed = %done.restart_needed.join(", "), "reloaded the config"),
                         Err(e) => tracing::warn!(error = %e, "could not reload the config, still running on the old one"),
                     }
