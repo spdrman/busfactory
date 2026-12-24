@@ -1249,6 +1249,18 @@ mod tests {
     }
 
     #[test]
+    fn a_node_the_coordinator_has_a_load_report_for_passes_when_doctor_runs_on_the_manager_717() {
+        let mut seen_by_swarm = worker(true, &[]);
+        seen_by_swarm.hostname = "colima".into();
+        let mut reported = seen_by_swarm.clone();
+        reported.load = Some(Default::default());
+        assert!(load_report_checks(&[seen_by_swarm.clone()], &[reported]).is_empty());
+        let checks = load_report_checks(&[seen_by_swarm], &[]);
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].detail.contains("colima"), "{}", checks[0].detail);
+    }
+
+    #[test]
     fn an_eligible_node_with_no_load_report_fails_and_names_the_guard_update_command_667() {
         let mut silent = worker(true, &[]);
         silent.hostname = "MARS".into();
@@ -1257,7 +1269,7 @@ mod tests {
         reporting.load = Some(Default::default());
         let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
         ineligible.hostname = "OLD".into();
-        let checks = load_report_checks(&[silent, reporting, ineligible]);
+        let checks = load_report_checks(&[silent, reporting, ineligible], &[]);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "no-load-report");
         assert!(checks[0].verdict == Verdict::Fail);
@@ -1269,7 +1281,7 @@ mod tests {
     fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
         let mut silent = worker(true, &[]);
         silent.hostname = "MARS".into();
-        let checks = load_report_checks(&[silent]);
+        let checks = load_report_checks(&[silent], &[]);
         let report = Report { ok: false, checks, nodes: Vec::new() };
         assert!(gate(&report).is_ok());
         let mut broken = report;
