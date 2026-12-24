@@ -82,6 +82,7 @@ const CHECKS: &[(&str, &str, &str)] = &[
     ("cache-destroy-pending", "a cache key has been destroying for a long time because a node does not answer", "busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good"),
     ("cache-shared-volume", "a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache", "remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq reload"),
     ("cache-no-engine", "keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache", "set [pool.node_engines] <node> = \"unix:///...\" or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq restart --reason \"node engine for <node>\", since a reload keeps pool.node_engines as it was"),
+    ("reapable", "exited task containers of finished attempts sit on a node and cleanup.reap is report", "run the ssh <node> docker rm <container> lines the check prints, or set [cleanup] reap = \"on\" in the coordinator's config and run busfactory --devq reload so the coordinator removes them itself"),
     ("register", "nothing to fix", "nothing to fix"),
 ];
 
@@ -572,6 +573,30 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
     }
 }
 
+fn reapable_checks(reapable: &[busfactory_devq_core::api::Reapable]) -> Vec<Check> {
+    let mut nodes: Vec<&str> = reapable.iter().map(|r| r.node.as_str()).collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    nodes
+        .into_iter()
+        .map(|node| {
+            let lines: Vec<String> = reapable
+                .iter()
+                .filter(|r| r.node == node)
+                .map(|r| format!("ssh {node} docker rm {}", r.id))
+                .collect();
+            with_fix(
+                check(
+                    "reapable container",
+                    Verdict::Warn,
+                    format!("{} exited containers of finished attempts could be removed on {node}: {}", lines.len(), lines.join("; ")),
+                ),
+                lines.join("; "),
+            )
+        })
+        .collect()
+}
+
 fn with_fix(mut c: Check, fix: String) -> Check {
     c.fix = fix;
     c
@@ -881,6 +906,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
         Err(_) => None,
     };
     let reported: Vec<WorkerInfo> = seen.iter().flat_map(|s| s.workers.clone()).collect();
+    checks.extend(reapable_checks(seen.as_ref().map_or(&[], |s| s.reapable.as_slice())));
     checks.extend(gpu_checks(&reported));
     let mut takers = Vec::new();
     let mut seen_workers = Vec::new();
@@ -1778,6 +1804,24 @@ mod tests {
         let end = runbook.find("<!-- doctor-checks:end -->").expect("end marker");
         let held = runbook[begin + "<!-- doctor-checks:begin -->".len()..end].trim();
         assert_eq!(held, runbook_table().trim(), "put this table between the markers in docs/devq/RUNBOOK.md:\n{}", runbook_table());
+    }
+
+    #[test]
+    fn reapable_containers_are_one_warning_per_node_with_the_exact_docker_rm_lines_737() {
+        let item = |node: &str, id: &str| busfactory_devq_core::api::Reapable {
+            node: node.into(),
+            id: id.into(),
+            name: format!("{id}-name"),
+            attempt: "a".into(),
+            bytes: 1,
+        };
+        let checks = reapable_checks(&[item("MARS", "c1"), item("MARS", "c2"), item("NAS", "c3")]);
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0].id, "reapable-container");
+        assert_eq!(checks[0].verdict, Verdict::Warn);
+        assert_eq!(checks[0].fix, "ssh MARS docker rm c1; ssh MARS docker rm c2");
+        assert!(checks[1].detail.contains("ssh NAS docker rm c3"), "{}", checks[1].detail);
+        assert!(reapable_checks(&[]).is_empty());
     }
 
     fn changes(changed: &[&str], restart_needed: &[&str]) -> crate::restart::ConfigChanges {
