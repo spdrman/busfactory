@@ -195,7 +195,7 @@ pub enum Action {
         #[arg(long)]
         reservations: bool,
         /// How many days of finished jobs to read (with --reservations)
-        #[arg(long, value_name = "DAYS", default_value_t = busfactory_devq_core::reservations::DEFAULT_DAYS)]
+        #[arg(long, value_name = "DAYS", requires = "reservations", default_value_t = busfactory_devq_core::reservations::DEFAULT_DAYS)]
         days: u32,
     },
     /// Time each candidate volume for the coordinator's journal and say which one to use

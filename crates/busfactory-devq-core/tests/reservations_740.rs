@@ -10,6 +10,7 @@ fn sample(profile: Option<&str>, command: &str, reserved: u64, anon: Option<u64>
         profile: profile.map(Into::into),
         image: "rust".into(),
         command: command.into(),
+        limit_memory_bytes: reserved,
         reserved_memory_bytes: reserved,
         peak_anon_bytes: anon,
         cpu_millicores: cpu,
@@ -58,11 +59,24 @@ fn too_few_peaks_give_no_suggestion_740() {
 }
 
 #[test]
+fn a_reserve_is_suggested_from_the_tenth_measured_run_like_the_pools_own_740() {
+    let runs = |n: usize| vec![sample(Some("build"), "cargo test", 4096 * MIB, Some(800 * MIB), None); n];
+    assert_eq!(only(summarize(&runs(9))).suggested_reserve_memory_bytes, None);
+    assert_eq!(only(summarize(&runs(10))).suggested_reserve_memory_bytes, Some(1000 * MIB));
+}
+
+#[test]
+fn a_suggestion_the_config_would_refuse_as_above_the_limit_is_not_made_740() {
+    let near = vec![sample(Some("build"), "cargo test", 1024 * MIB, Some(1000 * MIB), None); 20];
+    assert_eq!(only(summarize(&near)).suggested_reserve_memory_bytes, None);
+}
+
+#[test]
 fn jobs_without_a_peak_count_in_n_but_not_in_the_numbers_740() {
     let mut samples = vec![sample(Some("build"), "cargo test", 4096 * MIB, None, None); 5];
-    samples.extend((0..3).map(|_| sample(Some("build"), "cargo test", 4096 * MIB, Some(800 * MIB), Some(500))));
+    samples.extend((0..MIN_SAMPLES).map(|_| sample(Some("build"), "cargo test", 4096 * MIB, Some(800 * MIB), Some(500))));
     let class = only(summarize(&samples));
-    assert_eq!(class.n, 8);
+    assert_eq!(class.n as usize, 5 + MIN_SAMPLES);
     assert_eq!(class.peak_anon_bytes.unwrap().max, 800 * MIB);
     assert_eq!(class.suggested_reserve_memory_bytes, Some(1000 * MIB));
     let none = only(summarize(&samples[..5]));
