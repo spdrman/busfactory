@@ -36,7 +36,7 @@ use busfactory_devq_core::{
     JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
     WorkerInfo,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::{watch, Notify};
 
 use sha2::Digest;
@@ -44,6 +44,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::removal;
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -53,8 +54,10 @@ mod budget;
 mod cache;
 mod cleaning;
 mod gc;
+mod headroom;
 mod pool;
 mod pool_watch;
+mod reap;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -101,6 +104,8 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    mem_available: Mutex<HashMap<String, (u64, u64)>>,
+    backoff: Mutex<busfactory_devq_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
     io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
@@ -114,9 +119,10 @@ pub struct Coordinator {
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
+    reaping: Mutex<reap::Reaping>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
-    removal_failures: AtomicU64,
+    unremoved: Mutex<HashMap<String, u64>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -385,6 +391,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let backoff = Self::restored_backoff(&db, clock.now_ms())?;
         for (job, number, nodes) in store::doubtful_removals(&db)? {
             backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
         }
@@ -431,6 +438,8 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            mem_available: Mutex::default(),
+            backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
             io_watch: Mutex::default(),
             readers,
@@ -440,8 +449,9 @@ impl Coordinator {
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
+            reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
-            removal_failures: AtomicU64::new(0),
+            unremoved: Mutex::new(HashMap::new()),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
@@ -616,7 +626,7 @@ impl Coordinator {
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
     }
 
     async fn upkeep_loop(&self) {
@@ -869,6 +879,9 @@ impl Coordinator {
         }
         if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
             store::settle_cache_key(db, &id, next, oomed)?;
+            if next.is_terminal() {
+                self.back_off_after(db, &id, oomed)?;
+            }
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -1106,8 +1119,8 @@ impl Coordinator {
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
             let mut stored = job.request.clone();
-            if request.reserve_memory_bytes.is_none() {
-                stored.reserve_memory_bytes = None;
+            if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
             if stored != *request {
                 return Err(DevqError::new(
@@ -1128,7 +1141,9 @@ impl Coordinator {
             });
         }
         let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
-        let derived = self.derived_reserve(request, &peaks);
+        let derived = self
+            .derived_reserve(request, &peaks)
+            .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
@@ -1315,10 +1330,12 @@ impl Coordinator {
     }
 
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
-        let overcommit = self.config().pool.max_memory_overcommit;
+        let config = self.config();
+        let overcommit = config.pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
-            || request.profile.is_none()
             || overcommit <= 1.0
+            || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
+            || self.class_held(request)
             || peaks.len() < DERIVE_AFTER
         {
             return None;
@@ -1879,7 +1896,10 @@ impl Coordinator {
             PoolStatus::default()
         });
         status.observed_at_ms = now;
-        status.stuck_removals = self.removal_failures.load(Ordering::Relaxed);
+        status.stuck_removals = lock(&self.unremoved)
+            .values()
+            .filter(|since| removal::is_stuck(**since, now))
+            .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         status.workers = reply.workers.iter().map(pool::worker_use).collect();
         status
@@ -2101,6 +2121,7 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
+            reapable: lock(&self.reaping).found(),
             limits: {
                 let config = self.config();
                 let pool = &config.pool;
@@ -2277,6 +2298,7 @@ impl Coordinator {
         let waiting = std::time::Instant::now();
         let _one = self.tick.lock().await;
         timings.push((Phase::Lock, elapsed_ms(waiting)));
+        self.backend.take_slowest_call();
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
         let asked = std::time::Instant::now();
@@ -2330,10 +2352,16 @@ impl Coordinator {
             {
                 Ok(()) if stops.len() > decided => {}
                 Ok(()) => self.settled(&key),
-                Err(e) if self.news(&key, &e.message) => {
-                    tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                Err(e) => {
+                    let pending = self.removal_pending(&name);
+                    if self.news(&key, &format!("{pending} {}", e.message)) {
+                        if pending {
+                            tracing::debug!(job = %record.job.id, error = %e, "the job's service is still being removed");
+                        } else {
+                            tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                        }
+                    }
                 }
-                Err(_) => {}
             }
         }
         if let Err(e) = self.carry_out(stops).await {
@@ -2424,7 +2452,6 @@ impl Coordinator {
             match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
-                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
                     if self.news(&name, &e.message) {
                         tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
                     }
@@ -2680,8 +2707,13 @@ impl Coordinator {
                     lock(&self.observed).reasons.push((attempt, e.message.clone()));
                 }
             }
-            if self.news(&key, &e.message) {
-                tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+            let pending = self.removal_pending(&stop.name);
+            if self.news(&key, &format!("{pending} {}", e.message)) {
+                if pending {
+                    tracing::debug!(job = %stop.job.id, error = %e, "the job's service is still being removed");
+                } else {
+                    tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                }
             }
         }
         Ok(())
@@ -2816,9 +2848,11 @@ impl Coordinator {
         match self.backend.remove(name).await {
             Ok(()) => {
                 lock(&self.holding).remove(name);
+                lock(&self.unremoved).remove(name);
                 Ok(())
             }
             Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
                     .get(name)
@@ -2833,8 +2867,45 @@ impl Coordinator {
                 );
                 Err(e)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e.kind == BackendErrorKind::NotOwned {
+                    lock(&self.unremoved).remove(name);
+                } else {
+                    lock(&self.unremoved).entry(name.to_string()).or_insert(now);
+                }
+                Err(e)
+            }
         }
+    }
+
+    fn removal_stuck(&self, name: &str) -> bool {
+        let now = self.clock.now_ms();
+        lock(&self.unremoved)
+            .get(name)
+            .is_some_and(|since| removal::is_stuck(*since, now))
+    }
+
+    fn removal_pending(&self, name: &str) -> bool {
+        let failing = lock(&self.unremoved).contains_key(name);
+        failing && !self.removal_stuck(name)
+    }
+
+    fn stamp_leftover(
+        &self,
+        job: JobId,
+        attempt: &str,
+        name: &str,
+        worker: &str,
+    ) -> Result<(), DevqError> {
+        let worker = lock(&self.seen_workers)
+            .iter()
+            .find(|w| w.id == worker)
+            .map_or_else(|| worker.to_string(), |w| w.hostname.clone());
+        let reason = format!("{} {worker} for a leftover container of {name}", removal::STAMP);
+        if store::note_leftover(&lock(&self.db), attempt, &reason)? {
+            self.touch(job);
+        }
+        Ok(())
     }
 
     fn settle_cancel(
@@ -3258,15 +3329,9 @@ impl Coordinator {
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
         if let Err(e) = self.remove(name).await {
             if let Some(worker) = &worker {
-                let worker = lock(&self.seen_workers)
-                    .iter()
-                    .find(|w| &w.id == worker)
-                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
-                let reason = format!(
-                    "the container did not stop; check worker {worker} for a leftover container of {name}"
-                );
-                store::note_leftover(&lock(&self.db), &id, &reason)?;
-                self.touch(job.id);
+                if self.removal_stuck(name) {
+                    self.stamp_leftover(job.id, &id, name, worker)?;
+                }
             }
             return Err(backend_error(e));
         }
@@ -3287,6 +3352,18 @@ impl Coordinator {
     /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
     async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DevqError> {
+        let unlisted: Vec<String> = lock(&self.unremoved)
+            .keys()
+            .filter(|name| !owned.iter().any(|seen| seen.name == **name))
+            .cloned()
+            .collect();
+        for name in unlisted {
+            let behind = self.attempt_behind(&name)?;
+            if behind.as_ref().is_none_or(|(_, state, _)| state.is_terminal()) {
+                self.tidy(&name, behind.map(|(job, _, attempt)| (job, attempt)))
+                    .await?;
+            }
+        }
         for seen in owned {
             let (Some(job), Some(attempt)) =
                 (seen.labels.get(LABEL_JOB), seen.labels.get(LABEL_ATTEMPT))
@@ -3304,13 +3381,59 @@ impl Coordinator {
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                match self.remove(&seen.name).await {
-                    Ok(()) => self.settled(&seen.name),
-                    Err(e) => {
-                        self.removal_failures.fetch_add(1, Ordering::Relaxed);
-                        if self.news(&seen.name, &e.message) {
-                            tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
-                        }
+                self.tidy(&seen.name, Some((job, attempt.clone()))).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_behind(&self, service: &str) -> Result<Option<(JobId, JobState, String)>, DevqError> {
+        let prefix = format!("devq-{}-", self.config().pool.name);
+        let Some((job, number)) = service
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.rsplit_once("-a"))
+            .and_then(|(job, number)| Some((job.parse::<JobId>().ok()?, number.parse::<u32>().ok()?)))
+        else {
+            return Ok(None);
+        };
+        let found: Option<(String, String)> = self
+            .readers
+            .get()?
+            .query_row(
+                "SELECT state, id FROM attempts WHERE job_id = ?1 AND number = ?2",
+                params![job.to_string(), number],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some((state, attempt)) = found else {
+            return Ok(None);
+        };
+        Ok(Some((job, state.parse()?, attempt)))
+    }
+
+    async fn tidy(&self, name: &str, attempt: Option<(JobId, String)>) -> Result<(), DevqError> {
+        match self.remove(name).await {
+            Ok(()) => {
+                self.settled(name);
+                if let Some((job, attempt)) = attempt {
+                    if store::clear_leftover(&lock(&self.db), &attempt)? {
+                        self.touch(job);
+                    }
+                }
+            }
+            Err(e) => {
+                let pending = self.removal_pending(name);
+                if let Some((job, attempt)) = attempt.filter(|_| self.removal_stuck(name)) {
+                    if let Some(worker) = attempt.parse().ok().and_then(|id| self.worker_of(id)) {
+                        self.stamp_leftover(job, &attempt, name, &worker)?;
+                    }
+                }
+                if self.news(name, &format!("{pending} {}", e.message)) {
+                    if pending {
+                        tracing::debug!(service = %name, error = %e, "a finished service is still being removed");
+                    } else {
+                        tracing::warn!(service = %name, error = %e, "could not remove a finished service");
                     }
                 }
             }
@@ -3339,8 +3462,11 @@ impl Coordinator {
             disk_group: Option<String>,
             awaiting_reading: bool,
             jobs: u32,
+            mem_available: Option<u64>,
+            gaps: u64,
         }
         const DISK_SETTLE_MS: u64 = 10_000;
+        const HEADROOM_HOLD_MS: u64 = 600_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
             nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
             memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
@@ -3378,6 +3504,7 @@ impl Coordinator {
                 })
             })
         });
+        self.release_backed_off(&mut queued)?;
         if queued.is_empty() {
             return Ok(());
         }
@@ -3443,6 +3570,8 @@ impl Coordinator {
                     });
                 Node {
                     jobs: here.len() as u32,
+                    mem_available: self.memory_available(&w.id),
+                    gaps: here.iter().map(|job| busfactory_devq_core::headroom::gap(&job.request)).sum(),
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3493,7 +3622,8 @@ impl Coordinator {
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
-        for Record { job, .. } in queued {
+        let mut made_whole: Vec<JobId> = Vec::new();
+        for Record { mut job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
                     "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
@@ -3559,6 +3689,16 @@ impl Coordinator {
                     _ => None,
                 }
             };
+            let gap = busfactory_devq_core::headroom::gap(&job.request);
+            let whole = job.request.resources;
+            let held_too_long =
+                gap > 0 && now.saturating_sub(job.created_at_ms) >= HEADROOM_HOLD_MS;
+            let overcommit_wait = |n: &Node, gap: u64| -> Option<String> {
+                if gap == 0 {
+                    return None;
+                }
+                busfactory_devq_core::headroom::wait(&n.name, self.node_backoff_until(&n.id), n.mem_available, n.gaps, gap)
+            };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
                     store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
@@ -3566,7 +3706,7 @@ impl Coordinator {
                 None => None,
             }
             .filter(|holder| avoid.as_deref() != Some(holder.as_str()));
-            let chosen = nodes
+            let pick = |want: ResourceRequest, gap: u64| nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && n.platform == platform)
@@ -3575,6 +3715,7 @@ impl Coordinator {
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| disk_wait(n).is_none())
                 .filter(|(_, n)| unreported_wait(n).is_none())
+                .filter(|(_, n)| overcommit_wait(n, gap).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3590,6 +3731,13 @@ impl Coordinator {
                     )
                 })
                 .map(|(i, _)| i);
+            let overcommitted = pick(want, gap);
+            let at_full_limit = overcommitted.is_none() && held_too_long;
+            let chosen = if at_full_limit {
+                pick(whole, 0)
+            } else {
+                overcommitted
+            };
             let holder_waited_for = holder.as_ref().filter(|holder| {
                 let young = now.saturating_sub(job.created_at_ms)
                     < self.config().cache.affinity_wait_seconds * 1000;
@@ -3613,6 +3761,11 @@ impl Coordinator {
                             {
                                 return None;
                             }
+                            let want = if held_too_long && whole.fits(&n.total) {
+                                whole
+                            } else {
+                                want
+                            };
                             let mut held = n.held.clone();
                             held.sort_by_key(|(_, end)| *end);
                             let mut free = n.free;
@@ -3639,6 +3792,9 @@ impl Coordinator {
                         reason.push_str(&format!("; {wait}"));
                     }
                     if let Some(wait) = unreported_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
+                    if let Some(wait) = overcommit_wait(n, gap) {
                         reason.push_str(&format!("; {wait}"));
                     }
                     let missing: Vec<&str> = requires
@@ -3693,11 +3849,18 @@ impl Coordinator {
                 }
                 continue;
             };
+            let (want, gap) = if at_full_limit { (whole, 0) } else { (want, gap) };
+            if at_full_limit {
+                tracing::info!(job = %job.id, "held for memory headroom too long, placed at its full limit");
+                job.request.reserve_memory_bytes = None;
+                made_whole.push(job.id);
+            }
             let node = &mut nodes[i];
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
             node.jobs += 1;
+            node.gaps = node.gaps.saturating_add(gap);
             if heavy {
                 *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
                 node.awaiting_reading = node.load.is_some();
@@ -3715,7 +3878,7 @@ impl Coordinator {
             }
             places.push((job, node.id.clone()));
         }
-        let moved = self.journal_dispatch(&waits, &places)?;
+        let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
         let mut failed = None;
         let mut prepared = Vec::new();
         for ((job, node), moved) in places.iter().zip(moved) {
@@ -3752,6 +3915,7 @@ impl Coordinator {
         &self,
         waits: &[(AttemptId, String)],
         places: &[(JobStatus, String)],
+        made_whole: &[JobId],
     ) -> Result<Vec<bool>, DevqError> {
         if waits.is_empty() && places.is_empty() {
             return Ok(Vec::new());
@@ -3768,6 +3932,9 @@ impl Coordinator {
         }
         let mut moved = Vec::with_capacity(places.len());
         for (job, node) in places {
+            if made_whole.contains(&job.id) {
+                store::set_request(&tx, job.id, &job.request)?;
+            }
             let change = Change {
                 worker: Some(node),
                 ..Change::default()
@@ -4089,16 +4256,19 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
-    let marker = "io pressure ";
-    let mut steady = String::new();
-    let mut tail = rest;
-    while let Some(at) = tail.find(marker) {
-        let (head, after) = tail.split_at(at + marker.len());
-        steady.push_str(head);
-        tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
-    }
-    steady.push_str(tail);
-    steady
+    ["io pressure ", "memory headroom: "]
+        .into_iter()
+        .fold(rest.to_string(), |text, marker| {
+            let mut steady = String::new();
+            let mut tail = text.as_str();
+            while let Some(at) = tail.find(marker) {
+                let (head, after) = tail.split_at(at + marker.len());
+                steady.push_str(head);
+                tail = after.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            }
+            steady.push_str(tail);
+            steady
+        })
 }
 
 fn with_position(reason: &str, position: u32) -> String {

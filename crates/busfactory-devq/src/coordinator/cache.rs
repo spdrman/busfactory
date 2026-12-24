@@ -58,7 +58,7 @@ impl Coordinator {
         (u64::from(config.cache.idle_days) * DAY_MS, max)
     }
 
-    fn engine_for(&self, hostname: &str) -> Option<Arc<dyn NodeDocker>> {
+    pub(super) fn engine_for(&self, hostname: &str) -> Option<Arc<dyn NodeDocker>> {
         if let Some(engine) = lock(&self.janitor)
             .as_ref()
             .and_then(|janitor| janitor.nodes.get(hostname).cloned())
@@ -73,7 +73,7 @@ impl Coordinator {
             .remove(hostname)
     }
 
-    fn engine_hostnames(&self) -> Vec<String> {
+    pub(super) fn engine_hostnames(&self) -> Vec<String> {
         let mut names: Vec<String> = self.config().pool.node_engines.keys().cloned().collect();
         if let Some(janitor) = lock(&self.janitor).as_ref() {
             names.extend(janitor.nodes.keys().cloned());

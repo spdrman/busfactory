@@ -316,6 +316,9 @@ impl Api {
     async fn take_load(&self, node: &str, request: Request<Incoming>) -> Result<Reply, DevqError> {
         let report: LoadReport = read_json(request.into_body(), MAX_JSON_BYTES).await?;
         self.coordinator.report_load(node, report.load);
+        if let Some(bytes) = report.mem_available_bytes {
+            self.coordinator.report_memory_available(node, bytes);
+        }
         if let Some(probe) = report.gpu {
             self.coordinator.report_gpu(node, probe);
         }

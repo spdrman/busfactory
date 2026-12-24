@@ -56,9 +56,17 @@ pub fn cpu(cpuinfo: &str) -> CpuInfo {
 }
 
 pub fn memory_bytes(meminfo: &str) -> Option<u64> {
+    meminfo_bytes(meminfo, "MemTotal")
+}
+
+pub fn memory_available_bytes(meminfo: &str) -> Option<u64> {
+    meminfo_bytes(meminfo, "MemAvailable")
+}
+
+fn meminfo_bytes(meminfo: &str, name: &str) -> Option<u64> {
     let kib: u64 = meminfo
         .lines()
-        .find_map(|l| field(l, "MemTotal"))?
+        .find_map(|l| field(l, name))?
         .split_whitespace()
         .next()?
         .parse()

@@ -290,6 +290,12 @@ impl FakeBackend {
         self.lock().stuck.retain(|n| n != name);
     }
 
+    pub fn lose_service(&self, name: &str) {
+        let mut state = self.lock();
+        state.stuck.retain(|n| n != name);
+        state.services.remove(name);
+    }
+
     pub fn halt_after_removing(&self, name: &str) {
         self.lock().halting.push(name.to_string());
     }

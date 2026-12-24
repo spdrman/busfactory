@@ -239,7 +239,7 @@ impl HttpClient {
         load: &NodeLoad,
         gpu: Option<GpuProbe>,
     ) -> Result<(), DevqError> {
-        self.send_report(node, &LoadReport { load: *load, gpu, hardware: None, io_top: None }).await.map(drop)
+        self.send_report(node, &LoadReport { load: *load, mem_available_bytes: None, gpu, hardware: None, io_top: None }).await.map(drop)
     }
 
     pub async fn send_report(&self, node: &str, report: &LoadReport) -> Result<bool, DevqError> {

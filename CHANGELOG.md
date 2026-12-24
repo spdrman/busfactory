@@ -5,6 +5,18 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+### Added (devq)
+
+* The slow reconcile pass warning says where the time went (#734): the tick lock, `health` and the snapshot are timed on their own, the slowest Docker call is named, and the host's io pressure is read. `queue --json` carries the same numbers under `slow_pass`.
+* Exited task containers are found on every node in `pool.node_engines` or `cleanup.docker_hosts` (#737). `cleanup.reap` is `report` by default, which only lists them in `workers --json` and `doctor --devq`; `on` removes them, `off` never asks. `cleanup.reap_min_age_minutes` (30) counts from the end of the attempt.
+* The runner reports `peak_anon_bytes`, the memory peak without page cache, and the derived reserve uses it (#738). Jobs without a profile get a derived reserve too, and `--class NAME` tells `bash -c` jobs apart. The runner images have to be rebuilt for it.
+* `pool.derive_reserve` is `suggest` by default, which changes no reservation; a derived reserve needs `apply` and `pool.max_memory_overcommit` above 1 (#739). An overcommitted job, one with a reserve set by hand included, goes only to a node with enough `MemAvailable`, and an OOM kill or a memory stall puts its class back to the full limit for 24 hours and keeps overcommit off the node for an hour. After ten minutes without headroom a job goes out at its full limit. The guard images have to be updated for the memory reading.
+
+### Fixed (devq)
+
+* A finished job is no longer marked "the container did not stop" while Swarm is still removing its service (#736). The note comes after the stop grace (120 s) and goes once the removal is confirmed. The metric `devq_stuck_removals_total` is now the gauge `devq_stuck_removals`, and `status` says `stuck removals now N`.
+* A node that comes back under a new swarm id is no longer listed as gone (#744); the audit log gets a `node_rejoined` entry.
+
 ## [0.4.0] - 2026-12-24
 
 devq grows from a job runner into a work queue for a pool of machines, set up and run from busfactory itself. The minor number moves because of that, and nothing from 0.3.0 has to be migrated. A pool that already runs 0.3.0 only needs the new coordinator binary and the new guard images.

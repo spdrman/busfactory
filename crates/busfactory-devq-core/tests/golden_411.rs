@@ -80,6 +80,7 @@ fn request() -> JobRequest {
         repo: None,
         cache_reset: false,
         reserve_memory_bytes: None,
+        class: None,
     }
 }
 
@@ -108,6 +109,7 @@ fn status() -> JobStatus {
             }),
             cpu_usec: None,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
         },
         request: request(),
         principal: "local".into(),
@@ -269,6 +271,7 @@ fn runner_protocol_and_snapshot() {
             missing_artifacts: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
             cpu_usec: None,
             memory_stall_percent: None,
             refault_bytes: None,

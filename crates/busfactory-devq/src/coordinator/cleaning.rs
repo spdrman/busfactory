@@ -11,7 +11,7 @@ use crate::store;
 
 const SWEEP_EVERY_MS: u64 = 300_000;
 const TRIM_EVERY_MS: u64 = 3_600_000;
-const NODE_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const NODE_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn due(last: &mut Option<u64>, now: u64, every: u64) -> bool {
     if last.is_some_and(|at| now.saturating_sub(at) < every) {

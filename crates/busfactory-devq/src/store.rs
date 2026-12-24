@@ -332,6 +332,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 finished_at_ms: maybe_ms(12)?,
                 outcome,
                 peak_memory_bytes: report.as_ref().and_then(|r| r.peak_memory_bytes),
+                peak_anon_bytes: report.as_ref().and_then(|r| r.peak_anon_bytes),
                 cpu_usec: report.as_ref().and_then(|r| r.cpu_usec),
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
@@ -629,12 +630,25 @@ pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), D
     .map_err(internal)
 }
 
-pub fn note_leftover(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
+pub fn note_leftover(db: &Connection, attempt: &str, reason: &str) -> Result<bool, DevqError> {
     db.execute(
-        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND finished_ms IS NOT NULL",
-        params![attempt, reason],
+        "UPDATE attempts SET reason = CASE WHEN reason IS NULL THEN ?2 ELSE reason || '; ' || ?2 END
+         WHERE id = ?1 AND finished_ms IS NOT NULL AND instr(COALESCE(reason, ''), ?3) = 0",
+        params![attempt, reason, crate::removal::STAMP],
     )
-    .map(drop)
+    .map(|rows| rows > 0)
+    .map_err(internal)
+}
+
+pub fn clear_leftover(db: &Connection, attempt: &str) -> Result<bool, DevqError> {
+    db.execute(
+        "UPDATE attempts SET reason = CASE
+             WHEN instr(reason, '; ' || ?2) > 0 THEN substr(reason, 1, instr(reason, '; ' || ?2) - 1)
+             ELSE NULL END
+         WHERE id = ?1 AND instr(COALESCE(reason, ''), ?2) > 0",
+        params![attempt, crate::removal::STAMP],
+    )
+    .map(|rows| rows > 0)
     .map_err(internal)
 }
 
@@ -1071,7 +1085,21 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
     .transpose()
 }
 
+pub(crate) fn set_request(db: &Connection, job: JobId, request: &JobRequest) -> Result<(), DevqError> {
+    db.execute(
+        "UPDATE jobs SET request = ?2 WHERE id = ?1",
+        params![job.to_string(), serde_json::to_string(request).map_err(internal)?],
+    )
+    .map(drop)
+    .map_err(internal)
+}
+
 const STARVED_PERCENT: u32 = 50;
+
+pub(crate) fn was_starved(report: &FinalReport) -> bool {
+    report.termination == Termination::MemoryStarved
+        || report.memory_stall_percent.unwrap_or(0) >= STARVED_PERCENT
+}
 
 pub fn recent_peaks(
     db: &Connection,
@@ -1079,7 +1107,7 @@ pub fn recent_peaks(
     like: &JobRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
-    let words = |r: &JobRequest| r.argv.iter().take(2).cloned().collect::<Vec<_>>();
+    let like_key = like.similarity_key();
     let mut statement = db
         .prepare(
             "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
@@ -1101,15 +1129,16 @@ pub fn recent_peaks(
         ) else {
             continue;
         };
-        let same = request.profile == like.profile
-            && request.image == like.image
-            && words(&request) == words(like);
-        let stalled = report.memory_stall_percent.unwrap_or(0);
-        let was_starved =
-            report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
-        if same && was_starved {
-            starved.push(stalled);
-        } else if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
+        let same = request.similarity_key() == like_key;
+        if same && was_starved(&report) {
+            starved.push(report.memory_stall_percent.unwrap_or(0));
+        } else if let (true, Some(peak)) = (
+            same,
+            report
+                .peak_anon_bytes
+                .filter(|_| !report.oom_killed)
+                .or(report.peak_memory_bytes),
+        ) {
             peaks.push(peak);
         }
         if peaks.len() + starved.len() == limit {
