@@ -1907,7 +1907,7 @@ impl Coordinator {
     pub fn report_load(&self, node: &str, load: NodeLoad) {
         let now = self.clock.now_ms();
         lock(&self.loads).insert(node.to_string(), (load, now));
-        let change = lock(&self.io_watch).observe(node, now, load.io_pct, &self.config().pool);
+        let change = lock(&self.io_watch).observe(node, now, load.io_pct, LOAD_TTL_MS, &self.config().pool);
         if let Some(detail) = change {
             self.audit("coordinator", "io_plateau", node, detail);
         }
