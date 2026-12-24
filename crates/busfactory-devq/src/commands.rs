@@ -18,6 +18,7 @@ use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_devq_core::io_attribution::IoTop;
 use busfactory_devq_core::worker::{DiskInfo, LoadReport, NodeLoad};
 use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
@@ -743,7 +744,11 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
                 f64::from(l.load1_x100) / 100.0
             )
         });
-        let why = format!("{reason}{note}{measured}{gpus}{tags}");
+        let io = reply
+            .io_top
+            .get(&w.id)
+            .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
+        let why = format!("{reason}{note}{measured}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -798,7 +803,11 @@ pub async fn probe(
 ) -> Result<u8, DevqError> {
     let mut pending = None;
     let mut timed_out_before = false;
+    let mut sample_io = false;
+    let mut io_before = None;
+    let started = std::time::Instant::now();
     let sys_root = proc_root.parent().map_or_else(|| Path::new("/sys").to_path_buf(), |p| p.join("sys"));
+    let cgroup_root = proc_root.parent().map_or_else(|| PathBuf::from("/host"), |p| p.join("host")).join("cgroup");
     let mut hardware = busfactory_devq_core::hardware::read(proc_root, &sys_root);
     let gpu_names = |answer: &Result<String, String>| {
         answer.as_ref().ok().map(|text| {
@@ -835,13 +844,31 @@ pub async fn probe(
                 }
                 None => None,
             };
-            let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware) };
-            return client.send_report(node, &report).await.map(|()| 0);
+            let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware), io_top: None };
+            return client.send_report(node, &report).await.map(|_| 0);
         }
-        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()) };
-        if let Err(e) = client.send_report(node, &report).await {
-            eprintln!("devq probe: {}", plain(&e.message));
-        }
+        let io_top = if sample_io {
+            let after = busfactory_devq_core::io_attribution::read_snapshot(
+                started.elapsed().as_millis() as u64,
+                proc_root,
+                &sys_root,
+                &cgroup_root,
+            );
+            let top = io_before.as_ref().zip(after.as_ref()).and_then(|(b, a)| IoTop::between(b, a));
+            io_before = after;
+            top
+        } else {
+            io_before = None;
+            None
+        };
+        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()), io_top };
+        sample_io = match client.send_report(node, &report).await {
+            Ok(asked) => asked,
+            Err(e) => {
+                eprintln!("devq probe: {}", plain(&e.message));
+                false
+            }
+        };
         let wake = tokio::time::sleep(Duration::from_secs(interval.max(1)));
         tokio::pin!(wake);
         loop {
@@ -857,7 +884,7 @@ pub async fn probe(
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(load)) = (hold, read_load(proc_root)) {
-                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()) };
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
                         if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
                         }
