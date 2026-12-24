@@ -18,7 +18,7 @@ use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
-use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
+use busfactory_devq_core::worker::{DiskInfo, LoadReport, NodeLoad};
 use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
     Arch, ArtifactPattern, Blocker, DevqError, ErrorCode, JobId, JobState, JobStatus, Placement,
@@ -783,6 +783,16 @@ pub async fn probe(
 ) -> Result<u8, DevqError> {
     let mut pending = None;
     let mut timed_out_before = false;
+    let sys_root = proc_root.parent().map_or_else(|| Path::new("/sys").to_path_buf(), |p| p.join("sys"));
+    let mut hardware = busfactory_devq_core::hardware::read(proc_root, &sys_root);
+    let gpu_names = |answer: &Result<String, String>| {
+        answer.as_ref().ok().map(|text| {
+            busfactory_devq_core::hardware::gpu_names(text)
+                .into_iter()
+                .map(|model| busfactory_devq_core::worker::GpuCard { model: Some(model), vram_bytes: None })
+                .collect::<Vec<_>>()
+        })
+    };
     loop {
         let Some(load) = read_load(proc_root) else {
             if once {
@@ -801,12 +811,20 @@ pub async fn probe(
         let expected = cards.map_or(0, |(_, expected)| expected);
         if once {
             let gpu = match pending.take() {
-                Some(query) => Some(GpuProbe::from_query(query.await, expected)),
+                Some(query) => {
+                    let answer = query.await;
+                    if let Some(cards) = gpu_names(&answer) {
+                        hardware.gpus = cards;
+                    }
+                    Some(GpuProbe::from_query(answer, expected))
+                }
                 None => None,
             };
-            return client.report_load(node, &load, gpu).await.map(|()| 0);
+            let report = LoadReport { load, gpu, hardware: Some(hardware) };
+            return client.send_report(node, &report).await.map(|()| 0);
         }
-        if let Err(e) = client.report_load(node, &load, None).await {
+        let report = LoadReport { load, gpu: None, hardware: Some(hardware.clone()) };
+        if let Err(e) = client.send_report(node, &report).await {
             eprintln!("devq probe: {}", plain(&e.message));
         }
         let wake = tokio::time::sleep(Duration::from_secs(interval.max(1)));
@@ -819,9 +837,13 @@ pub async fn probe(
                     let timed_out = answer.as_ref().is_err_and(|e| crate::gpu_probe::is_timeout(e));
                     let hold = timed_out && !timed_out_before;
                     timed_out_before = timed_out;
+                    if let Some(cards) = gpu_names(&answer) {
+                        hardware.gpus = cards;
+                    }
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(load)) = (hold, read_load(proc_root)) {
-                        if let Err(e) = client.report_load(node, &load, Some(gpu)).await {
+                        let report = LoadReport { load, gpu: Some(gpu), hardware: Some(hardware.clone()) };
+                        if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
                         }
                     }

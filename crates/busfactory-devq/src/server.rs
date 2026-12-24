@@ -319,6 +319,9 @@ impl Api {
         if let Some(probe) = report.gpu {
             self.coordinator.report_gpu(node, probe);
         }
+        if let Some(hardware) = report.hardware {
+            self.coordinator.report_hardware(node, hardware);
+        }
         Ok(bytes(Bytes::new()))
     }
 

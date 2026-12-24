@@ -29,7 +29,8 @@ use busfactory_devq_core::report::{
 };
 use busfactory_devq_core::resources::{format_bytes, format_cpu, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{unpack, SnapshotLimits, SnapshotManifest};
-use busfactory_devq_core::worker::{DiskInfo, NodeLoad};
+use busfactory_devq_core::api::PoolLimits;
+use busfactory_devq_core::worker::{DeclaredNode, DiskInfo, Hardware, NodeLoad};
 use busfactory_devq_core::{
     AttemptId, Availability, Blocker, DevqError, ErrorCode, GpuProbe, Gpus, JobId, JobOutcome, JobRequest,
     JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
@@ -100,6 +101,7 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    hardware: Mutex<HashMap<String, Hardware>>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
@@ -428,6 +430,7 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            hardware: Mutex::default(),
             readers,
             janitor: Mutex::default(),
             config_path: Mutex::default(),
@@ -1879,6 +1882,14 @@ impl Coordinator {
         lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
     }
 
+    pub fn report_hardware(&self, node: &str, hardware: Hardware) {
+        const MAX_NODES: usize = 256;
+        let mut known = lock(&self.hardware);
+        if known.len() < MAX_NODES || known.contains_key(node) {
+            known.insert(node.to_string(), hardware.bounded());
+        }
+    }
+
     fn with_loads(&self, mut workers: Vec<WorkerInfo>) -> Vec<WorkerInfo> {
         let now = self.clock.now_ms();
         let held = self.gpus_held().unwrap_or_else(|e| {
@@ -1890,6 +1901,11 @@ impl Coordinator {
         let heavy_used = self.heavy_in_use(&placed, &workers);
         let unreported_max_jobs = self.config().pool.unreported_max_jobs;
         let loads = lock(&self.loads);
+        let hardware = {
+            let mut known = lock(&self.hardware);
+            known.retain(|node, _| workers.iter().any(|w| &w.id == node || &w.hostname == node));
+            known.clone()
+        };
         for worker in &mut workers {
             let fresh = loads
                 .get(&worker.id)
@@ -1914,6 +1930,28 @@ impl Coordinator {
                 .or_else(|| config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
             worker.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
+            worker.hardware = hardware
+                .get(&worker.id)
+                .or_else(|| hardware.get(&worker.hostname))
+                .cloned();
+            let engines = &config.pool.node_engines;
+            worker.declared = Some(DeclaredNode {
+                disk: declared.and_then(|n| n.disk.clone()),
+                disk_slots: match declared.and_then(|n| n.disk_group.as_ref()) {
+                    Some(group) => config.disk_groups.get(group).map(|g| g.disk_slots),
+                    None => declared.and_then(|n| n.disk_slots),
+                },
+                disk_group: declared.and_then(|n| n.disk_group.clone()),
+                work_volume: declared.and_then(|n| n.work_volume.as_ref()).map(|options| {
+                    match (options.get("type").map(String::as_str), options.contains_key("device")) {
+                        (Some("none") | None, true) => "bind mount".to_owned(),
+                        (Some(kind), _) => kind.to_owned(),
+                        (None, false) => options.get("driver").cloned().unwrap_or_else(|| "set".to_owned()),
+                    }
+                }),
+                engine_tunnel: engines.contains_key(&worker.hostname) || engines.contains_key(&worker.id),
+                gpus: declared.map_or(0, |n| n.gpus),
+            });
             let wanted = declared.map_or(0, |n| n.gpus);
             let advertised = worker.gpus.total;
             let total = if wanted == 0 {
@@ -2041,6 +2079,16 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
+            limits: {
+                let config = self.config();
+                let pool = &config.pool;
+                Some(PoolLimits {
+                    max_cpu_pressure: pool.max_cpu_pressure,
+                    max_io_pressure: pool.max_io_pressure,
+                    max_memory_pressure: pool.max_memory_pressure,
+                    unreported_max_jobs: pool.unreported_max_jobs,
+                })
+            },
         }
     }
 

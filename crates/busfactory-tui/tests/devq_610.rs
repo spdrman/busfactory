@@ -93,6 +93,9 @@ fn worker(
         disk: None,
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
+        engine: None,
+        declared: None,
         gpus: Default::default(),
         load: None,
     }
@@ -155,6 +158,7 @@ fn pool(argv: &[&str]) -> Pool {
             pool_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
             sweeps: Vec::new(),
+            limits: None,
         },
         observed_at_ms: T0,
     }

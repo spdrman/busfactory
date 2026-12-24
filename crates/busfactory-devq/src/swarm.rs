@@ -32,7 +32,7 @@ use busfactory_devq_core::backend::{
 use busfactory_devq_core::clock::{Clock, SystemClock};
 use busfactory_devq_core::config::Role;
 use busfactory_devq_core::report::{LogChunk, LogStream};
-use busfactory_devq_core::worker::{availability_reason, disk_from_labels};
+use busfactory_devq_core::worker::{availability_reason, disk_from_labels, EngineInfo};
 use busfactory_devq_core::{Arch, Availability, Gpus, Platform, ResourceRequest, WorkerInfo};
 use futures_util::StreamExt;
 use tokio::sync::OnceCell;
@@ -791,12 +791,30 @@ impl SwarmBackend {
                 };
                 let linux =
                     description.platform.as_ref().and_then(|p| p.os.as_deref()) == Some("linux");
-                let engine_ok = description
-                    .engine
-                    .and_then(|e| e.engine_version)
+                let engine_version = description.engine.as_ref().and_then(|e| e.engine_version.clone());
+                let engine_ok = engine_version
+                    .as_deref()
                     .and_then(|v| v.split('.').next()?.parse::<u32>().ok())
                     .is_some_and(|major| major >= MIN_ENGINE_MAJOR);
-                let availability = match node.status.and_then(|s| s.state) {
+                let status = node.status.unwrap_or_default();
+                let said = |text: String| Some(text).filter(|t| !t.is_empty());
+                let engine = EngineInfo {
+                    version: engine_version,
+                    os: description.platform.as_ref().and_then(|p| p.os.clone()),
+                    arch: description.platform.as_ref().and_then(|p| p.architecture.clone()),
+                    role: spec.role.as_ref().map(ToString::to_string).and_then(said),
+                    state: status.state.as_ref().map(ToString::to_string).and_then(said),
+                    availability: spec.availability.as_ref().map(ToString::to_string).and_then(said),
+                    addr: status.addr.clone().and_then(said),
+                    manager: node.manager_status.as_ref().and_then(|m| {
+                        if m.leader == Some(true) {
+                            Some("leader".to_owned())
+                        } else {
+                            m.reachability.as_ref().map(ToString::to_string).and_then(said)
+                        }
+                    }),
+                };
+                let availability = match status.state {
                     Some(NodeState::READY) => match spec.availability {
                         Some(NodeSpecAvailabilityEnum::ACTIVE) => Availability::Ready,
                         Some(NodeSpecAvailabilityEnum::DRAIN | NodeSpecAvailabilityEnum::PAUSE) => {
@@ -888,6 +906,9 @@ impl SwarmBackend {
                     disk: disk_from_labels(&labels),
                     labels: Vec::new(),
                     exclusive: Vec::new(),
+                    hardware: None,
+                    engine: Some(engine),
+                    declared: None,
                     gpus: Gpus {
                         total: u32::try_from(advertised).unwrap_or(0),
                         ..Gpus::default()

@@ -291,6 +291,17 @@ pub struct WorkersResponse {
     pub degraded: Vec<crate::pool_watch::Degraded>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<LastSweep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<PoolLimits>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PoolLimits {
+    pub max_cpu_pressure: u32,
+    pub max_io_pressure: u32,
+    pub max_memory_pressure: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreported_max_jobs: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
