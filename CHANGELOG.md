@@ -14,6 +14,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 * When io pressure on a node stays high, the pool names who is doing it (#735). The guard samples cgroup `io.stat` and the disk counters only during such a plateau, `workers` shows the three busiest users, and the audit log gets one `io_plateau` pair per plateau. The guard needs the host's cgroup tree mounted read-only for the names; without it only the disk rates come through and `doctor --devq` prints the command.
 * `busfactory --devq tune --reservations` compares what jobs reserve with what they used and suggests a `reserve_memory` per profile (#740), after at least 10 measured runs and by the same peaks the derived reserve uses. Operators see the whole pool, everybody else their own jobs.
 * `busfactory --devq node role NAME worker --for 45m` is a lease (#743): when the time is up the coordinator puts the role, the standing and the node label back by itself, after a restart too.
+* `--platform any` is one job that carries both images (#742), and the coordinator picks the arch when it places it. `pool.arch_share` steers how many of them go to an arch. Update the coordinator first and then every client: an older one cannot read a job like that.
 
 ### Fixed (devq)
 
