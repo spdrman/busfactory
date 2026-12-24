@@ -43,6 +43,7 @@ struct State {
     cache: Option<crate::api::CacheStatus>,
     dropped: Vec<crate::api::CacheDrop>,
     down: bool,
+    refused: BTreeMap<&'static str, ErrorCode>,
 }
 
 struct Job {
@@ -102,6 +103,18 @@ impl FakeClient {
         let mut state = self.lock();
         let j = state.jobs.get_mut(&job).ok_or_else(|| not_found(job))?;
         Ok(f(j, now))
+    }
+
+    fn answer(&self, call: &'static str) -> Result<MutexGuard<'_, State>, DevqError> {
+        let state = self.up()?;
+        match state.refused.get(call) {
+            Some(code) => Err(DevqError::new(*code, format!("{call} did not answer"))),
+            None => Ok(state),
+        }
+    }
+
+    pub fn refuse(&self, call: &'static str, code: ErrorCode) {
+        self.lock().refused.insert(call, code);
     }
 
     pub fn set_cache(&self, status: crate::api::CacheStatus) {
@@ -308,7 +321,7 @@ impl DevqClient for FakeClient {
     }
 
     async fn list(&self, query: &ListQuery) -> Result<ListPage, DevqError> {
-        let state = self.up()?;
+        let state = self.answer("list")?;
         let limit = query
             .limit
             .unwrap_or(DEFAULT_LIST_LIMIT)
@@ -454,7 +467,7 @@ impl DevqClient for FakeClient {
 
     async fn workers(&self) -> Result<WorkersResponse, DevqError> {
         Ok(WorkersResponse {
-            workers: self.up()?.workers.clone(),
+            workers: self.answer("workers")?.workers.clone(),
             observed_at_ms: self.clock.now_ms(),
             backend_healthy: true,
             backend_error: None,
@@ -463,14 +476,16 @@ impl DevqClient for FakeClient {
     }
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
+        drop(self.answer("status")?);
         Ok(PoolStatus {
             observed_at_ms: self.clock.now_ms(),
+            report_fields: crate::api::REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
             ..PoolStatus::default()
         })
     }
 
     async fn cache_status(&self) -> Result<crate::api::CacheStatus, DevqError> {
-        Ok(self.up()?.cache.clone().unwrap_or(crate::api::CacheStatus {
+        Ok(self.answer("cache")?.cache.clone().unwrap_or(crate::api::CacheStatus {
             keys: Vec::new(),
             leftovers: Vec::new(),
             over_budget: Vec::new(),
@@ -493,7 +508,7 @@ impl DevqClient for FakeClient {
     }
 
     async fn queue(&self) -> Result<QueueResponse, DevqError> {
-        let state = self.up()?;
+        let state = self.answer("queue")?;
         let queued: Vec<JobStatus> = state
             .jobs
             .values()
