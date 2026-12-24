@@ -91,6 +91,7 @@ async fn another_command_does_not_share_the_hint() {
 #[tokio::test]
 async fn a_reserve_below_the_limit_lets_more_jobs_share_a_node() {
     let rig = rig_with(|config, _| config.pool.max_memory_overcommit = 8.0).await;
+    rig.coordinator.report_memory_available("w1", 64 * GIB);
     let jobs: Vec<JobId> = ["a", "b", "c", "d"]
         .iter()
         .map(|k| {
@@ -154,7 +155,11 @@ async fn a_reserve_above_the_limit_is_refused_on_submit() {
 
 #[tokio::test]
 async fn enough_samples_make_the_reservation_the_p95_plus_a_margin() {
-    let rig = rig_with(|config, _| config.pool.max_memory_overcommit = 4.0).await;
+    let rig = rig_with(|config, _| {
+        config.pool.max_memory_overcommit = 4.0;
+        config.pool.derive_reserve = busfactory_devq_core::config::DeriveReserve::Apply;
+    })
+    .await;
     for i in 0..10 {
         finished(&rig, request(&format!("s{i}"), &[]), 400 * MIB, 1).await;
     }

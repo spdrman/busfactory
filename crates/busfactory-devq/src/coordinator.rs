@@ -387,6 +387,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let backoff = Self::restored_backoff(&db, clock.now_ms())?;
         for (job, number, nodes) in store::doubtful_removals(&db)? {
             backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
         }
@@ -434,7 +435,7 @@ impl Coordinator {
             pulls: Mutex::default(),
             loads: Mutex::default(),
             mem_available: Mutex::default(),
-            backoff: Mutex::default(),
+            backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
             readers,
             janitor: Mutex::default(),
@@ -870,6 +871,9 @@ impl Coordinator {
         }
         if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
             store::settle_cache_key(db, &id, next, oomed)?;
+            if next.is_terminal() {
+                self.back_off_after(db, &id, oomed)?;
+            }
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -1107,8 +1111,8 @@ impl Coordinator {
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
             let mut stored = job.request.clone();
-            if request.reserve_memory_bytes.is_none() {
-                stored.reserve_memory_bytes = None;
+            if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
             if stored != *request {
                 return Err(DevqError::new(
@@ -1129,7 +1133,9 @@ impl Coordinator {
             });
         }
         let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
-        let derived = self.derived_reserve(request, &peaks);
+        let derived = self
+            .derived_reserve(request, &peaks)
+            .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
@@ -1313,10 +1319,13 @@ impl Coordinator {
     }
 
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
-        let overcommit = self.config().pool.max_memory_overcommit;
+        let config = self.config();
+        let overcommit = config.pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
             || request.profile.is_none()
             || overcommit <= 1.0
+            || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
+            || self.class_held(request)
             || peaks.len() < DERIVE_AFTER
         {
             return None;
@@ -3281,6 +3290,8 @@ impl Coordinator {
             disk_group: Option<String>,
             awaiting_reading: bool,
             jobs: u32,
+            mem_available: Option<u64>,
+            gaps: u64,
         }
         const DISK_SETTLE_MS: u64 = 10_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
@@ -3320,6 +3331,7 @@ impl Coordinator {
                 })
             })
         });
+        self.release_backed_off(&mut queued)?;
         if queued.is_empty() {
             return Ok(());
         }
@@ -3385,6 +3397,8 @@ impl Coordinator {
                     });
                 Node {
                     jobs: here.len() as u32,
+                    mem_available: self.memory_available(&w.id),
+                    gaps: here.iter().map(|job| busfactory_devq_core::headroom::gap(&job.request)).sum(),
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3501,6 +3515,13 @@ impl Coordinator {
                     _ => None,
                 }
             };
+            let gap = busfactory_devq_core::headroom::gap(&job.request);
+            let overcommit_wait = |n: &Node| -> Option<String> {
+                if gap == 0 {
+                    return None;
+                }
+                busfactory_devq_core::headroom::wait(&n.name, self.node_backoff_left(&n.id), n.mem_available, n.gaps, gap)
+            };
             let holder = match key_of(&job) {
                 Some((principal, arch, key)) => {
                     store::cache_holder(&*self.readers.get()?, &principal, arch, &key)?
@@ -3517,6 +3538,7 @@ impl Coordinator {
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| disk_wait(n).is_none())
                 .filter(|(_, n)| unreported_wait(n).is_none())
+                .filter(|(_, n)| overcommit_wait(n).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3583,6 +3605,9 @@ impl Coordinator {
                     if let Some(wait) = unreported_wait(n) {
                         reason.push_str(&format!("; {wait}"));
                     }
+                    if let Some(wait) = overcommit_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
                     let missing: Vec<&str> = requires
                         .iter()
                         .filter(|r| !n.labels.contains(r))
@@ -3640,6 +3665,7 @@ impl Coordinator {
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
             node.jobs += 1;
+            node.gaps = node.gaps.saturating_add(gap);
             if heavy {
                 *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
                 node.awaiting_reading = node.load.is_some();

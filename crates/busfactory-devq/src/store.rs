@@ -1073,6 +1073,11 @@ pub fn report(db: &Connection, attempt: &str) -> Result<Option<FinalReport>, Dev
 
 const STARVED_PERCENT: u32 = 50;
 
+pub(crate) fn was_starved(report: &FinalReport) -> bool {
+    report.termination == Termination::MemoryStarved
+        || report.memory_stall_percent.unwrap_or(0) >= STARVED_PERCENT
+}
+
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
@@ -1104,11 +1109,8 @@ pub fn recent_peaks(
         let same = request.profile == like.profile
             && request.image == like.image
             && words(&request) == words(like);
-        let stalled = report.memory_stall_percent.unwrap_or(0);
-        let was_starved =
-            report.termination == Termination::MemoryStarved || stalled >= STARVED_PERCENT;
-        if same && was_starved {
-            starved.push(stalled);
+        if same && was_starved(&report) {
+            starved.push(report.memory_stall_percent.unwrap_or(0));
         } else if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
             peaks.push(peak);
         }

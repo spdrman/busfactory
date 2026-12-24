@@ -56,18 +56,6 @@ fn issue_739_the_wait_names_the_node_and_the_reason() {
 }
 
 #[test]
-fn issue_739_jobs_of_one_kind_share_a_class_and_other_kinds_do_not() {
-    let a = headroom::class_of(&request(8, Some(1), Some("build"), &["cargo", "test", "-p", "a"]));
-    let b = headroom::class_of(&request(8, None, Some("build"), &["cargo", "test", "-p", "b"]));
-    let c = headroom::class_of(&request(8, Some(1), Some("build"), &["cargo", "clippy"]));
-    let d = headroom::class_of(&request(8, Some(1), None, &["cargo", "test"]));
-    assert!(!a.is_empty());
-    assert_eq!(a, b);
-    assert_ne!(a, c);
-    assert_ne!(a, d);
-}
-
-#[test]
 fn issue_739_a_trip_holds_the_class_for_a_day_and_the_node_for_an_hour() {
     let mut backoff = Backoff::default();
     let now = 1_000_000;

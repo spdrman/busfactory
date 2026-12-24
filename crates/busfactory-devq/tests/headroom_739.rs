@@ -13,7 +13,8 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 
 fn big(key: &str, command: &str, reserve_gib: Option<u64>) -> JobRequest {
     let mut wanted = request(key, &[]);
-    wanted.argv = vec!["cargo".into(), command.into()];
+    wanted.argv = vec!["cargo".into(), "test".into()];
+    wanted.class = Some(command.into());
     wanted.resources.nano_cpus = 2_000_000_000;
     wanted.resources.memory_bytes = 8 * GIB;
     wanted.reserve_memory_bytes = reserve_gib.map(|g| g * GIB);
