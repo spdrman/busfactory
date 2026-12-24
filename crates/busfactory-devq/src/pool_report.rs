@@ -253,7 +253,10 @@ fn idle_flags(now: u64, nodes: &[NodeReport], workers: &[WorkerInfo], jobs: &[Jo
         }
         if other > 0 {
             reasons.push(IdleReason::OtherArchBackedUp);
-            let none_here = if own == 0 { format!("; no {} job exists", idle.arch) } else { String::new() };
+            let exists = jobs
+                .iter()
+                .any(|j| j.state == JobState::Queued && j.request.arches().contains(&worker.platform.arch));
+            let none_here = if exists { String::new() } else { format!("; no {} job exists", idle.arch) };
             parts.push(format!("{other} job(s) of another arch are queued{none_here}"));
         }
         if reasons.is_empty() {
