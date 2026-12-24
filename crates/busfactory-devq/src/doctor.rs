@@ -136,8 +136,15 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
-    busfactory_devq_core::pool_watch::silent_nodes(workers)
+fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo]) -> Vec<Check> {
+    let with_loads: Vec<WorkerInfo> = workers
+        .iter()
+        .map(|w| WorkerInfo {
+            load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
+            ..w.clone()
+        })
+        .collect();
+    busfactory_devq_core::pool_watch::silent_nodes(&with_loads)
         .into_iter()
         .map(|why| check("load report", Verdict::Fail, why))
         .collect()
@@ -764,7 +771,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(cache_node_checks(config));
     checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
-    checks.extend(load_report_checks(&every_worker));
+    checks.extend(load_report_checks(&every_worker, &reported));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
