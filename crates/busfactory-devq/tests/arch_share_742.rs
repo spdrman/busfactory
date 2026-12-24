@@ -2,11 +2,13 @@ use std::sync::Arc;
 
 use busfactory_devq::auth::Principal;
 use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::api::ListQuery;
+use busfactory_devq_core::backend::service_name;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::{DevqConfig, Image, JobSpec};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::{
-    Arch, Availability, JobId, JobState, Platform, ResourceRequest, WorkerInfo,
+    Arch, Availability, JobId, JobRequest, JobState, Platform, ResourceRequest, WorkerInfo,
 };
 use serde_json::Value;
 
@@ -54,19 +56,32 @@ fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
 }
 
 struct Pool {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    backend: Arc<FakeBackend>,
     config: DevqConfig,
     coordinator: Arc<Coordinator>,
 }
 
-fn pool(amd: ResourceRequest, arm: ResourceRequest, share: Option<f64>) -> Pool {
+fn pool(amd: Option<ResourceRequest>, arm: Option<ResourceRequest>, share: Option<f64>) -> Pool {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(1_000_000));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker_info(worker("amd", Arch::Amd64, amd));
-    backend.add_worker_info(worker("arm", Arch::Arm64, arm));
-    let mut config = DevqConfig::default();
+    if let Some(total) = amd {
+        backend.add_worker_info(worker("amd", Arch::Amd64, total));
+    }
+    if let Some(total) = arm {
+        backend.add_worker_info(worker("arm", Arch::Arm64, total));
+    }
+    let share = share.map_or(String::new(), |s| {
+        format!("arch_share = {{ arm64 = {s} }}\n")
+    });
+    let mut config = DevqConfig::parse(&format!(
+        "[pool]\nnode_engines = {{ amd = \"tcp://127.0.0.1:1\", arm = \"tcp://127.0.0.1:1\" }}\n{share}"
+    ))
+    .unwrap();
     config.server.state_dir = dir.path().join("state");
+    config.server.worker_url = Some("https://coordinator.local:8787".into());
     for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
         config.images.insert(
             alias.into(),
@@ -77,33 +92,54 @@ fn pool(amd: ResourceRequest, arm: ResourceRequest, share: Option<f64>) -> Pool 
             },
         );
     }
-    if let Some(share) = share {
-        config.pool.arch_share.insert(Arch::Arm64, share);
-    }
-    let coordinator = Coordinator::open(config.clone(), None, backend, clock).unwrap();
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
     Pool {
-        _dir: dir,
+        dir,
+        clock,
+        backend,
         config,
         coordinator,
     }
 }
 
+fn big() -> Option<ResourceRequest> {
+    Some(size(32, 64))
+}
+
+fn spec(key: &str, cpus: u64) -> JobSpec {
+    JobSpec {
+        argv: vec!["cargo".into(), "test".into()],
+        cpu: Some(cpus.to_string()),
+        memory: Some(format!("{cpus}GiB")),
+        image: Some("rust".into()),
+        idempotency_key: Some(key.into()),
+        ..JobSpec::default()
+    }
+}
+
 impl Pool {
-    fn submit_pair(&self, key: &str, cpus: u64) -> Vec<JobId> {
-        let spec = JobSpec {
-            argv: vec!["cargo".into(), "test".into()],
-            cpu: Some(cpus.to_string()),
-            memory: Some(format!("{cpus}GiB")),
-            image: Some("rust".into()),
-            idempotency_key: Some(key.into()),
-            ..JobSpec::default()
-        };
-        self.config
-            .fan_out(spec)
-            .unwrap()
-            .iter()
-            .map(|request| self.coordinator.submit(&alice(), request).unwrap().job_id)
-            .collect()
+    fn any_request(&self, key: &str, cpus: u64) -> JobRequest {
+        self.config.any_arch(spec(key, cpus)).unwrap()
+    }
+
+    fn any_job(&self, key: &str, cpus: u64) -> JobId {
+        self.submit(&self.any_request(key, cpus))
+    }
+
+    fn keyed_any(&self, key: &str, cache: &str) -> JobId {
+        let request = self
+            .config
+            .any_arch(JobSpec {
+                cache_key: Some(cache.into()),
+                ..spec(key, 1)
+            })
+            .unwrap();
+        self.submit(&request)
+    }
+
+    fn submit(&self, request: &JobRequest) -> JobId {
+        self.coordinator.submit(&alice(), request).unwrap().job_id
     }
 
     async fn tick(&self) {
@@ -112,16 +148,16 @@ impl Pool {
         }
     }
 
+    fn status(&self, job: JobId) -> busfactory_devq_core::JobStatus {
+        self.coordinator.status(&alice(), job).unwrap()
+    }
+
     fn state(&self, job: JobId) -> JobState {
-        self.coordinator.status(&alice(), job).unwrap().state
+        self.status(job).state
     }
 
     fn worker_of(&self, job: JobId) -> Option<String> {
-        self.coordinator
-            .status(&alice(), job)
-            .unwrap()
-            .attempt
-            .worker_id
+        self.status(job).attempt.worker_id
     }
 
     fn running_on(&self, jobs: &[JobId], node: &str) -> usize {
@@ -131,19 +167,23 @@ impl Pool {
             .count()
     }
 
-    fn reason(&self, job: JobId) -> String {
-        serde_json::to_value(self.coordinator.status(&alice(), job).unwrap()).unwrap()["reason"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
+    fn job_count(&self) -> usize {
+        self.coordinator
+            .list(&alice(), &ListQuery::default())
+            .unwrap()
+            .jobs
+            .len()
+    }
+
+    fn finish(&self, job: JobId, exit: i32) {
+        self.backend.finish(&service_name("local", job, 1), exit);
     }
 }
 
-async fn batch(pool: &Pool, pairs: usize) -> Vec<JobId> {
-    let mut all = Vec::new();
-    for n in 0..pairs {
-        all.extend(pool.submit_pair(&format!("pair-{n}"), 1));
-    }
+async fn batch(pool: &Pool, jobs: usize) -> Vec<JobId> {
+    let all: Vec<JobId> = (0..jobs)
+        .map(|n| pool.any_job(&format!("job-{n}"), 1))
+        .collect();
     pool.tick().await;
     all
 }
@@ -175,126 +215,261 @@ fn arch_share_outside_zero_to_one_or_for_an_unknown_arch_is_refused_742() {
 }
 
 #[test]
-fn the_two_jobs_of_an_any_run_carry_one_pair_id_and_a_plain_job_has_none_742() {
-    let pool = pool(size(4, 8), size(4, 8), None);
-    let spec = |key: &str| JobSpec {
-        argv: vec!["cargo".into(), "test".into()],
-        cpu: Some("1".into()),
-        memory: Some("1GiB".into()),
-        image: Some("rust".into()),
-        idempotency_key: Some(key.into()),
-        ..JobSpec::default()
-    };
-    let pair = pool.config.fan_out(spec("a")).unwrap();
-    assert_eq!(pair.len(), 2);
-    let ids: Vec<Value> = pair
+fn an_any_request_is_one_request_with_both_images_and_a_plain_one_has_none_742() {
+    let pool = pool(big(), big(), None);
+    let request = pool.any_request("a", 1);
+    let json = serde_json::to_value(&request).unwrap();
+    let alternatives = json["alternatives"].as_array().unwrap();
+    let images: Vec<&str> = alternatives
         .iter()
-        .map(|r| serde_json::to_value(r).unwrap()["arch_group"].clone())
+        .map(|a| a["image"].as_str().unwrap())
         .collect();
-    assert!(ids[0].is_string(), "{ids:?}");
-    assert_eq!(ids[0], ids[1]);
-    let other = pool.config.fan_out(spec("b")).unwrap();
-    let other_id = serde_json::to_value(&other[0]).unwrap()["arch_group"].clone();
-    assert_ne!(other_id, ids[0]);
-    let plain = pool.config.request(spec("c")).unwrap();
+    assert_eq!(images, ["rust", "rust-arm64"]);
+    let plain = pool.config.request(spec("b", 1)).unwrap();
     assert!(serde_json::to_value(plain)
         .unwrap()
-        .get("arch_group")
+        .get("alternatives")
+        .is_none());
+    let mut only_amd = pool.config.clone();
+    only_amd.images.remove("rust-arm64");
+    let single = only_amd.any_arch(spec("c", 1)).unwrap();
+    assert!(serde_json::to_value(single)
+        .unwrap()
+        .get("alternatives")
         .is_none());
 }
 
+#[test]
+fn a_request_from_before_alternatives_still_parses_742() {
+    let old: JobRequest = serde_json::from_value(serde_json::json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": "old",
+    }))
+    .unwrap();
+    assert!(old.alternatives.is_empty());
+}
+
+#[test]
+fn alternatives_that_do_not_match_the_approved_images_are_refused_at_admission_742() {
+    let pool = pool(big(), big(), None);
+    let mut request = pool.any_request("a", 1);
+    request.alternatives[1].image = "rust".into();
+    assert!(pool.config.admit(&request).is_err());
+    let mut unknown = pool.any_request("b", 1);
+    unknown.alternatives[1].image = "nothing".into();
+    assert!(pool.config.admit(&unknown).is_err());
+}
+
 #[tokio::test]
-async fn with_both_nodes_free_a_batch_follows_the_share_and_runs_each_pair_once_742() {
-    let pool = pool(size(32, 64), size(32, 64), Some(0.25));
+async fn a_success_runs_the_command_once_and_never_starts_a_second_run_742() {
+    let pool = pool(big(), big(), None);
+    let job = pool.any_job("one", 1);
+    pool.tick().await;
+    assert_ne!(pool.state(job), JobState::Queued);
+    pool.finish(job, 0);
+    pool.tick().await;
+    assert_eq!(pool.state(job), JobState::Succeeded);
+    assert_eq!(pool.backend.creates(), 1);
+    assert_eq!(pool.job_count(), 1);
+}
+
+#[tokio::test]
+async fn a_red_command_stays_red_and_does_not_run_again_on_the_other_arch_742() {
+    let pool = pool(big(), big(), None);
+    let job = pool.any_job("red", 1);
+    pool.tick().await;
+    pool.finish(job, 1);
+    pool.tick().await;
+    pool.tick().await;
+    let state = pool.state(job);
+    assert!(
+        state.is_terminal() && state != JobState::Succeeded,
+        "{state:?}"
+    );
+    assert_eq!(pool.backend.creates(), 1);
+    assert_eq!(pool.job_count(), 1);
+}
+
+#[tokio::test]
+async fn the_attempt_records_the_chosen_platform_and_image_742() {
+    let pool = pool(None, big(), None);
+    let job = pool.any_job("arm-only", 1);
+    pool.tick().await;
+    let status = pool.status(job);
+    assert_eq!(status.attempt.worker_id.as_deref(), Some("arm"));
+    assert_eq!(status.request.platform.arch, Arch::Arm64);
+    assert_eq!(status.request.image, "rust-arm64");
+    let spec = pool.backend.spec(&service_name("local", job, 1)).unwrap();
+    assert_eq!(spec.platform.arch, Arch::Arm64);
+    assert!(spec.image.contains("devq-rust"));
+}
+
+#[tokio::test]
+async fn submitting_the_same_any_request_again_after_placement_is_a_repeat_742() {
+    let pool = pool(None, big(), None);
+    let request = pool.any_request("again", 1);
+    let first = pool.submit(&request);
+    pool.tick().await;
+    let again = pool.coordinator.submit(&alice(), &request).unwrap();
+    assert!(again.deduplicated);
+    assert_eq!(again.job_id, first);
+}
+
+#[tokio::test]
+async fn a_full_node_sends_the_job_to_the_other_arch_742() {
+    let pool = pool(big(), Some(size(1, 1)), Some(0.9));
+    let jobs: Vec<JobId> = (0..3)
+        .map(|n| pool.any_job(&format!("big-{n}"), 2))
+        .collect();
+    pool.tick().await;
+    assert_eq!(pool.running_on(&jobs, "arm"), 0);
+    assert_eq!(pool.running_on(&jobs, "amd"), 3);
+    let pool = self::pool(Some(size(1, 1)), big(), Some(0.1));
+    let jobs: Vec<JobId> = (0..3)
+        .map(|n| pool.any_job(&format!("big-{n}"), 2))
+        .collect();
+    pool.tick().await;
+    assert_eq!(pool.running_on(&jobs, "amd"), 0);
+    assert_eq!(pool.running_on(&jobs, "arm"), 3);
+}
+
+#[tokio::test]
+async fn a_pool_with_no_node_of_one_arch_runs_the_job_on_the_other_742() {
+    for (amd, arm, node) in [(big(), None, "amd"), (None, big(), "arm")] {
+        let pool = pool(amd, arm, Some(0.5));
+        let job = pool.any_job("only", 1);
+        pool.tick().await;
+        assert_eq!(pool.worker_of(job).as_deref(), Some(node));
+    }
+}
+
+#[tokio::test]
+async fn with_both_nodes_free_a_batch_follows_the_share_742() {
+    let pool = pool(big(), big(), Some(0.25));
     let jobs = batch(&pool, 8).await;
     assert_eq!(pool.running_on(&jobs, "arm"), 2);
     assert_eq!(pool.running_on(&jobs, "amd"), 6);
-    let waiting = jobs
-        .iter()
-        .filter(|j| pool.state(**j) == JobState::Queued)
-        .count();
-    assert_eq!(waiting, 8);
 }
 
 #[tokio::test]
 async fn a_share_of_one_half_splits_a_batch_evenly_742() {
-    let pool = pool(size(32, 64), size(32, 64), Some(0.5));
+    let pool = pool(big(), big(), Some(0.5));
     let jobs = batch(&pool, 8).await;
     assert_eq!(pool.running_on(&jobs, "arm"), 4);
     assert_eq!(pool.running_on(&jobs, "amd"), 4);
 }
 
 #[tokio::test]
-async fn when_the_arm_node_is_full_every_job_goes_to_amd64_742() {
-    let pool = pool(size(32, 64), size(1, 1), Some(0.5));
-    let jobs = pool_batch_of_two_cpu(&pool, 4).await;
-    assert_eq!(pool.running_on(&jobs, "arm"), 0);
-    assert_eq!(pool.running_on(&jobs, "amd"), 4);
+async fn without_a_share_the_placement_score_decides_among_both_arches_742() {
+    let pool = pool(big(), big(), None);
+    let jobs = batch(&pool, 6).await;
+    assert_eq!(
+        pool.running_on(&jobs, "arm") + pool.running_on(&jobs, "amd"),
+        6
+    );
+    assert!(pool.running_on(&jobs, "arm") > 0);
+    assert!(pool.running_on(&jobs, "amd") > 0);
 }
 
 #[tokio::test]
-async fn when_the_amd_node_is_full_every_job_goes_to_arm64_even_over_a_small_share_742() {
-    let pool = pool(size(1, 1), size(32, 64), Some(0.25));
-    let jobs = pool_batch_of_two_cpu(&pool, 4).await;
-    assert_eq!(pool.running_on(&jobs, "amd"), 0);
-    assert_eq!(pool.running_on(&jobs, "arm"), 4);
-}
-
-async fn pool_batch_of_two_cpu(pool: &Pool, pairs: usize) -> Vec<JobId> {
-    let mut all = Vec::new();
-    for n in 0..pairs {
-        all.extend(pool.submit_pair(&format!("big-{n}"), 2));
-    }
+async fn a_queued_any_job_survives_a_coordinator_restart_and_then_runs_742() {
+    let pool = pool(Some(size(1, 1)), Some(size(1, 1)), None);
+    let job = pool.any_job("waits", 1);
+    let blocker_a = pool.any_job("a", 1);
+    let blocker_b = pool.any_job("b", 1);
     pool.tick().await;
-    all
-}
-
-#[tokio::test]
-async fn without_a_share_both_jobs_of_a_pair_still_start_as_before_742() {
-    let pool = pool(size(32, 64), size(32, 64), None);
-    let jobs = batch(&pool, 3).await;
-    assert_eq!(pool.running_on(&jobs, "arm"), 3);
-    assert_eq!(pool.running_on(&jobs, "amd"), 3);
-}
-
-#[tokio::test]
-async fn the_job_that_waits_for_its_pair_says_so_742() {
-    let pool = pool(size(32, 64), size(32, 64), Some(0.25));
-    let pair = pool.submit_pair("one", 1);
-    pool.tick().await;
-    let waiting: Vec<JobId> = pair
-        .iter()
-        .copied()
-        .filter(|j| pool.state(*j) == JobState::Queued)
-        .collect();
-    assert_eq!(waiting.len(), 1);
-    let reason = pool.reason(waiting[0]);
-    assert!(reason.contains("pair"), "{reason}");
-}
-
-#[tokio::test]
-async fn a_pair_whose_first_job_was_cancelled_does_not_leave_the_other_waiting_742() {
-    let pool = pool(size(32, 64), size(32, 64), Some(0.25));
-    let pair = pool.submit_pair("one", 1);
-    pool.tick().await;
-    let started = pair
-        .iter()
-        .copied()
-        .find(|j| pool.state(*j) != JobState::Queued)
+    let waiting = [job, blocker_a, blocker_b]
+        .into_iter()
+        .find(|j| pool.state(*j) == JobState::Queued)
         .unwrap();
-    let held = pair.iter().copied().find(|j| *j != started).unwrap();
-    pool.coordinator.cancel(&alice(), started).unwrap();
-    pool.tick().await;
-    assert_ne!(pool.state(held), JobState::Queued);
+    let running = [job, blocker_a, blocker_b]
+        .into_iter()
+        .filter(|j| *j != waiting)
+        .collect::<Vec<_>>();
+    let Pool {
+        dir,
+        clock,
+        backend,
+        config,
+        coordinator,
+    } = pool;
+    drop(coordinator);
+    let reopened = Coordinator::open(config, None, backend.clone(), clock).unwrap();
+    for done in running {
+        backend.finish(&service_name("local", done, 1), 0);
+    }
+    for _ in 0..4 {
+        reopened.reconcile().await.unwrap();
+    }
+    let status = reopened.status(&alice(), waiting).unwrap();
+    assert_ne!(status.state, JobState::Queued);
+    assert!(!status.request.alternatives.is_empty());
+    drop(dir);
 }
 
 #[tokio::test]
-async fn a_pair_that_fits_nowhere_is_unschedulable_and_does_not_wait_for_its_pair_742() {
-    let pool = pool(size(1, 1), size(1, 1), Some(0.25));
-    let pair = pool.submit_pair("huge", 2);
+async fn one_cache_key_runs_one_job_at_a_time_across_both_arches_742() {
+    let pool = pool(big(), big(), Some(0.5));
+    let first = pool.keyed_any("first", "feature-x");
+    let second = pool.keyed_any("second", "feature-x");
     pool.tick().await;
-    for job in pair {
-        assert_eq!(pool.state(job), JobState::Unschedulable);
-        assert!(!pool.reason(job).contains("pair"), "{}", pool.reason(job));
+    assert_ne!(pool.state(first), JobState::Queued);
+    assert_eq!(pool.state(second), JobState::Queued);
+    let reason = pool.status(second).reason.unwrap_or_default();
+    assert!(reason.contains("waits for job"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_warm_cache_on_one_arch_attracts_the_next_job_over_the_share_742() {
+    let pool = pool(None, big(), Some(0.0));
+    let first = pool.keyed_any("first", "feature-x");
+    pool.tick().await;
+    assert_eq!(pool.worker_of(first).as_deref(), Some("arm"));
+    pool.coordinator.cancel(&alice(), first).unwrap();
+    pool.tick().await;
+    pool.backend
+        .add_worker_info(worker("amd", Arch::Amd64, size(32, 64)));
+    let second = pool.keyed_any("second", "feature-x");
+    pool.tick().await;
+    assert_eq!(pool.worker_of(second).as_deref(), Some("arm"));
+    let other = pool.any_job("unkeyed", 1);
+    pool.tick().await;
+    assert_eq!(pool.worker_of(other).as_deref(), Some("amd"));
+}
+
+#[tokio::test]
+async fn a_job_is_unschedulable_only_when_neither_arch_could_ever_hold_it_742() {
+    let pool = pool(Some(size(2, 4)), Some(size(16, 32)), None);
+    let fits_arm = pool.any_job("fits-arm", 8);
+    pool.tick().await;
+    assert_eq!(pool.worker_of(fits_arm).as_deref(), Some("arm"));
+    let too_big = pool.any_job("too-big", 64);
+    pool.tick().await;
+    assert_eq!(pool.state(too_big), JobState::Unschedulable);
+}
+
+#[tokio::test]
+async fn the_head_of_the_queue_explains_room_on_both_arches_and_not_a_platform_clash_742() {
+    let pool = pool(Some(size(2, 4)), Some(size(2, 4)), None);
+    pool.any_job("fill-a", 2);
+    pool.any_job("fill-b", 2);
+    let waiting = pool.any_job("waiting", 2);
+    pool.tick().await;
+    assert_eq!(pool.state(waiting), JobState::Queued);
+    let status: Value = serde_json::to_value(pool.status(waiting)).unwrap();
+    let nodes = status["placement"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    for node in nodes {
+        let kinds: Vec<&str> = node["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["kind"].as_str().unwrap())
+            .collect();
+        assert!(!kinds.contains(&"platform"), "{node}");
+        assert!(!kinds.is_empty(), "{node}");
     }
 }
