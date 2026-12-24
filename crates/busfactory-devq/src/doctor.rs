@@ -136,8 +136,15 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo], _reported: &[WorkerInfo]) -> Vec<Check> {
-    busfactory_devq_core::pool_watch::silent_nodes(workers)
+fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo]) -> Vec<Check> {
+    let with_reported_load: Vec<WorkerInfo> = workers
+        .iter()
+        .map(|w| WorkerInfo {
+            load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
+            ..w.clone()
+        })
+        .collect();
+    busfactory_devq_core::pool_watch::silent_nodes(&with_reported_load)
         .into_iter()
         .map(|why| check("load report", Verdict::Fail, why))
         .collect()
