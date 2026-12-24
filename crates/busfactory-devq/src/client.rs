@@ -282,6 +282,12 @@ impl HttpClient {
         Self::send(self.call(Method::POST, &["nodes", name, "role"]).body(body)).await.map(drop)
     }
 
+    pub async fn lease_role(&self, name: &str, lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(lease)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("node: {e}")))?;
+        Self::send(self.call(Method::POST, &["nodes", name, "role-lease"]).body(body)).await.map(drop)
+    }
+
     pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DevqError> {
         Self::json(self.call(Method::GET, &["reload"])).await
     }

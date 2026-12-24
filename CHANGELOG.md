@@ -13,6 +13,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 * `pool.derive_reserve` is `suggest` by default, which changes no reservation; a derived reserve needs `apply` and `pool.max_memory_overcommit` above 1 (#739). An overcommitted job, one with a reserve set by hand included, goes only to a node with enough `MemAvailable`, and an OOM kill or a memory stall puts its class back to the full limit for 24 hours and keeps overcommit off the node for an hour. After ten minutes without headroom a job goes out at its full limit. The guard images have to be updated for the memory reading.
 * When io pressure on a node stays high, the pool names who is doing it (#735). The guard samples cgroup `io.stat` and the disk counters only during such a plateau, `workers` shows the three busiest users, and the audit log gets one `io_plateau` pair per plateau. The guard needs the host's cgroup tree mounted read-only for the names; without it only the disk rates come through and `doctor --devq` prints the command.
 * `busfactory --devq tune --reservations` compares what jobs reserve with what they used and suggests a `reserve_memory` per profile (#740), after at least 10 measured runs and by the same peaks the derived reserve uses. Operators see the whole pool, everybody else their own jobs.
+* `busfactory --devq node role NAME worker --for 45m` is a lease (#743): when the time is up the coordinator puts the role, the standing and the node label back by itself, after a restart too.
 
 ### Fixed (devq)
 

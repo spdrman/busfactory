@@ -45,6 +45,7 @@ use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
 use crate::removal;
+use crate::role_lease::{self, RoleLeaseChange};
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -96,6 +97,7 @@ pub struct Coordinator {
     backing_up: Arc<std::sync::atomic::AtomicBool>,
     /// One reconciliation at a time.
     tick: tokio::sync::Mutex<()>,
+    label_changes: tokio::sync::Mutex<()>,
     /// `None` while the backend answers, else what it said.
     backend_error: Mutex<Option<String>>,
     seen_workers: Mutex<Vec<WorkerInfo>>,
@@ -364,6 +366,9 @@ impl Coordinator {
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
             tracing::warn!(error = %e, "could not seed the node roster");
         }
+        if let Err(e) = role_lease::ensure(&db).and_then(|()| role_lease::lapse(&db, clock.now_ms()).map(drop)) {
+            tracing::warn!(error = %e, "could not read the role leases");
+        }
         let roster_roles: Vec<_> = roster::all(&db).unwrap_or_default().into_iter().filter_map(|m| Some((m.hostname, m.role?))).collect();
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
@@ -428,6 +433,7 @@ impl Coordinator {
             wake: Notify::new(),
             backing_up: Arc::default(),
             tick: tokio::sync::Mutex::new(()),
+            label_changes: tokio::sync::Mutex::default(),
             backend_error: Mutex::new(Some("the backend has not been asked yet".into())),
             seen_workers: Mutex::default(),
             gpu_reports: Mutex::default(),
@@ -510,6 +516,16 @@ impl Coordinator {
 
     pub async fn set_role(&self, who: &Principal, name: &str, change: &roster::RoleChange) -> Result<(), DevqError> {
         Self::operator_naming_a_host(who, name)?;
+        self.change_role(who, name, change, None).await
+    }
+
+    async fn change_role(
+        &self,
+        who: &Principal,
+        name: &str,
+        change: &roster::RoleChange,
+        lease: Option<&RoleLeaseChange>,
+    ) -> Result<(), DevqError> {
         use busfactory_devq_core::config::Role;
         if change.role == Role::Worker && self.config().server.reserve.is_none() {
             let workers = self.backend.workers().await.map_err(|e| {
@@ -525,9 +541,21 @@ impl Coordinator {
                 ));
             }
         }
+        let _labels = self.label_changes.lock().await;
         {
             let db = lock(&self.db);
-            roster::set_role(&db, self.clock.now_ms(), name, change, &who.name)?;
+            let now = self.clock.now_ms();
+            let tx = db.unchecked_transaction().map_err(internal)?;
+            let held = match lease {
+                Some(_) => Some(self.held_before_lease(&tx, name)?),
+                None => None,
+            };
+            roster::set_role(&tx, now, name, change, &who.name)?;
+            match lease.zip(held) {
+                Some((lease, held)) => role_lease::grant(&tx, now, name, lease, held, &who.name)?,
+                None => role_lease::release(&tx, name, change.role)?,
+            }
+            tx.commit().map_err(internal)?;
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let mut next = (**current).clone();
             next.set_node_role(name, change.role);
@@ -538,6 +566,74 @@ impl Coordinator {
         }
         self.wake.notify_one();
         Ok(())
+    }
+
+    pub async fn lease_role(&self, who: &Principal, name: &str, lease: &RoleLeaseChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
+        if lease.for_seconds == 0 || lease.for_seconds > role_lease::MAX_LEASE_SECONDS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("a role lease lasts from 1 second to {} hours", role_lease::MAX_LEASE_SECONDS / 3600),
+            ));
+        }
+        let change = roster::RoleChange { role: lease.role, why: lease.why.clone() };
+        self.change_role(who, name, &change, Some(lease)).await
+    }
+
+    fn held_before_lease(&self, db: &Connection, name: &str) -> Result<role_lease::Held, DevqError> {
+        if let Some(held) = role_lease::held(db, name)? {
+            return Ok(held);
+        }
+        let member = roster::all(db)?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(name));
+        let in_roster = member.as_ref().and_then(|m| m.role);
+        let in_force = self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role);
+        Ok(role_lease::Held {
+            role: in_roster.or(in_force),
+            role_from_file: in_roster.is_none() && in_force.is_some(),
+            standing: member.map(|m| m.standing),
+            standing_kept: true,
+        })
+    }
+
+    async fn end_lapsed_role_leases(&self) {
+        {
+            let db = lock(&self.db);
+            let lapsed = match role_lease::lapse(&db, self.clock.now_ms()) {
+                Ok(lapsed) => lapsed,
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not end the role leases that ran out");
+                    return;
+                }
+            };
+            for (name, role) in lapsed {
+                let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+                let mut next = (**current).clone();
+                match role {
+                    Some(role) => next.set_node_role(&name, role),
+                    None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
+                }
+                *current = Arc::new(next);
+                self.wake.notify_one();
+            }
+        }
+        let Ok(_labels) = self.label_changes.try_lock() else {
+            return;
+        };
+        let pending = role_lease::pending_labels(&lock(&self.db)).unwrap_or_default();
+        for (name, label) in pending {
+            let applied = if label == "restore" { self.backend.restore_node_label(&name).await } else { self.backend.drop_node_label(&name).await };
+            let told = format!("role lease label {name}");
+            match applied {
+                Ok(()) => {
+                    self.settled(&told);
+                    if let Err(e) = role_lease::label_set(&lock(&self.db), &name) {
+                        tracing::warn!(error = %e, node = %name, "could not close the role lease after its label was set");
+                    }
+                }
+                Err(e) if self.news(&told, &e.message) => tracing::warn!(error = %e.message, node = %name, "the node label for the end of its role lease is not set yet, trying again every pass"),
+                Err(_) => {}
+            }
+        }
     }
 
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
@@ -559,7 +655,14 @@ impl Coordinator {
                 ));
             }
         }
-        roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+        let _labels = self.label_changes.lock().await;
+        {
+            let db = lock(&self.db);
+            let tx = db.unchecked_transaction().map_err(internal)?;
+            roster::set(&tx, self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+            role_lease::node_changed_by_hand(&tx, name)?;
+            tx.commit().map_err(internal)?;
+        }
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
             roster::Standing::Out | roster::Standing::Maintenance => self.backend.drop_node_label(name).await,
@@ -2201,6 +2304,7 @@ impl Coordinator {
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
+        self.end_lapsed_role_leases().await;
         let silent = lock(&self.io_watch).expire(self.clock.now_ms(), LOAD_TTL_MS);
         for (node, detail) in silent {
             self.audit("coordinator", "io_plateau", &node, detail);
