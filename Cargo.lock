@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-bridge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-extension",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-control"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-mcp",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-devq"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-devq-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "hmac 0.12.1",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-devq-runner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-devq",
  "busfactory-devq-core",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-extension"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-graph"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "indexmap",
@@ -705,7 +705,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "busfactory-core",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-otel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-anthropic"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-gemini"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-http"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-provider",
  "reqwest",
@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider-openai"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-supervisor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-testkit"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-trace"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "busfactory-core",
  "fs4",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "arboard",
  "async-trait",
