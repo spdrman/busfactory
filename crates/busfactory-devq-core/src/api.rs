@@ -573,4 +573,6 @@ pub struct CacheDropped {
     pub bytes: u64,
     #[serde(default)]
     pub jobs_cancelled: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub destroying: Vec<String>,
 }

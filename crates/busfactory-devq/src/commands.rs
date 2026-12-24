@@ -603,12 +603,7 @@ async fn act(
                     if json {
                         say_json(&done);
                     } else {
-                        say(&format!(
-                            "dropped {}: {} volumes, {} freed",
-                            done.keys.join(", "),
-                            done.volumes,
-                            format_bytes(done.bytes)
-                        ));
+                        say(&dropped_line(&done));
                     }
                 }
             }
@@ -830,6 +825,15 @@ fn size(r: &ResourceRequest) -> String {
         "{} cpu, {}",
         r.nano_cpus as f64 / 1e9,
         format_memory(r.memory_bytes)
+    )
+}
+
+pub fn dropped_line(done: &busfactory_devq_core::api::CacheDropped) -> String {
+    format!(
+        "dropped {}: {} volumes, {} freed",
+        done.keys.join(", "),
+        done.volumes,
+        format_bytes(done.bytes)
     )
 }
 

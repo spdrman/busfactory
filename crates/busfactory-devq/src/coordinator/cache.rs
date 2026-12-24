@@ -283,6 +283,7 @@ impl Coordinator {
             volumes,
             bytes,
             jobs_cancelled: 0,
+            destroying: Vec::new(),
         })
     }
 
@@ -332,6 +333,7 @@ impl Coordinator {
             volumes: u32::try_from(gone.len()).unwrap_or(u32::MAX),
             bytes: 0,
             jobs_cancelled: 0,
+            destroying: Vec::new(),
         })
     }
 
@@ -414,6 +416,7 @@ impl Coordinator {
             volumes,
             bytes,
             jobs_cancelled: cancelled,
+            destroying: Vec::new(),
         })
     }
 
