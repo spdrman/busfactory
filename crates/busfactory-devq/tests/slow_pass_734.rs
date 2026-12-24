@@ -1,8 +1,14 @@
-use std::sync::Arc;
+#[path = "common/docker_api.rs"]
+#[allow(dead_code)]
+mod docker_api;
+
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq::swarm::SwarmBackend;
 use busfactory_devq_core::api::QueueResponse;
+use busfactory_devq_core::backend::Backend;
 use busfactory_devq_core::clock::FakeClock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake::FakeBackend;
@@ -121,4 +127,83 @@ async fn the_detail_is_part_of_the_queue_json_734() {
     assert_eq!(json["slow_pass"]["slowest_call"], "health");
     let back: QueueResponse = serde_json::from_value(json).unwrap();
     assert_eq!(back, queue);
+}
+
+#[tokio::test]
+async fn a_slow_call_made_between_two_passes_is_not_blamed_on_the_next_one_734() {
+    let pool = pool(20);
+    pool.coordinator.reconcile().await.unwrap();
+    pool.clock.advance(FIVE_MINUTES_AND_A_BIT_MS);
+    pool.backend.delay("snapshot", Duration::from_millis(60));
+    pool.coordinator.reconcile().await.unwrap();
+    pool.clock.advance(FIVE_MINUTES_AND_A_BIT_MS);
+    pool.backend.delay("health", Duration::from_millis(120));
+    pool.backend.health().await.unwrap();
+    pool.backend.delay("health", Duration::ZERO);
+    pool.coordinator.reconcile().await.unwrap();
+    let slow = pool.coordinator.queue().await.unwrap().slow_pass.unwrap();
+    assert_eq!(slow.slowest_call.as_deref(), Some("snapshot"), "{slow:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pass_that_waits_for_another_names_the_tick_lock_734() {
+    let pool = pool(20);
+    pool.backend.delay("health", Duration::from_millis(30));
+    pool.slow_for_five_minutes().await;
+    pool.backend.delay("health", Duration::from_millis(400));
+    let first = pool.coordinator.clone();
+    let first = tokio::spawn(async move { first.reconcile().await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    pool.backend.delay("health", Duration::from_millis(1));
+    pool.coordinator.reconcile().await.unwrap();
+    first.await.unwrap().unwrap();
+    let slow = pool.coordinator.queue().await.unwrap().slow_pass.unwrap();
+    assert!(slow.lock_ms >= 100, "{slow:?}");
+    assert!(slow.health_ms < 100, "{slow:?}");
+    assert_eq!(slow.slowest_phase.as_deref(), Some("lock"), "{slow:?}");
+}
+
+async fn engine(delays: &[(&'static str, u64)]) -> SwarmBackend {
+    let service = docker_api::service(
+        "devq-local-job",
+        serde_json::json!({"devq.managed": "true", "devq.pool": "local"}),
+    );
+    let api: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api {
+        swarm_active: true,
+        nodes: vec![docker_api::node("n1", 4, 8)],
+        services: vec![service],
+        delays: delays
+            .iter()
+            .map(|(call, ms)| (*call, Duration::from_millis(*ms)))
+            .collect(),
+        ..Default::default()
+    }));
+    let address = docker_api::serve(api).await;
+    SwarmBackend::new(Some(address), "local", "devq.enabled=true")
+}
+
+#[tokio::test]
+async fn the_docker_call_that_took_the_time_is_named_and_forgotten_once_read_734() {
+    for (path, name) in [
+        ("GET /info", "docker info"),
+        ("GET /nodes", "list nodes"),
+        ("GET /services", "list services"),
+        ("GET /tasks", "list tasks"),
+    ] {
+        let backend = engine(&[(path, 150)]).await;
+        backend.snapshot().await.unwrap();
+        let (call, ms) = backend.take_slowest_call().unwrap();
+        assert_eq!(call, name);
+        assert!(ms >= 150, "{call} {ms}");
+        assert_eq!(backend.take_slowest_call(), None);
+    }
+}
+
+#[tokio::test]
+async fn a_slow_service_removal_is_named_too_734() {
+    let backend = engine(&[("DELETE /services", 150)]).await;
+    backend.remove("devq-local-job").await.unwrap();
+    let (call, ms) = backend.take_slowest_call().unwrap();
+    assert_eq!(call, "remove service");
+    assert!(ms >= 150, "{ms}");
 }

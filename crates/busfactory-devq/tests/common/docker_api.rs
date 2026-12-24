@@ -38,6 +38,7 @@ pub struct Api {
     pub removed_volumes: Vec<String>,
     pub volumes: Vec<Value>,
     pub volumes_down: bool,
+    pub delays: Vec<(&'static str, std::time::Duration)>,
 }
 
 pub type Shared = Arc<Mutex<Api>>;
@@ -279,6 +280,17 @@ pub async fn serve(api: Shared) -> String {
                             .unwrap_or(path)
                             .to_string();
                         let body = request.into_body().collect().await?.to_bytes();
+                        let asked = format!("{method} {path}");
+                        let wait = api
+                            .lock()
+                            .unwrap()
+                            .delays
+                            .iter()
+                            .find(|(call, _)| asked.starts_with(call))
+                            .map(|(_, wait)| *wait);
+                        if let Some(wait) = wait {
+                            tokio::time::sleep(wait).await;
+                        }
                         Ok::<_, hyper::Error>(answer(
                             &api,
                             &method,
