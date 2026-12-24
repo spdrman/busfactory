@@ -53,52 +53,44 @@ fn a_refusal_for_the_wrong_platform_says_which_flag_fixes_it() {
 }
 
 #[test]
-fn fan_out_makes_one_request_per_architecture_the_alias_family_covers() {
+fn any_arch_makes_one_request_that_carries_the_image_of_each_architecture_the_family_covers() {
     let c = config(&[("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
-    let requests = c.fan_out(spec("rust")).unwrap();
-    let seen: Vec<(&str, Arch)> = requests
+    let request = c.any_arch(spec("rust")).unwrap();
+    let seen: Vec<(&str, Arch)> = request
+        .alternatives
         .iter()
-        .map(|r| (r.image.as_str(), r.platform.arch))
+        .map(|a| (a.image.as_str(), a.platform.arch))
         .collect();
     assert_eq!(seen, [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
-    assert_ne!(requests[0].idempotency_key, requests[1].idempotency_key);
+    assert_eq!(request.image, "rust");
+    assert_eq!(request.platform.arch, Arch::Amd64);
 
     let suffixed = config(&[("rust-amd64", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
-    let seen: Vec<&str> = suffixed
-        .fan_out(spec("rust"))
-        .unwrap()
+    let request = suffixed.any_arch(spec("rust")).unwrap();
+    let images: Vec<&str> = request
+        .alternatives
         .iter()
-        .map(|r| r.image.clone())
-        .collect::<Vec<_>>()
-        .iter()
-        .map(|s| s.as_str())
-        .map(|s| if s == "rust-amd64" { "a" } else { "b" })
+        .map(|a| a.image.as_str())
         .collect();
-    assert_eq!(seen, ["a", "b"]);
+    assert_eq!(images, ["rust-amd64", "rust-arm64"]);
 }
 
 #[test]
-fn a_key_that_was_given_is_kept_apart_per_architecture_so_a_retry_finds_both_jobs() {
+fn a_key_that_was_given_is_kept_as_it_is_on_the_one_request() {
     let c = config(&[("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)]);
     let s = JobSpec {
         idempotency_key: Some("k1".into()),
         ..spec("rust")
     };
-    let keys: Vec<String> = c
-        .fan_out(s)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.idempotency_key)
-        .collect();
-    assert_eq!(keys, ["k1-amd64", "k1-arm64"]);
+    assert_eq!(c.any_arch(s).unwrap().idempotency_key, "k1");
 }
 
 #[test]
 fn with_one_architecture_known_or_none_there_is_one_plain_request() {
     let only = config(&[("rust", Arch::Amd64)]);
-    assert_eq!(only.fan_out(spec("rust")).unwrap().len(), 1);
+    assert!(only.any_arch(spec("rust")).unwrap().alternatives.is_empty());
     let none = config(&[]);
-    let one = none.fan_out(spec("rust")).unwrap();
-    assert_eq!(one.len(), 1);
-    assert_eq!(one[0].image, "rust");
+    let one = none.any_arch(spec("rust")).unwrap();
+    assert!(one.alternatives.is_empty());
+    assert_eq!(one.image, "rust");
 }

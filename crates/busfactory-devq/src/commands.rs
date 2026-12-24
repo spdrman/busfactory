@@ -1260,21 +1260,6 @@ async fn send(
     config: &DevqConfig,
     client: &dyn DevqClient,
 ) -> Result<(SubmitResponse, String), DevqError> {
-    if job.platform == Some(PlatformChoice::Any) {
-        return Err(DevqError::new(
-            ErrorCode::InvalidArgument,
-            "--platform any needs run: it follows the first job to finish",
-        ));
-    }
-    let (mut replies, shown) = send_all(job, config, client).await?;
-    Ok((replies.remove(0), shown))
-}
-
-async fn send_all(
-    job: JobArgs,
-    config: &DevqConfig,
-    client: &dyn DevqClient,
-) -> Result<(Vec<SubmitResponse>, String), DevqError> {
     let seconds = |d: Option<String>| d.as_deref().map(parse_duration_seconds).transpose();
     let mut env = BTreeMap::new();
     for pair in &job.env {
@@ -1393,30 +1378,30 @@ async fn send_all(
         agent: job.agent,
         ..JobSpec::default()
     };
-    let mut requests = if any {
-        config.fan_out(spec)?
+    let mut request = if any {
+        config.any_arch(spec)?
     } else {
-        vec![config.request(spec)?]
+        config.request(spec)?
     };
     if let Ok(pool) = client.images().await {
-        for request in &requests {
-            if !pool.images.contains_key(&request.image) {
-                return Err(unknown_image_alias(&request.image, &pool.images));
+        let wanted = std::iter::once(&request.image)
+            .chain(request.alternatives.iter().map(|a| &a.image));
+        for image in wanted {
+            if !pool.images.contains_key(image) {
+                return Err(unknown_image_alias(image, &pool.images));
             }
         }
     }
     if let Some(said) = root
         .as_deref()
-        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &requests[0].image, root))
+        .and_then(|root| busfactory_devq_core::toolchain::warning(config, &request.image, root))
     {
         eprintln!("devq: warning: {said}");
     }
     match root {
         Some(root) => {
             let digest = stage_workspace(client, config, root).await?;
-            for request in &mut requests {
-                request.snapshot = Some(digest.clone());
-            }
+            request.snapshot = Some(digest);
         }
         None => eprintln!(
             "devq: not in a git worktree, so no source is sent; the command runs on the image alone"
@@ -1424,60 +1409,17 @@ async fn send_all(
     }
     for (name, tree) in extras {
         let digest = stage_workspace(client, config, tree).await?;
-        for request in &mut requests {
-            request.extra_snapshots.insert(name.clone(), digest.clone());
-        }
+        request.extra_snapshots.insert(name, digest);
     }
-    let mut replies = Vec::new();
-    for request in &requests {
-        let reply = client.submit(request).await.inspect_err(|e| {
-            if e.code == ErrorCode::CoordinatorUnavailable {
-                eprintln!(
-                    "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
-                    request.idempotency_key
-                );
-            }
-        })?;
-        replies.push(reply);
-    }
-    Ok((replies, shown))
-}
-
-async fn first_finished(
-    client: &dyn DevqClient,
-    mut pending: Vec<SubmitResponse>,
-) -> Result<SubmitResponse, DevqError> {
-    let ids: Vec<String> = pending.iter().map(|r| r.job_id.to_string()).collect();
-    eprintln!(
-        "devq: one job per architecture, the first to succeed wins: {}",
-        ids.join(" ")
-    );
-    let mut failed: Vec<SubmitResponse> = Vec::new();
-    loop {
-        let round = tokio::time::Instant::now();
-        let mut at = 0;
-        while at < pending.len() {
-            let waited = client.wait(pending[at].job_id, 300).await?;
-            if !waited.terminal {
-                at += 1;
-                continue;
-            }
-            let done = pending.remove(at);
-            if waited.job.state == JobState::Succeeded {
-                for other in &pending {
-                    let _ = client.cancel(other.job_id).await;
-                }
-                return Ok(done);
-            }
-            failed.push(done);
+    let reply = client.submit(&request).await.inspect_err(|e| {
+        if e.code == ErrorCode::CoordinatorUnavailable {
+            eprintln!(
+                "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
+                request.idempotency_key
+            );
         }
-        if pending.is_empty() {
-            return Ok(failed.remove(0));
-        }
-        if round.elapsed() < Duration::from_millis(200) {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    }
+    })?;
+    Ok((reply, shown))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1586,12 +1528,7 @@ async fn run_job(
         Ok(pending) => pending,
         Err(code) => return Ok(code),
     };
-    let (mut replies, workspace) = send_all(job, config, client).await?;
-    let reply = if replies.len() > 1 {
-        first_finished(client, replies).await?
-    } else {
-        replies.remove(0)
-    };
+    let (reply, workspace) = send(job, config, client).await?;
     let id = reply.job_id;
     let registered = match pending.after(&reply, &workspace) {
         Ok(registered) => registered,

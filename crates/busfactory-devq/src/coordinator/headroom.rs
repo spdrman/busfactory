@@ -20,7 +20,12 @@ impl Coordinator {
     }
 
     pub(super) fn class_held(&self, request: &JobRequest) -> bool {
-        lock(&self.backoff).class_held(&request.similarity_key(), self.clock.now_ms())
+        let backoff = lock(&self.backoff);
+        let now = self.clock.now_ms();
+        request
+            .arms()
+            .iter()
+            .any(|arm| backoff.class_held(&arm.similarity_key(), now))
     }
 
     pub(super) fn without_reserve(&self, request: &JobRequest) -> Option<JobRequest> {
