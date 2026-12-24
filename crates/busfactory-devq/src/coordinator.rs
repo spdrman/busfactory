@@ -529,6 +529,10 @@ impl Coordinator {
         Ok(())
     }
 
+    pub async fn lease_role(&self, _who: &Principal, _name: &str, _lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DevqError> {
+        Ok(())
+    }
+
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
         Self::operator_naming_a_host(who, name)?;
         if change.standing == roster::Standing::In {

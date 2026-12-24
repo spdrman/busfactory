@@ -26,6 +26,7 @@ mod lab_hosts;
 pub mod gpu_probe;
 pub mod guard;
 pub mod register;
+pub mod role_lease;
 pub mod roster;
 pub mod reload;
 pub mod restart;
