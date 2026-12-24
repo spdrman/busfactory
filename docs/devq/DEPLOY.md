@@ -29,7 +29,7 @@ I've run devq on a two node lab (Docker-in-Docker on one x86_64 box) and not on 
 
 Open them to those machines only. Never expose the Docker API over TCP.
 
-On the UGREEN NAS (HIGARA) the firewall's `UG_FORWARD` chain sits first in `DOCKER-USER` and drops new outbound connections from bridge containers, so a container on a bridge can reach the NAS itself but not MARS or the router. Connections that were already open keep working, which hides it until something restarts. That's why the engine tunnel service runs with `--network host` (`docker service create --network host ...`, plus `--constraint node.hostname==HIGARA` and `--restart-condition any`); the socket it makes still lands in the `devq-engines` volume at `/run/devq-engines/mars.sock`, so nothing changes for the coordinator. I left the firewall alone. On 2026-12-24 a scale to 0 and back with the bridge network gave `ssh: connect to host 192.168.0.100 port 22: Operation timed out` on every retry, and after the move to host network each scale 0 and 1 brought a new task up with the socket answering `/version`.
+The tunnel to a worker's Docker API needs the manager to open new outbound connections. On the UGREEN NAS the firewall blocks that for bridge containers, so the tunnel service runs on the host network; section 8 has the details.
 
 ## 1. The Swarm
 
@@ -236,7 +236,7 @@ Saved build caches and the work volume sweep talk to each worker's own engine, t
 
    ```sh
    docker volume create devq-engines
-   docker service create --detach --name devq-engine-tunnel --constraint node.hostname==<manager> \
+   docker service create --detach --name devq-engine-tunnel --network host --constraint node.hostname==<manager> \
      --restart-condition any --restart-delay 10s \
      --secret source=devq-engine-key,target=devq-engine-key,mode=0400 \
      --config source=devq-engine-known-hosts,target=/etc/devq-engine/known_hosts,mode=0444 \
@@ -248,6 +248,8 @@ Saved build caches and the work volume sweep talk to each worker's own engine, t
    ```
 
    A secret only reaches a service, which is why this is a service and not a plain container. `ExitOnForwardFailure` plus the restart condition means a dropped link comes back by itself, and `StreamLocalBindUnlink` clears the old socket first.
+
+   Keep `--network host`. On the UGREEN NAS (HIGARA) the firewall's `UG_FORWARD` chain sits first in `DOCKER-USER` and drops new outbound connections from bridge containers, so a container on a bridge can reach the NAS itself but not MARS. Connections that were already open keep working, which hides it until the tunnel restarts: on 2026-12-24 a scale to 0 and back on the bridge network gave `ssh: connect to host 192.168.0.100 port 22: Operation timed out` on every retry, and after the move to the host network each scale 0 and 1 brought a new task up with the socket answering `/version`. I left the firewall alone. The host network opens no port: `ssh -L` with a socket path binds only that unix socket, made mode 0600 and owned by root, so only root on the manager and the containers that mount the `devq-engines` volume (the tunnel and the coordinator) can reach the worker's Docker API through it.
 7. Mount the same volume in the coordinator (`-v devq-engines:/run/devq-engines`, which needs the container made again, see below) and name the socket in the config, then restart, since `node_engines` is one of the keys a reload doesn't take:
 
    ```toml
