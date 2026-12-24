@@ -160,20 +160,26 @@ pub fn pending_labels(db: &Connection) -> Result<Vec<(String, String)>, DevqErro
 }
 
 pub fn lapse(db: &Connection, now_ms: u64) -> Result<Vec<(String, Option<Role>)>, DevqError> {
-    db.execute(
-        "UPDATE role_lease SET expires_ms = ?1 + length_ms WHERE ended = 0 AND expires_ms > ?1 + length_ms",
-        [int(now_ms)],
-    )
-    .map_err(internal)?;
-    let due: Vec<String> = db
-        .prepare("SELECT hostname FROM role_lease WHERE ended = 0 AND expires_ms <= ?1 ORDER BY hostname")
+    let due: Vec<(String, bool)> = db
+        .prepare(
+            "SELECT hostname, expires_ms <= ?1 FROM role_lease
+             WHERE ended = 0 AND (expires_ms <= ?1 OR expires_ms > ?1 + length_ms) ORDER BY hostname",
+        )
         .map_err(internal)?
-        .query_map([int(now_ms)], |r| r.get(0))
+        .query_map([int(now_ms)], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(internal)?
         .collect::<Result<_, _>>()
         .map_err(internal)?;
     let mut ended = Vec::new();
-    for hostname in due {
+    for (hostname, over) in due {
+        if !over {
+            db.execute(
+                "UPDATE role_lease SET expires_ms = ?2 + length_ms WHERE hostname = ?1",
+                params![hostname, int(now_ms)],
+            )
+            .map_err(internal)?;
+            continue;
+        }
         match end(db, now_ms, &hostname) {
             Ok(role) => ended.push((hostname, role)),
             Err(e) => {
