@@ -51,8 +51,8 @@ fn issue_739_the_wait_names_the_node_and_the_reason() {
     assert!(short.contains("mars") && short.contains("headroom"), "{short}");
     let silent = headroom::wait("mars", None, None, 0, 7 * GIB).unwrap();
     assert!(silent.contains("mars") && silent.contains("memory reading"), "{silent}");
-    let backed = headroom::wait("mars", Some(5_000), Some(100 * GIB), 0, 7 * GIB).unwrap();
-    assert!(backed.contains("mars") && backed.contains("no overcommit"), "{backed}");
+    let backed = headroom::wait("mars", Some("2026-12-24T01:00:00Z".into()), Some(100 * GIB), 0, 7 * GIB).unwrap();
+    assert!(backed.contains("mars") && backed.contains("no overcommit until 2026-12-24T01:00:00Z"), "{backed}");
 }
 
 #[test]

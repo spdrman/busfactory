@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::request::JobRequest;
-use crate::resources::format_bytes;
 
 pub const CLASS_BACKOFF_MS: u64 = 24 * 60 * 60 * 1000;
 pub const NODE_BACKOFF_MS: u64 = 60 * 60 * 1000;
@@ -21,15 +20,14 @@ pub fn fits(available: u64, held: u64, gap: u64) -> bool {
 
 pub fn wait(
     node: &str,
-    backed_off_for_ms: Option<u64>,
+    backed_off_until: Option<String>,
     available: Option<u64>,
     held: u64,
     gap: u64,
 ) -> Option<String> {
-    if let Some(left) = backed_off_for_ms {
+    if let Some(until) = backed_off_until {
         return Some(format!(
-            "{node} takes no overcommit for another {} min after a memory kill",
-            left / 60_000 + 1
+            "{node} takes no overcommit until {until} after a memory kill"
         ));
     }
     let Some(available) = available else {
@@ -38,10 +36,11 @@ pub fn wait(
         ));
     };
     (!fits(available, held, gap)).then(|| {
+        let gib = |bytes: u64| format!("{:.1}GiB", bytes as f64 / (1u64 << 30) as f64);
         format!(
             "{node} lacks memory headroom: {} available, {} needed for the overcommitted jobs there and this one",
-            format_bytes(available),
-            format_bytes(held.saturating_add(gap))
+            gib(available),
+            gib(held.saturating_add(gap))
         )
     })
 }

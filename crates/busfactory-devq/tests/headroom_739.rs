@@ -186,6 +186,7 @@ async fn issue_739_the_node_takes_no_overcommit_for_an_hour() {
     rig.tick().await;
     rig.tick().await;
     assert_eq!(rig.state(other), JobState::Running);
+    assert_eq!(rig.status(other).request.reserve_memory_bytes, Some(GIB));
 }
 
 #[tokio::test]
@@ -393,10 +394,15 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
 
     go(&clock, tripped + HOUR_MS - 1_000);
     tick().await;
-    assert_eq!(status(other).state, JobState::Queued);
+    assert_eq!(status(other).state, JobState::Running);
+    assert_eq!(status(other).request.reserve_memory_bytes, None);
+    let next = coordinator.submit(&operator(), &big("next", "clippy", Some(1))).unwrap().job_id;
+    tick().await;
+    assert_eq!(status(next).state, JobState::Queued);
     go(&clock, tripped + HOUR_MS + 1_000);
     tick().await;
-    assert_eq!(status(other).state, JobState::Running);
+    assert_eq!(status(next).state, JobState::Running);
+    assert_eq!(status(next).request.reserve_memory_bytes, Some(GIB));
 
     go(&clock, tripped + DAY_MS - HOUR_MS);
     tick().await;
@@ -498,7 +504,7 @@ async fn issue_739_the_wait_reason_stays_put_while_the_reading_moves() {
     pass_with(&rig, Some(4 * GIB)).await;
     let said = reason(&rig, job);
     rig.clock.advance(20_000);
-    pass_with(&rig, Some(4 * GIB - 4096)).await;
+    pass_with(&rig, Some(3 * GIB)).await;
     assert_eq!(reason(&rig, job), said);
 }
 

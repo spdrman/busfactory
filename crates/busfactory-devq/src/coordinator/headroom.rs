@@ -30,11 +30,10 @@ impl Coordinator {
         })
     }
 
-    pub(super) fn node_backoff_left(&self, node: &str) -> Option<u64> {
-        let now = self.clock.now_ms();
+    pub(super) fn node_backoff_until(&self, node: &str) -> Option<String> {
         lock(&self.backoff)
-            .node_until(node, now)
-            .map(|until| until - now)
+            .node_until(node, self.clock.now_ms())
+            .map(audit::utc)
     }
 
     pub(super) fn release_backed_off(&self, queued: &mut [Record]) -> Result<(), DevqError> {
@@ -43,14 +42,7 @@ impl Coordinator {
             let Some(whole) = self.without_reserve(&record.job.request) else {
                 continue;
             };
-            db.execute(
-                "UPDATE jobs SET request = ?2 WHERE id = ?1",
-                rusqlite::params![
-                    record.job.id.to_string(),
-                    serde_json::to_string(&whole).map_err(internal)?
-                ],
-            )
-            .map_err(internal)?;
+            store::set_request(&db, record.job.id, &whole)?;
             record.job.request = whole;
         }
         Ok(())
