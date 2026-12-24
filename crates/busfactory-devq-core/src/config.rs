@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::backend::MAX_POOL_NAME;
+use crate::client::DevqClient;
 use crate::error::{DevqError, ErrorCode};
 use crate::id::JobId;
 use crate::request::{is_name, Alternative, ArtifactPattern, JobRequest, Priority, DEFAULT_PIDS_LIMIT};
@@ -1247,6 +1248,20 @@ impl DevqConfig {
             return self.with_alternatives(request);
         }
         Ok(request)
+    }
+
+    pub async fn with_pool_images(&self, profile: Option<&str>, any: bool, client: &dyn DevqClient) -> Self {
+        let mut config = self.clone();
+        let portable = any
+            || profile
+                .and_then(|name| self.profile(name).ok())
+                .is_some_and(|p| p.platform == Some(ProfilePlatform::Any));
+        if portable {
+            if let Ok(pool) = client.images().await {
+                config.images = pool.images;
+            }
+        }
+        config
     }
 
     pub fn any_arch(&self, spec: JobSpec) -> Result<JobRequest, DevqError> {

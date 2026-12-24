@@ -33,11 +33,11 @@ image = "rust"
 platform = "any"
 ```
 
-A job on that profile is the same job `--platform any` makes: one request that carries both images of the family (`rust` and `rust-arm64`), and the coordinator picks the arch when it places it. It goes to the other arch when its own is full, held back or gone. This works for `run`, `submit`, the MCP `devq_submit` tool and the `devq_route` lines of a config, since they all build the request from the profile. Without the line nothing changes.
+A job on that profile is the same job `--platform any` makes: one request that carries both images of the family (`rust` and `rust-arm64`), and the coordinator picks the arch when it places it. It goes to the other arch when its own is full, held back or gone. This works for `run`, `submit`, the MCP `devq_submit` tool and a `devq_route` line that names the profile and no `platform` of its own, since they all build the request from the profile. Without the line nothing changes.
 
 Four things still pin a job to one arch: `--platform amd64` or `--platform arm64` on the command line (or the tool's `platform`), `--gpus` or a profile with `gpus` above 0, an image with no partner for the other arch (`--image` or the profile's `image`), and a profile that says `platform = "amd64"` or `"arm64"`. That last form is a pin, not a no-op: the job takes that arch, and the pool refuses it with the usual "pass --platform" message when the profile's image is built for the other one. A value other than `amd64`, `arm64` and `any` stops the config from loading. `--platform any` on the command line still makes a pinned profile portable.
 
-The client reads the profile and builds the request, so the setting is read from the config of the machine that submits. The coordinator only sees the finished request with its two images. The `platform` key is new, and both the client and the coordinator refuse a config with an unknown profile key, so update the coordinator and every client before one config file carries it.
+The client reads the profile and builds the request, so the setting is read from the config of the machine that submits. For a portable job it looks the pair up in the coordinator's image list, so a client config needs no `[images]`. The coordinator only sees the finished request with its two images. Older builds can't read any of this, so roll it out in the order in DEPLOY.md, "Before the first portable job".
 
 ## Node roles, reload and restart
 

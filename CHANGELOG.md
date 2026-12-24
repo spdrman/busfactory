@@ -15,7 +15,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 * `busfactory --devq tune --reservations` compares what jobs reserve with what they used and suggests a `reserve_memory` per profile (#740), after at least 10 measured runs and by the same peaks the derived reserve uses. Operators see the whole pool, everybody else their own jobs.
 * `busfactory --devq node role NAME worker --for 45m` is a lease (#743): when the time is up the coordinator puts the role, the standing and the node label back by itself, after a restart too.
 * `--platform any` is one job that carries both images (#742), and the coordinator picks the arch when it places it. `pool.arch_share` steers how many of them go to an arch. Update the coordinator first and then every client: an older one cannot read a job like that.
-* A profile can say `platform = "any"` (#747): its jobs are portable like `--platform any`, for `run`, `submit` and the MCP tool. `--platform`, `--gpus` and an image with no pair still pin a job, and `platform = "amd64"` or `"arm64"` in a profile is a pin. Update the coordinator and the clients before one config carries the key.
+* A profile can say `platform = "any"` (#747): its jobs are portable like `--platform any`, for `run`, `submit` and the MCP tool. `--platform`, `--gpus` and an image with no pair still pin a job, and `platform = "amd64"` or `"arm64"` in a profile is a pin. The pair comes from the coordinator's image list, so `--platform any` works from a client without `[images]` too. DEPLOY.md has the update order: coordinator, every client, then the key.
 
 ### Fixed (devq)
 

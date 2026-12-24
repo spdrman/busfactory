@@ -55,7 +55,7 @@ If the wait runs out (`devq_timeout_secs`, or the `timeout` the call asked for),
 
 ## The escape hatch
 
-Some things devq can't run: anything that needs Docker, Compose or Testcontainers, image builds, devices, a GUI. ARM64 runs, but only when you ask for it with `--platform arm64` (or an arm64 image alias), so a routed command stays on the amd64 workers. Put those in `devq_local` in your own config; they run here like any other command. That goes for a repository whose Docker tests need it too: the line lives in your config, not in the project's. To switch routing off, remove your `devq_route` entries and use `devq_local` for whatever a project's routes still catch. The tool has no flag an agent can set to skip a route.
+Some things devq can't run: anything that needs Docker, Compose or Testcontainers, image builds, devices, a GUI. ARM64 runs, but only when you ask for it with `--platform arm64` (or an arm64 image alias) or let a job run on either arch with `platform = "any"` in the route or its profile, so any other routed command stays on the amd64 workers. Put those in `devq_local` in your own config; they run here like any other command. That goes for a repository whose Docker tests need it too: the line lives in your config, not in the project's. To switch routing off, remove your `devq_route` entries and use `devq_local` for whatever a project's routes still catch. The tool has no flag an agent can set to skip a route.
 
 ## What this isn't
 
