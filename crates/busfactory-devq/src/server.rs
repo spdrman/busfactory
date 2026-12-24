@@ -1,6 +1,3 @@
-//! The `/v1` HTTP API over a [`Coordinator`]. Every request needs a bearer token; off loopback
-//! the listener speaks TLS only (the configuration refuses anything else).
-
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::Future;
@@ -43,15 +40,10 @@ use tokio_util::io::ReaderStream;
 use crate::auth::{Principal, Tokens};
 use crate::coordinator::{Coordinator, Told};
 
-/// The largest JSON request body.
 const MAX_JSON_BYTES: usize = 1024 * 1024;
-/// The largest manifest ahead of a snapshot's archive.
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 256;
-/// The largest batch of log chunks or final report a runner sends: 32 chunks of 8 KiB, each byte of
-/// which may take six in JSON, or a thousand artifact entries.
 const MAX_RUNNER_JSON_BYTES: usize = 4 * 1024 * 1024;
-/// A peer that sends nothing for this long is dropped.
 const IDLE: Duration = Duration::from_secs(60);
 const EVENTS_MAX: Duration = Duration::from_secs(600);
 
@@ -60,13 +52,10 @@ struct Api {
     tokens: Tokens,
     staging: Semaphore,
     uploads: Semaphore,
-    /// Attempts with an artifact upload in flight. A job holds its own runner token, so it gets
-    /// one of the shared slots at a time and no more.
     uploading: Mutex<HashSet<AttemptId>>,
     stopping: AtomicBool,
 }
 
-/// The TLS side of the listener, when the configuration names a certificate.
 pub fn tls(config: &DevqConfig) -> Result<Option<TlsAcceptor>, DevqError> {
     let (Some(cert), Some(key)) = (&config.server.tls_cert, &config.server.tls_key) else {
         return Ok(None);
@@ -88,7 +77,6 @@ pub fn tls(config: &DevqConfig) -> Result<Option<TlsAcceptor>, DevqError> {
     Ok(Some(TlsAcceptor::from(Arc::new(server))))
 }
 
-/// Answers requests on `listener` until `stop` completes. Reconciliation is [`Coordinator::run`]'s.
 pub async fn serve(
     coordinator: Arc<Coordinator>,
     tokens: Tokens,
@@ -101,7 +89,6 @@ pub async fn serve(
         coordinator,
         tokens,
         staging,
-        // Artifact uploads being written at once; more wait.
         uploads: Semaphore::new(8),
         uploading: Mutex::default(),
         stopping: AtomicBool::new(false),
@@ -181,7 +168,6 @@ fn bytes(body: impl Into<Bytes>) -> Reply {
     )
 }
 
-/// A file, read as it is sent.
 async fn stream(path: &std::path::Path) -> Result<Reply, DevqError> {
     let gone = |e: std::io::Error| {
         let code = match e.kind() {
@@ -342,7 +328,6 @@ impl Api {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        // Runners carry their attempt's token, which opens nothing else.
         if let Some(rest) = request.uri().path().strip_prefix(RUNNER_API) {
             let rest = rest.to_string();
             return self.runner(&rest, authorization.as_deref(), request).await;
@@ -368,7 +353,6 @@ impl Api {
         let who = self.tokens.check(authorization.as_deref())?;
         let method = request.method().clone();
         let path = request.uri().path().to_string();
-        // Only for its query decoding.
         let url = reqwest::Url::parse(&format!(
             "http://devq/?{}",
             request.uri().query().unwrap_or("")
@@ -421,6 +405,13 @@ impl Api {
                 let change: crate::roster::RoleChange = read_json(request.into_body(), MAX_JSON_BYTES).await?;
                 c.set_role(&who, name, &change).await?;
                 Ok(bytes(Bytes::new()))
+            }
+            (&Method::GET | &Method::POST, ["v1", "reload"]) => {
+                if !who.operator {
+                    return Err(DevqError::new(ErrorCode::PermissionDenied, "only an operator token reloads the coordinator's config"));
+                }
+                let reloaded = if method == Method::POST { c.reload(&who.name)? } else { c.pending_reload()? };
+                ok(&crate::restart::ConfigChanges { changed: reloaded.changed, restart_needed: reloaded.restart_needed })
             }
             (&Method::GET, ["v1", "audit"]) => {
                 if !who.operator {
@@ -541,7 +532,6 @@ impl Api {
         }
     }
 
-    /// The endpoints under [`RUNNER_API`]; `rest` is `/{attempt}/...`.
     async fn runner(
         &self,
         rest: &str,
@@ -591,8 +581,6 @@ impl Api {
         }
     }
 
-    /// `PUT .../artifacts/{sha256}`: bounded and hashed while it arrives, one at a time per attempt
-    /// and done within `limits.artifact_upload_timeout_seconds`.
     async fn artifact(
         &self,
         job: &JobStatus,
@@ -602,7 +590,6 @@ impl Api {
         if !is_digest(digest) {
             return Err(bad("the path must name a sha256 digest"));
         }
-        // Frees the attempt again however this ends, a client that hangs up included.
         struct One<'a>(&'a Mutex<HashSet<AttemptId>>, AttemptId);
         impl Drop for One<'_> {
             fn drop(&mut self) {
@@ -639,7 +626,6 @@ impl Api {
         };
         let mut file = tokio::fs::File::create(&temp.0).await.map_err(io)?;
         let (mut hash, mut size) = (Sha256::new(), 0u64);
-        // The idle timeout alone lets a byte a minute hold a slot for ever.
         let seconds = self
             .coordinator
             .config()
@@ -682,8 +668,6 @@ impl Api {
         self.coordinator.runner_artifact(job, digest, &temp.0, size)
     }
 
-    /// `PUT /v1/snapshots/{digest}`: eight bytes of manifest length (big endian), the manifest's
-    /// JSON, then the archive. Limits apply while the bytes arrive, not after.
     async fn events(
         &self,
         who: Principal,
@@ -838,7 +822,6 @@ impl Api {
         })?;
         file.sync_all().await.map_err(io)?;
         let (coordinator, digest) = (self.coordinator.clone(), digest.to_string());
-        // `temp` goes along, so a client that hangs up cannot delete the file under the check.
         let staged = tokio::task::spawn_blocking(move || {
             coordinator.stage(&digest, &manifest, &temp.0, stored)
         })
@@ -848,12 +831,10 @@ impl Api {
     }
 }
 
-/// An upload that did not become a snapshot leaves nothing behind.
 struct TempFile(std::path::PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        // Already renamed away when staging took it.
         let _ = std::fs::remove_file(&self.0);
     }
 }

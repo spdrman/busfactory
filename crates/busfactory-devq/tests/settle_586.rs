@@ -159,14 +159,18 @@ async fn a_cancel_whose_stop_never_confirms_settles_as_unknown_when_the_command_
 
 #[tokio::test]
 async fn a_stuck_removal_warns_once_not_on_every_pass() {
+    static CAPTURED: std::sync::OnceLock<Captured> = std::sync::OnceLock::new();
+    let captured = CAPTURED.get_or_init(|| {
+        let captured = Captured::default();
+        let sink = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || sink.clone())
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        captured
+    });
     let pool = pool();
-    let captured = Captured::default();
-    let sink = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(move || sink.clone())
-        .finish();
-    let _installed = tracing::subscriber::set_default(subscriber);
     let job = pool.stuck_cancel("a", false).await;
     for _ in 0..6 {
         pool.tick().await;

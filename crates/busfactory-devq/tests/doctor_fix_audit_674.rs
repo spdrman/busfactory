@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 use busfactory_devq::audit::Entry;
 use busfactory_devq::client::HttpClient;
-use busfactory_devq::doctor::{fix_node, record_fix};
+use busfactory_devq::doctor::{fix_node, fix_reload, record_fix};
 use busfactory_devq::roster::{NodeChange, Standing};
 use busfactory_devq_core::config::Role;
 use busfactory_devq_core::config::DevqConfig;
@@ -125,7 +125,7 @@ async fn a_fix_that_moves_data_or_needs_root_changes_nothing_674() {
     let pool = pool(&[]);
     let address = pool.serve().await;
     let config = config_for(&pool, address, "op");
-    for id in ["journal-slow", "blob-on-journal", "docker-root-network", "no-load-report", "stop-unconfirmed", "roster-config-diff"] {
+    for id in ["journal-slow", "blob-on-journal", "docker-root-network", "no-load-report", "stop-unconfirmed"] {
         assert!(fix_node(&config, id, "MARS").await.is_err(), "{id}");
     }
     assert!(roster_of(&config).await.is_empty());
@@ -155,4 +155,158 @@ async fn label_drift_fix_calls_swarm_with_its_hostname_when_the_roster_key_diffe
     let all = audit_of(&config).await;
     let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
     assert_eq!(entry.detail["node"], "MARS");
+}
+
+
+fn coordinator_file(pool: &pool_rig::Pool, extra: &str) -> std::path::PathBuf {
+    let state = pool.coordinator.config().server.state_dir.clone();
+    let path = pool.dir.path().join("coordinator.toml");
+    std::fs::write(&path, format!("[server]\nstate_dir = {state:?}\n{extra}")).unwrap();
+    path
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reload_fix_applies_the_coordinator_s_file_through_its_api_and_both_are_audited_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "[limits]\nretention_days = 9\n")));
+    let client = HttpClient::connect(&config).unwrap();
+    let pending = client.pending_reload().await.unwrap();
+    assert!(pending.changed.iter().any(|k| k == "limits.retention_days"), "{pending:?}");
+    assert_ne!(pool.coordinator.config().limits.retention_days, 9);
+    let (fix, audit) = fix_reload(&config).await.unwrap();
+    assert!(audit.is_none());
+    assert!(fix.contains("busfactory --devq reload"), "{fix}");
+    assert_eq!(pool.coordinator.config().limits.retention_days, 9);
+    let all = audit_of(&config).await;
+    let reload = all.iter().rev().find(|e| e.kind == "config_reload").unwrap();
+    assert_eq!(reload.actor, "op");
+    let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
+    assert_eq!((entry.subject.as_str(), entry.actor.as_str()), ("config-unapplied", "op"));
+    assert!(entry.detail["changed"].as_array().unwrap().iter().any(|k| k == "limits.retention_days"), "{}", entry.detail);
+    assert!(client.pending_reload().await.unwrap().changed.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_operator_reloads_the_coordinator_through_its_api_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "[limits]\nretention_days = 9\n")));
+    let config = config_for(&pool, address, "alice");
+    assert!(HttpClient::connect(&config).unwrap().pending_reload().await.is_err());
+    assert!(HttpClient::connect(&config).unwrap().reload().await.is_err());
+    assert!(fix_reload(&config).await.is_err());
+    assert_ne!(pool.coordinator.config().limits.retention_days, 9);
+    let operator = config_for(&pool, address, "op");
+    assert!(audit_of(&operator).await.iter().all(|e| e.kind != "doctor_fix" && e.kind != "config_reload"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_coordinator_that_knows_no_config_file_refuses_the_reload_and_nothing_is_recorded_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let refused = fix_reload(&config).await.unwrap_err();
+    assert!(refused.message.contains("config file"), "{}", refused.message);
+    assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_config_diff_fix_adds_a_swarm_node_the_roster_does_not_know_and_is_audited_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let (fix, audit) = fix_node(&config, "roster-config-diff", "mars").await.unwrap();
+    assert!(audit.is_none());
+    assert!(fix.contains("node add MARS"), "{fix}");
+    let member = roster_of(&config).await.into_iter().find(|m| m.hostname == "MARS").unwrap();
+    assert_eq!(member.standing, Standing::In);
+    let all = audit_of(&config).await;
+    let entry = all.iter().rev().find(|e| e.kind == "doctor_fix").unwrap();
+    assert_eq!((entry.subject.as_str(), entry.detail["node"].as_str()), ("roster-config-diff", Some("MARS")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_config_diff_fix_leaves_a_node_in_maintenance_or_out_alone_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8)), ("NAS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let client = HttpClient::connect(&config).unwrap();
+    client.set_node("MARS", &NodeChange { standing: Standing::Maintenance, why: "disk swap".into() }).await.unwrap();
+    client.set_node("NAS", &NodeChange { standing: Standing::Out, why: "retired".into() }).await.unwrap();
+    for node in ["MARS", "NAS"] {
+        assert!(fix_node(&config, "roster-config-diff", node).await.is_err(), "{node}");
+    }
+    let roster = roster_of(&config).await;
+    let standing = |name: &str| roster.iter().find(|m| m.hostname == name).unwrap().standing;
+    assert_eq!((standing("MARS"), standing("NAS")), (Standing::Maintenance, Standing::Out));
+    assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_config_diff_fix_refuses_a_name_that_is_not_a_swarm_node_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    let refused = fix_node(&config, "roster-config-diff", "NAS").await.unwrap_err();
+    assert!(refused.message.contains("NAS"), "{}", refused.message);
+    assert!(roster_of(&config).await.is_empty());
+    assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roster_config_diff_fix_never_adds_the_coordinator_s_control_node_674() {
+    let pool = pool(&[]);
+    pool.backend.add_worker_info(busfactory_devq_core::WorkerInfo {
+        id: "higara-id".into(),
+        hostname: "HIGARA".into(),
+        platform: Default::default(),
+        eligible: false,
+        ineligible_reasons: vec!["pool.manager_takes_jobs is false and the coordinator runs here".into()],
+        availability: busfactory_devq_core::Availability::Ready,
+        total: pool_rig::size(4, 8),
+        reserved: None,
+        observed_at_ms: 0,
+        labels: Vec::new(),
+        exclusive: Vec::new(),
+        gpus: Default::default(),
+        guard: None,
+        held_back: None,
+        hosts_coordinator: true,
+        host: None,
+        availability_reason: None,
+        disk: None,
+        load: None,
+    });
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    assert!(fix_node(&config, "roster-config-diff", "HIGARA").await.is_err());
+    assert!(roster_of(&config).await.iter().all(|m| m.standing != Standing::In));
+    assert!(audit_of(&config).await.iter().all(|e| e.kind != "doctor_fix"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_role_the_roster_holds_is_not_an_unapplied_change_674() {
+    let pool = pool(&[("MARS", pool_rig::size(4, 8))]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "")));
+    let client = HttpClient::connect(&config).unwrap();
+    client.reload().await.unwrap();
+    fix_node(&config, "control-eligible", "MARS").await.unwrap();
+    let pending = client.pending_reload().await.unwrap();
+    assert!(pending.changed.is_empty() && pending.restart_needed.is_empty(), "{pending:?}");
+    let reloaded = client.reload().await.unwrap();
+    assert!(reloaded.restart_needed.is_empty(), "{reloaded:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_coordinator_file_that_does_not_load_is_reported_as_invalid_config_674() {
+    let pool = pool(&[]);
+    let address = pool.serve().await;
+    let config = config_for(&pool, address, "op");
+    pool.coordinator.set_config_path(Some(coordinator_file(&pool, "[limits\nretention_days = 9\n")));
+    let refused = HttpClient::connect(&config).unwrap().pending_reload().await.unwrap_err();
+    assert_eq!(refused.code, busfactory_devq_core::ErrorCode::InvalidConfig, "{}", refused.message);
 }
