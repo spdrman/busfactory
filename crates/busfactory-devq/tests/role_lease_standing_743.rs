@@ -340,6 +340,7 @@ async fn the_retry_goes_on_after_a_restart_743() {
     run_out(&rig).await;
     drop(rig.coordinator);
     let (backend, second) = open(&rig.state, &rig.clock);
+    *backend.unreachable.lock().unwrap() = true;
     second.reconcile().await.unwrap();
     assert!(backend.restored.lock().unwrap().is_empty());
     second.reconcile().await.unwrap();
