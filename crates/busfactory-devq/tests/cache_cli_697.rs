@@ -32,6 +32,7 @@ fn status() -> CacheStatus {
         over_budget: Vec::new(),
         idle_days: 7,
         max_bytes_per_node: 100,
+        engine_nodes: None,
     }
 }
 

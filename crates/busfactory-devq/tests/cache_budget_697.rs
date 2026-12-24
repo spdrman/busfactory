@@ -464,6 +464,28 @@ async fn the_client_lists_and_drops_over_http_697() {
     assert!(client.cache_status().await.unwrap().keys.is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cache_status_names_every_node_the_coordinator_has_an_engine_for_697() {
+    let (rig, _engine) = budget_rig(|config| {
+        config
+            .pool
+            .node_engines
+            .insert("w2".into(), "unix:///run/devq-engines/w2.sock".into());
+    })
+    .await;
+    let status = rig.client().cache_status().await.unwrap();
+    assert_eq!(
+        status.engine_nodes,
+        Some(vec!["w1".to_string(), "w2".to_string()])
+    );
+    let stranger = rig
+        .coordinator
+        .cache_status(&person("mallory", false))
+        .await
+        .unwrap();
+    assert_eq!(stranger.engine_nodes, status.engine_nodes);
+}
+
 #[tokio::test]
 async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_engine_706() {
     let api: Shared = Shared::default();

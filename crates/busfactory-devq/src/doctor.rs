@@ -214,7 +214,7 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) ->
     found
 }
 
-fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, workers: &[WorkerInfo]) -> Vec<Check> {
+fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, _engines: Option<&[String]>, workers: &[WorkerInfo]) -> Vec<Check> {
     if !keys_in_use {
         return Vec::new();
     }
@@ -762,7 +762,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
-    checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
+    checks.extend(cache_engine_checks(config, cache_in_use, None, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
     checks.extend(load_report_checks(&every_worker));
     if !nodes.is_empty() {
@@ -1619,6 +1619,7 @@ mod tests {
                 .collect(),
             idle_days: 7,
             max_bytes_per_node: 1000,
+            engine_nodes: None,
         }
     }
 
@@ -1690,24 +1691,37 @@ mod tests {
     #[test]
     fn keyed_jobs_on_a_node_with_no_engine_entry_are_a_warning_that_names_the_node_697() {
         let mut bare = DevqConfig::default();
-        let found = cache_engine_checks(&bare, true, &[worker(true, &[])]);
+        let found = cache_engine_checks(&bare, true, None, &[worker(true, &[])]);
         assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
         assert_eq!(found[0].id, "cache-no-engine");
         assert!(found[0].verdict == Verdict::Warn);
         assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
         assert!(found[0].fix.contains("node_engines"), "{}", found[0].fix);
         bare.pool.node_engines.insert("h".into(), "tcp://127.0.0.1:2375".into());
-        assert!(cache_engine_checks(&bare, true, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, None, &[worker(true, &[])]).is_empty());
         let mut cleaned = DevqConfig::default();
         cleaned.cleanup.docker_hosts.insert("h".into(), "unix:///var/run/docker.sock".into());
-        assert!(cache_engine_checks(&cleaned, true, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&cleaned, true, None, &[worker(true, &[])]).is_empty());
     }
 
     #[test]
     fn no_keys_in_use_or_a_node_that_takes_no_jobs_is_not_an_engine_warning_697() {
         let bare = DevqConfig::default();
-        assert!(cache_engine_checks(&bare, false, &[worker(true, &[])]).is_empty());
-        assert!(cache_engine_checks(&bare, true, &[worker(false, &["no label"])]).is_empty());
+        assert!(cache_engine_checks(&bare, false, None, &[worker(true, &[])]).is_empty());
+        assert!(cache_engine_checks(&bare, true, None, &[worker(false, &["no label"])]).is_empty());
+    }
+
+    #[test]
+    fn a_client_config_without_the_pool_tables_goes_by_the_engines_the_coordinator_names_697() {
+        let client = DevqConfig::default();
+        let named = ["h".to_string()];
+        assert!(cache_engine_checks(&client, true, Some(&named), &[worker(true, &[])]).is_empty());
+        let found = cache_engine_checks(&client, true, Some(&[]), &[worker(true, &[])]);
+        assert_eq!(found.len(), 1, "{:?}", found.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(found[0].detail.contains("node h"), "{}", found[0].detail);
+        let mut stale = DevqConfig::default();
+        stale.pool.node_engines.insert("h".into(), "unix:///run/devq-engines/h.sock".into());
+        assert_eq!(cache_engine_checks(&stale, true, Some(&[]), &[worker(true, &[])]).len(), 1);
     }
 
     #[test]

@@ -188,6 +188,7 @@ impl Coordinator {
             over_budget,
             idle_days: u32::try_from(idle_ms / DAY_MS).unwrap_or(u32::MAX),
             max_bytes_per_node: max_bytes,
+            engine_nodes: None,
         })
     }
 
