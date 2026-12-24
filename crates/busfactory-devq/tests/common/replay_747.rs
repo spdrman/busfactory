@@ -3,7 +3,118 @@ use busfactory_devq_core::config::JobSpec;
 use busfactory_devq_core::worker::NodeLoad;
 use busfactory_devq_core::{Arch, JobId, JobState};
 
-use crate::rig::{pool, size};
+use std::sync::Arc;
+
+use busfactory_devq::auth::Principal;
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::backend::service_name;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::{Availability, JobRequest, Platform, ResourceRequest, WorkerInfo};
+
+const GIB: u64 = 1 << 30;
+
+fn size(cpus: u64, gib: u64) -> ResourceRequest {
+    ResourceRequest {
+        nano_cpus: cpus * 1_000_000_000,
+        memory_bytes: gib * GIB,
+    }
+}
+
+fn worker(id: &str, arch: Arch, total: ResourceRequest) -> WorkerInfo {
+    WorkerInfo {
+        id: id.into(),
+        hostname: id.into(),
+        platform: Platform { arch },
+        eligible: true,
+        availability: Availability::Ready,
+        total,
+        reserved: None,
+        observed_at_ms: 0,
+        ineligible_reasons: Vec::new(),
+        labels: Vec::new(),
+        exclusive: Vec::new(),
+        hardware: None,
+        engine: None,
+        declared: None,
+        gpus: Default::default(),
+        load: None,
+        held_back: None,
+        guard: None,
+        hosts_coordinator: false,
+        host: None,
+        availability_reason: None,
+        disk: None,
+    }
+}
+
+struct Pool {
+    _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
+    backend: Arc<FakeBackend>,
+    config: DevqConfig,
+    coordinator: Arc<Coordinator>,
+}
+
+fn pool(table: &str) -> Pool {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let mut config = DevqConfig::parse(&format!("[pool]\n{table}")).unwrap();
+    config.server.state_dir = dir.path().join("state");
+    for (alias, arch) in [("rust", Arch::Amd64), ("rust-arm64", Arch::Arm64)] {
+        config.images.insert(
+            alias.into(),
+            Image {
+                reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+                platform: Platform { arch },
+                toolchains: Vec::new(),
+            },
+        );
+    }
+    let coordinator =
+        Coordinator::open(config.clone(), None, backend.clone(), clock.clone()).unwrap();
+    Pool {
+        _dir: dir,
+        clock,
+        backend,
+        config,
+        coordinator,
+    }
+}
+
+impl Pool {
+    fn node(&self, id: &str, arch: Arch, total: ResourceRequest) {
+        self.backend.add_worker_info(worker(id, arch, total));
+    }
+
+    fn send(&self, request: &JobRequest) -> JobId {
+        let alice = Principal {
+            name: "alice".into(),
+            operator: false,
+        };
+        self.coordinator.submit(&alice, request).unwrap().job_id
+    }
+
+    async fn tick(&self) {
+        for _ in 0..3 {
+            self.coordinator.reconcile().await.unwrap();
+        }
+    }
+
+    fn status(&self, job: JobId) -> busfactory_devq_core::JobStatus {
+        let alice = Principal {
+            name: "alice".into(),
+            operator: false,
+        };
+        self.coordinator.status(&alice, job).unwrap()
+    }
+
+    fn end(&self, job: JobId) {
+        self.backend.finish(&service_name("local", job, 1), 0);
+    }
+}
 
 const ARM_RUN_PERMILLE: u64 = 1300;
 
@@ -81,12 +192,12 @@ pub struct Waits {
     pub delay: Spread,
 }
 
-pub async fn replay(router: &str, shape: Shape, jobs: Jobs) -> Waits {
+pub async fn replay(shape: Shape, jobs: Jobs) -> Waits {
     let limit = match shape {
         Shape::MarsLimited => "unreported_max_jobs = 2\n",
         _ => "",
     };
-    let pool = pool(&format!("router = \"{router}\"\n{limit}"));
+    let pool = pool(limit);
     if !matches!(shape, Shape::MarsGone) {
         pool.node("mars", Arch::Amd64, size(27, 27));
     }

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use busfactory_devq_core::api::{
     CancelResponse, HealthResponse, JobEvent, ListPage, ListQuery, LogPage, PoolStatus,
-    QueueResponse, RetryResponse, RouterReport, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
+    QueueResponse, RetryResponse, StageResponse, SubmitResponse, WaitManyResponse, WaitResponse,
     WorkersResponse, API_VERSION, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT, MAX_LOG_PAGE_BYTES,
     MAX_WAIT_JOBS, MAX_WAIT_MS,
 };
@@ -54,7 +54,6 @@ mod arch_share;
 mod budget;
 mod cache;
 mod cleaning;
-mod finish;
 mod gc;
 mod headroom;
 mod pool;
@@ -107,7 +106,6 @@ pub struct Coordinator {
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
     hold_log: crate::holdback::HoldLog,
-    finish: finish::Shared,
     mem_available: Mutex<HashMap<String, (u64, u64)>>,
     backoff: Mutex<busfactory_devq_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
@@ -442,7 +440,6 @@ impl Coordinator {
             pulls: Mutex::default(),
             loads: Mutex::default(),
             hold_log: Default::default(),
-            finish: finish::Shared::new(),
             mem_available: Mutex::default(),
             backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
@@ -884,9 +881,6 @@ impl Coordinator {
                 self.back_off_after(db, &id, oomed)?;
             }
         }
-        if moves && matches!(next, JobState::Succeeded | JobState::Failed) {
-            self.finish.ended();
-        }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
                 r.get(0)
@@ -1287,12 +1281,6 @@ impl Coordinator {
             response.slow_passes = Some(line);
             response.slow_pass = Some(slow);
         }
-        let (compared, differed) = self.finish.counts();
-        response.router = Some(RouterReport {
-            router: self.config().pool.router.as_str().into(),
-            compared,
-            differed,
-        });
         Ok(response)
     }
 
@@ -3474,7 +3462,6 @@ impl Coordinator {
             disk_group: Option<String>,
             awaiting_reading: bool,
             jobs: u32,
-            running: Vec<(ResourceRequest, u64)>,
             mem_available: Option<u64>,
             gaps: u64,
         }
@@ -3531,7 +3518,6 @@ impl Coordinator {
                 .unwrap_or(now)
                 .saturating_add(limit.saturating_mul(1000))
         };
-        let history = self.finish.history(&*self.readers.get()?, now)?;
         let held_back: Vec<String> = workers
             .iter()
             .filter(|w| w.eligible)
@@ -3584,19 +3570,6 @@ impl Coordinator {
                             .get(&w.id)
                             .is_some_and(|(_, at)| *at <= placed_at.saturating_add(DISK_SETTLE_MS))
                     });
-                let running: Vec<(ResourceRequest, u64)> = here
-                    .iter()
-                    .map(|job| {
-                        let end = history.expected_end(
-                            &job.request.route_class(),
-                            w.platform.arch,
-                            job.attempt.started_at_ms,
-                            now,
-                            ends(job),
-                        );
-                        (job.request.reservation(), end)
-                    })
-                    .collect();
                 Node {
                     jobs: here.len() as u32,
                     mem_available: self.memory_available(&w.id),
@@ -3622,7 +3595,6 @@ impl Coordinator {
                     total: w.total,
                     free: minus(minus(w.total, journalled), outside),
                     held,
-                    running,
                     disk_free: w
                         .disk
                         .and_then(|d| d.budget.map(|b| b.saturating_sub(d.reserved))),
@@ -3655,7 +3627,6 @@ impl Coordinator {
             .collect();
         let mut waits: Vec<(AttemptId, String)> = Vec::new();
         let mut places: Vec<(JobStatus, String)> = Vec::new();
-        let mut shadowed: HashMap<JobId, Option<serde_json::Value>> = HashMap::new();
         let mut tally = arch_share::Tally::read(
             &*self.readers.get()?,
             &self.config().pool.arch_share,
@@ -3798,63 +3769,6 @@ impl Coordinator {
                     && nodes.iter().any(|n| n.id == **holder)
             });
             let chosen = chosen.filter(|_| holder_waited_for.is_none());
-            let class = chosen.map(|_| job.request.route_class());
-            if let (Some(picked), Some(class)) = (chosen, &class) {
-                let share = |free: u64, of: u64| if of == 0 { 0.0 } else { free as f64 / of as f64 };
-                let (want, gap) = if at_full_limit { (whole, 0) } else { (want, gap) };
-                let candidates: Vec<finish::Candidate> = nodes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
-                    .filter(|(_, n)| carries(n) && gpus <= n.gpus_free)
-                    .filter(|(_, n)| disk_short(n).is_none() && disk_wait(n).is_none())
-                    .filter(|(_, n)| unreported_wait(n).is_none())
-                    .filter(|(_, n)| overcommit_wait(n, gap).is_none())
-                    .filter_map(|(index, n)| {
-                        let barred = n
-                            .barrier
-                            .is_some_and(|(shadow, spare)| ends_at > shadow && !want.fits(&spare));
-                        let wait = match n.barrier {
-                            Some((shadow, _)) if barred && want.fits(&n.free) => {
-                                shadow.saturating_sub(now).div_ceil(1000)
-                            }
-                            _ => finish::wait_seconds(now, n.free, want, &n.running)?,
-                        };
-                        let left = minus(n.free, want);
-                        let fill = 1.0
-                            - share(left.nano_cpus, n.total.nano_cpus)
-                                .min(share(left.memory_bytes, n.total.memory_bytes));
-                        let arch = n.platform.arch;
-                        let cold = if job.request.cache_key.is_some() && !holders.contains(&n.id) {
-                            history.cold_seconds(class, arch)
-                        } else {
-                            0
-                        };
-                        Some(finish::Candidate {
-                            index,
-                            now: wait == 0 && !barred,
-                            terms: finish::terms(
-                                wait,
-                                history.run_seconds(class, arch),
-                                cold,
-                                finish::slowdown_permille(&self.config().pool, n.load, fill),
-                            ),
-                            avoid: avoid.as_deref() == Some(n.id.as_str()),
-                            off_share: preferred.is_some_and(|a| arch != a),
-                            score: placement_score(&self.config().pool, n.total, left, n.load)
-                                .total_permille,
-                        })
-                    })
-                    .collect();
-                let decision =
-                    finish::decide(&candidates, self.config().cache.affinity_wait_seconds);
-                shadowed.insert(
-                    job.id,
-                    finish::difference("room", picked, decision, &candidates, |i| {
-                        nodes[i].name.clone()
-                    }),
-                );
-            }
             let Some(i) = chosen else {
                 for key in keys_of(&job) {
                     key_holder.entry(key).or_insert(job.id);
@@ -3981,10 +3895,6 @@ impl Coordinator {
                 }
             }
             node.held.push((want, ends_at));
-            if let Some(class) = &class {
-                let end = history.expected_end(class, node.platform.arch, None, now, ends_at);
-                node.running.push((want, end));
-            }
             outstanding += 1;
             for key in keys_of(&job) {
                 key_holder.insert(key, job.id);
@@ -4004,18 +3914,6 @@ impl Coordinator {
             places.push((job, node.id.clone()));
         }
         let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
-        let (mut compared, mut differed) = (0, 0);
-        for ((job, _), moved) in places.iter().zip(&moved) {
-            let Some(difference) = shadowed.remove(&job.id).filter(|_| *moved) else {
-                continue;
-            };
-            compared += 1;
-            if let Some(detail) = difference {
-                differed += 1;
-                self.audit("coordinator", "router_differs", &job.id.to_string(), detail);
-            }
-        }
-        self.finish.count(compared, differed);
         let mut failed = None;
         let mut prepared = Vec::new();
         for ((job, node), moved) in places.iter().zip(moved) {

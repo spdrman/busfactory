@@ -43,15 +43,6 @@ pub struct NodeFit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct FinishTerms {
-    pub finish_seconds: u64,
-    pub wait_seconds: u64,
-    pub run_seconds: u64,
-    pub cold_seconds: u64,
-    pub slowdown_permille: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NodeScore {
     pub room_permille: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]

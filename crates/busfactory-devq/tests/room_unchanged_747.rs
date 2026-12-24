@@ -205,11 +205,6 @@ async fn trace_of(pool_table: &str) -> String {
 const BEFORE_747: &str = "job-0-0=arm-mid@0 job-0-1=arm-mid@0 job-0-2=amd-big@0 job-0-3=amd-small@0 job-0-4=arm-mid@0 job-1-0=amd-big@2 job-1-1=amd-big@2 job-1-2=arm-mid@1 job-1-3=arm-mid@1 job-1-4=amd-big@2 job-2-0=amd-big@2 job-2-1=arm-mid@2 job-2-2=arm-mid@2 job-2-3=amd-big@3 job-2-4=amd-big@3 job-3-0=amd-small@3 job-3-1=amd-big@6 job-3-2=amd-small@4 job-3-3=arm-mid@3 job-3-4=arm-mid@4 job-4-0=arm-mid@4 job-4-1=amd-big@4 job-4-2=arm-mid@4 job-4-3=amd-small@5 job-4-4=amd-big@5 job-5-0=amd-big@7 job-5-1=arm-mid@5 job-5-2=amd-big@5 job-5-3=queued job-5-4=amd-small@5 job-6-0=queued job-6-1=queued job-6-2=arm-mid@6 job-6-3=arm-mid@6 job-6-4=queued job-7-0=queued job-7-1=queued job-7-2=queued job-7-3=queued job-7-4=amd-small@7";
 
 #[tokio::test]
-async fn the_default_router_places_every_job_as_the_rule_before_747_did() {
+async fn the_default_places_every_job_as_the_rule_before_747_did() {
     assert_eq!(trace_of("").await, BEFORE_747);
-}
-
-#[tokio::test]
-async fn naming_the_room_router_places_every_job_the_same_747() {
-    assert_eq!(trace_of("router = \"room\"\n").await, BEFORE_747);
 }

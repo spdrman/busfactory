@@ -1,14 +1,12 @@
 #[path = "common/replay_747.rs"]
 mod replay_run;
-#[path = "common/router_rig_747.rs"]
-mod rig;
 
 use busfactory_devq_core::Arch;
 use replay_run::{replay, rows, Jobs, Shape, Waits};
 
 fn show(name: &str, shape: &str, w: &Waits) {
     println!(
-        "PORTABLE747 {name} {shape}: started {} never {} | start wait total {}s p95 {}s max {}s | delay total {}s p95 {}s max {}s",
+        "REPLAY747 {name} {shape}: started {} never {} | start wait total {}s p95 {}s max {}s | delay total {}s p95 {}s max {}s",
         w.started,
         w.never_started,
         w.start_wait.total_seconds,
@@ -21,8 +19,8 @@ fn show(name: &str, shape: &str, w: &Waits) {
 }
 
 async fn both(shape: Shape, name: &str) -> (Waits, Waits) {
-    let pinned = replay("room", shape, Jobs::Pinned).await;
-    let portable = replay("room", shape, Jobs::Portable).await;
+    let pinned = replay(shape, Jobs::Pinned).await;
+    let portable = replay(shape, Jobs::Portable).await;
     show("pinned", name, &pinned);
     show("portable", name, &portable);
     (pinned, portable)

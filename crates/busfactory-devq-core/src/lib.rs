@@ -35,7 +35,7 @@ pub mod worker;
 
 pub use error::{DevqError, ErrorCode};
 pub use id::{AttemptId, JobId};
-pub use job::{AttemptStatus, Blocker, FinishTerms, JobStatus, NodeFit, NodeScore, Placement};
+pub use job::{AttemptStatus, Blocker, JobStatus, NodeFit, NodeScore, Placement};
 pub use outcome::{JobOutcome, OomEvidence, OutcomeKind};
 pub use request::{ArtifactPattern, JobRequest, Priority};
 pub use resources::ResourceRequest;
