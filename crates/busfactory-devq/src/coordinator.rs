@@ -44,6 +44,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::removal;
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -184,6 +185,7 @@ struct Move {
 }
 
 struct Hold {
+    since_ms: u64,
     next_ms: u64,
     step_ms: u64,
     error: BackendError,
@@ -2268,7 +2270,11 @@ impl Coordinator {
                 Ok(()) if stops.len() > decided => {}
                 Ok(()) => self.settled(&key),
                 Err(e) if self.news(&key, &e.message) => {
-                    tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                    if self.removal_pending(&name) {
+                        tracing::debug!(job = %record.job.id, error = %e, "the job's service is still being removed");
+                    } else {
+                        tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                    }
                 }
                 Err(_) => {}
             }
@@ -2618,7 +2624,11 @@ impl Coordinator {
                 }
             }
             if self.news(&key, &e.message) {
-                tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                if self.removal_pending(&stop.name) {
+                    tracing::debug!(job = %stop.job.id, error = %e, "the job's service is still being removed");
+                } else {
+                    tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                }
             }
         }
         Ok(())
@@ -2760,9 +2770,11 @@ impl Coordinator {
                 let step_ms = holding
                     .get(name)
                     .map_or(1_000, |h| h.step_ms.saturating_mul(2).min(60_000));
+                let since_ms = holding.get(name).map_or(now, |h| h.since_ms);
                 holding.insert(
                     name.to_string(),
                     Hold {
+                        since_ms,
                         next_ms: now.saturating_add(step_ms),
                         step_ms,
                         error: e.clone(),
@@ -2772,6 +2784,36 @@ impl Coordinator {
             }
             Err(e) => Err(e),
         }
+    }
+
+    fn removal_stuck(&self, name: &str) -> bool {
+        let now = self.clock.now_ms();
+        lock(&self.holding)
+            .get(name)
+            .is_some_and(|h| removal::is_stuck(h.since_ms, now))
+    }
+
+    fn removal_pending(&self, name: &str) -> bool {
+        let held = lock(&self.holding).contains_key(name);
+        held && !self.removal_stuck(name)
+    }
+
+    fn stamp_leftover(
+        &self,
+        job: JobId,
+        attempt: &str,
+        name: &str,
+        worker: &str,
+    ) -> Result<(), DevqError> {
+        let worker = lock(&self.seen_workers)
+            .iter()
+            .find(|w| w.id == worker)
+            .map_or_else(|| worker.to_string(), |w| w.hostname.clone());
+        let reason = format!("{} {worker} for a leftover container of {name}", removal::STAMP);
+        if store::note_leftover(&lock(&self.db), attempt, &reason)? {
+            self.touch(job);
+        }
+        Ok(())
     }
 
     fn settle_cancel(
@@ -3195,15 +3237,9 @@ impl Coordinator {
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
         if let Err(e) = self.remove(name).await {
             if let Some(worker) = &worker {
-                let worker = lock(&self.seen_workers)
-                    .iter()
-                    .find(|w| &w.id == worker)
-                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
-                let reason = format!(
-                    "the container did not stop; check worker {worker} for a leftover container of {name}"
-                );
-                store::note_leftover(&lock(&self.db), &id, &reason)?;
-                self.touch(job.id);
+                if self.removal_stuck(name) {
+                    self.stamp_leftover(job.id, &id, name, worker)?;
+                }
             }
             return Err(backend_error(e));
         }
@@ -3242,11 +3278,25 @@ impl Coordinator {
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
                 match self.remove(&seen.name).await {
-                    Ok(()) => self.settled(&seen.name),
+                    Ok(()) => {
+                        self.settled(&seen.name);
+                        if store::clear_leftover(&lock(&self.db), attempt)? {
+                            self.touch(job);
+                        }
+                    }
                     Err(e) => {
                         self.removal_failures.fetch_add(1, Ordering::Relaxed);
+                        if self.removal_stuck(&seen.name) {
+                            if let Some(worker) = &record.job.attempt.worker_id {
+                                self.stamp_leftover(job, attempt, &seen.name, worker)?;
+                            }
+                        }
                         if self.news(&seen.name, &e.message) {
-                            tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                            if self.removal_pending(&seen.name) {
+                                tracing::debug!(service = %seen.name, error = %e, "a finished service is still being removed");
+                            } else {
+                                tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
+                            }
                         }
                     }
                 }

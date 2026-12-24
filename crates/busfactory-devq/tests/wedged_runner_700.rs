@@ -51,6 +51,9 @@ async fn issue_700_a_settled_job_whose_container_will_not_stop_names_the_leftove
     rig.clock.advance(121_000);
     rig.tick().await;
     rig.tick().await;
+    rig.clock.advance(121_000);
+    rig.tick().await;
+    rig.tick().await;
     let status = rig.status(a.job);
     assert_eq!(
         status.state,

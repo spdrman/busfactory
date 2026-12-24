@@ -629,12 +629,25 @@ pub fn note_reason(db: &Connection, attempt: &str, reason: &str) -> Result<(), D
     .map_err(internal)
 }
 
-pub fn note_leftover(db: &Connection, attempt: &str, reason: &str) -> Result<(), DevqError> {
+pub fn note_leftover(db: &Connection, attempt: &str, reason: &str) -> Result<bool, DevqError> {
     db.execute(
-        "UPDATE attempts SET reason = ?2 WHERE id = ?1 AND finished_ms IS NOT NULL",
-        params![attempt, reason],
+        "UPDATE attempts SET reason = CASE WHEN reason IS NULL THEN ?2 ELSE reason || '; ' || ?2 END
+         WHERE id = ?1 AND finished_ms IS NOT NULL AND instr(COALESCE(reason, ''), ?3) = 0",
+        params![attempt, reason, crate::removal::STAMP],
     )
-    .map(drop)
+    .map(|rows| rows > 0)
+    .map_err(internal)
+}
+
+pub fn clear_leftover(db: &Connection, attempt: &str) -> Result<bool, DevqError> {
+    db.execute(
+        "UPDATE attempts SET reason = CASE
+             WHEN instr(reason, '; ' || ?2) > 0 THEN substr(reason, 1, instr(reason, '; ' || ?2) - 1)
+             ELSE NULL END
+         WHERE id = ?1 AND instr(COALESCE(reason, ''), ?2) > 0",
+        params![attempt, crate::removal::STAMP],
+    )
+    .map(|rows| rows > 0)
     .map_err(internal)
 }
 
