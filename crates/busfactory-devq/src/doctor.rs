@@ -136,7 +136,7 @@ fn gpu_checks(workers: &[WorkerInfo]) -> Vec<Check> {
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo]) -> Vec<Check> {
+fn load_report_checks(workers: &[WorkerInfo], _reported: &[WorkerInfo]) -> Vec<Check> {
     busfactory_devq_core::pool_watch::silent_nodes(workers)
         .into_iter()
         .map(|why| check("load report", Verdict::Fail, why))
@@ -764,7 +764,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(cache_node_checks(config));
     checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
-    checks.extend(load_report_checks(&every_worker));
+    checks.extend(load_report_checks(&every_worker, &reported));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -1256,7 +1256,7 @@ mod tests {
         reporting.load = Some(Default::default());
         let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
         ineligible.hostname = "OLD".into();
-        let checks = load_report_checks(&[silent, reporting, ineligible]);
+        let checks = load_report_checks(&[silent, reporting, ineligible], &[]);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "no-load-report");
         assert!(checks[0].verdict == Verdict::Fail);
@@ -1265,10 +1265,25 @@ mod tests {
     }
 
     #[test]
+    fn a_node_read_from_the_manager_passes_when_the_coordinator_has_its_load_report_667() {
+        let mut from_manager = worker(true, &[]);
+        from_manager.id = "p74ta9".into();
+        from_manager.hostname = "MARS".into();
+        let mut from_coordinator = from_manager.clone();
+        from_coordinator.load = Some(Default::default());
+        let mut silent = worker(true, &[]);
+        silent.id = "srgpvq".into();
+        silent.hostname = "docker-desktop".into();
+        let checks = load_report_checks(&[from_manager, silent.clone()], &[from_coordinator, silent]);
+        assert_eq!(checks.len(), 1, "{:?}", checks.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(checks[0].detail.contains("guard update docker-desktop"), "{}", checks[0].detail);
+    }
+
+    #[test]
     fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
         let mut silent = worker(true, &[]);
         silent.hostname = "MARS".into();
-        let checks = load_report_checks(&[silent]);
+        let checks = load_report_checks(&[silent], &[]);
         let report = Report { ok: false, checks, nodes: Vec::new() };
         assert!(gate(&report).is_ok());
         let mut broken = report;
