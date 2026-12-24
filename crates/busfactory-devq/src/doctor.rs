@@ -530,7 +530,8 @@ fn choose<'a>(checks: &'a [Check], request: &str) -> Result<&'a Check, String> {
         (None, many) => {
             let names: Vec<String> = many.iter().filter_map(|c| node_of(c)).collect();
             if names.is_empty() {
-                Ok(many[0])
+                let fixes: Vec<&str> = many.iter().map(|c| c.fix.as_str()).collect();
+                Err(format!("{id} fails {} times and is not fixed by doctor, run these yourself:\n  {}", many.len(), fixes.join("\n  ")))
             } else {
                 Err(format!(
                     "{id} fails on {}: name one with --fix {id}={}",
