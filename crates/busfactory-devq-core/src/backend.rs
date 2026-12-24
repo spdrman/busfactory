@@ -263,6 +263,10 @@ pub trait Backend: Send + Sync {
         0
     }
 
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        None
+    }
+
     async fn settle_work_volumes(&self) -> Result<(), BackendError> {
         Ok(())
     }
