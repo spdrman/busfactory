@@ -12,7 +12,7 @@ I've run devq on a two node lab (Docker-in-Docker on one x86_64 box) and not on 
 
 ## Before you start
 
-* x86_64 Linux on both hosts. I haven't qualified arm64.
+* x86_64 Linux for the manager. arm64 workers run too, see [arm64 workers](#arm64-workers-and-a-node-only-benchmarks-use).
 * **Docker Engine 29 on every node.** devq turns a job's swap off, which older engines can't do, so it places nothing on them. The only version I've qualified is 29.10.1.
 * Names or fixed addresses both hosts and the client can resolve. Below they're `manager.lan` and `worker.lan`.
 * Clocks in sync, or certificates and timestamps get odd.
@@ -267,6 +267,16 @@ What I did on 2026-12-23 to move the live pool to a new build, in this order:
 6. Approve the new image digests and make other reloadable changes with a reload (`busfactory --devq reload` or `docker kill --signal=HUP devq-coordinator`). Each shows as its own `config_reload` entry.
 
 Rolling back is the same in reverse: stop the new container and rename it, put the journal files, config, tokens and old binary back from the backup, rename the old container back and start it.
+
+## arm64 workers and a node only benchmarks use
+
+On 2026-12-24 the live pool got two arm64 workers: the MacBook's Docker Desktop VM (`docker-desktop`, labelled `devq.host=macbook`) and Mercury's Colima VM (`colima`, `devq.host=mercury`). This is what I did and what to watch for.
+
+* Build arm64 images on an arm64 machine. I built `devq-rust-arm64` and `devq-pw-arm64` from the usual Dockerfiles with `--platform linux/arm64` and a `BASE` (and `RUST`) that was already on the machine, and the guard with `tools/devq-guard-image.sh --push arm64 <registry>` on Mercury. Approve each one by digest with `platform = { arch = "arm64" }`. A job gets there with `--platform arm64` or an arm64 image alias, never by default.
+* Mercury is for benchmarks only. `[nodes.colima] labels = ["bench"]` says it carries the label and `exclusive = ["bench"]` says it takes only jobs that require it, so a job without `--require bench` never lands there, whatever its platform. An exclusive label has to be one of the node's `labels`. A coordinator older than this refuses the key, so deploy the build first and add the key after. `workers` then shows `[bench] only bench jobs`.
+* The node stays paused outside a benchmark turn. The benchmark queue (`bench-queue.sh` here) pauses it for the length of every turn, and `bench-queue.sh devq <job> -- <run args>` sets it active for its own turn, runs `busfactory --devq run --require bench` and pauses it again. Its CPU and memory default to the whole VM (`BENCH_DEVQ_CPU`, `BENCH_DEVQ_MEMORY`).
+* Colima's guard is `devq-guard-mercury` with no reservation: the queue ignores containers with that name, and a reservation would keep an 8 CPU benchmark from fitting. Created while the node is paused, its task waits as Pending until the next turn, and `busfactory --devq guard update mercury` returns at once instead of waiting for it. The MacBook's guard is `devq-guard-macbook` and holds back 2 CPUs and 8 GiB for the other docker work on that machine.
+* When I did this the MacBook's VM had 28 GiB of a 32 GiB machine, and it restarted under an image build with swap nearly full. Keep heavy builds off that node, or give the VM less memory.
 
 ## Resource profiles
 
