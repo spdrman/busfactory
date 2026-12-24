@@ -27,6 +27,8 @@ struct State {
     stuck: Vec<String>,
     removals: usize,
     stalled: bool,
+    delays: std::collections::HashMap<&'static str, std::time::Duration>,
+    slowest_call: Option<(String, u64)>,
     calls: u64,
     pulls: BTreeMap<(String, String), Pull>,
     failing_pulls: bool,
@@ -260,6 +262,22 @@ impl FakeBackend {
         self.lock().unavailable = unavailable;
     }
 
+    pub fn delay(&self, call: &'static str, by: std::time::Duration) {
+        self.lock().delays.insert(call, by);
+    }
+
+    fn lag(&self, call: &'static str) {
+        let Some(by) = self.lock().delays.get(call).copied() else {
+            return;
+        };
+        std::thread::sleep(by);
+        let ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        let mut state = self.lock();
+        if state.slowest_call.as_ref().is_none_or(|(_, slowest)| ms > *slowest) {
+            state.slowest_call = Some((call.to_string(), ms));
+        }
+    }
+
     pub fn set_stalled(&self, stalled: bool) {
         self.lock().stalled = stalled;
     }
@@ -414,6 +432,7 @@ impl Backend for FakeBackend {
     }
 
     async fn health(&self) -> Result<String, BackendError> {
+        self.lag("health");
         self.up().map(|_| "fake backend".to_string())
     }
 
@@ -425,6 +444,7 @@ impl Backend for FakeBackend {
 
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
         self.stall().await;
+        self.lag("snapshot");
         let state = self.up()?;
         Ok(Snapshot {
             workers: self.workers_of(&state),
@@ -540,6 +560,10 @@ impl Backend for FakeBackend {
 
     fn calls(&self) -> u64 {
         self.api_calls()
+    }
+
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.lock().slowest_call.take()
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {

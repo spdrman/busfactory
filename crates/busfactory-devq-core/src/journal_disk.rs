@@ -58,6 +58,10 @@ pub fn parse_io_pressure(text: &str) -> Option<f64> {
         .ok()
 }
 
+pub fn parse_io_pressure_avg10(_text: &str) -> Option<f64> {
+    None
+}
+
 fn free_text(bytes: u64) -> String {
     const GIB: f64 = (1u64 << 30) as f64;
     let gib = bytes as f64 / GIB;
