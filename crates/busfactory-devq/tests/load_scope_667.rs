@@ -5,7 +5,7 @@ use busfactory_devq::auth::Tokens;
 use busfactory_devq_core::worker::NodeLoad;
 use rig::rig;
 
-const CALM: NodeLoad = NodeLoad { cpu_pct: 1, io_pct: 2, memory_pct: 3, load1_x100: 4 };
+const CALM: NodeLoad = NodeLoad { cpu_pct: 1, io_pct: 2, memory_pct: 3, load1_x100: 4, cpu_busy_pct: None };
 
 fn guard_token(rig: &rig::Rig) -> String {
     let path = rig.coordinator.config().server.state_dir.join("guard.token");

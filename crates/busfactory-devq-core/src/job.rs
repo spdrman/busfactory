@@ -49,6 +49,8 @@ pub struct NodeScore {
     pub io_pct: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_pct: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_busy_pct: Option<u32>,
     pub total_permille: i32,
 }
 

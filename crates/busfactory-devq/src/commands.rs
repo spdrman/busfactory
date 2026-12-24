@@ -747,9 +747,12 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             gpus
         };
         let measured = w.load.map_or_else(String::new, |l| {
+            let cpu = match l.cpu_busy_pct {
+                Some(busy) => format!("{busy}% busy, pressure {}%", l.cpu_pct),
+                None => format!("pressure {}%", l.cpu_pct),
+            };
             format!(
-                "  measured cpu {}% io {}% mem {}% load {:.2}",
-                l.cpu_pct,
+                "  measured cpu {cpu} io {}% mem {}% load {:.2}",
                 l.io_pct,
                 l.memory_pct,
                 f64::from(l.load1_x100) / 100.0
@@ -828,7 +831,12 @@ pub async fn probe(
                 .collect::<Vec<_>>()
         })
     };
+    let read_stat = || std::fs::read_to_string(proc_root.join("stat")).ok();
+    let mut previous_stat = read_stat();
     loop {
+        if once && previous_stat.is_some() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let Some(load) = read_load(proc_root) else {
             if once {
                 return Err(DevqError::new(
@@ -840,6 +848,15 @@ pub async fn probe(
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
             continue;
         };
+        let stat = read_stat();
+        let load = NodeLoad {
+            cpu_busy_pct: previous_stat
+                .as_deref()
+                .zip(stat.as_deref())
+                .and_then(|(before, after)| NodeLoad::busy_between(before, after)),
+            ..load
+        };
+        previous_stat = stat;
         if pending.is_none() {
             pending = cards.map(|(query, _)| query.list());
         }
@@ -894,7 +911,8 @@ pub async fn probe(
                         hardware.gpus = cards;
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
-                    if let (false, Some(load)) = (hold, read_load(proc_root)) {
+                    if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
+                        let load = NodeLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
                         let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
                         if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
@@ -971,7 +989,11 @@ fn node_lines(placement: &Placement) -> Vec<String> {
         let scored = node.score.map_or_else(String::new, |s| {
             let mut parts = vec![format!("room {}", s.room_permille)];
             parts.extend(s.io_pct.map(|p| format!("io {p}%")));
-            parts.extend(s.cpu_pct.map(|p| format!("cpu {p}%")));
+            parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
+                (Some(busy), Some(p)) => Some(format!("cpu {busy}% busy, pressure {p}%")),
+                (None, Some(p)) => Some(format!("cpu pressure {p}%")),
+                _ => None,
+            });
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
         format!("node     {}: {why}{scored}", plain(&node.worker))

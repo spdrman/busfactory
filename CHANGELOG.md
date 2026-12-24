@@ -19,6 +19,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 * A finished job is no longer marked "the container did not stop" while Swarm is still removing its service (#736). The note comes after the stop grace (120 s) and goes once the removal is confirmed. The metric `devq_stuck_removals_total` is now the gauge `devq_stuck_removals`, and `status` says `stuck removals now N`.
 * A node that comes back under a new swarm id is no longer listed as gone (#744); the audit log gets a `node_rejoined` entry.
+* A busy node with short CPU stalls takes jobs again (#746): the guard reports the busy share of the CPUs and the limit applies to that instead of the pressure figure, which stays the rule for older guards. Each hold back is one `hold_back_start` and `hold_back_end` pair in the audit log, and the worker detail shows both figures. The guard images have to be updated for it.
 
 ## [0.4.0] - 2026-12-24
 
