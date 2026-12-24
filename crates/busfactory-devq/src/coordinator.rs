@@ -55,6 +55,7 @@ mod cleaning;
 mod gc;
 mod pool;
 mod pool_watch;
+mod reservations;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.

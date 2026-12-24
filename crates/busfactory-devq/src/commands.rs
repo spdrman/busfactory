@@ -481,6 +481,16 @@ async fn act(
                 }
             }
         }
+        Action::Tune { days, .. } => {
+            let report = client.reservations(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&line);
+                }
+            }
+        }
         Action::Status { job: None } => {
             let pool = client.pool_status().await?;
             if json {
@@ -669,7 +679,7 @@ async fn act(
         Action::Serve
         | Action::State(_)
         | Action::Config(_)
-        | Action::Tune
+        | Action::Tune { reservations: false, .. }
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
         | Action::BackupDrill { .. }

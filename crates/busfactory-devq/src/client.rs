@@ -479,6 +479,17 @@ impl DevqClient for HttpClient {
         Self::json(self.call(Method::GET, &["pool"])).await
     }
 
+    async fn reservations(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_devq_core::reservations::ReservationReport, DevqError> {
+        Self::json(
+            self.call(Method::GET, &["reservations"])
+                .query(&[("days", days)]),
+        )
+        .await
+    }
+
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {
         Self::json(self.call(Method::GET, &["jobs", &job.to_string(), "artifacts"])).await
     }

@@ -336,6 +336,7 @@ fn job_row(r: &Row<'_>) -> rusqlite::Result<Record> {
                 freed_bytes: r.get::<_, Option<i64>>(16)?.map(|b| u64::try_from(b).unwrap_or(0)),
                 leftover_note: r.get(17)?,
                 cache_start: report.as_ref().and_then(|r| r.keep).map(|k| k.start),
+                reserved_memory_bytes: Some(request.reservation().memory_bytes),
             },
             request,
             principal: r.get(1)?,
