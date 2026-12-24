@@ -4,6 +4,7 @@ mod rig;
 use busfactory_devq::auth::Principal;
 use busfactory_devq::cli;
 use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::report::FinalReport;
 use busfactory_devq_core::{ErrorCode, JobId, JobRequest, JobState};
 use rig::{operator, request, rig, rig_with, Rig, GIB};
 use rusqlite::Connection;
@@ -45,7 +46,7 @@ async fn done(rig: &Rig, wanted: JobRequest, anon: u64, cpu_usec: u64, run_ms: u
 
 async fn ten_test_jobs(rig: &Rig) {
     for i in 1..=10u64 {
-        done(rig, wanted(&format!("t{i}"), Some("build"), "cargo test"), i * 100 * MIB, 5_000_000, 10_000).await;
+        done(rig, wanted(&format!("t{i}"), Some("build"), "cargo test"), i * 50 * MIB, 5_000_000, 10_000).await;
     }
 }
 
@@ -60,10 +61,10 @@ async fn a_class_gets_n_reserved_memory_anonymous_peaks_cpu_and_a_suggestion_740
     assert_eq!((class.profile.as_deref(), class.image.as_str(), class.command.as_str()), (Some("build"), "rust", "cargo test"));
     assert_eq!((class.n, class.reserved_memory_bytes), (10, GIB));
     let peaks = class.peak_anon_bytes.unwrap();
-    assert_eq!((peaks.p50, peaks.p95, peaks.max), (500 * MIB, 1000 * MIB, 1000 * MIB));
+    assert_eq!((peaks.p50, peaks.p95, peaks.max), (250 * MIB, 500 * MIB, 500 * MIB));
     let cpu = class.cpu_millicores.unwrap();
     assert_eq!((cpu.p50, cpu.p95), (500, 500));
-    assert_eq!(class.suggested_reserve_memory_bytes, Some(1250 * MIB));
+    assert_eq!(class.suggested_reserve_memory_bytes, Some(625 * MIB));
 }
 
 #[tokio::test]
@@ -93,6 +94,49 @@ async fn a_job_that_reported_no_anonymous_peak_still_counts_740() {
     assert_eq!(report.classes[0].suggested_reserve_memory_bytes, None);
 }
 
+async fn ended(rig: &Rig, who: &Principal, key: &str, change: impl FnOnce(&mut FinalReport)) {
+    let job = rig.coordinator.submit(who, &wanted(key, Some("build"), "cargo test")).unwrap().job_id;
+    rig.tick().await;
+    rig.tick().await;
+    let a = rig.attempt(job);
+    let mut report = a.exited(rig, 0);
+    change(&mut report);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 0).await;
+}
+
+#[tokio::test]
+async fn a_run_too_short_to_sample_counts_by_its_memory_peak_740() {
+    let rig = rig().await;
+    for i in 0..10 {
+        ended(&rig, &operator(), &format!("s{i}"), |r| r.peak_memory_bytes = Some(200 * MIB)).await;
+    }
+    let class = &rig.coordinator.reservations(&operator(), 7).unwrap().classes[0];
+    assert_eq!(class.peak_anon_bytes.map(|p| p.max), Some(200 * MIB));
+    assert_eq!(class.suggested_reserve_memory_bytes, Some(250 * MIB));
+}
+
+#[tokio::test]
+async fn an_oom_killed_run_counts_by_its_memory_peak_and_a_starved_one_not_at_all_740() {
+    let rig = rig().await;
+    ended(&rig, &operator(), "oom", |r| {
+        r.oom_killed = true;
+        r.peak_anon_bytes = Some(100 * MIB);
+        r.peak_memory_bytes = Some(GIB);
+    })
+    .await;
+    ended(&rig, &operator(), "starved", |r| {
+        r.memory_stall_percent = Some(80);
+        r.peak_anon_bytes = Some(50 * MIB);
+        r.peak_memory_bytes = Some(60 * MIB);
+    })
+    .await;
+    let class = &rig.coordinator.reservations(&operator(), 7).unwrap().classes[0];
+    assert_eq!(class.n, 2);
+    let peaks = class.peak_anon_bytes.unwrap();
+    assert_eq!((peaks.p50, peaks.max), (GIB, GIB));
+}
+
 #[tokio::test]
 async fn jobs_that_finished_before_the_window_are_left_out_740() {
     let rig = rig().await;
@@ -109,7 +153,11 @@ async fn somebody_who_is_not_an_operator_sees_only_their_own_jobs_740() {
     done(&rig, wanted("mine", Some("build"), "cargo test"), 100 * MIB, 1, 1000).await;
     let bob = Principal { name: "bob".into(), operator: false };
     assert_eq!(rig.coordinator.reservations(&bob, 7).unwrap().jobs, 0);
-    assert_eq!(rig.coordinator.reservations(&operator(), 7).unwrap().jobs, 1);
+    ended(&rig, &bob, "bobs", |r| r.peak_memory_bytes = Some(300 * MIB)).await;
+    let seen = rig.coordinator.reservations(&bob, 7).unwrap();
+    assert_eq!((seen.jobs, seen.classes.len()), (1, 1));
+    assert_eq!(seen.classes[0].peak_anon_bytes.map(|p| p.max), Some(300 * MIB));
+    assert_eq!(rig.coordinator.reservations(&operator(), 7).unwrap().jobs, 2);
 }
 
 #[tokio::test]
