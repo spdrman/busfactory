@@ -2253,6 +2253,7 @@ impl Coordinator {
         let waiting = std::time::Instant::now();
         let _one = self.tick.lock().await;
         timings.push((Phase::Lock, elapsed_ms(waiting)));
+        self.backend.take_slowest_call();
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
         let asked = std::time::Instant::now();
