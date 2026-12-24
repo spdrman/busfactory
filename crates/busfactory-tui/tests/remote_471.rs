@@ -189,7 +189,7 @@ fn j471_a_refusal_names_the_tool_that_covers_the_command() {
     let mut r = rig();
     for (line, tool) in [
         ("/workflow save one", "workflow_create"),
-        ("/devq", "devq_list"),
+        ("/depot", "depot_list"),
         ("/runs", "runs_list"),
         ("/tool list", "tool_add"),
         ("/sessions", "no MCP tool covers"),
@@ -223,7 +223,7 @@ fn j471_every_slash_command_is_runnable_or_refused_with_a_tool() {
         ("runs", "/runs", "runs_list"),
         ("sessions", "/sessions", "no MCP tool covers"),
         ("tap", "/tap abc", "no MCP tool covers"),
-        ("devq", "/devq", "devq_list"),
+        ("depot", "/depot", "depot_list"),
         ("telemetry", "/telemetry", "no MCP tool covers"),
         ("agents", "/agents", ""),
         ("accounts", "/accounts", ""),

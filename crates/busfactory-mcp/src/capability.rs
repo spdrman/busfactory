@@ -23,7 +23,7 @@ use crate::{arguments, attach, listing, schema, text, Caps, Server, SessionLink,
 
 const TOOLS: [(&str, bool, &str); 3] = [
     ("capability_list", false, "Every capability, whether it is on for you, and the tools you can call now. Read-only."),
-    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, attach-run, present, devq-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
+    ("capability_allow", true, "Switch a capability on for this client only (run, write, gates and the session tools). It shows on the user's busfactory screen, and only a client the user accepted at the keyboard can. permission, attach, attach-run, present, depot-control and tools are the user's to switch on at the keyboard (/mcp allow <cap>). Refused while the user has locked the session (/mcp lock)."),
     ("capability_deny", true, "Switch off a capability you switched on for yourself. Refused while the user has locked the session."),
 ];
 
@@ -91,7 +91,7 @@ pub(crate) struct Shared {
     base: Caps,
     mirror: RwLock<Mirror>,
     pub(crate) link: OnceLock<Arc<dyn SessionLink>>,
-    pub(crate) devq: AtomicBool,
+    pub(crate) depot: AtomicBool,
     pub(crate) hosts: AtomicBool,
     /// Bumped by every change this process learns of, so a caller can tell one happened.
     pub(crate) epoch: AtomicU64,
@@ -105,7 +105,7 @@ impl Shared {
             base,
             mirror: RwLock::default(),
             link: OnceLock::new(),
-            devq: AtomicBool::new(false),
+            depot: AtomicBool::new(false),
             hosts: AtomicBool::new(false),
             epoch: AtomicU64::new(0),
             peers: Mutex::default(),
@@ -156,7 +156,7 @@ impl Shared {
         listing(
             caps,
             self.linked(),
-            self.devq.load(Ordering::Relaxed),
+            self.depot.load(Ordering::Relaxed),
             self.hosts.load(Ordering::Relaxed),
             changeable,
         )
@@ -212,7 +212,7 @@ impl Shared {
                 .iter()
                 .map(|t| t.name.to_string())
                 .collect();
-            let asked = json!({ "op": "capabilities", "client_token": token, "base": base, "tools": tools, "devq": self.devq.load(Ordering::Relaxed) });
+            let asked = json!({ "op": "capabilities", "client_token": token, "base": base, "tools": tools, "depot": self.depot.load(Ordering::Relaxed) });
             let answer = link.call_quick(client, asked).ok();
             let mut m = self.mirror.write().unwrap_or_else(|e| e.into_inner());
             let before = (

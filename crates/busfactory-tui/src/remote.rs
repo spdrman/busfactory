@@ -34,7 +34,7 @@ use crate::ui::Ui;
 const TRANSCRIPT_MAX: usize = 32 * 1024;
 /// Session log rows one read returns without a `limit`, newest last.
 const LOG_ROWS: usize = 100;
-const DEVQ_JOBS_MAX: usize = 256;
+const DEPOT_JOBS_MAX: usize = 256;
 
 /// What a message would do that a client may not do on its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,7 +76,7 @@ fn effect(m: &Msg) -> Effect {
                 | Screen::WorkflowShow
                 | Screen::Runs
                 // Its letter keys act on jobs (#421, #422).
-                | Screen::Devq
+                | Screen::Depot
                 | Screen::Telemetry => Effect::Keys,
             },
             Command::Clear => Effect::Confirms,
@@ -197,8 +197,8 @@ fn checked(line: &str, msgs: Vec<Msg>, busy: Option<&str>) -> Result<Vec<Msg>, S
             "handoff_create writes a handoff (--allow handoff-create)"
         } else if has(|c| matches!(c, Command::LedgerUpdate { .. })) {
             "ledger_new and ledger_update cover it (--allow ledger-new, --allow ledger-update)"
-        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Devq))) {
-            "devq_list, devq_status and devq_workers (--devq) cover it"
+        } else if has(|c| matches!(c, Command::OpenScreen(Screen::Depot))) {
+            "depot_list, depot_status and depot_workers (--depot) cover it"
         } else if has(|c| matches!(c, Command::Permission { .. }))
             || msgs
                 .iter()
@@ -305,7 +305,7 @@ pub fn msgs(
         | Ask::Capability { .. }
         | Ask::Capabilities { .. }
         | Ask::Tool { .. }
-        | Ask::DevqRegister { .. }
+        | Ask::DepotRegister { .. }
         | Ask::Present { .. } => Ok(Vec::new()),
         Ask::Send { text } => {
             let text = text.trim();
@@ -684,9 +684,9 @@ pub fn handle<G: Graph>(
                     token,
                     base,
                     tools,
-                    devq,
+                    depot,
                 } => {
-                    ui.mcp.report(base, tools, *devq);
+                    ui.mcp.report(base, tools, *depot);
                     let accepted = token
                         .as_deref()
                         .is_some_and(|t| ui.attach.accepted(&name, t));
@@ -752,7 +752,7 @@ pub fn handle<G: Graph>(
                         }
                     }
                 }
-                Ask::DevqRegister {
+                Ask::DepotRegister {
                     job,
                     attempt,
                     submitter,
@@ -760,11 +760,11 @@ pub fn handle<G: Graph>(
                     argv,
                     workspace,
                 } => {
-                    if let Some(entry) = ui.devq_jobs.get(job) {
+                    if let Some(entry) = ui.depot_jobs.get(job) {
                         Ok(json!({"accepted": true, "duplicate": true, "entry": entry}))
-                    } else if ui.devq_jobs.len() >= DEVQ_JOBS_MAX {
+                    } else if ui.depot_jobs.len() >= DEPOT_JOBS_MAX {
                         let why = format!(
-                            "the session tracks at most {DEVQ_JOBS_MAX} devq jobs, so this one was not registered"
+                            "the session tracks at most {DEPOT_JOBS_MAX} depot jobs, so this one was not registered"
                         );
                         step(
                             app,
@@ -783,9 +783,9 @@ pub fn handle<G: Graph>(
                             "argv": argv,
                             "workspace": workspace,
                         });
-                        ui.devq_jobs.insert(job.clone(), entry.clone());
+                        ui.depot_jobs.insert(job.clone(), entry.clone());
                         if let (Ok(job), Ok(attempt)) = (job.parse(), attempt.parse()) {
-                            ui.devq_registered.push(crate::devq_jobs::Entry {
+                            ui.depot_registered.push(crate::depot_jobs::Entry {
                                 job,
                                 attempt,
                                 origin: submitter.clone(),
@@ -798,7 +798,7 @@ pub fn handle<G: Graph>(
                             app,
                             step,
                             &name,
-                            format!("devq: registered job {}", short(job, 40)),
+                            format!("depot: registered job {}", short(job, 40)),
                         )?;
                         Ok(json!({"accepted": true, "duplicate": false, "entry": entry}))
                     }
@@ -810,12 +810,12 @@ pub fn handle<G: Graph>(
                         ui.queued.clear();
                     }
                     out["queued"] = Json::Array(ui.queued.clone());
-                    out["devq_jobs"] = Json::Array(
-                        ui.devq_jobs
+                    out["depot_jobs"] = Json::Array(
+                        ui.depot_jobs
                             .values()
                             .map(|e| {
                                 let mut row = e.clone();
-                                row["tag"] = json!("devq");
+                                row["tag"] = json!("depot");
                                 row
                             })
                             .collect(),

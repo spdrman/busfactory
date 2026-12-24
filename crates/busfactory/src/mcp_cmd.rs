@@ -9,13 +9,13 @@ use std::sync::Arc;
 use busfactory_core::config;
 use busfactory_core::persist::paths::project_dir;
 use busfactory_core::{AccountName, BusfactoryError, Redactor};
-use busfactory_devq::client::HttpClient;
-use busfactory_devq::commands::stage_workspace;
-use busfactory_devq::reload::ReloadingClient;
-use busfactory_devq_core::client::DevqClient;
-use busfactory_devq_core::config::{self as devq_config, DevqConfig};
-use busfactory_devq_core::DevqError;
-use busfactory_mcp::{Caps, ConfirmConfig, Devq, RunConfig, Server};
+use busfactory_depot::client::HttpClient;
+use busfactory_depot::commands::stage_workspace;
+use busfactory_depot::reload::ReloadingClient;
+use busfactory_depot_core::client::DepotClient;
+use busfactory_depot_core::config::{self as depot_config, DepotConfig};
+use busfactory_depot_core::DepotError;
+use busfactory_mcp::{Caps, ConfirmConfig, Depot, RunConfig, Server};
 use busfactory_provider::Secret;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::Layer;
@@ -25,9 +25,9 @@ use crate::logging;
 use crate::mcp_http;
 
 pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, BusfactoryError> {
-    if args.devq && args.http.is_some() {
+    if args.depot && args.http.is_some() {
         return Err(BusfactoryError::Usage(
-            "--devq is served on stdio only: its paths are the caller's own machine".into(),
+            "--depot is served on stdio only: its paths are the caller's own machine".into(),
         ));
     }
     let has = |cap: &str| args.allow.iter().any(|a| a == cap);
@@ -53,20 +53,20 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         ));
     }
     caps.max_workflow_steps = args.max_workflow_steps;
-    let want_setup = caps.devq_setup;
+    let want_setup = caps.depot_setup;
     if args.session.is_some() && !caps.session() {
         return Err(BusfactoryError::Usage(
             "--session needs a session tool: --allow session-status, session-send, ... (docs/MCP.md)".into(),
         ));
     }
-    if caps.devq_control && !args.devq {
+    if caps.depot_control && !args.depot {
         return Err(BusfactoryError::Usage(
-            "--allow devq-control needs --devq: it adds to the devq tools".into(),
+            "--allow depot-control needs --depot: it adds to the depot tools".into(),
         ));
     }
-    if caps.devq_setup && !args.devq {
+    if caps.depot_setup && !args.depot {
         return Err(BusfactoryError::Usage(
-            "--allow devq-setup needs --devq: it adds to the devq tools".into(),
+            "--allow depot-setup needs --depot: it adds to the depot tools".into(),
         ));
     }
     let capped = args.max_runs.is_some()
@@ -91,27 +91,27 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
         ));
     }
 
-    // A devq config that does not parse stops the start like any other usage error. One that
+    // A depot config that does not parse stops the start like any other usage error. One that
     // cannot make a client (no `client.token_file`, a token file that cannot be read) does too on a
     // terminal, where the person sees the message. Otherwise stderr goes unread, so the server starts
-    // without the devq tools and says why in `initialize` and in the refusal of a `devq_*` call
+    // without the depot tools and says why in `initialize` and in the refusal of a `depot_*` call
     // (#493). Nothing connects until the first call.
-    let mut devq_off = None;
-    let devq = if args.devq {
-        let path = devq_config::discover(g.config.as_deref());
+    let mut depot_off = None;
+    let depot = if args.depot {
+        let path = depot_config::discover(g.config.as_deref());
         let config =
-            DevqConfig::load(path.as_deref()).map_err(|e| BusfactoryError::Usage(e.message))?;
+            DepotConfig::load(path.as_deref()).map_err(|e| BusfactoryError::Usage(e.message))?;
         let config = match args.coordinator.as_deref() {
             Some(name) => config
                 .select(name)
                 .map_err(|e| BusfactoryError::Usage(e.message))?,
             None => config,
         };
-        match devq_pool(config, g.config.as_deref(), args.coordinator.as_deref()) {
+        match depot_pool(config, g.config.as_deref(), args.coordinator.as_deref()) {
             Ok(pool) => Some(pool),
             Err(e) if !std::io::stdout().is_terminal() => {
-                devq_off = Some(format!(
-                    "the devq tools are off: {} (devq config: {})",
+                depot_off = Some(format!(
+                    "the depot tools are off: {} (depot config: {})",
                     e.message,
                     path.as_deref().map_or("none found".into(), |p| p.display().to_string())
                 ));
@@ -151,9 +151,9 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     );
     #[cfg(not(unix))]
     let caps_session = caps.session();
-    // With `--devq`, `--config` names the devq config, so it does not stand in for busfactory's own.
+    // With `--depot`, `--config` names the depot config, so it does not stand in for busfactory's own.
     let project = g.project_dir()?;
-    let paths = if args.devq {
+    let paths = if args.depot {
         busfactory_core::persist::paths::Paths::from_env()
             .map_err(|e| std::io::Error::other(e.to_string()))?
     } else {
@@ -219,22 +219,22 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
             server = server.with_client_name(name);
         }
     }
-    if let Some(devq) = devq {
-        let shell: Arc<dyn busfactory_devq_core::probe::HostShell> = Arc::new(busfactory_mcp::SshShell::default());
+    if let Some(depot) = depot {
+        let shell: Arc<dyn busfactory_depot_core::probe::HostShell> = Arc::new(busfactory_mcp::SshShell::default());
         if want_setup {
-            let path = devq_config::discover(g.config.as_deref()).ok_or_else(|| {
-                BusfactoryError::Usage("--allow devq-setup needs a devq config file to write the client settings into".into())
+            let path = depot_config::discover(g.config.as_deref()).ok_or_else(|| {
+                BusfactoryError::Usage("--allow depot-setup needs a depot config file to write the client settings into".into())
             })?;
-            let connect: busfactory_devq::setup_config::Connect =
-                Arc::new(|config| Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DevqClient>));
-            let setup = busfactory_devq::setup_config::ConfiguredSetup::from_files(&path, devq.config.clone(), shell.clone(), connect)
+            let connect: busfactory_depot::setup_config::Connect =
+                Arc::new(|config| Ok(Arc::new(HttpClient::connect(config)?) as Arc<dyn DepotClient>));
+            let setup = busfactory_depot::setup_config::ConfiguredSetup::from_files(&path, depot.config.clone(), shell.clone(), connect)
                 .map_err(BusfactoryError::Usage)?;
             server = server.with_setup(Arc::new(setup));
         }
-        server = server.with_devq(devq).with_host_shell(shell);
+        server = server.with_depot(depot).with_host_shell(shell);
     }
-    if let Some(why) = devq_off {
-        server = server.with_devq_off(why);
+    if let Some(why) = depot_off {
+        server = server.with_depot_off(why);
     }
     if commands {
         server = server.with_commands(std::env::current_exe()?);
@@ -247,17 +247,17 @@ pub fn mcp(g: &Global, args: &McpArgs, redactor: &Redactor) -> Result<u8, Busfac
     Ok(0)
 }
 
-/// The pool behind `--devq`: the coordinator over HTTP, and the same snapshot packer
-/// `busfactory --devq submit` uses. The MCP tools check the workspace roots before they call it.
-fn devq_pool(
-    config: DevqConfig,
+/// The pool behind `--depot`: the coordinator over HTTP, and the same snapshot packer
+/// `busfactory depot submit` uses. The MCP tools check the workspace roots before they call it.
+fn depot_pool(
+    config: DepotConfig,
     flag: Option<&Path>,
     coordinator: Option<&str>,
-) -> Result<Devq, DevqError> {
+) -> Result<Depot, DepotError> {
     HttpClient::connect(&config)?;
-    let client: Arc<dyn DevqClient> = Arc::new(ReloadingClient::new(flag, coordinator));
+    let client: Arc<dyn DepotClient> = Arc::new(ReloadingClient::new(flag, coordinator));
     let (pool, settings) = (client.clone(), config.clone());
-    Ok(Devq {
+    Ok(Depot {
         client,
         config,
         stage: Box::new(move |root| {

@@ -114,7 +114,7 @@ pub fn options(
         workflows: None,
         recorded: None,
         sessions: None,
-        devq: None,
+        depot: None,
         remote: None,
         remote_permission: false,
         remote_attach: (false, false),
@@ -406,7 +406,7 @@ pub fn run(
     global: Global,
     prompt: Option<String>,
     redactor: Redactor,
-    devq: busfactory_tui::devq::Setup,
+    depot: busfactory_tui::depot::Setup,
 ) -> Result<u8, BusfactoryError> {
     let args = RunArgs {
         prompt,
@@ -415,7 +415,7 @@ pub fn run(
     let mut ctx = Ctx::new(global, args, redactor);
     ctx.interactive = true;
     let started = startup::start(startup::interactive_steps(), &mut ctx)?;
-    let driven = drive(&mut ctx, devq);
+    let driven = drive(&mut ctx, depot);
     // The end of the session's continuity work (a handoff if the ledger changed, the index)
     // needs the runtime, so it comes before the steps stop.
     crate::continuity::end(&mut ctx);
@@ -425,7 +425,7 @@ pub fn run(
     Ok(0)
 }
 
-fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), BusfactoryError> {
+fn drive(ctx: &mut Ctx, depot: busfactory_tui::depot::Setup) -> Result<(), BusfactoryError> {
     let (Some(loaded), Some(paths)) = (ctx.loaded.as_ref(), ctx.paths.as_ref()) else {
         return Err(not_ready("config"));
     };
@@ -488,7 +488,7 @@ fn drive(ctx: &mut Ctx, devq: busfactory_tui::devq::Setup) -> Result<(), Busfact
         });
     }
     count_session(&paths.state);
-    opts.devq = Some(devq);
+    opts.depot = Some(depot);
     // Permission answers and messages reach the run that is waiting through its mailbox. The
     // map of which run asked is kept from what the runs say.
     let workflow_tool = ctx.workflow_tool.clone();

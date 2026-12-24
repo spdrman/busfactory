@@ -474,7 +474,7 @@ fn a_client_cannot_open_a_screen_while_the_user_is_typing() {
 /// so what is left here are the screens that still have no answer.
 #[test]
 fn a_client_cannot_open_a_screen_with_live_keys_under_an_idle_user() {
-    for line in ["/runs", "/sessions", "/devq"] {
+    for line in ["/runs", "/sessions", "/depot"] {
         let mut r = rig();
         with_account(&mut r, "work");
         let why = call(&mut r, command(line), false).unwrap_err();

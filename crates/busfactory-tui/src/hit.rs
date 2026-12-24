@@ -60,7 +60,7 @@ pub enum HitId {
     /// The nth row of the prompt.
     PromptRow(usize),
     PopupItem(usize),
-    DevqCell(usize),
+    DepotCell(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

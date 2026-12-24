@@ -1,0 +1,15 @@
+engine: 29.10.1 aarch64
+before: containers busy pool2 pooljob theirs  volumes 2
+
+running 1 test
+images: ["registry.local/depot-rust:old", "other/thing:1", "registry.local/depot-rust:busy", "alpine:3.20"]
+stopped pool containers: ["pool2", "pooljob"]
+left by the task: [("pooljob", false), ("6ea3545cadb259658c5a4588a7d5c8332bca29a9a69ea94df205e4bb71ef0a4f", true)]
+after_task freed 8192 bytes: ["7e5c6c8a1bd6dad2d5d1b06796f05045c8ad9530187c784c8fd4b949c1768c82", "6ea3545cadb259658c5a4588a7d5c8332bca29a9a69ea94df205e4bb71ef0a4f"]
+sweep removed [("image", "registry.local/depot-rust:old"), ("container", "pool2")] failed []
+test the_docker_calls_touch_only_what_the_pool_made_on_a_real_engine ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+after: containers busy theirs  volumes 1
+OUTER PASSED

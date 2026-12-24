@@ -1,6 +1,6 @@
 # Desktop troubleshooting
 
-devq has its own page, [devq/TROUBLESHOOTING.md](../devq/TROUBLESHOOTING.md).
+depot has its own page, [depot/TROUBLESHOOTING.md](../depot/TROUBLESHOOTING.md).
 
 | What you see | Why, and what to do |
 |---|---|

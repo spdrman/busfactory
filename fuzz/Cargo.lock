@@ -197,7 +197,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "busfactory-devq-core"
+name = "busfactory-depot-core"
 version = "0.4.1"
 dependencies = [
  "async-trait",
@@ -300,7 +300,7 @@ version = "0.4.1"
 dependencies = [
  "arboard",
  "busfactory-core",
- "busfactory-devq-core",
+ "busfactory-depot-core",
  "busfactory-graph",
  "busfactory-provider",
  "busfactory-tap",

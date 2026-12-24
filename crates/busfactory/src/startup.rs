@@ -871,9 +871,9 @@ impl Step for EnterLoop {
                 kind: cfg.tools.sandbox,
                 network: cfg.tools.sandbox_network,
             })
-            // This same binary is the devq client. If it cannot name itself, `busfactory` on
+            // This same binary is the depot client. If it cannot name itself, `busfactory` on
             // `PATH` is it.
-            .with_devq(
+            .with_depot(
                 std::env::current_exe().unwrap_or_else(|_| "busfactory".into()),
                 &cfg.tools,
             ),

@@ -44,8 +44,8 @@ fn session(handle: &tokio::runtime::Handle, run: &Path, policy: Keyboard) -> End
             if let Remote::Call { client, ask, reply } = event {
                 let mut p = policy.lock().unwrap();
                 let answer = match ask {
-                    Ask::Capabilities { token, base, tools, devq } => {
-                        p.report(&base, &tools, devq);
+                    Ask::Capabilities { token, base, tools, depot } => {
+                        p.report(&base, &tools, depot);
                         Ok(p.view(&client, token.as_deref() == Some(TOKEN)))
                     }
                     Ask::Capability { token, capability, on } if token == TOKEN => p.change(&client, &capability, on),
@@ -157,7 +157,7 @@ fn j476_a_no_flag_server_does_not_take_the_controller_slot() {
     // The real controller still gets the one slot.
     let dir = runtime_dir(Some(run.path().as_os_str()), run.path(), run.path());
     let second = busfactory_control::Link::new(dir, None);
-    let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "devq": false}));
+    let got = second.call("controller", json!({"op": "capabilities", "client_token": TOKEN, "base": [], "tools": [], "depot": false}));
     assert!(
         got.is_ok(),
         "a second client could not take control: {got:?}"

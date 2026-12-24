@@ -88,12 +88,12 @@ pub enum Ask {
         token: Option<String>,
         base: Vec<String>,
         tools: Vec<String>,
-        devq: bool,
+        depot: bool,
     },
     /// A tool added, listed or removed in the live session (#477): `{action, pattern, ...}`, which the
     /// registry of the process answers. Allowing one is the keyboard's (`/tool allow`).
     Tool { request: serde_json::Value },
-    DevqRegister {
+    DepotRegister {
         job: String,
         attempt: String,
         submitter: String,

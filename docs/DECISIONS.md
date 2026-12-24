@@ -1036,36 +1036,36 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** Reading the clients' session files directly: works without running anything, but the formats are not documented and hold the whole conversation. `toml_edit` for Kimi: a proper parse, but a marked block needs no new dependency and cannot reformat the user's file. ACP (`gemini --acp`, `agy acp`) and `kimi web`: they drive a new process, not the terminal's session.
 
-## D-411: devq's contracts live in a crate with no network stack (#411, I1.2)
+## D-411: depot's contracts live in a crate with no network stack (#411, I1.2)
 
-**Context.** The coordinator, the Swarm backend, the CLI, the MCP tools and the screen of devq (#409) are built separately and have to agree on one lifecycle.
+**Context.** The coordinator, the Swarm backend, the CLI, the MCP tools and the screen of depot (#409) are built separately and have to agree on one lifecycle.
 
-**Decision.** (1) `busfactory-devq-core` owns the types, the transition table, the config and the two traits, `Backend` and `DevqClient`, each with an in-memory fake. (2) `busfactory --devq` hands the rest of the line to devq's own parser before clap sees it, so nothing collides with the prompt argument; `--devq` anywhere else but first is a usage error. `doctor --devq` and `mcp --devq` are flags, and with them `--config` names the devq config. (3) A job's state is the state of its latest attempt; a retry is a new attempt of the same job, starting at `queued`. `succeeded` and `failed` are reachable only through `collecting`. `outcome_unknown` ends a wait but reconciliation may still resolve it to `running`, `collecting` or `cancelled`. `unschedulable` applies only before a command runs. (4) One CPU and memory pair is both reservation and limit. CPU is NanoCPUs, memory bytes, parsed with decimal arithmetic; only binary units. (5) Pool names stop at 20 characters, because `devq-<pool>-<job>-a<n>` has to fit Swarm's 63. (6) Wrapper exit codes are 201 to 208 (`busfactory_devq_core::outcome::exit`); a command's own code passes through. (7) Config precedence: flags, then `DEVQ_CONFIG`, then `<config home>/devq/config.toml`, then defaults; unknown keys are errors.
+**Decision.** (1) `busfactory-depot-core` owns the types, the transition table, the config and the two traits, `Backend` and `DepotClient`, each with an in-memory fake. (2) `busfactory depot` hands the rest of the line to depot's own parser before clap sees it, so nothing collides with the prompt argument; `depot` anywhere else but first is a usage error. `doctor --depot` and `mcp --depot` are flags, and with them `--config` names the depot config. (3) A job's state is the state of its latest attempt; a retry is a new attempt of the same job, starting at `queued`. `succeeded` and `failed` are reachable only through `collecting`. `outcome_unknown` ends a wait but reconciliation may still resolve it to `running`, `collecting` or `cancelled`. `unschedulable` applies only before a command runs. (4) One CPU and memory pair is both reservation and limit. CPU is NanoCPUs, memory bytes, parsed with decimal arithmetic; only binary units. (5) Pool names stop at 19 characters, because `depot-<pool>-<job>-a<n>` has to fit Swarm's 63. (6) Wrapper exit codes are 201 to 208 (`busfactory_depot_core::outcome::exit`); a command's own code passes through. (7) Config precedence: flags, then `DEPOT_CONFIG`, then `<config home>/depot/config.toml`, then defaults; unknown keys are errors.
 
-**Alternatives.** Putting the types next to the coordinator would give the TUI and the MCP crate hyper and rustls, which the workspace tests ban. A `devq` subcommand instead of `--devq` would be simpler for clap, but the issue asks for the flag.
+**Alternatives.** Putting the types next to the coordinator would give the TUI and the MCP crate hyper and rustls, which the workspace tests ban. A `depot` subcommand instead of the `--depot` flag is what 0.4.1 ships; the first version kept the flag because the issue asked for it.
 
-## D-412: The devq coordinator journals first and concludes only from what the backend shows (#412, I1.3)
+## D-412: The depot coordinator journals first and concludes only from what the backend shows (#412, I1.3)
 
 **Context.** The coordinator has to keep accepted jobs across a kill, never run one twice by accident, and never fall back to running anything itself.
 
-**Decision.** (1) One SQLite file in the state directory (WAL, full sync) holds jobs, attempts, events, retained output and staged snapshot digests; a state directory belongs to one pool name, and one coordinator holds a lock on it (plus a per-user lock on the pool name). (2) `submitted` is journalled before `create`. If the response is lost, the next pass looks the deterministic service name up and adopts it. If no service ever showed, it is created under the same name, because only devq removes its services. A service that was seen and then vanishes is `outcome_unknown`, and only an acknowledged retry runs it again; that retry also removes whatever is left of the old attempt. (3) While the manager is away nothing is placed and nothing is concluded; only jobs still `queued` can time out. A cancel stays `cancel_requested` until the remove succeeds. (4) `unschedulable` needs at least one eligible worker in sight and none big enough; with no eligible worker at all the job waits. (5) Output is copied into the journal before the service is removed. (6) Bearer tokens come from `server.tokens_file` (JSON, refused if others can read it), or one operator token made in the state directory on first start; a plain token sees its own jobs, an operator all of them. Off loopback the listener is TLS only, and the client refuses to send a token in the clear to another machine. (7) A snapshot upload is eight bytes of manifest length, the manifest, then the archive; checking the archive's contents is #415. (8) The HTTP client lives next to the server, so the CLI, MCP tools and screen share it.
+**Decision.** (1) One SQLite file in the state directory (WAL, full sync) holds jobs, attempts, events, retained output and staged snapshot digests; a state directory belongs to one pool name, and one coordinator holds a lock on it (plus a per-user lock on the pool name). (2) `submitted` is journalled before `create`. If the response is lost, the next pass looks the deterministic service name up and adopts it. If no service ever showed, it is created under the same name, because only depot removes its services. A service that was seen and then vanishes is `outcome_unknown`, and only an acknowledged retry runs it again; that retry also removes whatever is left of the old attempt. (3) While the manager is away nothing is placed and nothing is concluded; only jobs still `queued` can time out. A cancel stays `cancel_requested` until the remove succeeds. (4) `unschedulable` needs at least one eligible worker in sight and none big enough; with no eligible worker at all the job waits. (5) Output is copied into the journal before the service is removed. (6) Bearer tokens come from `server.tokens_file` (JSON, refused if others can read it), or one operator token made in the state directory on first start; a plain token sees its own jobs, an operator all of them. Off loopback the listener is TLS only, and the client refuses to send a token in the clear to another machine. (7) A snapshot upload is eight bytes of manifest length, the manifest, then the archive; checking the archive's contents is #415. (8) The HTTP client lives next to the server, so the CLI, MCP tools and screen share it.
 
 **Not done.** `serve` has no real backend until #413, so it reports itself unhealthy and jobs stay queued. Until the runner (#416, #417) the engine's exit code is the result. Pool ownership across two hosts or two users is not enforced. Retention and GC are #417.
 
 **Alternatives.** Marking an unconfirmed submit `outcome_unknown` instead of creating it again would be stricter, but then every crash between the journal write and the create would need a person. A mutex held across backend calls would be simpler than re-checking each transition, but a slow manager would stall every API call.
 
-## #413 devq Swarm backend
+## #413 depot Swarm backend
 
 - A removed service counts as stopped only when no task record is left. While one is, `inspect` reports it as not finished, so a kill caused by the removal is never read as the command's result.
-- A guard service is any service labelled `devq.guard=true`; its reservations come off the node's capacity.
+- A guard service is any service labelled `depot.guard=true`; its reservations come off the node's capacity.
 - Workers need Engine 29 or later, because older ones cannot set swap to 0.
-- I added `futures-util` (already in the lockfile) to `busfactory-devq` to read the log stream.
+- I added `futures-util` (already in the lockfile) to `busfactory-depot` to read the log stream.
 
-## D-414: The first devq actions read through one client, and doctor looks from both sides (#414, I1.5)
+## D-414: The first depot actions read through one client, and doctor looks from both sides (#414, I1.5)
 
 **Context.** Scripts and agents drive these actions, and the person debugging a pool needs to know which half is broken.
 
-**Decision.** (1) `submit`, `list`, `status`, `wait`, `cancel` and `workers` go through the HTTP client only. `--json` prints the API's own bodies on stdout; errors go to stderr, as JSON too. (2) `wait` asks in bounded slices, exits with the command's code, and has its own code (209) for running out of time, so that never reads as the job timing out. Ctrl-C exits 130 and leaves the job alone. A coordinator that goes away mid-wait is retried for a minute. (3) `submit` sends no source yet and says so on stderr; `--workspace` is refused rather than ignored. (4) `doctor --devq` asks the coordinator what a client sees, and asks Docker on this machine for node reasons and for the images in their registry. Only the manager's host can answer the second half, so elsewhere those are warnings. Node eligibility has one implementation, in the Swarm backend, which also gives the reasons. (5) Job text is stripped of control characters before it reaches a terminal.
+**Decision.** (1) `submit`, `list`, `status`, `wait`, `cancel` and `workers` go through the HTTP client only. `--json` prints the API's own bodies on stdout; errors go to stderr, as JSON too. (2) `wait` asks in bounded slices, exits with the command's code, and has its own code (209) for running out of time, so that never reads as the job timing out. Ctrl-C exits 130 and leaves the job alone. A coordinator that goes away mid-wait is retried for a minute. (3) `submit` sends no source yet and says so on stderr; `--workspace` is refused rather than ignored. (4) `doctor --depot` asks the coordinator what a client sees, and asks Docker on this machine for node reasons and for the images in their registry. Only the manager's host can answer the second half, so elsewhere those are warnings. Node eligibility has one implementation, in the Swarm backend, which also gives the reasons. (5) Job text is stripped of control characters before it reaches a terminal.
 
 **Not done.** `run`, `logs`, `artifacts` and `retry` are #418. Source snapshots are #415 and the runner is #416.
 
@@ -1079,14 +1079,14 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** Walking with the `ignore` crate everywhere needs no git on the client, but misses tracked files that match an ignore rule and has to reimplement git's rules. Letting the `tar` crate unpack is less code, but its name records are unbounded in memory and its checks do not know the manifest.
 
-## #417 devq logs, results and artifacts
+## #417 depot logs, results and artifacts
 
 - The runner's report decides a result, checked against what actually arrived and against the engine. No report means no success.
 - Job tokens are derived from a coordinator key and the attempt id, so a create repeated after a crash hands out the same one.
 - The backend makes the per-attempt secrets from the service spec and removes them with the service; their content is never serialised or printed.
 - When a runner sent some output, the engine's copy is not mixed in, because its numbering differs and a reader's cursor would see holes or repeats.
 - Artifact patterns use gitignore globs anchored at the working directory, from the `ignore` crate the workspace already had.
-- `base64` (already in the lockfile) is a new dependency of `busfactory-devq`, for the secret API.
+- `base64` (already in the lockfile) is a new dependency of `busfactory-depot`, for the secret API.
 
 ## D-418: `run` behaves like running the command here, and stopping to watch never stops the job (#418, I2.4)
 
@@ -1094,7 +1094,7 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Decision.** (1) `run` and `submit` send what D-415 says, and a command started from a subdirectory of the worktree starts in that subdirectory on the worker. (2) `run` exits with the command's code. Ctrl-C detaches; only `--cancel-on-interrupt` cancels. (3) `run --json` keeps stdout to the one final document and sends the job's output to stderr without control characters; `logs --json` is one page per line and keeps the streams apart. Plain output passes the job's bytes through untouched. (4) Retry stays manual, and an unknown outcome needs `--acknowledge-unknown`.
 
-**Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory --devq run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
+**Alternatives.** Always starting at the worktree root is simpler to explain, but `cd crate && busfactory depot run -- cargo test` would then test something else than it looks like. Streaming NDJSON from `run --json` would keep one channel, but every caller would have to parse a stream to get one result.
 
 ## D-518: the workflow diagram is the screen's own, and a run is followed from its journal
 
@@ -1112,21 +1112,21 @@ For `sessions send`: the 10 a minute count and the new audit row happen under on
 
 **Alternatives.** A separate `/runs` screen (rejected: not next to the prompt). Persistent panels by default (rejected: every `session_present` would need closing by hand). Status bar only (too small for ten lanes). A new key for the one-line fold was weighed against reusing Ctrl+O, which already opens lanes, so it got F7.
 
-## #420: devq over MCP
+## #420: depot over MCP
 
-- `mcp --devq` is the opt-in for submitting and reading: eight devq tools, next to the tools the server already had. `devq_cancel` and `devq_retry` need `--allow devq-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
+- `mcp --depot` is the opt-in for submitting and reading: eight depot tools, next to the tools the server already had. `depot_cancel` and `depot_retry` need `--allow depot-control` on top, since they reach any job the token owns and the model would be answering `acknowledge_unknown` itself.
 - I didn't limit them to jobs this server submitted instead: that list would be gone on restart and would be a second ownership rule next to the coordinator's. It can still be added later.
 - The default workspace root is the git worktree the server started in. Outside one there is no default, so a client started in `/` or a home directory opens nothing.
 - An artifact is saved to a path the caller names, never to the name the job gave it.
-- Stdio only: `--devq` with `--http` is refused.
+- Stdio only: `--depot` with `--http` is refused.
 
-## #423 routing agent commands to devq
+## #423 routing agent commands to depot
 
-- Routing lives in the `bash` tool, opt-in through `[[tools.devq_route]]`. Only a command on its own or behind `cd DIR &&` is rewritten; a routed command anywhere else is refused, because splicing a shell line apart would guess at what the agent meant.
-- No local fallback and no per-call skip flag. The escape hatch is `devq_local`, which is read from the user's config only. A project's `devq_route` is added after the user's and removes none, so a cloned repository can send more to the pool and never pull work back to the machine. A repository with Docker tests therefore needs a line in the user's config.
-- The client is the running busfactory binary (`--devq run`), so the bash tool gains no network code and no second client.
+- Routing lives in the `bash` tool, opt-in through `[[tools.depot_route]]`. Only a command on its own or behind `cd DIR &&` is rewritten; a routed command anywhere else is refused, because splicing a shell line apart would guess at what the agent meant.
+- No local fallback and no per-call skip flag. The escape hatch is `depot_local`, which is read from the user's config only. A project's `depot_route` is added after the user's and removes none, so a cloned repository can send more to the pool and never pull work back to the machine. A repository with Docker tests therefore needs a line in the user's config.
+- The client is the running busfactory binary (`depot run`), so the bash tool gains no network code and no second client.
 
-## #424 devq final acceptance
+## #424 depot final acceptance
 
 - One artifact upload per attempt at a time (a second is a 429, and the runner asks again), each bounded by `limits.artifact_upload_timeout_seconds` (900). A job holds its own token, so it gets one of the eight shared slots and not all of them.
 - The lab's five clients showed that a submission failed outright when four uploads were already going. The server still refuses; the client now waits up to a minute for a slot, since the refusal is retryable and nothing has been submitted yet.
@@ -1172,9 +1172,9 @@ gates pass". It covers nothing until both of those are true.
 
 One checklist for both EPICs, as #318 asks.
 
-### Section 1: EPIC A and devq (the command)
+### Section 1: EPIC A and depot (the command)
 
-- [x] #424 devq acceptance merged; #409 closed (2026-12-08).
+- [x] #424 depot acceptance merged; #409 closed (2026-12-08).
 - [x] On the main tip, once: build, clippy and the full test suites (containers, four hosts), TUI and headless included (2026-12-11, table below; one NAS timing flake, passed alone). MARS and the MacBook ran on `9139f603` plus the first fixes of this PR, Mercury and the NAS on the tree with the notices change, and no host ran the full suites after the Windows change (`82b7a5ba`): after it only the Windows `cargo check`, workspace clippy and the tests of `busfactory`, `busfactory-mcp`, `busfactory-tap` and `busfactory-tui` ran, on MARS. The MacBook's Docker was down at the end. The final tree gets the signed attestation and the e2e stamp at the cut.
 - [x] `cargo deny` at the root, and the lock floor test over every tracked `Cargo.lock` (2026-12-11).
 - [x] `docs/V1-GATE.md` still reads "not passed" and the notes don't claim otherwise (2026-12-11).
@@ -1249,7 +1249,7 @@ out of date for `--locked` before this change.
 | Gate | Where | State |
 |---|---|---|
 | Security | `docs/SECURITY-REVIEW-295.md`, `docs/desktop/SECURITY-317.md` | open findings listed there; D6 beyond gates is accepted for the preview, not fixed |
-| Performance | `docs/desktop/PERF-316.md`, `docs/devq/RESULTS.md` | measured, not a pass or fail gate; nothing on macOS |
+| Performance | `docs/desktop/PERF-316.md`, `docs/depot/RESULTS.md` | measured, not a pass or fail gate; nothing on macOS |
 | Integration | `docs/desktop/TESTING.md`, `release_workflows_318` | per pull request; the full run is the box above |
 
 **Real-world workflows.** `crates/busfactory-core/assets/workflows` build, explore, fix and review run to the end through the
@@ -1268,13 +1268,13 @@ These need the owner's signed-in tools or machines. None has been done for this 
 4. Codex tap: the socket, `thread/read` fields, hooks, and whether a second client may steer.
 5. Claude Code send and fork against a live session, including the `[busfactory]` message line.
 6. Gemini, Kimi, Qwen and the other watch-only clients: list output and hooks.
-7. A real MCP client against `busfactory mcp --devq`, and a routed command against a real pool.
-8. devq on two physical hosts, and the systemd unit.
+7. A real MCP client against `busfactory mcp --depot`, and a routed command against a real pool.
+8. depot on two physical hosts, and the systemd unit.
 9. The desktop app on macOS, all of it: every step of `docs/desktop/VERIFY-MACOS.md` (waived, not run), WKWebView live append and timings, the `.app`/`.dmg` build and the Gatekeeper steps.
 10. Smoke runs of the Windows, Linux aarch64 and macOS x86_64 builds.
 11. Subscription sign-in and commercial use under the vendors' terms (owner questions, not tests).
 
-MARS runs Docker 26.1.5, below what devq needs; upgrading it is a host change and the owner's call.
+MARS runs Docker 26.1.5, below what depot needs; upgrading it is a host change and the owner's call.
 
 ### Next EPIC proposals
 
@@ -1287,7 +1287,7 @@ From measured or recorded gaps. Proposals only, no issues filed.
 5. **Hosts for the libraries** nothing runs: evaluation runner, OTLP destination, parallel steps (#292, #293).
 6. **Live verification of the extensions** and the list above (#291).
 7. **Speed:** keep the waterfall order as events arrive, measure WKWebView and webview memory (#316).
-8. **devq on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
+8. **depot on real hardware:** physical hosts, arm64 workers, a pool disk quota, §6.1 numbers on a real network (#419, #424).
 
 ## #531 MCP tools to start, watch, cancel and resume an attached run
 

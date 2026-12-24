@@ -155,7 +155,7 @@ fn j479_attach_and_capability_reads_never_take_the_slot() {
         json!({"op": "step_ack", "token": "st-1"}),
         json!({"op": "step_tool_call", "token": "st-1", "name": "Read"}),
         json!({"op": "step_result", "token": "st-1", "status": "done", "summary": "ok"}),
-        json!({"op": "capabilities", "base": [], "tools": [], "devq": false}),
+        json!({"op": "capabilities", "base": [], "tools": [], "depot": false}),
         json!({"op": "status"}),
     ]
     .into_iter()

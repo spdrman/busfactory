@@ -3,13 +3,13 @@ mod common;
 use std::time::Instant;
 
 use busfactory_core::*;
-use busfactory_devq_core::api::WorkersResponse;
-use busfactory_devq_core::config::{DevqConfig, JobSpec};
-use busfactory_devq_core::{
+use busfactory_depot_core::api::WorkersResponse;
+use busfactory_depot_core::config::{DepotConfig, JobSpec};
+use busfactory_depot_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
 use busfactory_tui::app::{terminal_events, CtrlC};
-use busfactory_tui::devq::{DepotView, Update};
+use busfactory_tui::depot::{DepotView, Update};
 use busfactory_tui::Theme;
 use common::*;
 use crossterm::event::{
@@ -29,7 +29,7 @@ fn job(
     worker: Option<&str>,
     reason: Option<&str>,
 ) -> JobStatus {
-    let request = DevqConfig::default()
+    let request = DepotConfig::default()
         .request(JobSpec {
             argv: argv.iter().map(|a| (*a).to_owned()).collect(),
             cpu: Some("2".into()),
@@ -109,15 +109,15 @@ fn worker(
 
 fn open(size: (u16, u16), theme: Theme) -> Rig {
     let mut r = Rig::new(session(), size, theme);
-    r.type_text("/devq");
+    r.type_text("/depot");
     r.key(K::Enter);
-    assert_eq!(modal(&r).as_deref(), Some("devq"));
-    r.ui.devq.tick(T0);
+    assert_eq!(modal(&r).as_deref(), Some("depot"));
+    r.ui.depot.tick(T0);
     r
 }
 
 fn show(r: &mut Rig, pool: DepotView) {
-    r.ui.devq.apply(Update::Pool(Ok(pool)));
+    r.ui.depot.apply(Update::Pool(Ok(pool)));
     r.settle();
 }
 
@@ -269,7 +269,7 @@ fn issue_724_escape_closes_the_detail() {
     assert!(r.text().contains("Worker detail"), "{}", r.text());
     type_key(&mut r, K::Esc);
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
-    assert_eq!(modal(&r).as_deref(), Some("devq"));
+    assert_eq!(modal(&r).as_deref(), Some("depot"));
 }
 
 fn with_hardware(mut w: WorkerInfo) -> WorkerInfo {
@@ -359,7 +359,7 @@ fn issue_724_enter_on_the_workers_pane_opens_the_detail_and_the_arrows_walk_the_
     assert!(r.text().contains("Memory detail"), "{}", r.text());
     type_key(&mut r, K::Esc);
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
-    assert_eq!(modal(&r).as_deref(), Some("devq"));
+    assert_eq!(modal(&r).as_deref(), Some("depot"));
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn issue_724_a_click_outside_the_pop_up_closes_it() {
     assert!(r.text().contains("Worker detail"), "{}", r.text());
     press(&mut r, 0, 0);
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
-    assert_eq!(modal(&r).as_deref(), Some("devq"));
+    assert_eq!(modal(&r).as_deref(), Some("depot"));
 }
 
 #[test]

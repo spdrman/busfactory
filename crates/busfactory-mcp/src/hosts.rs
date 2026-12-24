@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use busfactory_devq_core::probe::{probe_host, HostReport, HostShell, HostSpec, MAX_HOSTS};
+use busfactory_depot_core::probe::{probe_host, HostReport, HostShell, HostSpec, MAX_HOSTS};
 use rmcp::model::{Tool, ToolAnnotations};
 use rmcp::ErrorData;
 use serde_json::{json, Value};
@@ -15,7 +15,7 @@ use crate::{arguments, schema};
 
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
-pub(crate) const PROBE_TOOL: &str = "devq_probe_hosts";
+pub(crate) const PROBE_TOOL: &str = "depot_probe_hosts";
 
 pub(crate) fn tool() -> Tool {
     let text = json!({ "type": "string", "minLength": 1, "maxLength": 128 });
@@ -29,7 +29,7 @@ pub(crate) fn tool() -> Tool {
                 "hosts": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": busfactory_devq_core::probe::MAX_HOSTS,
+                    "maxItems": busfactory_depot_core::probe::MAX_HOSTS,
                     "items": {
                         "type": "object",
                         "properties": { "name": text, "ssh": text, "address": text },

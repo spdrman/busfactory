@@ -876,7 +876,7 @@ pub fn render(buf: &mut Buffer, sc: &Scene) -> Drawn {
             "workflows" => screens::workflows(buf, full, v.workflows, th, &sc.pointer),
             "workflow_show" => screens::workflow_show(buf, full, v.workflows, th, &sc.pointer),
             "runs" => screens::recorded(buf, full, v.workflows, th, &sc.pointer),
-            "devq" | "telemetry" => Placed {
+            "depot" | "telemetry" => Placed {
                 area: full,
                 hits: Vec::new(),
             },
@@ -1019,8 +1019,8 @@ pub struct Ui {
     pub popup_note: String,
     /// What MCP clients may do, as this session holds it (#476). `busfactory mcp` caches it.
     pub mcp: busfactory_core::mcp_caps::Policy,
-    pub devq_jobs: std::collections::BTreeMap<String, serde_json::Value>,
-    pub devq_registered: Vec<crate::devq_jobs::Entry>,
+    pub depot_jobs: std::collections::BTreeMap<String, serde_json::Value>,
+    pub depot_registered: Vec<crate::depot_jobs::Entry>,
     /// Where `/attach control save` and `/mcp save` write (#516).
     pub config_file: Option<std::path::PathBuf>,
     /// A client's change, shown for a few seconds. Set when it is made.
@@ -1034,8 +1034,8 @@ pub struct Ui {
     last: Option<State>,
     /// Frames drawn so far.
     pub draws: u64,
-    /// The devq screen's state (#421).
-    pub devq: crate::devq::Devq,
+    /// The depot screen's state (#421).
+    pub depot: crate::depot::Depot,
     pub telemetry: crate::telemetry_screen::TelemetryScreen,
 }
 
@@ -1057,13 +1057,13 @@ struct State {
     over: Option<crate::flowview::FlowView>,
     popup: Option<(busfactory_core::attach::Waiting, String, String)>,
     toast: Option<String>,
-    devq: u64,
+    depot: u64,
     telemetry: u64,
 }
 
 impl Ui {
-    pub fn take_devq_registered(&mut self) -> Vec<crate::devq_jobs::Entry> {
-        std::mem::take(&mut self.devq_registered)
+    pub fn take_depot_registered(&mut self) -> Vec<crate::depot_jobs::Entry> {
+        std::mem::take(&mut self.depot_registered)
     }
 
     pub fn new(theme: Theme) -> Self {
@@ -1096,8 +1096,8 @@ impl Ui {
             popup_typed: String::new(),
             popup_note: String::new(),
             mcp: busfactory_core::mcp_caps::Policy::default(),
-            devq_jobs: std::collections::BTreeMap::new(),
-            devq_registered: Vec::new(),
+            depot_jobs: std::collections::BTreeMap::new(),
+            depot_registered: Vec::new(),
             toast: None,
             animating: true,
             seen: 0,
@@ -1105,7 +1105,7 @@ impl Ui {
             size: None,
             last: None,
             draws: 0,
-            devq: crate::devq::Devq::default(),
+            depot: crate::depot::Depot::default(),
             telemetry: crate::telemetry_screen::TelemetryScreen::default(),
         }
     }
@@ -1174,11 +1174,11 @@ impl Ui {
                 .clone()
                 .map(|w| (w, self.popup_typed.clone(), self.popup_note.clone())),
             toast: self.toast.as_ref().map(|(t, _)| t.clone()),
-            devq: chrome
+            depot: chrome
                 .modal
                 .as_deref()
-                .filter(|m| *m == "devq")
-                .map_or(0, |_| self.devq.rev()),
+                .filter(|m| *m == "depot")
+                .map_or(0, |_| self.depot.rev()),
             telemetry: chrome
                 .modal
                 .as_deref()
@@ -1225,16 +1225,16 @@ impl Ui {
                     glyphs::sweep(buf);
                 }
             }
-            if chrome.modal.as_deref() == Some("devq") {
+            if chrome.modal.as_deref() == Some("depot") {
                 let full = buf.area;
-                cuts = crate::devq::render(buf, full, &self.devq, &self.theme);
+                cuts = crate::depot::render(buf, full, &self.depot, &self.theme);
                 let pinned = self
-                    .devq
+                    .depot
                     .tip_pinned()
                     .then(|| cuts.iter().rposition(|c| c.focus))
                     .flatten();
                 let hovered = match scene.pointer.tip {
-                    Some(HitId::DevqCell(i)) => Some(i),
+                    Some(HitId::DepotCell(i)) => Some(i),
                     _ => None,
                 };
                 if let Some(cut) = pinned.or(hovered).and_then(|i| cuts.get(i)) {
@@ -1259,7 +1259,7 @@ impl Ui {
         for (i, cut) in cuts.iter().enumerate() {
             self.drawn
                 .hits
-                .add(cut.rect, HitId::DevqCell(i), HitKind::Text, z::MODAL + 1);
+                .add(cut.rect, HitId::DepotCell(i), HitKind::Text, z::MODAL + 1);
         }
         self.pending = false;
         self.size = Some(now);

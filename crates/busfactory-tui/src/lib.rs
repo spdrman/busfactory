@@ -4,10 +4,10 @@
 pub mod app;
 pub mod commands;
 pub mod demo;
-pub mod devq;
-pub mod devq_detail;
-pub mod devq_jobs;
-pub mod devq_worker;
+pub mod depot;
+pub mod depot_detail;
+pub mod depot_jobs;
+pub mod depot_worker;
 pub mod diagram;
 pub mod flowview;
 pub mod glyphs;

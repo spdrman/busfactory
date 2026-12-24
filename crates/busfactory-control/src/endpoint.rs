@@ -445,7 +445,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 token: v.get("client_token").and_then(Value::as_str).map(str::to_owned),
                 base: strings(v.get("base")),
                 tools: strings(v.get("tools")),
-                devq: v.get("devq").and_then(Value::as_bool).unwrap_or(false),
+                depot: v.get("depot").and_then(Value::as_bool).unwrap_or(false),
             },
             false,
             false,
@@ -459,10 +459,10 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
             let change = action != "list";
             (Ask::Tool { request: v.clone() }, change, true)
         }
-        "devq_register" => {
+        "depot_register" => {
             let job = field("job")?;
             if job.is_empty() {
-                return Err("devq_register: the job id is empty".into());
+                return Err("depot_register: the job id is empty".into());
             }
             let argv = v
                 .get("argv")
@@ -471,7 +471,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
                 .map(|a| strings(Some(&Value::Array(a.clone()))))
                 .ok_or("missing string array field \"argv\"")?;
             (
-                Ask::DevqRegister {
+                Ask::DepotRegister {
                     job,
                     attempt: field("attempt")?,
                     submitter: field("submitter")?,
@@ -500,7 +500,7 @@ fn ask(v: &Value) -> Result<(Ask, bool, bool), String> {
         ),
         _ => {
             return Err(
-                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool, devq_register or present".into(),
+                "unknown op: want status, transcript, send, command, cancel, permission, attach, resume, next_step, step_result, step_ack, step_tool_call, attached_run, attached_run_status, attached_run_cancel, attached_run_resume, capability, capabilities, tool, depot_register or present".into(),
             )
         }
     })

@@ -3,7 +3,7 @@ use super::*;
 fn register(job: &str) -> Value {
     json!({
         "id": job,
-        "op": "devq_register",
+        "op": "depot_register",
         "job": job,
         "attempt": "a1",
         "submitter": "claude-a",
@@ -20,7 +20,7 @@ fn j551_a_register_reaches_the_session_as_its_own_ask_and_takes_the_controller_s
     let v = ask_line(&mut s, &mut r, register("job1"));
     assert_eq!(v["ok"], true, "{v}");
     assert!(
-        wait_for(&l.seen, "DevqRegister"),
+        wait_for(&l.seen, "DepotRegister"),
         "{:?}",
         l.seen.lock().unwrap()
     );
@@ -69,7 +69,7 @@ fn j551_a_register_with_a_missing_field_is_refused_before_the_session_hears_of_i
         .lock()
         .unwrap()
         .iter()
-        .any(|x| x.contains("DevqRegister")));
+        .any(|x| x.contains("DepotRegister")));
 }
 
 #[test]
@@ -179,12 +179,12 @@ fn j551_a_register_past_the_line_cap_is_refused_and_the_connection_closed() {
 }
 
 #[test]
-fn j551_the_unknown_op_error_lists_devq_register() {
+fn j551_the_unknown_op_error_lists_depot_register() {
     let (_l, ep) = live("01JCJ5510000000000000000HH");
     let (mut s, mut r) = hello(&ep);
     let v = ask_line(&mut s, &mut r, json!({"id": 1, "op": "nope"}));
     assert!(
-        v["error"].as_str().unwrap().contains("devq_register"),
+        v["error"].as_str().unwrap().contains("depot_register"),
         "{v}"
     );
 }

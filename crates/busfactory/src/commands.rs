@@ -145,7 +145,7 @@ pub fn init(g: &Global) -> Result<u8, BusfactoryError> {
     }
     if !g.json {
         eprintln!(
-            "with a busfactory session open, agents tell it about devq jobs with `busfactory --devq run --register` (docs/devq/AGENTS.md)"
+            "with a busfactory session open, agents tell it about depot jobs with `busfactory depot run --register` (docs/depot/AGENTS.md)"
         );
     }
     if g.json {

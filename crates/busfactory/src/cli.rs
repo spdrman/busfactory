@@ -201,6 +201,9 @@ pub enum Command {
     Schedule(ScheduleCmd),
     /// Serve workflows to an MCP client over stdio or loopback HTTP
     Mcp(McpArgs),
+    /// The build and test queue on your own Docker Swarm: run, submit, wait, list, nodes (busfactory depot --help)
+    #[command(disable_help_flag = true)]
+    Depot(DepotArgs),
     /// Put the example workflows in .busfactory/workflows
     Init,
     /// Check the install and the config
@@ -208,21 +211,21 @@ pub enum Command {
         /// Also print the live memory numbers of this session
         #[arg(long, value_name = "ID")]
         session: Option<String>,
-        /// Check the devq pool instead; --config then names the devq config
+        /// Check the depot pool instead; --config then names the depot config
         #[arg(long, conflicts_with = "session")]
-        devq: bool,
+        depot: bool,
         #[arg(
             long,
             value_name = "NAME",
-            requires = "devq",
-            help = "With --devq: a pool named in the devq config's [coordinators.<name>] tables"
+            requires = "depot",
+            help = "With --depot: a pool named in the depot config's [coordinators.<name>] tables"
         )]
         coordinator: Option<String>,
         #[arg(
             long,
             value_name = "ID",
-            requires = "devq",
-            help = "With --devq: run the fix of the check with this id, when doctor may (a change that touches no job); otherwise print it. ID=NODE names the node when several fail the same check"
+            requires = "depot",
+            help = "With --depot: run the fix of the check with this id, when doctor may (a change that touches no job); otherwise print it. ID=NODE names the node when several fail the same check"
         )]
         fix: Option<String>,
     },
@@ -239,6 +242,16 @@ pub enum Command {
     },
 }
 
+#[derive(Args, Debug)]
+pub struct DepotArgs {
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        value_name = "ACTION"
+    )]
+    pub args: Vec<std::ffi::OsString>,
+}
+
 /// `busfactory mcp`: read-only unless these say otherwise. The surface is fixed when the process
 /// starts and nothing the client sends can raise it.
 #[derive(Args, Debug)]
@@ -246,7 +259,7 @@ pub struct McpArgs {
     /// Add to what the server may do (repeatable): write, gates (needs write), run, or a live
     /// session tool: session-list, session-status, session-send, session-command,
     /// session-cancel, session-transcript, permission, attach and present (#322), or
-    /// devq-control (needs --devq), devq-setup (needs --devq), or one command tool each (docs/MCP.md, Command tools):
+    /// depot-control (needs --depot), depot-setup (needs --depot), or one command tool each (docs/MCP.md, Command tools):
     /// workflow-pack, workflow-install, workflow-diff, workflow-manifest, workflow-export,
     /// agent-new, agent-import, config-init, project-init, handoff-create, ledger-new,
     /// ledger-update, memory-add, memory-index, skill-import, session-prune, extensions-test
@@ -263,7 +276,7 @@ pub struct McpArgs {
         value_parser = [
             "write", "gates", "run", "session-list", "session-status", "session-send",
             "session-command", "session-cancel", "session-transcript", "permission",
-            "attach", "present", "attach-run", "devq-control", "devq-setup", "tools",
+            "attach", "present", "attach-run", "depot-control", "depot-setup", "tools",
             "workflow-pack", "workflow-install", "workflow-diff", "workflow-manifest", "workflow-export",
             "agent-new", "agent-import", "config-init", "project-init", "handoff-create", "ledger-new",
             "ledger-update", "memory-add", "memory-index", "skill-import", "session-prune", "extensions-test",
@@ -317,14 +330,14 @@ pub struct McpArgs {
     /// Do not put the "written through busfactory mcp" line at the top of written workflows
     #[arg(long)]
     pub no_provenance: bool,
-    /// Serve the devq tools (the local build and test queue); --config then names the devq config
+    /// Serve the depot tools (the local build and test queue); --config then names the depot config
     #[arg(long)]
-    pub devq: bool,
+    pub depot: bool,
     #[arg(
         long,
         value_name = "NAME",
-        requires = "devq",
-        help = "With --devq: a pool named in the devq config's [coordinators.<name>] tables"
+        requires = "depot",
+        help = "With --depot: a pool named in the depot config's [coordinators.<name>] tables"
     )]
     pub coordinator: Option<String>,
 }
@@ -1229,7 +1242,7 @@ mod tests {
         .unwrap();
         let Some(Command::Doctor {
             session,
-            devq: false,
+            depot: false,
             ..
         }) = cli.command
         else {

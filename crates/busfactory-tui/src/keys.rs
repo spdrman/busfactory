@@ -110,8 +110,8 @@ pub enum Ctx {
     Workflows,
     /// `/runs` (#284): a recorded run as text to scroll.
     Runs,
-    /// The devq screen (#421). It reads its own keys, see `devq::Devq::key`.
-    Devq,
+    /// The depot screen (#421). It reads its own keys, see `depot::Depot::key`.
+    Depot,
     Telemetry,
     Outcome,
     Confirm,
@@ -560,7 +560,7 @@ fn ctx_name(c: Ctx) -> &'static str {
         Ctx::Providers => "providers",
         Ctx::Workflows => "workflows",
         Ctx::Runs => "runs",
-        Ctx::Devq => "devq",
+        Ctx::Depot => "depot",
         Ctx::Telemetry => "telemetry",
         Ctx::Outcome => "outcome",
         Ctx::Confirm => "confirm",

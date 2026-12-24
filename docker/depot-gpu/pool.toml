@@ -1,0 +1,4 @@
+[images.gpu-amd64]
+arch = "amd64"
+build_on = "amd64"
+dockerfile = "docker/depot-gpu/Dockerfile"

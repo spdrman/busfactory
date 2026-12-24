@@ -157,7 +157,7 @@ Everything below is typed in the prompt line of the dashboard. `/` and then `Tab
 | `/runs` | `[inspect <run> [<node>] \| replay <run>]` | recorded runs of an external CLI: the list, one run's graph and timeline, a node's inspector, the offline replay | no |
 | `/sessions` |  | the Claude Code sessions open in other terminals (read-only) | no |
 | `/tap` | `<session>` | watch one open Claude Code session: its graph, timeline and plan; no control in this phase | no |
-| `/devq` |  | the devq pool: workers, reservations and the job queue | no |
+| `/depot` |  | the depot pool: workers, reservations and the job queue | no |
 | `/tool` | `add\|list\|remove\|allow <tool>` | add, list, remove or allow a CLI tool such as tea for the next runs, no restart | no |
 | `/mcp` | `allow <cap> [client] \| deny <cap> [client] \| status \| save \| lock \| unlock` | what MCP clients may do, at the keyboard only (a client cannot send it) | no |
 | `/telemetry` |  | net-new files and dirs per host: retain, dry run, delete | no |
@@ -173,9 +173,9 @@ Three short flows...
 
 **Build a workflow and run it.** `/workflow new review a PR and leave a summary` has the built-in `workflow-author` agent draft one, read-only, checked against the agents you actually have. `/workflow save pr-review` writes the latest valid draft to `.busfactory/workflows/pr-review.toml` (`--user` puts it in your config directory, `--force` replaces a file that exists), and `/workflow run pr-review the diff of my branch` runs it. If you want the author to save for you, `/workflow new --write ...` (and `/workflow edit <name> <change>`) lets it, one run at a time, and every save asks in the permission modal first with no "always".
 
-## devq
+## depot
 
-`busfactory --devq` queues builds and tests on a pool of your own machines (Docker Swarm), from your uncommitted worktree, and gives you the output, the exit code and the files back. It's a preview: I've only run it on a two node lab. Start at [docs/devq/INSTALL.md](docs/devq/INSTALL.md); [docs/devq/ACCEPTANCE.md](docs/devq/ACCEPTANCE.md) says what's been checked and what hasn't.
+`busfactory depot` queues builds and tests on a pool of your own machines (Docker Swarm), from your uncommitted worktree, and gives you the output, the exit code and the files back. It's a preview: I've only run it on a two node lab. Start at [docs/depot/INSTALL.md](docs/depot/INSTALL.md); [docs/depot/ACCEPTANCE.md](docs/depot/ACCEPTANCE.md) says what's been checked and what hasn't.
 
 ## Layout
 
@@ -189,9 +189,9 @@ crates/busfactory-provider-openai      OpenAI, Kimi/Moonshot and OpenAI-compatib
 crates/busfactory-provider-gemini      Google's native Gemini API
 crates/busfactory-tui                  ratatui widgets and view model
 crates/busfactory-testkit
-crates/busfactory-devq-core            devq: contracts, job states, snapshots
-crates/busfactory-devq                 devq: coordinator, API, Swarm backend, CLI
-crates/busfactory-devq-runner          devq: what runs inside a job container
+crates/busfactory-depot-core            depot: contracts, job states, snapshots
+crates/busfactory-depot                 depot: coordinator, API, Swarm backend, CLI
+crates/busfactory-depot-runner          depot: what runs inside a job container
 ```
 
 ## Licence

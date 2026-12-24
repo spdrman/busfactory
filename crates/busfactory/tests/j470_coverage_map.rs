@@ -64,7 +64,7 @@ fn section() -> String {
         .to_string()
 }
 
-/// The tools the server lists when every `--allow` value is on (the pool behind `--devq` needs a
+/// The tools the server lists when every `--allow` value is on (the pool behind `--depot` needs a
 /// config with a token, so its tools are not in this list).
 fn listed_tools() -> BTreeSet<String> {
     let home = busfactory_testkit::xdg_temp();

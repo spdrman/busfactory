@@ -14,9 +14,9 @@ fn pasteable(text: &str) -> String {
 
 #[test]
 fn agents_doc_tells_an_agent_to_register_from_the_shell() {
-    let text = doc("docs/devq/AGENTS.md");
+    let text = doc("docs/depot/AGENTS.md");
     for needle in [
-        "busfactory --devq run --register",
+        "busfactory depot run --register",
         "submit --register",
         "no live session",
         "--register=optional",
@@ -30,14 +30,14 @@ fn agents_doc_tells_an_agent_to_register_from_the_shell() {
 
 #[test]
 fn routing_doc_covers_register() {
-    let text = doc("docs/devq/ROUTING.md");
+    let text = doc("docs/depot/ROUTING.md");
     assert!(text.contains("--register"));
     assert!(text.contains("no live session"));
 }
 
 #[test]
 fn both_docs_carry_a_pasteable_block_that_registers() {
-    for path in ["docs/devq/AGENTS.md", "docs/devq/ROUTING.md"] {
+    for path in ["docs/depot/AGENTS.md", "docs/depot/ROUTING.md"] {
         let block = pasteable(&doc(path));
         assert!(block.contains("--register"), "{path}: pasteable block lacks --register");
         assert!(block.contains("no live session"), "{path}: pasteable block lacks the stop rule");

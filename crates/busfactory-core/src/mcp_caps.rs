@@ -23,8 +23,8 @@ pub const ALL: [&str; 33] = [
     "permission",
     "attach",
     "present",
-    "devq-control",
-    "devq-setup",
+    "depot-control",
+    "depot-setup",
     "attach-run",
     // The commands that change things (#473): the keyboard's, never a client's (client_can).
     "workflow-pack",
@@ -50,7 +50,7 @@ pub const ALL: [&str; 33] = [
 
 /// Whether a client may switch `cap` on for itself: run, write, gates and the session tools, and
 /// nothing else. A list of what is allowed, so a capability added later is the keyboard's until
-/// someone decides otherwise (permission, attach, attach-run, present and devq-control are the session's own
+/// someone decides otherwise (permission, attach, attach-run, present and depot-control are the session's own
 /// say-so and a pool's token).
 pub fn client_can(cap: &str) -> bool {
     matches!(cap, "run" | "write" | "gates")
@@ -80,8 +80,8 @@ mod tests {
             "permission",
             "attach",
             "present",
-            "devq-control",
-            "devq-setup",
+            "depot-control",
+            "depot-setup",
             "tools",
             "workflow-pack",
             "ledger-update",
@@ -96,7 +96,7 @@ mod tests {
             "permission",
             "attach",
             "present",
-            "devq-control"
+            "depot-control"
         ]
         .iter()));
     }
@@ -162,7 +162,7 @@ pub struct Policy {
     grants: BTreeMap<String, BTreeSet<String>>,
     base: BTreeSet<String>,
     tools: Vec<String>,
-    devq: Option<bool>,
+    depot: Option<bool>,
 }
 
 impl Policy {
@@ -176,11 +176,11 @@ impl Policy {
     }
 
     /// What `busfactory mcp` says it started with (`--allow`), the tools it lists the client now,
-    /// and whether it has a devq pool. Not a change.
-    pub fn report(&mut self, base: &[String], tools: &[String], devq: bool) {
+    /// and whether it has a depot pool. Not a change.
+    pub fn report(&mut self, base: &[String], tools: &[String], depot: bool) {
         self.base = base.iter().cloned().collect();
         self.tools = tools.to_vec();
-        self.devq = Some(devq);
+        self.depot = Some(depot);
     }
 
     /// What the keyboard has on for every client, which is what `/mcp save` writes.
@@ -243,8 +243,8 @@ impl Policy {
             if cap == "gates" && !self.on("write") {
                 return Err("gates needs write: run /mcp allow write first".into());
             }
-            if cap == "devq-control" && self.devq == Some(false) {
-                return Err("devq-control needs a devq pool, and this server has none: start it with --devq and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());
+            if cap == "depot-control" && self.depot == Some(false) {
+                return Err("depot-control needs a depot pool, and this server has none: start it with --depot and a config whose client.token_file names the token file (the config or the token file is what is missing)".into());
             }
             if self.on(cap) {
                 return Ok(format!("{cap} is already on"));
@@ -360,7 +360,7 @@ impl Policy {
                 held.join("; ")
             }
         );
-        if self.devq.is_none() {
+        if self.depot.is_none() {
             out += "tools/list: not reported yet (no busfactory mcp has asked)\n";
         } else {
             out += &format!("tools/list: {}\n", self.tools.join(", "));

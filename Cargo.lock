@@ -461,8 +461,8 @@ dependencies = [
  "busfactory-bridge",
  "busfactory-control",
  "busfactory-core",
- "busfactory-devq",
- "busfactory-devq-core",
+ "busfactory-depot",
+ "busfactory-depot-core",
  "busfactory-extension",
  "busfactory-graph",
  "busfactory-mcp",
@@ -582,7 +582,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "busfactory-devq"
+name = "busfactory-depot"
 version = "0.4.1"
 dependencies = [
  "async-trait",
@@ -590,7 +590,7 @@ dependencies = [
  "bollard",
  "busfactory-control",
  "busfactory-core",
- "busfactory-devq-core",
+ "busfactory-depot-core",
  "busfactory-mcp",
  "bytes",
  "clap",
@@ -627,7 +627,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "busfactory-devq-core"
+name = "busfactory-depot-core"
 version = "0.4.1"
 dependencies = [
  "async-trait",
@@ -648,11 +648,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "busfactory-devq-runner"
+name = "busfactory-depot-runner"
 version = "0.4.1"
 dependencies = [
- "busfactory-devq",
- "busfactory-devq-core",
+ "busfactory-depot",
+ "busfactory-depot-core",
  "hmac 0.12.1",
  "rcgen",
  "reqwest",
@@ -709,7 +709,7 @@ version = "0.4.1"
 dependencies = [
  "async-trait",
  "busfactory-core",
- "busfactory-devq-core",
+ "busfactory-depot-core",
  "busfactory-extension",
  "busfactory-testkit",
  "busfactory-trace",
@@ -910,7 +910,7 @@ dependencies = [
  "arboard",
  "async-trait",
  "busfactory-core",
- "busfactory-devq-core",
+ "busfactory-depot-core",
  "busfactory-graph",
  "busfactory-provider",
  "busfactory-tap",

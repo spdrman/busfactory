@@ -12,7 +12,7 @@ mod completions;
 mod continuity;
 mod continuity_cmd;
 mod control;
-mod devq_screen;
+mod depot_screen;
 mod doctor;
 mod env;
 mod events;
@@ -66,16 +66,12 @@ fn main() -> std::process::ExitCode {
             ));
         }
     }
-    // devq (#409) has a parser of its own: `--devq` first hands it the rest of the line, so its
+    // depot (#409) has a parser of its own: `depot` first hands it the rest of the line, so its
     // words never meet the prompt argument.
     {
         let mut args = std::env::args_os().skip(1);
-        if args.next().is_some_and(|a| a == "--devq") {
-            let devq = busfactory_devq::cli::parse(args);
-            return std::process::ExitCode::from(match devq.action {
-                None => devq_screen::open(devq.config.as_deref(), devq.coordinator.as_deref()),
-                Some(_) => busfactory_devq::cli::run(devq),
-            });
+        if args.next().is_some_and(|a| a == "depot") {
+            return std::process::ExitCode::from(depot_main(args));
         }
     }
     let redactor = Redactor::new();
@@ -94,6 +90,14 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+fn depot_main(args: impl Iterator<Item = std::ffi::OsString>) -> u8 {
+    let depot = busfactory_depot::cli::parse(args);
+    match depot.action {
+        None => depot_screen::open(depot.config.as_deref(), depot.coordinator.as_deref()),
+        Some(_) => busfactory_depot::cli::run(depot),
+    }
+}
+
 fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
     // clap prints its own help and usage errors and exits 0 or 2.
     let matches = Cli::command().get_matches();
@@ -101,6 +105,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
     match cli.command {
         None => bare(cli.global, cli.prompt, redactor),
         Some(Command::Run(args)) => headless::run(cli.global, args, redactor.clone()),
+        Some(Command::Depot(depot)) => Ok(depot_main(depot.args.into_iter())),
         Some(Command::Version) => {
             if cli.global.json {
                 println!(
@@ -262,11 +267,11 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         Some(Command::Mcp(args)) => mcp_cmd::mcp(&cli.global, &args, redactor),
         Some(Command::Init) => commands::init(&cli.global),
         Some(Command::Doctor {
-            devq: true,
+            depot: true,
             coordinator,
             fix,
             ..
-        }) => Ok(busfactory_devq::cli::doctor(
+        }) => Ok(busfactory_depot::cli::doctor(
             cli.global.config.as_deref(),
             coordinator.as_deref(),
             cli.global.json,
@@ -274,7 +279,7 @@ fn real_main(redactor: &Redactor) -> Result<u8, BusfactoryError> {
         )),
         Some(Command::Doctor {
             session,
-            devq: false,
+            depot: false,
             ..
         }) => doctor::doctor(
             &cli.global,
@@ -312,6 +317,6 @@ fn bare(
         global,
         prompt,
         redactor.clone(),
-        devq_screen::setup(None, None, false),
+        depot_screen::setup(None, None, false),
     )
 }

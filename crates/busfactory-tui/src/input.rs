@@ -381,7 +381,7 @@ impl Context {
             Some("providers") => Ctx::Providers,
             Some("workflows") => Ctx::Workflows,
             Some("runs") => Ctx::Runs,
-            Some("devq") => Ctx::Devq,
+            Some("depot") => Ctx::Depot,
             Some("telemetry") => Ctx::Telemetry,
             Some(m) if m.starts_with("models:") => Ctx::Models,
             Some("outcome") => Ctx::Outcome,
@@ -622,7 +622,7 @@ fn tippable(id: HitId) -> bool {
         id,
         HitId::Card(_)
             | HitId::LogRow(_)
-            | HitId::DevqCell(_)
+            | HitId::DepotCell(_)
             | HitId::Status(Segment::Ledger | Segment::Alert)
     )
 }
@@ -1216,7 +1216,7 @@ impl Input {
             | HitId::Modal
             | HitId::MenuBox
             | HitId::MenuItem(_)
-            | HitId::DevqCell(_) => {}
+            | HitId::DepotCell(_) => {}
         }
     }
 

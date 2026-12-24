@@ -117,7 +117,7 @@ Markdown with YAML frontmatter (01 section 1), TOML (01 section 8.4), YAML (01 s
 
 ## 3. Config file
 
-TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.devq_local`, which are user-only, and `[hooks]` and `tools.devq_route`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
+TOML. User config at `~/.config/busfactory/config.toml`, project overrides at `.busfactory/settings.toml`, merged with project winning per key (tables merge, arrays replace, except `[[account]]`, `[[provider]]`, `[[schedule]]`, `[control]` and `tools.depot_local`, which are user-only, and `[hooks]` and `tools.depot_route`, which concatenate). `busfactory config show` prints the merged result; `busfactory config validate` exits 3 with the path and line of the first error.
 
 ```toml
 [defaults]

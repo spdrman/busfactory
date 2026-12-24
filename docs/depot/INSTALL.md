@@ -1,0 +1,207 @@
+# Setting up a depot pool
+
+depot is part of the `busfactory` command. There's no `depot` executable and no daemon to install beyond the coordinator, which is `busfactory depot serve`. [AGENTS.md](AGENTS.md) covers using it from scripts and agents. For a two host setup with TLS, a service file and day to day running, see [DEPLOY.md](DEPLOY.md), [RUNBOOK.md](RUNBOOK.md) and [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+`run` and `submit` send your source to the coordinator, and workers fetch it when the pool runs runners (`server.worker_url`, see [RESULTS.md](RESULTS.md)). Without runners a job runs its command on the image alone.
+
+## What you need
+
+* Docker Engine 29 or later on every node. Older engines can't turn a job's swap off, so depot won't place anything on them.
+* A Swarm. The coordinator runs on (or points `DOCKER_HOST` at) a manager.
+* A registry every node can pull from. depot only runs images pinned by digest.
+* x86_64 Linux workers. I haven't qualified arm64.
+
+## Build
+
+```sh
+tools/depot-build.sh ~/bin
+```
+
+That builds a Linux binary inside a container. Copy it to the manager and to any machine that submits jobs.
+
+## The Swarm
+
+I never run these for you, they change your Docker daemons:
+
+```sh
+docker swarm init --advertise-addr <manager-ip>          # on the manager
+docker swarm join --token <token> <manager-ip>:2377      # on each worker
+docker node update --label-add depot.enabled=true <node>  # on the manager, per node that takes jobs
+```
+
+To keep some of a node back for other work, reserve it with a guard service. What it reserves comes off the capacity depot offers:
+
+```sh
+docker service create --name depot-guard-<node> --label depot.guard=true \
+  --constraint node.hostname==<node> --reserve-cpu 1 --reserve-memory 4g \
+  alpine:3.20 sleep infinity
+```
+
+A guard from `alpine:3.20 sleep infinity` holds capacity but never reports load, so the pressure limits in OPERATIONS.md do not apply to its node and `doctor --depot` fails for an eligible node that has no fresh load report (setup and connect do not count that one, so a pool with the placeholder guard still sets up and connects). To make the guard report, set `guard_image` in `setup.toml` to an image that has the `busfactory` binary and run `join` for the node again: it updates the guard to run `busfactory depot probe --node "$NODE_ID"`.
+
+The guard reports with a token that can post a node's load and do nothing else. A coordinator that made its own token file writes it to `<server.state_dir>/guard.token`. For a token file you wrote yourself, add an entry with `"load_only": true` (a token of at least 16 characters):
+
+```json
+{"principal": "guard", "token": "<random token>", "load_only": true}
+```
+
+`depot-setup` makes the secret and the two configs for you on the manager, each only when it is missing, before it creates a guard with an image, so for a pool set up that way the commands below are only what it runs. If you set up by hand, create the secret and the two configs once, on the manager, before you run `join` with `guard_image`. The first command reads the token from that file, and the config file names the coordinator address the nodes can reach:
+
+```sh
+docker secret create depot-guard-token <server.state_dir>/guard.token
+docker config create depot-ca <path to the registry CA, the one in client.ca_file>
+cat > guard-config.toml <<'EOF'
+[client]
+url = "https://<coordinator address>:<port>"
+token_file = "/run/secrets/depot-guard-token"
+ca_file = "/etc/depot/ca.pem"
+EOF
+docker config create depot-guard-config guard-config.toml
+```
+
+`join` mounts them as `/run/secrets/depot-guard-token`, `/etc/depot/ca.pem` and `/etc/depot/config.toml` and sets `DEPOT_CONFIG=/etc/depot/config.toml`.
+
+One guard image is built per architecture, on a machine of that architecture or with `--platform`, and approved by digest the way a runner image is. The recipe builds and tags it, and only pushes when you ask:
+
+```sh
+tools/depot-guard-image.sh --push amd64 registry.example:5000
+tools/depot-guard-image.sh --push arm64 registry.example:5000
+```
+
+`--push` prints the digest. Put each one in `setup.toml` (a bare tag is refused), and `guard_image` stays as the fallback for an architecture with no entry:
+
+```toml
+[guard_images]
+amd64 = "registry.example:5000/depot-guard@sha256:<64 hex>"
+arm64 = "registry.example:5000/depot-guard@sha256:<64 hex>"
+```
+
+To move a node's running guard onto the image without a coordinator restart or a join, run this on the manager (the image defaults to the node's architecture in `setup.toml` next to the config, or pass `--image`):
+
+```sh
+busfactory depot guard update <node>
+```
+
+`<node>` can be the Swarm hostname (`MARS`, as `workers` and `doctor` print it) or the name the node has in `setup.toml`: the command looks for the `depot-guard-<node>` service in any letter case, and stops with a message when the node has none.
+
+For a node with a card, add `--gpu-image <image with nvidia-smi on the node> --gpu-expect <n>` and the guard also runs the card probe from GPU.md on each report. That gives the guard root and the engine socket (`/var/run/docker.sock`), which it uses through the Docker API to start the throw-away `nvidia-smi -L` container, so give it only to a node you already trust with that, and never to a guard on a manager node: the socket there is control of the whole swarm. `join` for the node again makes the guard without them, so repeat the update after a join. Run by hand, `doctor --depot` fails for an eligible node that sent no load report in the last minute, and names this command.
+## An image
+
+Push it to your registry and take the digest:
+
+```sh
+docker push registry.example:5000/depot-rust:1
+docker image inspect --format '{{index .RepoDigests 0}}' registry.example:5000/depot-rust:1
+```
+
+## Config
+
+The file is `--config`, else `$DEPOT_CONFIG`, else `~/.config/depot/config.toml`. On the manager:
+
+```toml
+[pool]
+name = "local"
+
+[server]
+listen = "127.0.0.1:8787"
+state_dir = "/var/lib/depot"
+
+[client]
+url = "http://127.0.0.1:8787"
+token_file = "/var/lib/depot/client.token"
+
+[images.rust]
+reference = "registry.example:5000/depot-rust@sha256:<digest>"
+```
+
+On first start the coordinator makes `tokens.json` and `client.token` in the state directory, readable by its account only. That token is an operator: it sees every job.
+
+For more than one client, write your own token file (mode 600), name it with `server.tokens_file`, and give each client its own token:
+
+```json
+{"tokens": [
+  {"principal": "alice", "token": "<at least 16 random characters>"},
+  {"principal": "ops", "token": "<another one>", "operator": true}
+]}
+```
+
+A client without `operator` sees and cancels only its own jobs.
+
+To take clients from other machines, listen on a real address and add `server.tls_cert` and `server.tls_key`. The coordinator refuses to listen off loopback without them. Clients then use an `https://` URL, plus `client.ca_file` if the certificate is your own.
+
+## Run it
+
+```sh
+busfactory depot serve
+```
+
+It stays in the foreground, so put it under your service manager of choice. Jobs live in the state directory and survive restarts. Containers already running carry on while it's away.
+
+Then check the setup:
+
+```sh
+busfactory doctor --depot
+```
+
+It reports the coordinator, the manager, each node (and why it takes no jobs, if it doesn't) and whether every approved image is in its registry. The node reasons and the registry check need to run on the manager. Add `--json` for scripts: `busfactory --json doctor --depot`.
+
+### Finding the coordinator
+
+A client takes the address from `DEPOT_COORDINATOR_URL` when it is set, else from `client.url`; `doctor --depot` says which one it used. Set `server.public_url` on the coordinator (https, or loopback) and it publishes that address, with its pool name and nothing else, at `GET /.well-known/depot`. No token is needed to read it and none is ever in it. When the coordinator a client reaches publishes a different address than the one the client used, doctor warns and names the new one. A client follows that address by itself, once, and says so on stderr, but only when the new address answers over TLS with a certificate from the CA in `client.ca_file` and accepts your token. Otherwise it stays where it was. Make the move stick with `busfactory depot config set client.url <address>` (it also writes `client.token_file` and `client.ca_file`, and rewrites the file without its comments). The guard services (`depot-guard-*`) may carry the address as a label, `--label depot.coordinator=<address>`, so `docker service inspect` on any node shows where the coordinator is; the client does not read it.
+
+A `busfactory mcp` started without `--depot` has no depot tools; its instructions and the refusal of a `depot_*` call say to start it as `busfactory mcp --depot`.
+
+## Use it
+
+```sh
+busfactory depot run --profile unit-test -- cargo test
+job=$(busfactory depot submit --profile unit-test -- cargo --version)
+busfactory depot list
+busfactory depot status "$job" --json
+busfactory depot wait "$job" --timeout 30m
+busfactory depot cancel "$job"
+busfactory depot workers
+```
+
+The command runs without a shell. Ask for one with `-- sh -lc '...'`.
+
+### What gets sent
+
+Run `submit` inside a git worktree and that whole worktree goes, as it is on disk: uncommitted edits and new files included, `.git`, ignored files and anything that looks like a secret left out. It tells you on stderr what the patterns removed, but patterns are no guarantee, so don't count on them. `--workspace DIR` sends another directory. Outside a worktree, and without `--workspace`, nothing is sent.
+
+By default only the current worktree may be sent. To allow other directories, or to leave more out:
+
+```toml
+[client]
+workspace_roots = ["/home/me/src"]   # replaces the default
+exclude = ["notes/", "!testdata/fixture.pem"]   # gitignore lines, after the built-in ones
+```
+
+`limits.max_snapshot` (default 1GiB) caps the size, counted as the sum of the file sizes before compression. Both sides check it, and a refusal names the limit, its value and the size and file count that went over. Before it uploads, the client prints how many files and bytes it packed. Ignored directories such as `node_modules`, build output and `test-results` are not sent; one the repository does not ignore can be left out with `client.exclude`. A JavaScript monorepo with its dependencies ignored is usually tens of megabytes; one that tracks generated output can reach hundreds, which is when to raise `limits.max_snapshot` on the coordinator and add `exclude` lines. A `quota_exceeded` on upload means all `limits.max_concurrent_staging` slots were busy for a minute, not that the snapshot was too big.
+
+With `--json`, stdout holds the answer and nothing else. Diagnostics and errors go to stderr, errors as one JSON object. Nothing ever prompts.
+
+Ctrl-C on `wait` only detaches: the job keeps going, and you can wait on it again. If the coordinator restarts while you wait, `wait` reconnects for up to a minute.
+
+If `submit` loses the connection, it prints the `--idempotency-key` to repeat so you don't end up with two jobs.
+
+## Exit codes
+
+`wait` passes on the command's own exit code. Otherwise:
+
+| Code | Meaning |
+|---|---|
+| 0 | succeeded (or the action worked) |
+| 2 | the command line didn't parse |
+| 130 | you interrupted a `wait`, the job goes on |
+| 201 | bad request or config |
+| 202 | coordinator unreachable, or it refused your token |
+| 203 | cancelled |
+| 204 | the job hit its queue or execution timeout |
+| 205 | infrastructure failure (also: `doctor` found a problem) |
+| 206 | no worker could ever hold the job |
+| 207 | outcome unknown |
+| 208 | not built yet |
+| 209 | `wait --timeout` ran out, the job goes on |
+
+A command can exit with any of these numbers itself, so scripts should read `outcome`, `command_exit_code` and `error_code` from the JSON.

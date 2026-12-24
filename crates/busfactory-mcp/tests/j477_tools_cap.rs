@@ -57,7 +57,7 @@ impl SessionLink for Session {
                 policy.report(
                     &strings(&request["base"]),
                     &strings(&request["tools"]),
-                    request["devq"] == true,
+                    request["depot"] == true,
                 );
                 Ok(policy.view(client, accepted))
             }

@@ -1,0 +1,563 @@
+#[path = "common/docker_api.rs"]
+mod docker_api;
+#[path = "common/runner_rig.rs"]
+mod rig;
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use busfactory_depot::auth::Principal;
+use busfactory_depot::cleanup::{ImageInfo, Janitor, NodeDocker, Policy, Resource};
+use busfactory_depot_core::api::CacheDrop;
+use busfactory_depot_core::client::DepotClient;
+use busfactory_depot_core::{ErrorCode, JobRequest};
+use docker_api::Shared;
+use rig::{request, rig_with, Attempt, Rig};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+
+const DAY: u64 = 86_400_000;
+
+#[derive(Default)]
+struct Engine {
+    hang: AtomicBool,
+    volumes: Mutex<Vec<String>>,
+    removed: Mutex<Vec<String>>,
+    failing: AtomicBool,
+}
+
+#[async_trait]
+impl NodeDocker for Engine {
+    async fn images(&self) -> Result<Vec<ImageInfo>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_image(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn stopped_containers(&self) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn remove_container(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn remove_volume(&self, id: &str) -> Result<(), String> {
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        if self.failing.load(Ordering::SeqCst) {
+            return Err("engine unreachable".into());
+        }
+        self.volumes.lock().unwrap().retain(|v| v != id);
+        self.removed.lock().unwrap().push(id.to_string());
+        Ok(())
+    }
+
+    async fn leftovers(&self, _: &str) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
+
+    async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        if self.hang.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        Ok(self
+            .volumes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|name| Resource {
+                id: name.clone(),
+                name: name.clone(),
+                bytes: 0,
+                volume: true,
+                service: None,
+            })
+            .collect())
+    }
+}
+
+fn person(name: &str, operator: bool) -> Principal {
+    Principal {
+        name: name.into(),
+        operator,
+    }
+}
+
+async fn budget_rig(
+    extra: impl FnOnce(&mut busfactory_depot_core::config::DepotConfig),
+) -> (Rig, Arc<Engine>) {
+    let rig = rig_with(|config, _| {
+        config
+            .pool
+            .node_engines
+            .insert("w1".into(), "tcp://127.0.0.1:1".into());
+        extra(config);
+    })
+    .await;
+    let engine = Arc::new(Engine::default());
+    rig.coordinator.set_janitor(Janitor {
+        nodes: BTreeMap::from([("w1".to_string(), engine.clone() as Arc<dyn NodeDocker>)]),
+        policy: Policy {
+            approved: Vec::new(),
+            keep_last: 1,
+            pool_repos: Vec::new(),
+        },
+    });
+    (rig, engine)
+}
+
+fn keyed(id: &str, key: &str, extra: Value) -> JobRequest {
+    let mut body = serde_json::to_value(request(id, &[])).unwrap();
+    body["cache_key"] = json!(key);
+    body.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    serde_json::from_value(body).unwrap()
+}
+
+async fn started(rig: &Rig, engine: &Engine, id: &str, key: &str, extra: Value) -> Attempt {
+    let a = rig.start(keyed(id, key, extra)).await;
+    let volume = a
+        .spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .unwrap()
+        .volume
+        .clone();
+    let mut held = engine.volumes.lock().unwrap();
+    if !held.contains(&volume) {
+        held.push(volume);
+    }
+    a
+}
+
+async fn ended(rig: &Rig, a: &Attempt, bytes: u64) {
+    let mut report = serde_json::to_value(a.exited(rig, 0)).unwrap();
+    report["keep"] = json!({"start": "cold", "generation": 1, "bytes": bytes});
+    let body = serde_json::to_vec(&report).unwrap();
+    let status = rig
+        .send(
+            reqwest::Method::POST,
+            format!("{}/report", a.base),
+            &a.token,
+            body,
+        )
+        .await;
+    assert_eq!(status, 200);
+    rig.finish(a, 0).await;
+}
+
+async fn held(rig: &Rig, engine: &Engine, id: &str, key: &str, bytes: u64) {
+    let a = started(rig, engine, id, key, json!({})).await;
+    ended(rig, &a, bytes).await;
+}
+
+fn journal(rig: &Rig) -> Connection {
+    Connection::open(rig.dir.path().join("state").join("journal.sqlite")).unwrap()
+}
+
+fn copies(rig: &Rig) -> Vec<(String, i64)> {
+    journal(rig)
+        .prepare("SELECT key, bytes FROM cache_key_nodes ORDER BY key")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_size_the_runner_reports_is_kept_per_copy_and_listed_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    assert_eq!(copies(&rig), [("feature-x".to_string(), 5000)]);
+    let status = rig
+        .coordinator
+        .cache_status(&person("local", true))
+        .await
+        .unwrap();
+    assert_eq!(status.keys.len(), 1);
+    let key = &status.keys[0];
+    assert_eq!(
+        (
+            key.key.as_str(),
+            key.state.as_str(),
+            key.generation,
+            key.busy
+        ),
+        ("feature-x", "clean", 1, false)
+    );
+    assert_eq!(
+        (key.copies[0].node.as_str(), key.copies[0].bytes),
+        ("w1", 5000)
+    );
+}
+
+#[tokio::test]
+async fn a_copy_idle_for_longer_than_idle_days_is_removed_from_its_node_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    rig.clock.advance(6 * DAY);
+    rig.tick().await;
+    assert!(engine.removed.lock().unwrap().is_empty());
+    assert_eq!(copies(&rig).len(), 1);
+    rig.clock.advance(2 * DAY);
+    rig.tick().await;
+    assert_eq!(engine.removed.lock().unwrap().len(), 1);
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn idle_days_is_configurable_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.idle_days = 1).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    rig.clock.advance(DAY + 60_000);
+    rig.tick().await;
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_node_over_its_byte_budget_drops_the_least_recently_used_idle_copy_first_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "10KiB".into()).await;
+    held(&rig, &engine, "one", "old", 6000).await;
+    rig.clock.advance(60_000);
+    held(&rig, &engine, "two", "new", 6000).await;
+    rig.clock.advance(120_000);
+    rig.tick().await;
+    assert_eq!(copies(&rig), [("new".to_string(), 6000)]);
+}
+
+#[tokio::test]
+async fn a_busy_key_is_never_evicted_even_when_over_budget_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "1KiB".into()).await;
+    held(&rig, &engine, "one", "busy", 6000).await;
+    let running = started(&rig, &engine, "two", "busy", json!({})).await;
+    rig.clock.advance(120_000);
+    rig.tick().await;
+    assert_eq!(copies(&rig).len(), 1);
+    assert!(engine.removed.lock().unwrap().is_empty());
+    ended(&rig, &running, 6000).await;
+}
+
+#[tokio::test]
+async fn a_copy_marked_for_removal_goes_whatever_its_age_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    journal(&rig)
+        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .unwrap();
+    rig.clock.advance(120_000);
+    rig.tick().await;
+    assert!(copies(&rig).is_empty());
+    assert_eq!(engine.removed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_removal_keeps_the_row_and_is_tried_again_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    journal(&rig)
+        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .unwrap();
+    engine.failing.store(true, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    rig.tick().await;
+    assert_eq!(copies(&rig).len(), 1);
+    engine.failing.store(false, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    rig.tick().await;
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_drops_a_key_and_the_volume_and_rows_go_and_the_audit_says_so_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    let dropped = rig
+        .coordinator
+        .cache_drop(
+            &person("local", false),
+            &CacheDrop {
+                key: Some("feature-x".into()),
+                ..CacheDrop::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (dropped.keys, dropped.volumes, dropped.bytes),
+        (vec!["feature-x".to_string()], 1, 5000)
+    );
+    assert!(copies(&rig).is_empty());
+    assert!(engine.volumes.lock().unwrap().is_empty());
+    let audit = rig.coordinator.audit_since(0).unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.kind == "cache_drop" && e.subject == "feature-x"),
+        "{audit:?}"
+    );
+}
+
+#[tokio::test]
+async fn nobody_drops_another_principals_key_but_an_operator_can_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    let drop = CacheDrop {
+        key: Some("feature-x".into()),
+        ..CacheDrop::default()
+    };
+    let refused = rig
+        .coordinator
+        .cache_drop(&person("mallory", false), &drop)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotFound);
+    assert_eq!(copies(&rig).len(), 1);
+    let status = rig
+        .coordinator
+        .cache_status(&person("mallory", false))
+        .await
+        .unwrap();
+    assert!(status.keys.is_empty() && status.leftovers.is_empty());
+    rig.coordinator
+        .cache_drop(&person("root", true), &drop)
+        .await
+        .unwrap();
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_busy_key_cannot_be_dropped_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let running = started(&rig, &engine, "one", "feature-x", json!({})).await;
+    let drop = CacheDrop {
+        key: Some("feature-x".into()),
+        ..CacheDrop::default()
+    };
+    let refused = rig
+        .coordinator
+        .cache_drop(&person("local", false), &drop)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidState);
+    assert!(engine.removed.lock().unwrap().is_empty());
+    ended(&rig, &running, 10).await;
+}
+
+#[tokio::test]
+async fn a_key_is_dropped_by_pr_number_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let key42 = busfactory_depot_core::request::pr_key("acme/widgets", 42);
+    let a = started(
+        &rig,
+        &engine,
+        "one",
+        &key42,
+        json!({"pr": 42, "repo": "acme/widgets"}),
+    )
+    .await;
+    ended(&rig, &a, 100).await;
+    held(&rig, &engine, "two", "pr-43", 100).await;
+    let by_pr = CacheDrop {
+        pr: Some(42),
+        repo: Some("acme/widgets".into()),
+        ..CacheDrop::default()
+    };
+    let dropped = rig
+        .coordinator
+        .cache_drop(&person("local", false), &by_pr)
+        .await
+        .unwrap();
+    assert_eq!(dropped.keys, [key42]);
+    assert_eq!(copies(&rig).len(), 1);
+    let nothing = CacheDrop {
+        pr: Some(99),
+        repo: Some("acme/widgets".into()),
+        ..CacheDrop::default()
+    };
+    assert_eq!(
+        rig.coordinator
+            .cache_drop(&person("local", false), &nothing)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+}
+
+#[tokio::test]
+async fn a_labelled_volume_with_no_row_is_a_leftover_only_operators_see_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    engine
+        .volumes
+        .lock()
+        .unwrap()
+        .push("depot-keep-ghost-000000000000".into());
+    let status = rig
+        .coordinator
+        .cache_status(&person("root", true))
+        .await
+        .unwrap();
+    assert_eq!(status.leftovers.len(), 1);
+    assert_eq!(
+        (
+            status.leftovers[0].node.as_str(),
+            status.leftovers[0].volume.as_str()
+        ),
+        ("w1", "depot-keep-ghost-000000000000")
+    );
+    let own = rig
+        .coordinator
+        .cache_status(&person("local", false))
+        .await
+        .unwrap();
+    assert!(own.leftovers.is_empty());
+}
+
+#[tokio::test]
+async fn a_node_over_budget_shows_in_the_status_697() {
+    let (rig, engine) = budget_rig(|config| config.cache.max_bytes_per_node = "4KiB".into()).await;
+    let a = started(&rig, &engine, "one", "feature-x", json!({})).await;
+    ended(&rig, &a, 9000).await;
+    let running = started(&rig, &engine, "two", "feature-x", json!({})).await;
+    let status = rig
+        .coordinator
+        .cache_status(&person("root", true))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            status.over_budget[0].node.as_str(),
+            status.over_budget[0].bytes,
+            status.over_budget[0].max_bytes
+        ),
+        ("w1", 9000, 4096)
+    );
+    ended(&rig, &running, 9000).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_client_lists_and_drops_over_http_697() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    let client = rig.client();
+    let status = client.cache_status().await.unwrap();
+    assert_eq!(status.keys[0].key, "feature-x");
+    let dropped = client
+        .cache_drop(&CacheDrop {
+            key: Some("feature-x".into()),
+            ..CacheDrop::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(dropped.volumes, 1);
+    assert!(client.cache_status().await.unwrap().keys.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cache_status_names_every_node_the_coordinator_has_an_engine_for_697() {
+    let (rig, _engine) = budget_rig(|config| {
+        config
+            .pool
+            .node_engines
+            .insert("w2".into(), "unix:///run/depot-engines/w2.sock".into());
+    })
+    .await;
+    let status = rig.client().cache_status().await.unwrap();
+    assert_eq!(
+        status.engine_nodes,
+        Some(vec!["w1".to_string(), "w2".to_string()])
+    );
+    let stranger = rig
+        .coordinator
+        .cache_status(&person("mallory", false))
+        .await
+        .unwrap();
+    assert_eq!(stranger.engine_nodes, status.engine_nodes);
+}
+
+#[tokio::test]
+async fn a_volume_on_a_node_known_only_by_node_engines_is_removed_through_that_engine_706() {
+    let api: Shared = Shared::default();
+    let url = docker_api::serve(api.clone()).await;
+    let rig = rig_with(|config, _| {
+        config.pool.node_engines.insert("w1".into(), url.clone());
+    })
+    .await;
+    let a = rig.start(keyed("one", "feature-x", json!({}))).await;
+    let volume = a
+        .spec
+        .caches
+        .iter()
+        .find(|m| m.target == "/work")
+        .unwrap()
+        .volume
+        .clone();
+    ended(&rig, &a, 5000).await;
+    let drop = CacheDrop {
+        key: Some("feature-x".into()),
+        ..CacheDrop::default()
+    };
+    let dropped = rig
+        .coordinator
+        .cache_drop(&person("local", false), &drop)
+        .await
+        .unwrap();
+    assert_eq!(dropped.volumes, 1);
+    assert_eq!(api.lock().unwrap().removed_volumes, [volume]);
+    assert!(copies(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_node_that_never_answers_does_not_stall_the_dispatch_pass_706() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    held(&rig, &engine, "one", "feature-x", 5000).await;
+    journal(&rig)
+        .execute("UPDATE cache_key_nodes SET doomed = 1", [])
+        .unwrap();
+    engine.hang.store(true, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        rig.coordinator.reconcile(),
+    )
+    .await
+    .expect("the pass finished while the node hangs")
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_node_call_of_the_upkeep_has_a_timeout_706() {
+    let (rig, engine) = budget_rig(|_| {}).await;
+    let db = journal(&rig);
+    db.execute(
+        "INSERT INTO cache_keys (principal, platform, key, created_ms, last_used_ms) VALUES ('local', 'amd64', 'k', 0, 0)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO cache_key_nodes (principal, platform, key, node, volume, bytes, updated_ms, doomed) VALUES ('local', 'amd64', 'k', 'w1', 'depot-keep-x', 1, 0, 1)",
+        [],
+    )
+    .unwrap();
+    engine.hang.store(true, Ordering::SeqCst);
+    rig.clock.advance(120_000);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(600),
+        rig.coordinator.cache_upkeep(),
+    )
+    .await
+    .expect("the upkeep gives up on a node that does not answer")
+    .unwrap();
+    assert_eq!(copies(&rig).len(), 1);
+}

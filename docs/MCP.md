@@ -48,10 +48,10 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow attach-run` | `attached_workflow_run`, `attached_workflow_status`, `attached_workflow_cancel`, `attached_workflow_resume`: start, watch, cancel and resume a workflow run whose steps all go to this attached session, only in a session started with `--control-attach` (see Attached sessions) | yes |
 | `--allow present` | `session_present` and `workflow_show_in_session`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
-| `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
-| `--coordinator <name>` | with `--devq`: which pool to use, a name from the `[coordinators.<name>]` tables of the devq config; without it the `[client]` one | yes |
-| `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
-| `--allow devq-setup` | `devq_setup_plan`, `devq_setup_apply` and `devq_setup_verify`, the guided pool setup; needs `--devq` and a `setup.toml` beside the devq config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
+| `--depot` | the depot tools that submit and read: `depot_submit` sends a workspace to the worker pool and runs a command there (see depot) | yes |
+| `--coordinator <name>` | with `--depot`: which pool to use, a name from the `[coordinators.<name>]` tables of the depot config; without it the `[client]` one | yes |
+| `--allow depot-control` | `depot_cancel` and `depot_retry`; needs `--depot` (exit 2 otherwise) | yes |
+| `--allow depot-setup` | `depot_setup_plan`, `depot_setup_apply` and `depot_setup_verify`, the guided pool setup; needs `--depot` and a `setup.toml` beside the depot config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
 | `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |
 | `--session <id>` | the live session the session tools act on; without it, the only live one (see Live sessions) | yes |
 | `--http <ip:port>` | the same server over Streamable HTTP on loopback, see below | yes |
@@ -96,7 +96,7 @@ These sit on the default surface too, each with the same `readOnlyHint`, an `out
 | `doctor` | `doctor` | the build, whether the config loads and whether the directories exist. It skips the keychain and provider checks of the command, since those need a credential lookup |
 | `version` | `version` | the version of this build |
 
-Left out on purpose: `sessions list` (it asks the `claude` binary for its sessions, which starts a process, and the live sessions are `session_list` under `--allow session-list`), `account show` and `account test` (they resolve a credential), and `doctor --session` and `doctor --devq`.
+Left out on purpose: `sessions list` (it asks the `claude` binary for its sessions, which starts a process, and the live sessions are `session_list` under `--allow session-list`), `account show` and `account test` (they resolve a credential), and `doctor --session` and `doctor --depot`.
 
 ## Write tools (`--allow write`)
 
@@ -234,7 +234,7 @@ The session tools act on a terminal session that is already open (`busfactory` o
 | `session_list` | `{sessions:[{id, cwd, lead, model, started}]}`, oldest first |
 | `session_status` | `{lead, cards:[{run, agent, model, status, via?, client?}], permissions:[{id, run, agent, tool, summary}], client, queued:[{send, position, run, client, text}]}`; `queued` lists the prompts sent while the lead is at work, until it is done |
 | `session_send {text}` | the text as a prompt on my prompt line: a message to the running lead, or the lead's first prompt. The answer is `{accepted, messages, send, run, position, lead_busy}`: `send` counts the sends of this session, `run` is the run the prompt belongs to (a run it started, else the lead's), and `position` is 0 when it started or the lead is idle, else its place in `session_status`'s `queued` list. A slash line is refused (use `session_command`) |
-| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), a screen or menu with live letter keys: `/workflow list`, `/workflow show <name>`, `/agents`, `/accounts`, `/model` and `/log` are answered with structured content read from the session and nothing opens on my screen, and the ones that have no answer yet (`/runs`, `/sessions`, `/tap`, `/devq`, `/login`) or that move the focus are refused even when I am idle because my next keystroke would drive them; every refusal names the MCP tool that covers the command, or says that none does yet, and an answered line is tagged `mcp` in the session log, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
+| `session_command {line}` | a slash line through the parser the prompt line uses, so the same refusals apply: `/login <provider> <key>` is refused with the key `[redacted]`, and `/login <provider>` is refused too because it opens a masked key entry. On top of that, what a line would do decides what stays mine, never its name, so aliases and later commands are covered: ending the session (`/quit`, `/exit`, `/q`), any confirmation (`/logout`, `/clear`, `/cancel` on the lead), writing files (`/workflow save`, `/handoff`, `/ledger`), a screen or menu with live letter keys: `/workflow list`, `/workflow show <name>`, `/agents`, `/accounts`, `/model` and `/log` are answered with structured content read from the session and nothing opens on my screen, and the ones that have no answer yet (`/runs`, `/sessions`, `/tap`, `/depot`, `/login`) or that move the focus are refused even when I am idle because my next keystroke would drive them; every refusal names the MCP tool that covers the command, or says that none does yet, and an answered line is tagged `mcp` in the session log, and opening or closing an inert screen (`/help`, `/cost`, `/status`) while I have a screen or a menu open, a field being edited, or text on the prompt line. Each refusal is one line, on my screen too |
 | `session_cancel {run}` | `/cancel @<run>` as typed: an id, a prefix of one, an agent or `lead`. A worker is cancelled at once; the lead asks first, so a client cannot cancel it (only the keyboard answers a confirmation) |
 | `session_transcript {run?, limit?, since?}` | the run's transcript (the lead's without `run`), its last 32 KiB, wrapped as data with busfactory's markers escaped, and the session log as plain JSON rows (`{"at", "actor", "text", ...}`, no graph tags): the last `limit` rows (100 without it, newest last) at or after `since` (ms since the epoch) |
 | `session_permission {id, decision}` | answers the permission prompt my screen shows (`allow`, `allow_session`, `deny`). Only with `--allow permission` here **and** a session started with `busfactory --control-permission`; without the second, the session refuses and the prompt stays mine |
@@ -506,7 +506,7 @@ There are no subscriptions. A client that wants to follow a run polls `run_statu
 
 ## Coverage map
 
-Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision. It also lists the tools the server offers (every `--allow` value on, without `--devq`) and fails when a tool a row names is not one of them, when a listed tool is named nowhere, or when a "Planned in" cell names an issue this paragraph does not. The rows planned in a sibling task stay that way until that task's own PR fills them.
+Every `busfactory` command (each one with no subcommand of its own) has one row, and each row holds exactly one decision: the MCP tool that covers it with the capability it needs, the reason it is left out on purpose, or the issue of EPIC J (#475) that will cover it. The sibling tasks link to the rows they fill: #472 (read-only tools), #473 (tools that change things), #477 (tools and extensions on a running session), #478 (sessions that are already open) and #480 (resume). `docs/MCP.md` is the only list, and `crates/busfactory/tests/j470_coverage_map.rs` walks `busfactory --help` recursively and fails when a command has no row here, or a row names a command that is gone, so a new subcommand cannot ship without a decision. It also lists the tools the server offers (every `--allow` value on, without `--depot`) and fails when a tool a row names is not one of them, when a listed tool is named nowhere, or when a "Planned in" cell names an issue this paragraph does not. The rows planned in a sibling task stay that way until that task's own PR fills them.
 
 | Command | MCP tool | Capability | Left out because | Planned in |
 |---|---|---|---|---|
@@ -516,6 +516,7 @@ Every `busfactory` command (each one with no subcommand of its own) has one row,
 | `version` | `version` | `default` (read-only) | - | - |
 | `completions` | - | - | only makes sense in a shell, which a client does not have | - |
 | `mcp` | - | - | this is the server itself | - |
+| `depot` | - | - | the queue's own client with its own parser; `mcp --depot` serves the same actions as the depot tools (see depot) | - |
 | `config path` | `config_path` | `default` (read-only) | - | - |
 | `config show` | `config_show` | `default` (read-only) | - | - |
 | `config validate` | `config_validate` | `default` (read-only) | - | - |
@@ -657,43 +658,43 @@ Only the author is offered those tools: every other agent gets a deny for `mcp:b
 
 The author's result is a fenced `toml` block. The lead gets it as data like any child's report, and the last block that validates against your agents is kept as the draft that `/workflow save <name>` writes.
 
-## devq (`--devq`)
+## depot (`--depot`)
 
-`busfactory mcp --devq` adds the tools of the local build and test queue (#409) to the server. `--devq` is the opt-in for submitting: `devq_submit` sends the workspace to the pool and runs a command there. `devq_cancel` and `devq_retry` are only listed with `--allow devq-control` on top, because they reach any job your token owns, the ones you started yourself included, and `acknowledge_unknown` is an answer the model would be giving for you. Without the flag, cancel with `busfactory --devq cancel <job>`. They talk to the pool through the same client the command line uses, so a job submitted in one shows up in the other. With the flag, `--config` names the devq config rather than the busfactory one (without it: `$DEVQ_CONFIG`, then `<config home>/devq/config.toml`), and the server is stdio only (`--http` is refused).
+`busfactory mcp --depot` adds the tools of the local build and test queue (#409) to the server. `--depot` is the opt-in for submitting: `depot_submit` sends the workspace to the pool and runs a command there. `depot_cancel` and `depot_retry` are only listed with `--allow depot-control` on top, because they reach any job your token owns, the ones you started yourself included, and `acknowledge_unknown` is an answer the model would be giving for you. Without the flag, cancel with `busfactory depot cancel <job>`. They talk to the pool through the same client the command line uses, so a job submitted in one shows up in the other. With the flag, `--config` names the depot config rather than the busfactory one (without it: `$DEPOT_CONFIG`, then `<config home>/depot/config.toml`), and the server is stdio only (`--http` is refused).
 
 ```json
-{"mcpServers": {"devq": {"command": "busfactory", "args": ["mcp", "--devq"], "env": {"DEVQ_CONFIG": "/path/to/client.toml"}}}}
+{"mcpServers": {"depot": {"command": "busfactory", "args": ["mcp", "--depot"], "env": {"DEPOT_CONFIG": "/path/to/client.toml"}}}}
 ```
 
-The shell route and the MCP route reach the same pool and the same table. An agent that can only run shell commands calls `busfactory --devq run --register` (or `submit --register`), which submits through the same client and then tells the open session about the job (see [devq/AGENTS.md](devq/AGENTS.md#when-a-busfactory-session-is-open)). A job from either route is in `devq_list` and `busfactory --devq list` alike.
+The shell route and the MCP route reach the same pool and the same table. An agent that can only run shell commands calls `busfactory depot run --register` (or `submit --register`), which submits through the same client and then tells the open session about the job (see [depot/AGENTS.md](depot/AGENTS.md#when-a-busfactory-session-is-open)). A job from either route is in `depot_list` and `busfactory depot list` alike.
 
-The devq config needs `client.url` and `client.token_file`, the same as the command line; without a token the server cannot make its client. On a terminal it exits with the message. Anywhere else (a client that started it) it starts without the devq tools, puts the reason (the config path and what is missing, such as `client.token_file`) in the `instructions` of the `initialize` answer, and refuses each `devq_*` call with the same sentence (#493). A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `devq_submit` packs and uploads the workspace the way `busfactory --devq submit` does, secret patterns left out.
+The depot config needs `client.url` and `client.token_file`, the same as the command line; without a token the server cannot make its client. On a terminal it exits with the message. Anywhere else (a client that started it) it starts without the depot tools, puts the reason (the config path and what is missing, such as `client.token_file`) in the `instructions` of the `initialize` answer, and refuses each `depot_*` call with the same sentence (#493). A coordinator that cannot be reached answers `coordinator_unavailable` on each call, and nothing runs locally instead. `depot_submit` packs and uploads the workspace the way `busfactory depot submit` does, secret patterns left out.
 
 | Tool | Takes | Gives |
 |---|---|---|
-| `devq_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
-| `devq_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
-| `devq_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
-| `devq_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |
-| `devq_logs` | `job_id`, `cursor`, `max_bytes` (16 KiB, up to 64 KiB) | `chunks`, `next_cursor`, `eof`, `truncated` |
-| `devq_cancel` (`--allow devq-control`) | `job_id` | the cancellation state |
-| `devq_retry` (`--allow devq-control`) | `job_id`, `acknowledge_unknown` | the new attempt |
-| `devq_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability and its reason, the host label, when seen |
-| `devq_cache_list` | | `keys` (pull request, state, generation, busy, copies per node with size), `leftovers`, `over_budget` (the last two for operators), `idle_days`, `max_bytes_per_node` |
-| `devq_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the pool can start in time |
-| `devq_artifacts` | `job_id` | ids, names, sizes, sha256 |
-| `devq_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
-| `devq_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, worker, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
+| `depot_submit` | `workspace`, `argv`; `profile`, or `cpu` and `memory`; `disk`; `cwd`, `image`, `timeout`, `queue_timeout`, `artifacts`, `required_artifacts`, `idempotency_key`, `project`, `agent` | `job_id`, `attempt_id`, `state`, `snapshot`, `idempotency_key`, `deduplicated` |
+| `depot_status` | `job_id` | the job: state, reason, attempt, worker, request, timestamps, outcome |
+| `depot_list` | `state`, `project`, `agent`, `cursor`, `limit` (20, up to 100) | a page of jobs, newest first |
+| `depot_wait` | `job_id`, `timeout_ms` (15000, up to 30000) | the job and `terminal` |
+| `depot_logs` | `job_id`, `cursor`, `max_bytes` (16 KiB, up to 64 KiB) | `chunks`, `next_cursor`, `eof`, `truncated` |
+| `depot_cancel` (`--allow depot-control`) | `job_id` | the cancellation state |
+| `depot_retry` (`--allow depot-control`) | `job_id`, `acknowledge_unknown` | the new attempt |
+| `depot_workers` | `eligible_only`, `arch` | capacity, declared reservations, availability and its reason, the host label, when seen |
+| `depot_cache_list` | | `keys` (pull request, state, generation, busy, copies per node with size), `leftovers`, `over_budget` (the last two for operators), `idle_days`, `max_bytes_per_node` |
+| `depot_queue` | | `queued`, `outstanding`, the limits, the oldest wait per profile, why the head waits, and a `warning` when the queue is longer than the pool can start in time |
+| `depot_artifacts` | `job_id` | ids, names, sizes, sha256 |
+| `depot_fetch_artifact` | `job_id`, `artifact_id`, `destination` | the saved `path` and its checked sha256 |
+| `depot_probe_hosts` | `hosts`: 1 to 32 of `name`, `ssh` (user@host, left out for this machine), `address` | per host: `reachable`, `problem`, `arch`, `cpus`, `memory_bytes`, `docker_version`, `docker_supported` (29 or later), `daemon` (rootless or rootful), `runtime` (native, colima, docker_desktop), `swarm` (inactive, worker, manager) and `ports` (2377, 7946, 4789 udp, 5000 and 8787, from this machine; udp is not checked) |
 
 * `workspace` and `destination` have to be inside `client.workspace_roots`, or, when that is empty, the git worktree the server was started in. Symlinks are resolved first. A destination is a new file: nothing is overwritten and nothing goes into `.git`.
-* `devq_wait` returning, timing out or being abandoned never cancels the job. Only `devq_cancel` does.
+* `depot_wait` returning, timing out or being abandoned never cancels the job. Only `depot_cancel` does.
 * Job output, names and reasons are data. The text block of every answer says so.
-* A refusal by devq is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
-* `devq_probe_hosts` only reads: it runs `docker info` on each listed host (over `ssh` with BatchMode, or locally) and tries a TCP connect to the ports. Host names and ssh targets are checked before anything runs, so one cannot start with a dash or carry spaces. Hosts are probed side by side and a dead host is a row with its reason, never an error for the others. No other tool touches Docker, mounts a host path or asks for privileges.
+* A refusal by depot is an `isError` result whose text is `{"code", "message", "retryable"}` with the same codes as the command line. Arguments outside a tool's schema are `-32602`.
+* `depot_probe_hosts` only reads: it runs `docker info` on each listed host (over `ssh` with BatchMode, or locally) and tries a TCP connect to the ports. Host names and ssh targets are checked before anything runs, so one cannot start with a dash or carry spaces. Hosts are probed side by side and a dead host is a row with its reason, never an error for the others. No other tool touches Docker, mounts a host path or asks for privileges.
 
 ### Registering a job with the open session (#551)
 
-A shell client that submitted a devq job can tell the open session about it on the control socket with one op, `devq_register {job, attempt, submitter, profile, argv, workspace}` (all required, `job` not empty, `argv` an array of strings). The session keeps the entry in a table keyed by `job` (at most 256) and answers whether it took it. It follows the socket's rules: the same user, the token file, the first-line hello, one controlling client at a time, the line cap, and the per-minute limits, where a register counts as a change like `send`. A second register for the same `job` changes nothing and returns the entry that is already there, so a retried call never lists a job twice.
+A shell client that submitted a depot job can tell the open session about it on the control socket with one op, `depot_register {job, attempt, submitter, profile, argv, workspace}` (all required, `job` not empty, `argv` an array of strings). The session keeps the entry in a table keyed by `job` (at most 256) and answers whether it took it. It follows the socket's rules: the same user, the token file, the first-line hello, one controlling client at a time, the line cap, and the per-minute limits, where a register counts as a change like `send`. A second register for the same `job` changes nothing and returns the entry that is already there, so a retried call never lists a job twice.
 
 ```json
 {"type": "object", "additionalProperties": false, "required": ["accepted", "duplicate", "entry"],
@@ -772,7 +773,7 @@ At the keyboard (typed on the prompt line; a client cannot send these, `session_
 
 - `/mcp status` lists every capability and whether it is on (and whether by `--allow` or by the keyboard), whether the session is locked, what clients hold for themselves, and the `tools/list` the server last said it returns.
 - `/mcp allow <cap> [client]` and `/mcp deny <cap> [client]` change the whole session's set, or with a client name only that client's own set. The next call sees it. `gates` needs `write`, and denying `write` takes `gates` with it. A deny also takes back whatever a client had switched on for itself.
-- `devq-control` can be switched on this way, but it needs the devq pool. When the server has none, the command says it needs `--devq` and a config with `client.token_file` instead of the server exiting.
+- `depot-control` can be switched on this way, but it needs the depot pool. When the server has none, the command says it needs `--depot` and a config with `client.token_file` instead of the server exiting.
 - `/mcp lock` freezes the capabilities: `capability_allow` and `capability_deny` refuse, and say the session is locked, until `/mcp unlock`. It works at any time. Lock, unlock and the saved default are keyboard only and have no MCP tool.
 - `/mcp save` writes what the keyboard allowed to `[control] mcp_allow`, so the next session starts with it (see "Keeping the switches across restarts"). An allow there reaches every client that connects to the session, accepted or not, the same as the typed `/mcp allow`.
 
@@ -784,7 +785,7 @@ Over MCP, `capability_list` is always listed. `capability_allow` and `capability
 | `capability_allow` | switch a capability on for this client only |
 | `capability_deny` | switch off a capability this client switched on for itself |
 
-A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `devq-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in the session's memory and dies with it. The output schemas of the three tools are closed (`additionalProperties: false`).
+A client can switch on `run`, `write`, `gates` and the session tools (`session-list`, `-status`, `-send`, `-command`, `-cancel`, `-transcript`), and only for itself: another client's `tools/list` does not change. `permission`, `attach`, `present` and `depot-control` stay at the keyboard, and a client asking for one is told which command to type. A grant lives in the session's memory and dies with it. The output schemas of the three tools are closed (`additionalProperties: false`).
 
 A client that calls a tool it is not allowed gets a refusal that names the command (`/mcp allow run`, plus `capability_allow` when it may do that itself).
 

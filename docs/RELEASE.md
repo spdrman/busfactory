@@ -430,7 +430,7 @@ message too. A bump never rides in a patch release.
 
 `release-open.yml` (by hand, from main) opens the PR main into `release` and starts `release-verify.yml`, the pre-merge
 gate: fmt, clippy, build, then the full e2e of `tools/release-gate/e2e-units.conf` in 8 shards (the lab shard needs the
-lab hosts and runs by hand with `DEVQ_LAB_PRIVILEGED_OK=1`). A failed test is retried on its own up to `E2E_RETRIES`
+lab hosts and runs by hand with `DEPOT_LAB_PRIVILEGED_OK=1`). A failed test is retried on its own up to `E2E_RETRIES`
 (2) times; one that then passes is reported as flaky and does not fail the gate. Each shard's ledger lives in the Actions
 cache, so "Re-run failed jobs" and a later run after a fix on main only run what did not pass or what the fix touched.
 Require the `gate` check on `release`; `finalize` never pushes to `release` (the formulae go on `main`), so the

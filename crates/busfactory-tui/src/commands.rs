@@ -403,9 +403,9 @@ pub const REGISTRY: &[Spec] = &[
         },
     },
     Spec {
-        name: "devq",
+        name: "depot",
         args: "",
-        help: "the devq pool: workers, reservations and the job queue",
+        help: "the depot pool: workers, reservations and the job queue",
         asks: "",
         label: "",
         hint: "",
@@ -413,7 +413,7 @@ pub const REGISTRY: &[Spec] = &[
         needs: 0,
         surfaces: at(34, 0, 0),
         run: |c, out| match c.args.is_empty() {
-            true => command(out, Command::OpenScreen(Screen::Devq)),
+            true => command(out, Command::OpenScreen(Screen::Depot)),
             false => Err(format!("/{} takes no argument", c.name)),
         },
     },

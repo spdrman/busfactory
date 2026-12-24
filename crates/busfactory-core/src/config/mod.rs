@@ -337,22 +337,22 @@ pub struct Tools {
     pub sandbox: SandboxKind,
     /// With a sandbox on: `false` cuts the network inside it.
     pub sandbox_network: bool,
-    /// `bash` commands that run on the devq pool and not on this machine, first match wins.
+    /// `bash` commands that run on the depot pool and not on this machine, first match wins.
     /// Empty, the default, routes nothing.
-    pub devq_route: Vec<DevqRoute>,
-    /// Commands that stay here even when a route matches: what devq cannot run.
-    pub devq_local: Vec<String>,
+    pub depot_route: Vec<DepotRoute>,
+    /// Commands that stay here even when a route matches: what depot cannot run.
+    pub depot_local: Vec<String>,
     /// How long a routed call waits, queueing included. It replaces `bash_timeout_secs`.
-    pub devq_timeout_secs: u32,
+    pub depot_timeout_secs: u32,
 }
 
-/// `[[tools.devq_route]]`.
+/// `[[tools.depot_route]]`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub struct DevqRoute {
+pub struct DepotRoute {
     /// A `bash(...)` style glob over one simple command, such as `cargo test*`.
     #[serde(rename = "match")]
     pub pattern: String,
-    /// The devq resource profile the job asks for.
+    /// The depot resource profile the job asks for.
     pub profile: String,
     #[serde(default)]
     pub platform: Option<String>,
@@ -393,9 +393,9 @@ impl Default for Tools {
             deny_patterns: Vec::new(),
             sandbox: SandboxKind::None,
             sandbox_network: true,
-            devq_route: Vec::new(),
-            devq_local: Vec::new(),
-            devq_timeout_secs: 3600,
+            depot_route: Vec::new(),
+            depot_local: Vec::new(),
+            depot_timeout_secs: 3600,
         }
     }
 }
@@ -700,15 +700,15 @@ impl Config {
         }
         // A route that cannot work must stop the start, not leave its command running here.
         let glob = |text: &str| globset::Glob::new(text).map_err(|e| e.to_string());
-        for (i, r) in self.tools.devq_route.iter().enumerate() {
+        for (i, r) in self.tools.depot_route.iter().enumerate() {
             if let Err(why) = glob(&r.pattern) {
-                bad(&format!("tools.devq_route.{i}.match"), why);
+                bad(&format!("tools.depot_route.{i}.match"), why);
             }
             // The name goes onto a shell command line.
             let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
             if r.profile.is_empty() || r.profile.starts_with('-') || !r.profile.chars().all(plain) {
                 bad(
-                    &format!("tools.devq_route.{i}.profile"),
+                    &format!("tools.depot_route.{i}.profile"),
                     "a profile name is letters, digits, `.`, `_` and `-`".into(),
                 );
             }
@@ -717,16 +717,16 @@ impl Config {
                 .is_some_and(|p| !["amd64", "arm64", "any"].contains(&p))
             {
                 bad(
-                    &format!("tools.devq_route.{i}.platform"),
+                    &format!("tools.depot_route.{i}.platform"),
                     "expected amd64, arm64 or any".into(),
                 );
             }
         }
-        if let Some(why) = self.tools.devq_local.iter().find_map(|p| glob(p).err()) {
-            bad("tools.devq_local", why);
+        if let Some(why) = self.tools.depot_local.iter().find_map(|p| glob(p).err()) {
+            bad("tools.depot_local", why);
         }
-        if self.tools.devq_timeout_secs == 0 {
-            bad("tools.devq_timeout_secs", "must be at least 1".into());
+        if self.tools.depot_timeout_secs == 0 {
+            bad("tools.depot_timeout_secs", "must be at least 1".into());
         }
         let mut defined = std::collections::BTreeSet::new();
         for d in &self.providers {

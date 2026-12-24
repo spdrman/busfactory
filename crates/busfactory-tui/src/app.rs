@@ -91,8 +91,8 @@ pub struct Options {
     /// The workflow tool and the token that ends the runs it starts without a lead (#531): the
     /// attached agent's start, status, cancel and resume go through it.
     pub leadless: Option<(std::sync::Arc<busfactory_core::tools::RunWorkflow>, tokio_util::sync::CancellationToken)>,
-    /// The pool behind the devq screen (#421). Without it the screen says it has no pool.
-    pub devq: Option<crate::devq::Setup>,
+    /// The pool behind the depot screen (#421). Without it the screen says it has no pool.
+    pub depot: Option<crate::depot::Setup>,
     /// What a client of `busfactory mcp` sends through the session's control socket (#274). Its
     /// messages take the same `step` as the keyboard's.
     pub remote: Option<mpsc::Receiver<Remote>>,
@@ -134,8 +134,8 @@ pub struct Handled {
     pub copies: Vec<Clip>,
     /// What keys and clicks asked the loop to do outside the graph.
     pub jobs: Vec<Job>,
-    /// What the devq screen's keys asked of its I/O task (#421).
-    pub devq: Vec<crate::devq::Effect>,
+    /// What the depot screen's keys asked of its I/O task (#421).
+    pub depot: Vec<crate::depot::Effect>,
     pub telemetry: Vec<crate::telemetry_screen::Effect>,
 }
 
@@ -285,7 +285,7 @@ pub fn terminal_events<G: Graph>(
         let out = match ev {
             Event::Mouse(m)
                 if mouse
-                    && cx.keys() == Ctx::Devq
+                    && cx.keys() == Ctx::Depot
                     && m.kind != MouseEventKind::Moved
                     && !(ui.drawn.tip_more > 0 && input.pointer.tip.is_some()) =>
             {
@@ -293,12 +293,12 @@ pub fn terminal_events<G: Graph>(
                     MouseEventKind::ScrollUp => KeyCode::Up,
                     MouseEventKind::ScrollDown => KeyCode::Down,
                     MouseEventKind::Down(MouseButton::Left) => {
-                        ui.devq.click(m.column, m.row, now);
+                        ui.depot.click(m.column, m.row, now);
                         continue;
                     }
                     _ => continue,
                 };
-                let _ = ui.devq.key(KeyEvent {
+                let _ = ui.depot.key(KeyEvent {
                     code,
                     ctrl: false,
                     alt: false,
@@ -432,19 +432,19 @@ pub fn terminal_events<G: Graph>(
                     }
                     continue;
                 }
-                // The devq screen reads its own keys (#421); Ctrl+C keeps its meaning above.
-                if cx.keys() == Ctx::Devq && !key.ctrl {
-                    match ui.devq.key(key) {
-                        Some(crate::devq::Effect::Close) => {
+                // The depot screen reads its own keys (#421); Ctrl+C keeps its meaning above.
+                if cx.keys() == Ctx::Depot && !key.ctrl {
+                    match ui.depot.key(key) {
+                        Some(crate::depot::Effect::Close) => {
                             step(app, Msg::Command(Command::CloseModal))?
                         }
-                        Some(effect) => done.devq.push(effect),
+                        Some(effect) => done.depot.push(effect),
                         None => {}
                     }
-                    let cleared = ui.devq.take_cleared();
+                    let cleared = ui.depot.take_cleared();
                     if !cleared.is_empty() {
-                        ui.devq_jobs.retain(|job, _| {
-                            !job.parse::<busfactory_devq_core::JobId>()
+                        ui.depot_jobs.retain(|job, _| {
+                            !job.parse::<busfactory_depot_core::JobId>()
                                 .is_ok_and(|id| cleared.contains(&id))
                         });
                     }
@@ -684,26 +684,26 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         std::sync::Arc::new(crate::telemetry_host::Shell),
         crate::telemetry_screen::own_sessions(ui.project.as_deref()),
     );
-    let mut devq = None;
-    let mut devq_open = false;
-    match opts.devq.take() {
+    let mut depot = None;
+    let mut depot_open = false;
+    match opts.depot.take() {
         Some(setup) => {
             match setup.client {
-                Ok(client) => devq = Some(crate::devq::spawn(client, crate::devq::REFRESH)),
-                Err(why) => ui.devq.apply(crate::devq::Update::Pool(Err(why))),
+                Ok(client) => depot = Some(crate::depot::spawn(client, crate::depot::REFRESH)),
+                Err(why) => ui.depot.apply(crate::depot::Update::Pool(Err(why))),
             }
-            devq_open = setup.open;
+            depot_open = setup.open;
         }
         None => {
-            let why = busfactory_devq_core::DevqError::new(
-                busfactory_devq_core::ErrorCode::CoordinatorUnavailable,
-                "this session has no devq pool set up",
+            let why = busfactory_depot_core::DepotError::new(
+                busfactory_depot_core::ErrorCode::CoordinatorUnavailable,
+                "this session has no depot pool set up",
             );
-            ui.devq.apply(crate::devq::Update::Pool(Err(why)));
+            ui.depot.apply(crate::depot::Update::Pool(Err(why)));
         }
     }
-    // Ages and staleness on the devq screen move with the clock, not with the graph.
-    let mut devq_clock = tokio::time::interval(Duration::from_secs(1));
+    // Ages and staleness on the depot screen move with the clock, not with the graph.
+    let mut depot_clock = tokio::time::interval(Duration::from_secs(1));
     let mut remote = opts.remote.take();
     let mut steps = opts.steps.take();
     // A step nobody answers ends at its deadline, so the workflow waiting on it is told.
@@ -732,9 +732,9 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         }
         None => {}
     }
-    if devq_open {
-        app.step(Msg::Command(Command::OpenScreen(Screen::Devq)))?;
-        if let Some(link) = &devq {
+    if depot_open {
+        app.step(Msg::Command(Command::OpenScreen(Screen::Depot)))?;
+        if let Some(link) = &depot {
             link.set_open(true);
         }
     }
@@ -764,7 +764,7 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             },
         )?;
     }
-    ui.devq.tick(crate::devq::now_ms());
+    ui.depot.tick(crate::depot::now_ms());
     ui.note_commit(&app.graph);
     ui.draw(&mut session.term, &app.graph)?;
     loop {
@@ -808,16 +808,16 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                 std::future::pending().await
             }
         };
-        let on_devq = Context::read(&app.graph).keys() == Ctx::Devq;
-        let next_devq = async {
-            match devq.as_mut() {
+        let on_depot = Context::read(&app.graph).keys() == Ctx::Depot;
+        let next_depot = async {
+            match depot.as_mut() {
                 Some(link) => link.updates.recv().await,
                 None => std::future::pending().await,
             }
         };
-        let devq_tick = async {
-            if on_devq {
-                devq_clock.tick().await;
+        let depot_tick = async {
+            if on_depot {
+                depot_clock.tick().await;
             } else {
                 std::future::pending().await
             }
@@ -838,11 +838,11 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
                     let _ = std::fs::write(file, ui.telemetry.t.baseline_text());
                 }
             }
-            Some(u) = next_devq => {
-                ui.devq.tick(crate::devq::now_ms());
-                ui.devq.apply(u);
+            Some(u) = next_depot => {
+                ui.depot.tick(crate::depot::now_ms());
+                ui.depot.apply(u);
             }
-            _ = devq_tick => {}
+            _ = depot_tick => {}
             Some(m) = rx.recv() => {
                 input.observe(&m);
                 step_written(&mut app, &mut writer, m)?;
@@ -856,10 +856,10 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
             Some(r) = next_remote => {
                 let mut step = |app: &mut App<G>, m: Msg| step_user(app, m, &mut user, workflows.as_ref(), recorded.as_deref(), sessions.as_ref(), &mut writer);
                 crate::remote::handle(&mut app, &mut ui, r, opts.remote_permission, &mut step)?;
-                for entry in ui.take_devq_registered() {
-                    match &devq {
+                for entry in ui.take_depot_registered() {
+                    match &depot {
                         Some(link) => link.register(entry),
-                        None => ui.devq.apply(crate::devq::Update::Registered(entry)),
+                        None => ui.depot.apply(crate::depot::Update::Registered(entry)),
                     }
                 }
             }
@@ -949,10 +949,10 @@ pub async fn run<G: Graph>(mut app: App<G>, mut opts: Options) -> Result<(), Bus
         for effect in done.telemetry.drain(..) {
             telemetry.send(effect);
         }
-        ui.devq.tick(crate::devq::now_ms());
-        if let Some(link) = &devq {
-            link.set_open(Context::read(&app.graph).keys() == Ctx::Devq);
-            for effect in done.devq.drain(..) {
+        ui.depot.tick(crate::depot::now_ms());
+        if let Some(link) = &depot {
+            link.set_open(Context::read(&app.graph).keys() == Ctx::Depot);
+            for effect in done.depot.drain(..) {
                 link.send(effect);
             }
         }
