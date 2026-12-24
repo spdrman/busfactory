@@ -387,7 +387,9 @@ async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
     let same_class = coordinator.submit(&operator(), &big("again", "test", Some(1))).unwrap().job_id;
     let status = |job| coordinator.status(&operator(), job).unwrap();
     assert_eq!(status(same_class).request.reserve_memory_bytes, None);
-    let other = coordinator.submit(&operator(), &big("other", "clippy", Some(1))).unwrap().job_id;
+    let mut small = big("other", "clippy", Some(1));
+    small.resources.memory_bytes = 4 * GIB;
+    let other = coordinator.submit(&operator(), &small).unwrap().job_id;
     tick().await;
     assert_eq!(status(other).state, JobState::Queued);
     assert!(status(other).reason.unwrap_or_default().contains("no overcommit"));
