@@ -114,6 +114,7 @@ pub struct Coordinator {
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
+    reaping: Mutex<reap::Reaping>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     removal_failures: AtomicU64,
@@ -439,6 +440,7 @@ impl Coordinator {
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
+            reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
             removal_failures: AtomicU64::new(0),
             cache_swept_ms: AtomicU64::new(opened_ms),
@@ -2080,7 +2082,7 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
-            reapable: Vec::new(),
+            reapable: lock(&self.reaping).found(),
             limits: {
                 let config = self.config();
                 let pool = &config.pool;

@@ -1,3 +1,7 @@
+#[path = "common/docker_api.rs"]
+#[allow(dead_code)]
+mod docker_api;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,6 +19,7 @@ use busfactory_devq_core::{JobRequest, ResourceRequest};
 const GIB: u64 = 1 << 30;
 const BASE_MS: u64 = 864_000_000;
 const MINUTE_MS: u64 = 60_000;
+const NOW_MS: u64 = BASE_MS + 5 * MINUTE_MS + 1000;
 const NO_SUCH_ATTEMPT: &str = "00000000-0000-4000-8000-000000000000";
 
 #[derive(Default)]
@@ -82,7 +87,10 @@ struct Rig {
 }
 
 fn alice() -> Principal {
-    Principal { name: "alice".into(), operator: false }
+    Principal {
+        name: "alice".into(),
+        operator: false,
+    }
 }
 
 fn config(dir: &tempfile::TempDir, mode: ReapMode) -> DevqConfig {
@@ -91,25 +99,57 @@ fn config(dir: &tempfile::TempDir, mode: ReapMode) -> DevqConfig {
     config.cleanup.reap = mode;
     config.images.insert(
         "rust".into(),
-        Image { reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)), platform: Default::default(), toolchains: Vec::new() },
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
     );
     config
 }
 
-fn rig(mode: ReapMode) -> Rig {
+fn build(mode: ReapMode, engine: Option<String>) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clock = Arc::new(FakeClock::at(BASE_MS));
     let backend = Arc::new(FakeBackend::new(clock.clone()));
-    backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 8 * GIB });
-    let coordinator = Coordinator::open(config(&dir, mode), None, backend.clone(), clock.clone()).unwrap();
+    backend.add_worker(
+        "w1",
+        ResourceRequest {
+            nano_cpus: 4_000_000_000,
+            memory_bytes: 8 * GIB,
+        },
+    );
+    let mut config = config(&dir, mode);
+    let by_engine = engine.is_some();
+    if let Some(url) = engine {
+        config.pool.node_engines.insert("w1".into(), url);
+    }
+    let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     let node = Arc::new(Node::default());
-    let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
-    nodes.insert("w1".into(), node.clone());
-    coordinator.set_janitor(Janitor {
-        nodes,
-        policy: Policy { approved: Vec::new(), keep_last: 3, pool_repos: Vec::new() },
-    });
-    Rig { _dir: dir, clock, backend, coordinator, node, jobs: AtomicUsize::new(0) }
+    if !by_engine {
+        let mut nodes: BTreeMap<String, Arc<dyn NodeDocker>> = BTreeMap::new();
+        nodes.insert("w1".into(), node.clone());
+        coordinator.set_janitor(Janitor {
+            nodes,
+            policy: Policy {
+                approved: Vec::new(),
+                keep_last: 3,
+                pool_repos: Vec::new(),
+            },
+        });
+    }
+    Rig {
+        _dir: dir,
+        clock,
+        backend,
+        coordinator,
+        node,
+        jobs: AtomicUsize::new(0),
+    }
+}
+
+fn rig(mode: ReapMode) -> Rig {
+    build(mode, None)
 }
 
 struct Attempt {
@@ -133,20 +173,38 @@ impl Rig {
         .unwrap();
         let job = self.coordinator.submit(&alice(), &request).unwrap().job_id;
         self.tick().await;
-        let id = self.coordinator.status(&alice(), job).unwrap().attempt.id.to_string();
-        (job, Attempt { id, service: service_name("local", job, 1) })
+        let id = self
+            .coordinator
+            .status(&alice(), job)
+            .unwrap()
+            .attempt
+            .id
+            .to_string();
+        (
+            job,
+            Attempt {
+                id,
+                service: service_name("local", job, 1),
+            },
+        )
     }
 
     async fn finished_attempt(&self) -> Attempt {
         let (_, attempt) = self.submit().await;
         self.backend.finish(&attempt.service, 0);
         self.tick().await;
-        assert!(!self.backend.has_service(&attempt.service), "the finished job's service is still there");
+        assert!(
+            !self.backend.has_service(&attempt.service),
+            "the finished job's service is still there"
+        );
+        self.clock.advance(5 * MINUTE_MS + 1000);
         attempt
     }
 
     async fn running_attempt(&self) -> Attempt {
-        self.submit().await.1
+        let attempt = self.submit().await.1;
+        self.clock.advance(5 * MINUTE_MS + 1000);
+        attempt
     }
 
     async fn finished_attempt_whose_service_stays(&self) -> Attempt {
@@ -154,7 +212,11 @@ impl Rig {
         self.backend.stick_removal(&attempt.service);
         self.backend.finish(&attempt.service, 0);
         self.tick().await;
-        assert!(self.backend.has_service(&attempt.service), "the service went although its removal was stuck");
+        assert!(
+            self.backend.has_service(&attempt.service),
+            "the service went although its removal was stuck"
+        );
+        self.clock.advance(5 * MINUTE_MS + 1000);
         attempt
     }
 
@@ -167,7 +229,11 @@ impl Rig {
         nodes.insert("w1".into(), self.node.clone());
         self.coordinator.set_janitor(Janitor {
             nodes,
-            policy: Policy { approved: Vec::new(), keep_last: 3, pool_repos: Vec::new() },
+            policy: Policy {
+                approved: Vec::new(),
+                keep_last: 3,
+                pool_repos: Vec::new(),
+            },
         });
     }
 
@@ -184,7 +250,12 @@ impl Rig {
     }
 
     fn reaped_entries(&self) -> Vec<busfactory_devq::audit::Entry> {
-        self.coordinator.audit_since(0).unwrap().into_iter().filter(|e| e.kind == "reaped").collect()
+        self.coordinator
+            .audit_since(0)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "reaped")
+            .collect()
     }
 }
 
@@ -205,14 +276,18 @@ fn old(attempt: &Attempt) -> Exited {
         id: "c-old".into(),
         name: format!("{}.1.abc", attempt.service),
         bytes: 4096,
-        created_ms: BASE_MS - 31 * MINUTE_MS,
+        created_ms: NOW_MS - 31 * MINUTE_MS,
         labels: labels(attempt),
     }
 }
 
 async fn nothing_is_touched(rig: &Rig) {
     assert!(rig.node.asked() > 0, "the pass never asked the node");
-    assert!(rig.node.removed().is_empty(), "removed {:?}", rig.node.removed());
+    assert!(
+        rig.node.removed().is_empty(),
+        "removed {:?}",
+        rig.node.removed()
+    );
     assert!(rig.reapable().await.is_empty());
     assert!(rig.reaped_entries().is_empty());
 }
@@ -226,13 +301,23 @@ fn reaping_is_report_only_by_default_and_waits_half_an_hour() {
 
 #[test]
 fn the_three_modes_parse_and_anything_else_is_refused() {
-    for (text, mode) in [("off", ReapMode::Off), ("report", ReapMode::Report), ("on", ReapMode::On)] {
-        let parsed = DevqConfig::parse(&format!("[cleanup]\nreap = \"{text}\"\nreap_min_age_minutes = 5\n")).unwrap();
+    for (text, mode) in [
+        ("off", ReapMode::Off),
+        ("report", ReapMode::Report),
+        ("on", ReapMode::On),
+    ] {
+        let parsed = DevqConfig::parse(&format!(
+            "[cleanup]\nreap = \"{text}\"\nreap_min_age_minutes = 5\n"
+        ))
+        .unwrap();
         assert_eq!(parsed.cleanup.reap, mode);
         assert_eq!(parsed.cleanup.reap_min_age_minutes, 5);
     }
     for bad in ["\"sometimes\"", "true", "\"ON\""] {
-        assert!(DevqConfig::parse(&format!("[cleanup]\nreap = {bad}\n")).is_err(), "{bad}");
+        assert!(
+            DevqConfig::parse(&format!("[cleanup]\nreap = {bad}\n")).is_err(),
+            "{bad}"
+        );
     }
 }
 
@@ -243,8 +328,16 @@ fn a_reload_applies_a_changed_reap_mode_without_a_restart() {
     edited.cleanup.reap = ReapMode::On;
     let reloaded = running.reloaded(edited);
     assert_eq!(reloaded.config.cleanup.reap, ReapMode::On);
-    assert!(reloaded.changed.iter().any(|key| key == "cleanup.reap"), "{:?}", reloaded.changed);
-    assert!(reloaded.restart_needed.is_empty(), "{:?}", reloaded.restart_needed);
+    assert!(
+        reloaded.changed.iter().any(|key| key == "cleanup.reap"),
+        "{:?}",
+        reloaded.changed
+    );
+    assert!(
+        reloaded.restart_needed.is_empty(),
+        "{:?}",
+        reloaded.restart_needed
+    );
 }
 
 #[tokio::test]
@@ -321,7 +414,9 @@ async fn a_container_marked_managed_false_is_never_touched() {
     let rig = rig(ReapMode::On);
     let attempt = rig.finished_attempt().await;
     let mut container = old(&attempt);
-    container.labels.insert("devq.managed".into(), "false".into());
+    container
+        .labels
+        .insert("devq.managed".into(), "false".into());
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -332,7 +427,9 @@ async fn another_pools_container_is_never_touched_even_with_a_journalled_attempt
     let rig = rig(ReapMode::On);
     let attempt = rig.finished_attempt().await;
     let mut container = old(&attempt);
-    container.labels.insert("devq.pool".into(), "somebody-else".into());
+    container
+        .labels
+        .insert("devq.pool".into(), "somebody-else".into());
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -343,7 +440,7 @@ async fn a_container_younger_than_the_minimum_age_is_never_touched() {
     let rig = rig(ReapMode::On);
     let attempt = rig.finished_attempt().await;
     let mut container = old(&attempt);
-    container.created_ms = BASE_MS - 29 * MINUTE_MS;
+    container.created_ms = NOW_MS - 29 * MINUTE_MS;
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -354,7 +451,7 @@ async fn the_minimum_age_is_the_configured_one() {
     let rig = rig(ReapMode::On);
     let attempt = rig.finished_attempt().await;
     let mut container = old(&attempt);
-    container.created_ms = BASE_MS - 31 * MINUTE_MS;
+    container.created_ms = NOW_MS - 31 * MINUTE_MS;
     rig.leave(container);
     rig.reload_cleanup("reap = \"on\"\nreap_min_age_minutes = 60");
     rig.reap().await;
@@ -386,7 +483,9 @@ async fn an_attempt_the_journal_does_not_know_is_never_touched() {
     let rig = rig(ReapMode::On);
     let attempt = rig.finished_attempt().await;
     let mut container = old(&attempt);
-    container.labels.insert("devq.attempt".into(), NO_SUCH_ATTEMPT.into());
+    container
+        .labels
+        .insert("devq.attempt".into(), NO_SUCH_ATTEMPT.into());
     rig.leave(container);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -412,7 +511,10 @@ async fn an_attempt_label_that_is_not_an_attempt_id_or_is_missing_is_never_touch
 async fn an_attempt_that_has_not_finished_is_never_touched() {
     let rig = rig(ReapMode::On);
     let attempt = rig.running_attempt().await;
-    rig.leave(Exited { created_ms: BASE_MS - 31 * MINUTE_MS, ..old(&attempt) });
+    rig.leave(Exited {
+        created_ms: NOW_MS - 31 * MINUTE_MS,
+        ..old(&attempt)
+    });
     rig.clock.advance(MINUTE_MS);
     rig.reap().await;
     nothing_is_touched(&rig).await;
@@ -423,8 +525,15 @@ async fn only_the_container_that_meets_every_condition_goes_when_several_sit_on_
     let rig = rig(ReapMode::On);
     let finished = rig.finished_attempt().await;
     let running = rig.running_attempt().await;
-    rig.leave(Exited { id: "c-running".into(), ..old(&running) });
-    rig.leave(Exited { id: "c-unlabelled".into(), labels: BTreeMap::new(), ..old(&finished) });
+    rig.leave(Exited {
+        id: "c-running".into(),
+        ..old(&running)
+    });
+    rig.leave(Exited {
+        id: "c-unlabelled".into(),
+        labels: BTreeMap::new(),
+        ..old(&finished)
+    });
     rig.leave(old(&finished));
     rig.reap().await;
     assert_eq!(rig.node.removed(), ["c-old"]);
@@ -464,4 +573,71 @@ async fn switching_report_to_on_by_reload_starts_removing_on_the_next_pass() {
     rig.clock.advance(5 * MINUTE_MS + 1);
     rig.reap().await;
     assert_eq!(rig.node.removed(), ["c-old"]);
+}
+
+fn engine_container(
+    id: &str,
+    state: &str,
+    labels: &BTreeMap<String, String>,
+    age_minutes: u64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "Id": id,
+        "Names": [format!("/{id}-name")],
+        "Labels": labels,
+        "Created": NOW_MS / 1000 - age_minutes * 60,
+        "State": state,
+        "SizeRw": 4096,
+    })
+}
+
+async fn engine_rig(
+    mode: ReapMode,
+    containers: impl FnOnce(&Attempt) -> Vec<serde_json::Value>,
+) -> (Rig, docker_api::Shared) {
+    let engine: docker_api::Shared = Arc::new(Mutex::new(docker_api::Api::default()));
+    let url = docker_api::serve(engine.clone()).await;
+    let rig = build(mode, Some(url));
+    let attempt = rig.finished_attempt().await;
+    engine.lock().unwrap().containers = containers(&attempt);
+    (rig, engine)
+}
+
+fn mixed(attempt: &Attempt) -> Vec<serde_json::Value> {
+    let mut other_pool = labels(attempt);
+    other_pool.insert("devq.pool".into(), "somebody-else".into());
+    vec![
+        engine_container("c-old", "exited", &labels(attempt), 31),
+        engine_container("c-running", "running", &labels(attempt), 31),
+        engine_container("c-young", "exited", &labels(attempt), 5),
+        engine_container("c-plain", "exited", &BTreeMap::new(), 31),
+        engine_container("c-other", "exited", &other_pool, 31),
+    ]
+}
+
+#[tokio::test]
+async fn a_node_known_only_through_node_engines_is_reported_without_removing_anything() {
+    let (rig, engine) = engine_rig(ReapMode::Report, mixed).await;
+    rig.reap().await;
+    let listed = rig.reapable().await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        (listed[0].node.as_str(), listed[0].id.as_str()),
+        ("w1", "c-old")
+    );
+    assert!(engine.lock().unwrap().removed_containers.is_empty());
+}
+
+#[tokio::test]
+async fn a_node_known_only_through_node_engines_has_just_the_safe_container_removed_without_force()
+{
+    let (rig, engine) = engine_rig(ReapMode::On, mixed).await;
+    rig.reap().await;
+    let removed = engine.lock().unwrap().removed_containers.clone();
+    assert_eq!(removed.len(), 1, "{removed:?}");
+    assert!(
+        removed[0].starts_with("c-old?") && removed[0].contains("force=false"),
+        "{removed:?}"
+    );
+    assert_eq!(rig.reaped_entries().len(), 1);
 }
