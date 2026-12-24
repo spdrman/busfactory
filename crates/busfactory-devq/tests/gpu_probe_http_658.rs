@@ -64,8 +64,10 @@ async fn a_runner_token_cannot_report_a_gpu_probe() {
     let url = format!("{}/v1/workers/w1/load", rig.url);
     let body = serde_json::to_vec(&LoadReport {
         load: CALM,
+        mem_available_bytes: None,
         gpu: Some(failing("forged")),
         hardware: None,
+        io_top: None,
     })
     .unwrap();
     let status = rig.send(reqwest::Method::POST, url, &a.token, body).await;
@@ -101,8 +103,10 @@ async fn a_client_token_that_is_not_an_operator_is_stopped_by_the_operator_check
     let url = format!("{}/v1/workers/w1/load", rig.url);
     let body = serde_json::to_vec(&LoadReport {
         load: CALM,
+        mem_available_bytes: None,
         gpu: Some(failing("forged by a client token")),
         hardware: None,
+        io_top: None,
     })
     .unwrap();
     let status = rig.send(reqwest::Method::POST, url, CI_TOKEN, body).await;

@@ -141,7 +141,9 @@ fn with_worker() -> Pool {
             pool_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
             sweeps: Vec::new(),
+            reapable: Vec::new(),
             limits: None,
+            io_top: Default::default(),
         },
         observed_at_ms: T0,
     }

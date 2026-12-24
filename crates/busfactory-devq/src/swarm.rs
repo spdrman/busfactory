@@ -59,13 +59,14 @@ pub struct SwarmBackend {
     engine_backoff: Mutex<HashMap<String, (u32, std::time::Instant)>>,
     stopping: Mutex<HashMap<String, Stopping>>,
     calls: AtomicU64,
+    slowest_call: Mutex<Option<(String, u64)>>,
     reserve: ResourceRequest,
     manager_takes_jobs: bool,
     roles: Mutex<HashMap<String, Role>>,
     engines: HashMap<String, String>,
 }
 
-const STOP_GRACE: Duration = Duration::from_secs(120);
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
 
 struct Stopping {
     since: tokio::time::Instant,
@@ -326,6 +327,7 @@ impl SwarmBackend {
             engine_backoff: Mutex::default(),
             stopping: Mutex::default(),
             calls: AtomicU64::new(0),
+            slowest_call: Mutex::default(),
             reserve: ResourceRequest::default(),
             manager_takes_jobs: true,
             roles: Mutex::default(),
@@ -380,6 +382,17 @@ impl SwarmBackend {
             .map_err(unavailable("cannot reach Docker"))
     }
 
+    async fn timed<T>(&self, call: &str, running: impl std::future::Future<Output = T>) -> T {
+        let began = std::time::Instant::now();
+        let answer = running.await;
+        let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut slowest = self.slowest_call.lock().unwrap_or_else(|e| e.into_inner());
+        if slowest.as_ref().is_none_or(|(_, kept)| ms > *kept) {
+            *slowest = Some((call.to_string(), ms));
+        }
+        answer
+    }
+
     fn ours(&self, labels: Option<&HashMap<String, String>>) -> bool {
         labels.is_some_and(|l| {
             l.get(LABEL_MANAGED).is_some_and(|v| v == "true")
@@ -389,7 +402,8 @@ impl SwarmBackend {
 
     async fn service(&self, name: &str) -> Result<Option<Service>, BackendError> {
         // The API also takes an id (prefix) here, so check what came back is the name asked for.
-        match self.docker().await?.inspect_service(name, None).await {
+        let docker = self.docker().await?;
+        match self.timed("inspect service", docker.inspect_service(name, None)).await {
             Ok(s) => {
                 Ok(Some(s)
                     .filter(|s| s.spec.as_ref().and_then(|s| s.name.as_deref()) == Some(name)))
@@ -405,8 +419,8 @@ impl SwarmBackend {
             let filters = HashMap::from([("service", vec![id])]);
             ListTasksOptionsBuilder::new().filters(&filters).build()
         });
-        let mut tasks = docker
-            .list_tasks(options)
+        let mut tasks = self
+            .timed("list tasks", docker.list_tasks(options))
             .await
             .map_err(unavailable("list tasks"))?;
         if tasks
@@ -477,9 +491,7 @@ impl SwarmBackend {
 
     async fn running_containers(&self, tasks: &[Task]) -> Result<Vec<(String, String)>, BackendError> {
         let hostnames: HashMap<String, String> = self
-            .docker()
-            .await?
-            .list_nodes(None)
+            .timed("list nodes", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list nodes"))?
             .into_iter()
@@ -526,7 +538,7 @@ impl SwarmBackend {
             };
             let engine = Docker::connect_with_host(host)
                 .map_err(|e| failed(BackendErrorKind::Ambiguous, "connect to the node's engine", &e))?;
-            match engine.inspect_container(&container, None).await {
+            match self.timed("inspect container", engine.inspect_container(&container, None)).await {
                 Ok(found) if found.state.as_ref().and_then(|s| s.running) == Some(true) => {
                     unconfirmed.push(format!("{container} is still running on {worker}"));
                 }
@@ -547,9 +559,7 @@ impl SwarmBackend {
 
     async fn ready_nodes(&self) -> Result<HashSet<String>, BackendError> {
         let nodes = self
-            .docker()
-            .await?
-            .list_nodes(None)
+            .timed("list nodes", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list nodes"))?;
         Ok(nodes
@@ -574,7 +584,7 @@ impl SwarmBackend {
                 labels: Some(labels),
                 ..Default::default()
             };
-            if let Err(e) = self.docker().await?.create_secret(secret).await {
+            if let Err(e) = self.timed("create secret", self.docker().await?.create_secret(secret)).await {
                 let kind = match status_code(&e) {
                     Some(409) => continue,
                     Some(400) => BackendErrorKind::Rejected,
@@ -619,9 +629,7 @@ impl SwarmBackend {
             return Ok(());
         };
         let hostnames: HashMap<String, String> = self
-            .docker()
-            .await?
-            .list_nodes(None)
+            .timed("list nodes", self.docker().await?.list_nodes(None))
             .await
             .map_err(unavailable("list nodes"))?
             .into_iter()
@@ -666,8 +674,8 @@ impl SwarmBackend {
         let filters = HashMap::from([("label", vec![format!("{LABEL_SERVICE}={name}")])]);
         let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
         let docker = self.docker().await?;
-        let found = docker
-            .list_secrets(Some(options))
+        let found = self
+            .timed("list secrets", docker.list_secrets(Some(options)))
             .await
             .map_err(unavailable("list secrets"))?;
         for secret in found {
@@ -703,9 +711,7 @@ impl SwarmBackend {
         let filters = HashMap::from([("name", names)]);
         let options = ListSecretsOptionsBuilder::new().filters(&filters).build();
         let known = self
-            .docker()
-            .await?
-            .list_secrets(Some(options))
+            .timed("list secrets", self.docker().await?.list_secrets(Some(options)))
             .await
             .map_err(unavailable("list secrets"))?;
         spec.secrets
@@ -1101,10 +1107,9 @@ impl Backend for SwarmBackend {
     }
 
     async fn health(&self) -> Result<String, BackendError> {
+        let docker = self.docker().await?;
         let info = self
-            .docker()
-            .await?
-            .info()
+            .timed("docker info", docker.info())
             .await
             .map_err(unavailable("docker info"))?;
         let version = info.server_version.unwrap_or_default();
@@ -1128,16 +1133,16 @@ impl Backend for SwarmBackend {
     async fn snapshot(&self) -> Result<Snapshot, BackendError> {
         let docker = self.docker().await?;
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let nodes = docker
-            .list_nodes(None)
+        let nodes = self
+            .timed("list nodes", docker.list_nodes(None))
             .await
             .map_err(unavailable("list nodes"))?;
-        let services = docker
-            .list_services(None)
+        let services = self
+            .timed("list services", docker.list_services(None))
             .await
             .map_err(unavailable("list services"))?;
-        let local_node = docker
-            .info()
+        let local_node = self
+            .timed("docker info", docker.info())
             .await
             .map_err(unavailable("docker info"))?
             .swarm
@@ -1193,6 +1198,10 @@ impl Backend for SwarmBackend {
 
     fn calls(&self) -> u64 {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    fn take_slowest_call(&self) -> Option<(String, u64)> {
+        self.slowest_call.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn doubtful(&self, name: &str) -> Vec<String> {
@@ -1344,7 +1353,7 @@ impl Backend for SwarmBackend {
             }),
             ..Default::default()
         };
-        let Err(e) = self.docker().await?.create_service(service, None).await else {
+        let Err(e) = self.timed("create service", self.docker().await?.create_service(service, None)).await else {
             return Ok(());
         };
         let kind = match status_code(&e) {
@@ -1473,7 +1482,7 @@ impl Backend for SwarmBackend {
                 }),
                 ..Default::default()
             };
-            return match docker.create_service(spec, None).await {
+            return match self.timed("create service", docker.create_service(spec, None)).await {
                 Ok(_) => Ok(Pull::Pulling),
                 Err(e) if status_code(&e) == Some(409) => Ok(Pull::Pulling),
                 Err(e) => Err(failed(
@@ -1709,7 +1718,7 @@ impl Backend for SwarmBackend {
                     .entry(name.to_string())
                     .or_insert_with(|| Stopping { since: tokio::time::Instant::now(), containers });
             }
-            let deleted = self.docker().await?.delete_service(name).await;
+            let deleted = self.timed("remove service", self.docker().await?.delete_service(name)).await;
             if let Err(e) = deleted {
                 if status_code(&e) != Some(404) {
                     return Err(failed(

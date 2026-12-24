@@ -4,9 +4,10 @@ use busfactory_devq_core::api::{GoneNode, PoolStatus, Spread, WorkerUse};
 use busfactory_devq_core::{
     Arch, Availability, DevqError, JobState, Platform, ResourceRequest, WorkerInfo,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use super::{lock, Coordinator};
+use crate::audit;
 use crate::store::{int, internal};
 
 const DAY_MS: u64 = 86_400_000;
@@ -89,6 +90,39 @@ impl Coordinator {
                 tracing::warn!(node = %id, hostname = %hostname, "node left the swarm");
                 tx.execute("UPDATE nodes SET gone = 1 WHERE id = ?1", [id])
                     .map_err(internal)?;
+            }
+        }
+        for w in workers {
+            let newcomer = !known.contains_key(&w.id);
+            let old: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT id, last_seen_ms FROM nodes
+                     WHERE gone = 1 AND hostname = ?1 AND id != ?2
+                       AND (?3 OR (last_state IN ('down', 'unknown')
+                            AND (SELECT first_seen_ms FROM nodes WHERE id = ?2)
+                                BETWEEN first_seen_ms AND last_seen_ms))
+                     ORDER BY last_seen_ms DESC LIMIT 1",
+                    params![w.hostname, w.id, newcomer],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(internal)?;
+            if let Some((old_id, last_seen_ms)) = old {
+                tracing::warn!(node = %w.id, hostname = %w.hostname, old = %old_id, "node rejoined");
+                tx.execute("DELETE FROM nodes WHERE id = ?1", [&old_id])
+                    .map_err(internal)?;
+                audit::record(
+                    &tx,
+                    now,
+                    "coordinator",
+                    "node_rejoined",
+                    &w.hostname,
+                    serde_json::json!({
+                        "old_id": old_id,
+                        "new_id": w.id,
+                        "last_seen_ms": last_seen_ms,
+                    }),
+                )?;
             }
         }
         tx.commit().map_err(internal)
