@@ -1085,7 +1085,7 @@ pub fn recent_peaks(
     like: &JobRequest,
     limit: usize,
 ) -> Result<(Vec<u64>, Vec<u32>), DevqError> {
-    let words = |r: &JobRequest| r.argv.iter().take(2).cloned().collect::<Vec<_>>();
+    let like_key = like.similarity_key();
     let mut statement = db
         .prepare(
             "SELECT j.request, a.report FROM jobs j JOIN attempts a ON a.id = j.attempt_id
@@ -1107,12 +1107,16 @@ pub fn recent_peaks(
         ) else {
             continue;
         };
-        let same = request.profile == like.profile
-            && request.image == like.image
-            && words(&request) == words(like);
+        let same = request.similarity_key() == like_key;
         if same && was_starved(&report) {
             starved.push(report.memory_stall_percent.unwrap_or(0));
-        } else if let (true, Some(peak)) = (same, report.peak_memory_bytes) {
+        } else if let (true, Some(peak)) = (
+            same,
+            report
+                .peak_anon_bytes
+                .filter(|_| !report.oom_killed)
+                .or(report.peak_memory_bytes),
+        ) {
             peaks.push(peak);
         }
         if peaks.len() + starved.len() == limit {

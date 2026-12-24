@@ -1322,7 +1322,6 @@ impl Coordinator {
         let config = self.config();
         let overcommit = config.pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
-            || request.profile.is_none()
             || overcommit <= 1.0
             || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
             || self.class_held(request)
