@@ -943,7 +943,17 @@ fn node_lines(placement: &Placement) -> Vec<String> {
             });
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
-        format!("node     {}: {why}{scored}", plain(&node.worker))
+        let finish = node.finish.map_or_else(String::new, |f| {
+            format!(
+                " (finish {} s: wait {}, run {}, cold {}, slowdown {:.2})",
+                f.finish_seconds,
+                f.wait_seconds,
+                f.run_seconds,
+                f.cold_seconds,
+                f64::from(f.slowdown_permille) / 1000.0
+            )
+        });
+        format!("node     {}: {why}{scored}{finish}", plain(&node.worker))
         })
         .collect()
 }

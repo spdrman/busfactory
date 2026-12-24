@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use busfactory_devq_core::config::Pool;
 use busfactory_devq_core::report::{FinalReport, KeepStart};
 use busfactory_devq_core::worker::NodeLoad;
-use busfactory_devq_core::{Arch, DevqError, FinishTerms, JobRequest, ResourceRequest};
+use busfactory_devq_core::{Arch, DevqError, FinishTerms, JobId, JobRequest, ResourceRequest};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
@@ -166,6 +166,12 @@ impl History {
             .saturating_sub(median(warm).unwrap_or(0))
     }
 
+    pub fn knows_cold(&self, class: &str) -> bool {
+        [Arch::Amd64, Arch::Arm64]
+            .into_iter()
+            .any(|arch| self.cold_seconds(class, arch) > 0)
+    }
+
     pub fn expected_end(
         &self,
         class: &str,
@@ -298,7 +304,7 @@ pub fn decide(candidates: &[Candidate], affinity_wait_seconds: u64) -> Decision 
 
 pub fn difference(
     router: &str,
-    picked: usize,
+    picked: Option<usize>,
     decision: Decision,
     candidates: &[Candidate],
     name: impl Fn(usize) -> String,
@@ -310,7 +316,7 @@ pub fn difference(
             .map(|c| json!(c.terms))
     };
     let (other, stay, gain) = match decision {
-        Decision::Place(index) if index == picked => return None,
+        Decision::Place(index) if Some(index) == picked => return None,
         Decision::Place(index) => (Some(index), None, None),
         Decision::Stay {
             index,
@@ -320,7 +326,7 @@ pub fn difference(
     };
     Some(json!({
         "router": router,
-        "placed": { "node": name(picked), "terms": terms_of(picked) },
+        "placed": { "node": picked.map(&name), "terms": picked.and_then(terms_of) },
         "other": {
             "node": other.map(&name),
             "waits_for": stay.map(&name),
@@ -334,6 +340,8 @@ pub fn difference(
 pub struct Shared {
     history: Mutex<Arc<History>>,
     fresh: AtomicU8,
+    stayed: Mutex<HashSet<JobId>>,
+    shown: Mutex<HashMap<JobId, Vec<(String, FinishTerms)>>>,
     compared: AtomicU64,
     differed: AtomicU64,
 }
@@ -360,6 +368,40 @@ impl Shared {
             Arc::make_mut(&mut held).refresh(db, now_ms)?;
         }
         Ok(held.clone())
+    }
+
+    pub fn note_stay(&self, job: JobId) -> bool {
+        self.stayed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(job)
+    }
+
+    pub fn was_staying(&self, job: JobId) -> bool {
+        self.stayed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&job)
+    }
+
+    pub fn forget_stays(&self, queued: &HashSet<JobId>) {
+        self.stayed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|job| queued.contains(job));
+    }
+
+    pub fn show(&self, terms: HashMap<JobId, Vec<(String, FinishTerms)>>) {
+        *self.shown.lock().unwrap_or_else(|e| e.into_inner()) = terms;
+    }
+
+    pub fn terms_of(&self, job: JobId) -> Vec<(String, FinishTerms)> {
+        self.shown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&job)
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn count(&self, compared: u64, differed: u64) {

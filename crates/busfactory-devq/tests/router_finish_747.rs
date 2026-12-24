@@ -108,24 +108,29 @@ async fn a_portable_job_takes_the_other_arch_when_its_own_is_full_held_back_or_g
     for how in ["full", "held back", "gone"] {
         let pool = pool(FINISH);
         pool.node("amd", Arch::Amd64, size(2, 4));
-        pool.node("arm", Arch::Arm64, size(8, 16));
         match how {
             "full" => {
                 pool.portable("fill", 2, "other");
                 pool.tick().await;
-                pool.only(&["amd", "arm"]);
+                pool.node("arm", Arch::Arm64, size(8, 16));
             }
-            "held back" => pool.coordinator.report_load(
-                "amd",
-                NodeLoad {
-                    cpu_pct: 0,
-                    io_pct: 90,
-                    memory_pct: 1,
-                    load1_x100: 100,
-                    cpu_busy_pct: None,
-                },
-            ),
-            _ => pool.only(&["arm"]),
+            "held back" => {
+                pool.node("arm", Arch::Arm64, size(8, 16));
+                pool.coordinator.report_load(
+                    "amd",
+                    NodeLoad {
+                        cpu_pct: 0,
+                        io_pct: 90,
+                        memory_pct: 1,
+                        load1_x100: 100,
+                        cpu_busy_pct: None,
+                    },
+                );
+            }
+            _ => {
+                pool.node("arm", Arch::Arm64, size(8, 16));
+                pool.only(&["arm"]);
+            }
         }
         let target = pool.portable("target", 1, "other");
         pool.tick().await;
@@ -209,10 +214,10 @@ async fn warm_and_cold_pool(blocker_class: &str) -> (Pool, JobId) {
     }
     let pool = pool.reopen();
     pool.seed_holder("feature-x", "warm");
-    pool.node("cold", Arch::Amd64, size(2, 4));
     let blocker = pool.portable("blocker", 2, blocker_class);
     pool.tick().await;
     assert_eq!(pool.on(blocker).as_deref(), Some("warm"));
+    pool.node("cold", Arch::Amd64, size(2, 4));
     pool.clock.advance(5_000);
     let target = pool.keyed("target", "keyed", "feature-x");
     pool.tick().await;
@@ -240,6 +245,7 @@ async fn head_start(router: &str) -> u64 {
     let small = pool.pinned("small", 1, "rust-arm64");
     pool.tick().await;
     let head = pool.portable("head", 8, "lint");
+    pool.clock.advance(1_000);
     let behind = pool.portable("behind", 1, "lint");
     pool.tick().await;
     assert_eq!(pool.status(head).state, JobState::Queued);

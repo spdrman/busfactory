@@ -52,6 +52,7 @@ enum Shape {
 struct Waits {
     total_seconds: u64,
     p95_seconds: u64,
+    start_total_seconds: u64,
     jobs: usize,
 }
 
@@ -71,6 +72,7 @@ async fn replay(router: &str, shape: Shape) -> Waits {
     let mut waiting: Vec<(JobId, usize)> = Vec::new();
     let mut running: Vec<(u64, JobId)> = Vec::new();
     let mut waits: Vec<u64> = Vec::new();
+    let mut starts: Vec<u64> = Vec::new();
     loop {
         let now = pool.clock.now_ms() - start;
         running.retain(|(end, job)| {
@@ -120,8 +122,13 @@ async fn replay(router: &str, shape: Shape) -> Waits {
                         (_, Arch::Arm64) => row.run_ms * ARM_RUN_PERMILLE / 1000,
                         _ => row.run_ms * 1000 / ARM_RUN_PERMILLE,
                     };
+                    let best = match row.arch {
+                        Arch::Amd64 => row.run_ms,
+                        _ => row.run_ms * 1000 / ARM_RUN_PERMILLE,
+                    };
                     running.push((now + run, job));
-                    waits.push((now - row.submit_ms) / 1000);
+                    starts.push((now - row.submit_ms) / 1000);
+                    waits.push((now + run - row.submit_ms - best) / 1000);
                 }
             }
         }
@@ -131,7 +138,15 @@ async fn replay(router: &str, shape: Shape) -> Waits {
             running.iter().map(|(end, _)| *end).min(),
         ];
         let Some(at) = due.into_iter().flatten().min() else {
-            assert!(waiting.is_empty(), "{} jobs never started", waiting.len());
+            let why = waiting
+                .first()
+                .map(|(job, _)| pool.status(*job).reason.unwrap_or_default())
+                .unwrap_or_default();
+            assert!(
+                waiting.is_empty(),
+                "{} jobs never started: {why}",
+                waiting.len()
+            );
             break;
         };
         pool.clock.advance(at.saturating_sub(now).max(1000));
@@ -139,6 +154,7 @@ async fn replay(router: &str, shape: Shape) -> Waits {
     waits.sort_unstable();
     Waits {
         total_seconds: waits.iter().sum(),
+        start_total_seconds: starts.iter().sum(),
         p95_seconds: waits[(waits.len() * 95 / 100).min(waits.len() - 1)],
         jobs: waits.len(),
     }
@@ -148,8 +164,14 @@ async fn compare(shape: Shape, name: &str) {
     let room = replay("room", shape).await;
     let finish = replay("finish", shape).await;
     println!(
-        "REPLAY747 {name} jobs {} room total {}s p95 {}s finish total {}s p95 {}s",
-        room.jobs, room.total_seconds, room.p95_seconds, finish.total_seconds, finish.p95_seconds
+        "REPLAY747 {name} jobs {} delay room total {}s p95 {}s finish total {}s p95 {}s, start wait room {}s finish {}s",
+        room.jobs,
+        room.total_seconds,
+        room.p95_seconds,
+        finish.total_seconds,
+        finish.p95_seconds,
+        room.start_total_seconds,
+        finish.start_total_seconds
     );
     assert_eq!(room.jobs, finish.jobs);
     assert!(

@@ -40,6 +40,8 @@ pub struct NodeFit {
     pub blockers: Vec<Blocker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub score: Option<NodeScore>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<FinishTerms>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

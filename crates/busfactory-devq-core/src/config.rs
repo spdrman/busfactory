@@ -136,12 +136,14 @@ pub struct Pool {
 pub enum Router {
     #[default]
     Room,
+    Finish,
 }
 
 impl Router {
     pub fn as_str(self) -> &'static str {
         match self {
             Router::Room => "room",
+            Router::Finish => "finish",
         }
     }
 }
