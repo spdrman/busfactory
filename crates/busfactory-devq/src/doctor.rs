@@ -214,7 +214,7 @@ fn cache_checks(status: &busfactory_devq_core::api::CacheStatus, now_ms: u64) ->
     found
 }
 
-fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, _engines: Option<&[String]>, workers: &[WorkerInfo]) -> Vec<Check> {
+fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, engines: Option<&[String]>, workers: &[WorkerInfo]) -> Vec<Check> {
     if !keys_in_use {
         return Vec::new();
     }
@@ -222,8 +222,13 @@ fn cache_engine_checks(config: &DevqConfig, keys_in_use: bool, _engines: Option<
         .iter()
         .filter(|w| {
             w.eligible
-                && !config.pool.node_engines.contains_key(&w.hostname)
-                && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+                && match engines {
+                    Some(named) => !named.contains(&w.hostname),
+                    None => {
+                        !config.pool.node_engines.contains_key(&w.hostname)
+                            && !config.cleanup.docker_hosts.contains_key(&w.hostname)
+                    }
+                }
         })
         .map(|w| {
             check(
@@ -588,6 +593,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     let mut seen = None;
     let mut pool_images = None;
     let mut cache_in_use = false;
+    let mut cache_engines: Option<Vec<String>> = None;
     match HttpClient::connect(config) {
         Err(e) => checks.push(check("client", Verdict::Fail, e.message)),
         Ok(client) => {
@@ -626,6 +632,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
                     }
                     if let Ok(Ok(cache)) = tokio::time::timeout(PROBE, client.cache_status()).await {
                         cache_in_use = !cache.keys.is_empty();
+                        cache_engines = cache.engine_nodes.clone();
                         checks.extend(cache_checks(
                             &cache,
                             std::time::SystemTime::now()
@@ -762,7 +769,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     }
     checks.extend(expected_check(&config.pool.expected_workers, &every_worker));
     checks.extend(cache_node_checks(config));
-    checks.extend(cache_engine_checks(config, cache_in_use, None, &every_worker));
+    checks.extend(cache_engine_checks(config, cache_in_use, cache_engines.as_deref(), &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
     checks.extend(load_report_checks(&every_worker));
     if !nodes.is_empty() {
