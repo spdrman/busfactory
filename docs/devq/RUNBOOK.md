@@ -102,6 +102,17 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | exited task containers of finished attempts sit on a node and cleanup.reap is report | `reapable` | run the ssh <node> docker rm <container> lines the check prints, or set [cleanup] reap = "on" in the coordinator's config and run busfactory --devq reload so the coordinator removes them itself |
 <!-- doctor-checks:end -->
 
+## Slow passes
+
+A reconcile pass that runs past `limits.pass_budget_ms` is logged as "reconcile pass was slow". Once passes have stayed over the budget for five minutes, `busfactory --devq queue` and `doctor` show a warning that says where the latest slow pass spent its time:
+
+- the slowest phase and its milliseconds (`lock`, `health`, `snapshot`, `follow`, `dispatch` or one of the housekeeping phases),
+- `tick lock`, `health` and `snapshot`, each timed on its own (`health` is the Docker `info` call to the manager, `snapshot` is the node, service and task listing),
+- the slowest single backend call of that pass by name (for example `docker info` or `list tasks`) and how long it took,
+- the host's io pressure (`some avg10` from `/proc/pressure/io`, host-wide even inside the container, so it needs no mount).
+
+The same numbers are in the queue JSON under `slow_pass` (`duration_ms`, `slowest_phase`, `lock_ms`, `health_ms`, `snapshot_ms`, `slowest_call`, `slowest_call_ms`, `io_pressure_hundredths`) and in the coordinator log line. A big `health` or `snapshot` with a small journal time means the time is going into Docker API calls to the Swarm manager; a big `tick lock` means another pass was still running.
+
 ## Node maintenance
 
 A host that comes back under a new swarm id clears its own gone line by itself, also when its old down record is only removed later (the audit log has a `node_rejoined` entry with the old and new id), so a gone line you still see is a host that has not come back.
