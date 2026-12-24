@@ -1,0 +1,48 @@
+use busfactory_devq_core::pool_watch::silent_nodes;
+use busfactory_devq_core::{Arch, Availability, Platform, ResourceRequest, WorkerInfo};
+
+fn silent(host: &str, arch: Arch) -> WorkerInfo {
+    WorkerInfo {
+        id: format!("id-{host}"),
+        hostname: host.into(),
+        platform: Platform { arch },
+        eligible: true,
+        ineligible_reasons: Vec::new(),
+        availability: Availability::Ready,
+        total: ResourceRequest::default(),
+        reserved: None,
+        observed_at_ms: 0,
+        labels: Vec::new(),
+        gpus: Default::default(),
+        host: None,
+        availability_reason: None,
+        disk: None,
+        load: None,
+        held_back: None,
+        guard: None,
+        hosts_coordinator: false,
+    }
+}
+
+#[test]
+fn issue_722_a_silent_arm64_node_is_told_to_build_the_guard_image_first() {
+    let out = silent_nodes(&[silent("colima", Arch::Arm64)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].contains("tools/devq-guard-image.sh"), "{out:?}");
+    assert!(out[0].contains("arm64"), "{out:?}");
+    assert!(
+        out[0].contains("busfactory --devq guard update colima"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn issue_722_a_silent_amd64_node_keeps_the_plain_fix() {
+    let out = silent_nodes(&[silent("MARS", Arch::Amd64)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].contains("busfactory --devq guard update MARS"),
+        "{out:?}"
+    );
+    assert!(!out[0].contains("tools/devq-guard-image.sh"), "{out:?}");
+}
