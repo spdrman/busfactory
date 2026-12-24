@@ -63,7 +63,7 @@ const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
 
-type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
+type OverBudget = Option<(u64, busfactory_devq_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
 const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
@@ -710,30 +710,29 @@ impl Coordinator {
         })
     }
 
-    fn track_budget(&self, duration_ms: u64, slowest: Option<(Phase, u64)>) {
+    fn track_budget(&self, slow: Option<busfactory_devq_core::slow_pass::SlowPass>) {
         let mut over = lock(&self.over_budget);
-        if duration_ms < self.config().limits.pass_budget_ms {
+        let Some(slow) = slow else {
             *over = None;
             return;
-        }
-        let since = over.map_or(self.clock.now_ms(), |(since, _)| since);
-        *over = Some((since, slowest));
+        };
+        let since = over.as_ref().map_or(self.clock.now_ms(), |(since, _)| *since);
+        *over = Some((since, slow));
     }
 
-    fn slow_passes(&self) -> Option<String> {
+    fn slow_passes(&self) -> Option<(String, busfactory_devq_core::slow_pass::SlowPass)> {
         const SLOW_PASSES_MINUTES: u64 = 5;
-        let (since, slowest) = (*lock(&self.over_budget))?;
+        let (since, slow) = lock(&self.over_budget).clone()?;
         let minutes = self.clock.now_ms().saturating_sub(since) / 60_000;
         if minutes < SLOW_PASSES_MINUTES {
             return None;
         }
-        let phase = slowest.map_or(String::new(), |(phase, ms)| {
-            format!("; the slowest phase was {} ({ms} ms)", format!("{phase:?}").to_lowercase())
-        });
-        Some(format!(
-            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes{phase}",
-            self.config().limits.pass_budget_ms
-        ))
+        let line = format!(
+            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes; {}",
+            self.config().limits.pass_budget_ms,
+            slow.detail()
+        );
+        Some((line, slow))
     }
 
     pub(crate) fn note_pass(&self, duration_ms: u64) {
@@ -1256,7 +1255,10 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
-        response.slow_passes = self.slow_passes();
+        if let Some((line, slow)) = self.slow_passes() {
+            response.slow_passes = Some(line);
+            response.slow_pass = Some(slow);
+        }
         Ok(response)
     }
 
@@ -2185,7 +2187,32 @@ impl Coordinator {
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
         self.note_pass(duration_ms);
-        self.track_budget(duration_ms, budget::slowest(&timings));
+        let slowest_call = self.backend.take_slowest_call();
+        let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
+            let timed = |wanted: Phase| {
+                timings
+                    .iter()
+                    .filter(|(phase, _)| *phase == wanted)
+                    .map(|(_, ms)| *ms)
+                    .sum()
+            };
+            let slowest = budget::slowest(&timings);
+            busfactory_devq_core::slow_pass::SlowPass {
+                duration_ms,
+                slowest_phase: slowest.map(|(phase, _)| format!("{phase:?}").to_lowercase()),
+                slowest_phase_ms: slowest.map(|(_, ms)| ms),
+                lock_ms: timed(Phase::Lock),
+                health_ms: timed(Phase::Health),
+                snapshot_ms: timed(Phase::Snapshot),
+                slowest_call: slowest_call.as_ref().map(|(name, _)| name.clone()),
+                slowest_call_ms: slowest_call.as_ref().map(|(_, ms)| *ms),
+                io_pressure_hundredths: std::fs::read_to_string("/proc/pressure/io")
+                    .ok()
+                    .and_then(|text| busfactory_devq_core::journal_disk::parse_io_pressure_avg10(&text))
+                    .map(|percent| (percent * 100.0).round() as u32),
+            }
+        });
+        self.track_budget(slow.clone());
         let backend_calls = self.backend.calls().saturating_sub(calls);
         let journal_commits = self.journal_commits().saturating_sub(commits_before);
         let journal_ms = self
@@ -2193,15 +2220,20 @@ impl Coordinator {
             .load(Ordering::Relaxed)
             .saturating_sub(journal_before)
             / 1000;
-        if duration_ms >= self.config().limits.pass_budget_ms {
-            let (slowest, slowest_ms) = budget::slowest(&timings).unzip();
+        if let Some(slow) = slow {
             tracing::warn!(
                 duration_ms,
                 backend_calls,
                 journal_ms,
                 journal_commits,
-                slowest_phase = ?slowest,
-                slowest_ms,
+                slowest_phase = ?slow.slowest_phase,
+                slowest_ms = slow.slowest_phase_ms,
+                lock_ms = slow.lock_ms,
+                health_ms = slow.health_ms,
+                snapshot_ms = slow.snapshot_ms,
+                slowest_call = ?slow.slowest_call,
+                slowest_call_ms = slow.slowest_call_ms,
+                io_pressure_hundredths = ?slow.io_pressure_hundredths,
                 "reconcile pass was slow"
             );
         } else {
@@ -2235,10 +2267,14 @@ impl Coordinator {
         started: std::time::Instant,
         timings: &mut Vec<(Phase, u64)>,
     ) -> Result<(), DevqError> {
+        let waiting = std::time::Instant::now();
         let _one = self.tick.lock().await;
+        timings.push((Phase::Lock, elapsed_ms(waiting)));
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
+        let asked = std::time::Instant::now();
         let health = self.backend.health().await;
+        timings.push((Phase::Health, elapsed_ms(asked)));
         {
             let mut error = lock(&self.backend_error);
             let now = health.as_ref().err().map(|e| e.message.clone());
@@ -2254,13 +2290,16 @@ impl Coordinator {
             }
             return Ok(());
         }
+        let listing = std::time::Instant::now();
+        let snapshot = self.backend.snapshot().await;
+        timings.push((Phase::Snapshot, elapsed_ms(listing)));
+        let snapshot = snapshot.map_err(backend_error)?;
         let followed = std::time::Instant::now();
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
         let workers = self.with_disk(self.with_loads(snapshot.workers));
         *lock(&self.seen_workers) = workers.clone();
         let services: HashMap<String, ServiceObservation> = snapshot
@@ -2358,7 +2397,7 @@ impl Coordinator {
                 self.watch_output().await;
                 Ok(())
             }
-            Phase::Follow | Phase::Dispatch => Ok(()),
+            Phase::Follow | Phase::Dispatch | Phase::Lock | Phase::Health | Phase::Snapshot => Ok(()),
         };
         timings.push((phase, elapsed_ms(began)));
         result
@@ -4427,19 +4466,27 @@ mod tests {
     #[tokio::test]
     async fn passes_over_budget_for_five_minutes_are_reported_with_the_slowest_phase_670() {
         let (_dir, clock, _backend, coordinator) = open_pool();
-        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        let prepull = || {
+            Some(busfactory_devq_core::slow_pass::SlowPass {
+                duration_ms: 3_000,
+                slowest_phase: Some("prepull".into()),
+                slowest_phase_ms: Some(1_900),
+                ..Default::default()
+            })
+        };
+        coordinator.track_budget(prepull());
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
         clock.advance(299_000);
-        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        coordinator.track_budget(prepull());
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
         clock.advance(2_000);
-        coordinator.track_budget(3_100, Some((Phase::Prepull, 1_900)));
+        coordinator.track_budget(prepull());
         let queue = coordinator.queue().await.unwrap();
         let slow = queue.slow_passes.clone().unwrap();
         assert!(slow.contains("prepull"), "{slow}");
         assert!(slow.contains("5 minutes"), "{slow}");
         assert_eq!(queue.warning(), Some(slow));
-        coordinator.track_budget(300, None);
+        coordinator.track_budget(None);
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
     }
 

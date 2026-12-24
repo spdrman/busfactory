@@ -193,6 +193,8 @@ pub struct QueueResponse {
     pub held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_passes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_pass: Option<crate::slow_pass::SlowPass>,
 }
 
 impl QueueResponse {
@@ -253,6 +255,7 @@ impl QueueResponse {
             observed_at_ms: now,
             held: None,
             slow_passes: None,
+            slow_pass: None,
         }
     }
 

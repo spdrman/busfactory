@@ -90,7 +90,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | a profile names an image the pool does not approve | `profile` | set the profile's image to one the pool approves, or approve it in the coordinator's config |
 | journal writes are slow and every handler lags | `journal-slow` | busfactory --devq disk-probe, then busfactory --devq state move --to <dir on the best volume> with the coordinator stopped (server.journal_volume pins the answer) |
 | job output and snapshots share the journal's slow volume | `blob-on-journal` | busfactory --devq state move --to <dir> --blobs <dir on a big volume>, or set server.blob_dir and restart |
-| reconcile passes keep running past limits.pass_budget_ms | `pass-over-budget` | busfactory --devq queue for the slowest phase, then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --devq, journal-slow) |
+| reconcile passes keep running past limits.pass_budget_ms | `pass-over-budget` | busfactory --devq queue for where the pass spent its time (Slow passes, below), then raise limits.pass_budget_ms only if the pass is legitimately long, else look at the journal disk (busfactory doctor --devq, journal-slow) |
 | a cancelled job stays cancel_requested because the node never confirms the stop | `stop-unconfirmed` | busfactory --devq workers for the node, ssh <node> docker rm -f <container> if it still runs, then busfactory --devq cancel --force <job> |
 | Docker's data root sits on a network mount and jobs crawl | `docker-root-network` | set data-root in /etc/docker/daemon.json to a local disk and restart Docker with no jobs running (needs root, so doctor only prints it); busfactory --devq node maintain <node> first |
 | timeouts are shorter than the durations the journal holds | `timeouts` | busfactory --devq tune, then set the timeouts it names |
@@ -101,6 +101,17 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache | `cache-shared-volume` | remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq reload |
 | keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache | `cache-no-engine` | set [pool.node_engines] <node> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq restart --reason "node engine for <node>", since a reload keeps pool.node_engines as it was |
 <!-- doctor-checks:end -->
+
+## Slow passes
+
+A reconcile pass that runs past `limits.pass_budget_ms` is logged as "reconcile pass was slow". Once passes have stayed over the budget for five minutes, `busfactory --devq queue` and `doctor` show a warning that says where the latest slow pass spent its time:
+
+- the slowest phase and its milliseconds (`lock`, `health`, `snapshot`, `follow`, `dispatch` or one of the housekeeping phases),
+- `tick lock`, `health` and `snapshot`, each timed on its own (`health` is the Docker `info` call to the manager, `snapshot` is the node, service and task listing),
+- the slowest single backend call of that pass by name (for example `docker info` or `list tasks`) and how long it took,
+- the host's io pressure (`some avg10` from `/proc/pressure/io`, host-wide even inside the container, so it needs no mount).
+
+The same numbers are in the queue JSON under `slow_pass` (`duration_ms`, `slowest_phase`, `lock_ms`, `health_ms`, `snapshot_ms`, `slowest_call`, `slowest_call_ms`, `io_pressure_hundredths`) and in the coordinator log line. A big `health` or `snapshot` with a small journal time means the time is going into Docker API calls to the Swarm manager; a big `tick lock` means another pass was still running.
 
 ## Node maintenance
 

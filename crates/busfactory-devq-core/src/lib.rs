@@ -26,6 +26,7 @@ pub mod probe;
 pub mod report;
 pub mod request;
 pub mod resources;
+pub mod slow_pass;
 pub mod snapshot;
 pub mod state;
 pub mod tuning;
