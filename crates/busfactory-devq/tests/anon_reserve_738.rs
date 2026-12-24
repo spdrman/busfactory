@@ -161,3 +161,18 @@ async fn the_hint_counts_the_runs_of_the_same_class_738() {
     let hint = submitted.hint.unwrap();
     assert!(hint.contains("peaked at 300MiB over the last 5 runs"), "{hint}");
 }
+
+#[tokio::test]
+async fn an_oom_killed_run_counts_by_its_whole_peak_738() {
+    let rig = pool().await;
+    for i in 0..10 {
+        let a = rig.start(shell(&format!("s{i}"), "x", None, None)).await;
+        let mut report = a.exited(&rig, 137);
+        report.oom_killed = true;
+        report.peak_memory_bytes = Some(GIB);
+        report.peak_anon_bytes = Some(300 * MIB);
+        rig.report(&a, &report).await;
+        rig.finish(&a, 137).await;
+    }
+    assert_eq!(reserve_of(&rig, &shell("next", "x", None, None)), None);
+}
