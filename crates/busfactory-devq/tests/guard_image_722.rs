@@ -59,7 +59,7 @@ fn issue_722_guard_update_by_label_or_hostname_takes_the_arm64_image_and_the_lab
         let chosen = choose_image(None, &images, Some(&single), arch).unwrap();
         assert!(chosen.ends_with(&"b".repeat(64)), "{asked}: {chosen}");
     }
-    assert_eq!(target("MARS", &workers, &services), ("MARS".to_owned(), Some(Arch::Amd64)));
+    assert_eq!(target("MARS", &workers, &services), ("mars".to_owned(), Some(Arch::Amd64)));
 }
 
 #[test]

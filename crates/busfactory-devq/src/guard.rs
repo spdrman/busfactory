@@ -58,9 +58,9 @@ pub fn target(node: &str, workers: &[WorkerInfo], services: &[String]) -> (Strin
     let names: Vec<&str> = std::iter::once(node).chain(worker.map(|w| names_of(w, workers)).unwrap_or_default()).collect();
     let guard = names
         .iter()
-        .find(|name| services.iter().any(|s| s.eq_ignore_ascii_case(&format!("devq-guard-{name}"))))
-        .unwrap_or(&node);
-    ((*guard).to_owned(), worker.map(|w| w.platform.arch))
+        .find_map(|name| services.iter().find_map(|s| s.strip_prefix("devq-guard-").filter(|listed| listed.eq_ignore_ascii_case(name))))
+        .unwrap_or(node);
+    (guard.to_owned(), worker.map(|w| w.platform.arch))
 }
 
 pub fn image_for(arch: Option<Arch>, images: &BTreeMap<String, String>, single: Option<&str>) -> Option<String> {
