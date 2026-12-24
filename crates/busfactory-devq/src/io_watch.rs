@@ -10,6 +10,7 @@ const MAX_NODES: usize = 256;
 #[derive(Default)]
 struct Watched {
     plateau: Plateau,
+    last_seen_ms: u64,
     top: Option<(IoTop, u64)>,
 }
 
@@ -30,6 +31,7 @@ impl IoWatch {
             return None;
         }
         let watched = self.nodes.entry(node.to_string()).or_default();
+        watched.last_seen_ms = now_ms;
         let change = watched.plateau.observe(
             now_ms,
             io_pct,
@@ -56,6 +58,27 @@ impl IoWatch {
                 })
             }
         })
+    }
+
+    pub fn expire(&mut self, now_ms: u64, stale_ms: u64) -> Vec<(String, serde_json::Value)> {
+        self.nodes
+            .iter_mut()
+            .filter(|(_, w)| w.plateau.active() && now_ms.saturating_sub(w.last_seen_ms) > stale_ms)
+            .filter_map(|(node, w)| {
+                let started_ms = w.plateau.end()?;
+                let last = w.top.take().map(|(top, _)| top);
+                Some((
+                    node.clone(),
+                    serde_json::json!({
+                        "state": "ended",
+                        "reason": "reports_stopped",
+                        "started_ms": started_ms,
+                        "ended_ms": w.last_seen_ms,
+                        "io_top": last,
+                    }),
+                ))
+            })
+            .collect()
     }
 
     pub fn sampling(&self, node: &str) -> bool {

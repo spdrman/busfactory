@@ -235,6 +235,12 @@ impl Plateau {
         self.active_since.is_some()
     }
 
+    pub fn end(&mut self) -> Option<u64> {
+        self.above_since = None;
+        self.below_since = None;
+        self.active_since.take()
+    }
+
     pub fn observe(
         &mut self,
         now_ms: u64,

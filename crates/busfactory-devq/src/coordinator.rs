@@ -2181,6 +2181,10 @@ impl Coordinator {
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
+        let silent = lock(&self.io_watch).expire(self.clock.now_ms(), LOAD_TTL_MS);
+        for (node, detail) in silent {
+            self.audit("coordinator", "io_plateau", &node, detail);
+        }
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
