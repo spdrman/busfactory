@@ -118,6 +118,7 @@ async fn the_peak_memory_a_job_reached_is_set_against_what_it_reserved_596() {
         missing_artifacts: Vec::new(),
         oom_killed: false,
         peak_memory_bytes: Some(GIB / 2),
+        peak_anon_bytes: None,
         cache: None,
         keep: None,
         cpu_usec: None,

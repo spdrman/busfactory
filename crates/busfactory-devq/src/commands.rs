@@ -1309,6 +1309,7 @@ async fn send_all(
         pr: job.pr,
         repo: job.repo,
         cache_reset: job.cache_reset,
+        class: job.class,
         branch,
         project: job.project,
         agent: job.agent,
