@@ -7,6 +7,7 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ### Added (devq)
 
+* `pool.router = "finish"` places each job on the node where it should finish soonest (#747): wait, plus run time times slowdown, plus the cost of a cold cache, from the run times of the last 20 runs of the job's class per arch. A job waits for a busier node only when that finishes it at least 30 s sooner. The default `room` places as before and, like `finish`, counts the placements where the other rule would have chosen differently (`queue` shows the count, the audit has `router_differs`). `status` and `queue` show the terms per node.
 * The slow reconcile pass warning says where the time went (#734): the tick lock, `health` and the snapshot are timed on their own, the slowest Docker call is named, and the host's io pressure is read. `queue --json` carries the same numbers under `slow_pass`.
 * Exited task containers are found on every node in `pool.node_engines` or `cleanup.docker_hosts` (#737). `cleanup.reap` is `report` by default, which only lists them in `workers --json` and `doctor --devq`; `on` removes them, `off` never asks. `cleanup.reap_min_age_minutes` (30) counts from the end of the attempt.
 * The runner reports `peak_anon_bytes`, the memory peak without page cache, and the derived reserve uses it (#738). Jobs without a profile get a derived reserve too, and `--class NAME` tells `bash -c` jobs apart. The runner images have to be rebuilt for it.
