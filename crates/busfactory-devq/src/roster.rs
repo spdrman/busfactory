@@ -150,27 +150,46 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
     tx.commit().map_err(internal)
 }
 
-pub fn config_differences(members: &[Member], expected: &[String]) -> Vec<String> {
+pub enum Difference<'a> {
+    Unknown(&'a str),
+    NotIn(&'a str, &'a Member),
+    Unlisted(&'a Member),
+}
+
+impl std::fmt::Display for Difference<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(name) => write!(
+                f,
+                "pool.expected_workers lists {name} but the roster does not know it; the roster wins, add it with node add {name}"
+            ),
+            Self::NotIn(name, m) => write!(
+                f,
+                "pool.expected_workers lists {name} but the roster has it {} ({}); the roster wins, change it with node add",
+                m.standing.as_str(),
+                m.why
+            ),
+            Self::Unlisted(m) => write!(
+                f,
+                "the roster has {} in but pool.expected_workers does not list it; the roster wins",
+                m.hostname
+            ),
+        }
+    }
+}
+
+pub fn config_differences<'a>(members: &'a [Member], expected: &'a [String]) -> Vec<Difference<'a>> {
     let mut found = Vec::new();
     for name in expected {
         match members.iter().find(|m| m.hostname.eq_ignore_ascii_case(name)) {
             Some(m) if m.standing == Standing::In => {}
-            Some(m) => found.push(format!(
-                "pool.expected_workers lists {name} but the roster has it {} ({}); the roster wins, change it with node add",
-                m.standing.as_str(),
-                m.why
-            )),
-            None => found.push(format!(
-                "pool.expected_workers lists {name} but the roster does not know it; the roster wins, add it with node add {name}"
-            )),
+            Some(m) => found.push(Difference::NotIn(name, m)),
+            None => found.push(Difference::Unknown(name)),
         }
     }
     for m in members.iter().filter(|m| m.standing == Standing::In) {
         if !expected.iter().any(|name| name.eq_ignore_ascii_case(&m.hostname)) {
-            found.push(format!(
-                "the roster has {} in but pool.expected_workers does not list it; the roster wins",
-                m.hostname
-            ));
+            found.push(Difference::Unlisted(m));
         }
     }
     found
@@ -246,10 +265,12 @@ mod tests {
         set(&db, 2_000, "HIGARA", Standing::Out, "gone", "rom").unwrap();
         let members = all(&db).unwrap();
         assert!(config_differences(&members, &strings(&["MARS"])).is_empty());
-        let differences = config_differences(&members, &strings(&["HIGARA", "MARS"]));
+        let expected = strings(&["HIGARA", "MARS"]);
+        let differences: Vec<String> = config_differences(&members, &expected).iter().map(ToString::to_string).collect();
         assert_eq!(differences.len(), 1);
         assert!(differences[0].contains("HIGARA") && differences[0].contains("out"), "{differences:?}");
-        let added = config_differences(&members, &strings(&["MARS", "NAS"]));
+        let more = strings(&["MARS", "NAS"]);
+        let added: Vec<String> = config_differences(&members, &more).iter().map(ToString::to_string).collect();
         assert_eq!(added.len(), 1);
         assert!(added[0].contains("NAS"), "{added:?}");
     }
