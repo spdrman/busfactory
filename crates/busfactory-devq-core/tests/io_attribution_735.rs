@@ -94,6 +94,54 @@ fn issue_735_the_snapshot_reads_every_io_stat_under_the_cgroup_mount_by_relative
 }
 
 #[test]
+fn issue_735_a_disk_whose_partition_carries_another_device_is_not_counted_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (proc, sys) = (dir.path().join("proc"), dir.path().join("sys"));
+    write(
+        &proc.join("diskstats"),
+        "8 0 sda 1 0 100 0 1 0 200 0\n8 3 sda3 1 0 100 0 1 0 200 0\n253 0 dm-0 1 0 90 0 1 0 190 0\n",
+    );
+    std::fs::create_dir_all(sys.join("block/sda/holders")).unwrap();
+    std::fs::create_dir_all(sys.join("block/sda/sda3/holders/dm-0")).unwrap();
+    std::fs::create_dir_all(sys.join("block/dm-0/holders")).unwrap();
+    let taken = read_snapshot(5, &proc, &sys, &dir.path().join("host/cgroup")).unwrap();
+    assert_eq!(
+        (taken.disk_read_bytes, taken.disk_write_bytes),
+        (90 * 512, 190 * 512)
+    );
+}
+
+#[test]
+fn issue_735_the_io_stat_of_the_root_cgroup_is_the_whole_host_and_no_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let (proc, cgroup) = (dir.path().join("proc"), dir.path().join("host/cgroup"));
+    write(&proc.join("diskstats"), "8 0 sda 1 0 100 0 1 0 200 0\n");
+    write(&cgroup.join("cgroup.controllers"), "io memory\n");
+    let stat = |written: u64| {
+        let text = format!("8:0 rbytes=0 wbytes={written} rios=0 wios=0\n");
+        write(&cgroup.join("io.stat"), &text);
+        write(&cgroup.join("system.slice/ssh.service/io.stat"), &text);
+    };
+    let taken = |at_ms: u64| read_snapshot(at_ms, &proc, &dir.path().join("sys"), &cgroup).unwrap();
+    stat(0);
+    let before = taken(0);
+    stat(5000);
+    let users = IoTop::between(&before, &taken(1000))
+        .unwrap()
+        .users
+        .unwrap();
+    let said: Vec<&str> = users.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(said, ["system.slice/ssh.service"]);
+}
+
+#[test]
+fn issue_735_counters_without_an_earlier_reading_are_not_taken_for_a_rate() {
+    let before = snapshot(0, 0, 0, None);
+    let after = snapshot(1000, 0, 0, Some(&[("a.service", 0, 9_000_000_000)]));
+    assert_eq!(IoTop::between(&before, &after).unwrap().users, None);
+}
+
+#[test]
 fn issue_735_a_directory_that_is_not_a_cgroup_mount_gives_no_attribution() {
     let dir = tempfile::tempdir().unwrap();
     let (proc, cgroup) = (dir.path().join("proc"), dir.path().join("host/cgroup"));

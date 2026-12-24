@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::resources::format_bytes;
 
-pub const MIN_SAMPLES: usize = 3;
+pub const MIN_SAMPLES: usize = 10;
 pub const SUGGEST_MARGIN: f64 = 1.25;
 pub const DEFAULT_DAYS: u32 = 7;
 pub const MAX_DAYS: u32 = 90;
@@ -14,6 +16,7 @@ pub struct ReservationSample {
     pub profile: Option<String>,
     pub image: String,
     pub command: String,
+    pub limit_memory_bytes: u64,
     pub reserved_memory_bytes: u64,
     pub peak_anon_bytes: Option<u64>,
     pub cpu_millicores: Option<u64>,
@@ -61,11 +64,13 @@ fn distribution(mut values: Vec<u64>) -> Option<Distribution> {
 
 pub fn summarize(samples: &[ReservationSample]) -> Vec<ClassReservation> {
     let mut groups: Vec<Vec<&ReservationSample>> = Vec::new();
+    let mut place: HashMap<&str, usize> = HashMap::new();
     for sample in samples {
-        match groups.iter_mut().find(|g| g[0].key == sample.key) {
-            Some(group) => group.push(sample),
-            None => groups.push(vec![sample]),
+        let at = *place.entry(&sample.key).or_insert(groups.len());
+        if at == groups.len() {
+            groups.push(Vec::new());
         }
+        groups[at].push(sample);
     }
     let mut classes: Vec<ClassReservation> = groups
         .iter()
@@ -81,7 +86,8 @@ pub fn summarize(samples: &[ReservationSample]) -> Vec<ClassReservation> {
                 reserved_memory_bytes: group[0].reserved_memory_bytes,
                 suggested_reserve_memory_bytes: peak_anon_bytes
                     .filter(|_| peaks.len() >= MIN_SAMPLES)
-                    .map(|d| (d.p95 as f64 * SUGGEST_MARGIN).ceil() as u64),
+                    .map(|d| (d.p95 as f64 * SUGGEST_MARGIN).ceil() as u64)
+                    .filter(|wanted| *wanted < group[0].limit_memory_bytes),
                 peak_anon_bytes,
                 cpu_millicores: distribution(cpu),
             }

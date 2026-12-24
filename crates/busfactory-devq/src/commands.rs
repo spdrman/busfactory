@@ -499,7 +499,7 @@ async fn act(
                 say_json(&report);
             } else {
                 for line in report.render() {
-                    say(&line);
+                    say(&plain(&line));
                 }
             }
         }
