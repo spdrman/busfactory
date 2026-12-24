@@ -1,0 +1,13 @@
+{
+  "chunks": [
+    {
+      "seq": 1,
+      "stream": "stderr",
+      "data": "warning\n",
+      "at_ms": 2500
+    }
+  ],
+  "next_cursor": 1,
+  "eof": true,
+  "truncated": false
+}

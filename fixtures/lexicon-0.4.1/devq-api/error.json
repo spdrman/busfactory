@@ -1,0 +1,6 @@
+{
+  "code": "manager_unavailable",
+  "message": "manager unreachable",
+  "retryable": true,
+  "correlation_id": "c-1"
+}

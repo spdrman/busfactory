@@ -1,0 +1,32 @@
+{
+  "workers": [
+    {
+      "id": "node-1",
+      "hostname": "dev-01",
+      "platform": {
+        "arch": "amd64"
+      },
+      "eligible": true,
+      "ineligible_reasons": [],
+      "availability": "ready",
+      "total": {
+        "nano_cpus": 16000000000,
+        "memory_bytes": 68719476736
+      },
+      "reserved": null,
+      "observed_at_ms": 4000
+    }
+  ],
+  "observed_at_ms": 4000,
+  "backend_healthy": false,
+  "backend_error": "manager unreachable",
+  "gone": [],
+  "pool_now": {
+    "nano_cpus": 0,
+    "memory_bytes": 0
+  },
+  "pool_peak_24h": {
+    "nano_cpus": 0,
+    "memory_bytes": 0
+  }
+}

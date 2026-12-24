@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "path": "link",
+      "type": "symlink",
+      "target": "src/main.rs"
+    },
+    {
+      "path": "src/main.rs",
+      "type": "file",
+      "size": 12,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "executable": false
+    }
+  ]
+}

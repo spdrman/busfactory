@@ -1,0 +1,23 @@
+[pool]
+name = "lexfix"
+node_label = "devq.enabled=true"
+expected_workers = ["bus-alpha"]
+manager_takes_jobs = false
+
+[server]
+listen = "127.0.0.1:8787"
+state_dir = "/var/lib/devq-fixture"
+
+[client]
+url = "http://127.0.0.1:8787"
+token_file = "/var/lib/devq-fixture/client.token"
+
+[images.rust]
+reference = "registry.example.test:5000/devq-rust@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[nodes.bus-alpha]
+role = "worker"
+labels = ["fast"]
+
+[nodes.bus-beta]
+role = "control"

@@ -1,0 +1,17 @@
+[
+  "staging",
+  "queued",
+  "submitted",
+  "pending_capacity",
+  "starting",
+  "running",
+  "collecting",
+  "succeeded",
+  "failed",
+  "cancel_requested",
+  "cancelled",
+  "timed_out",
+  "infrastructure_failed",
+  "unschedulable",
+  "outcome_unknown"
+]

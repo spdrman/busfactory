@@ -1,0 +1,32 @@
+{
+  "argv": [
+    "cargo",
+    "test"
+  ],
+  "cwd": ".",
+  "image": "rust",
+  "resources": {
+    "nano_cpus": 2500000000,
+    "memory_bytes": 4294967296
+  },
+  "platform": {
+    "arch": "amd64"
+  },
+  "queue_timeout_seconds": 600,
+  "execution_timeout_seconds": 1800,
+  "pids_limit": 1024,
+  "env": {
+    "CARGO_TERM_COLOR": "never"
+  },
+  "artifacts": [
+    {
+      "glob": "target/release/app",
+      "required": true
+    }
+  ],
+  "idempotency_key": "key-1",
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profile": "unit-test",
+  "project": "demo",
+  "agent": null
+}
