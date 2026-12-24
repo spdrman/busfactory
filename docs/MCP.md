@@ -49,6 +49,7 @@ The surface is fixed when the process starts, and nothing a client sends can rai
 | `--allow present` | `session_present` and `workflow_show_in_session`: a read-only panel on the screen, only in a session started with `--control-present` (see Attached sessions) | yes |
 | `--allow tools` | `tool_add`, `tool_list`, `tool_remove` and the `extension_*` tools: add and remove tools and extensions on the running session (see Tools and extensions) | yes |
 | `--devq` | the devq tools that submit and read: `devq_submit` sends a workspace to the worker pool and runs a command there (see devq) | yes |
+| `--coordinator <name>` | with `--devq`: which pool to use, a name from the `[coordinators.<name>]` tables of the devq config; without it the `[client]` one | yes |
 | `--allow devq-control` | `devq_cancel` and `devq_retry`; needs `--devq` (exit 2 otherwise) | yes |
 | `--allow devq-setup` | `devq_setup_plan`, `devq_setup_apply` and `devq_setup_verify`, the guided pool setup; needs `--devq` and a `setup.toml` beside the devq config naming `address`, `coordinator_image` and `build_root` (exit 2 otherwise) | no, the keyboard's |
 | `--allow <command>` | one command tool each: `workflow-pack`, `workflow-install`, `workflow-diff`, `workflow-manifest`, `workflow-export`, `agent-new`, `agent-import`, `config-init`, `project-init`, `handoff-create`, `ledger-new`, `ledger-update`, `memory-add`, `memory-index`, `skill-import`, `session-prune`, `extensions-test` (see Command tools) | yes |

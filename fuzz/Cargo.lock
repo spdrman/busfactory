@@ -161,7 +161,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "busfactory-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-devq-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "ignore",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-graph"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64",
  "indexmap",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-provider"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "bytes",
@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-supervisor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "busfactory-trace",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tap"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "busfactory-supervisor",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-trace"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "busfactory-core",
  "fs4",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "busfactory-tui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "busfactory-core",

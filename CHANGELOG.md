@@ -5,6 +5,10 @@ uses as the release notes, so every release needs its entry before it is merged 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-24
+
+The devq pool gets better at using the machines it has: a node that only looks busy takes jobs again, a job can run on either architecture, and the pool says where its time, disk and memory go. Update the coordinator first, then every client, and only then use `--platform any` or `platform = "any"` (docs/devq/DEPLOY.md).
+
 ### Added (devq)
 
 * The slow reconcile pass warning says where the time went (#734): the tick lock, `health` and the snapshot are timed on their own, the slowest Docker call is named, and the host's io pressure is read. `queue --json` carries the same numbers under `slow_pass`.
