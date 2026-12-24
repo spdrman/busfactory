@@ -5,6 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -134,6 +135,7 @@ pub async fn attempt() -> Result<u8, String> {
             let cpu_before = cpu_usec();
             let stall_before = memory_stall_usec();
             let refaults_before = refault_pages();
+            let anon_peak = AtomicU64::new(0);
             let command_began = Instant::now();
             match spawn(&manifest, &dir, &source, &target) {
                 Err(message) => {
@@ -230,6 +232,7 @@ pub async fn attempt() -> Result<u8, String> {
                             manifest.max_memory_stall_seconds,
                             stall_before.unwrap_or(0),
                             refaults_before.unwrap_or(0),
+                            &anon_peak,
                             warnings,
                         ) => {
                             starved_message = Some(message);
@@ -301,6 +304,7 @@ pub async fn attempt() -> Result<u8, String> {
                 .map(|(after, before)| after.saturating_sub(before) * PAGE_BYTES);
             report.oom_killed = oom_kills() > oom_before;
             report.peak_memory_bytes = peak_memory();
+            report.peak_anon_bytes = anon_bytes().map(|last| last.max(anon_peak.load(Ordering::Relaxed)));
             report.cpu_usec = cpu_usec()
                 .zip(cpu_before)
                 .map(|(after, before)| after.saturating_sub(before));
@@ -870,10 +874,33 @@ fn refault_pages() -> Option<u64> {
         .ok()
 }
 
+fn anon_bytes() -> Option<u64> {
+    let path =
+        std::env::var_os("DEVQ_MEMORY_STAT").unwrap_or_else(|| "/sys/fs/cgroup/memory.stat".into());
+    let text = std::fs::read_to_string(path).ok()?;
+    let field = |name: &str| {
+        text.lines().find_map(|line| {
+            line.strip_prefix(name)?
+                .strip_prefix(' ')?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+    };
+    let kernel = field("kernel").unwrap_or_else(|| {
+        ["kernel_stack", "pagetables", "slab_unreclaimable"]
+            .into_iter()
+            .filter_map(field)
+            .sum()
+    });
+    Some(field("anon")? + kernel + field("shmem").unwrap_or(0))
+}
+
 async fn starvation(
     limit_seconds: Option<u64>,
     stall_base: u64,
     refault_base: u64,
+    anon_peak: &AtomicU64,
     warnings: mpsc::Sender<(LogStream, String)>,
 ) -> String {
     let poll = Duration::from_millis(
@@ -889,6 +916,9 @@ async fn starvation(
     let mut sustained = Duration::ZERO;
     loop {
         tokio::time::sleep(poll).await;
+        if let Some(anon) = anon_bytes() {
+            anon_peak.fetch_max(anon, Ordering::Relaxed);
+        }
         let (Some(stall), refaults) =
             (memory_stall_usec(), refault_pages().unwrap_or(refault_base))
         else {
