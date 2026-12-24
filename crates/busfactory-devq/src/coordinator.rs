@@ -1901,7 +1901,11 @@ impl Coordinator {
         let heavy_used = self.heavy_in_use(&placed, &workers);
         let unreported_max_jobs = self.config().pool.unreported_max_jobs;
         let loads = lock(&self.loads);
-        let hardware = lock(&self.hardware).clone();
+        let hardware = {
+            let mut known = lock(&self.hardware);
+            known.retain(|node, _| workers.iter().any(|w| &w.id == node || &w.hostname == node));
+            known.clone()
+        };
         for worker in &mut workers {
             let fresh = loads
                 .get(&worker.id)
@@ -1926,7 +1930,10 @@ impl Coordinator {
                 .or_else(|| config.nodes.get(&worker.id));
             worker.labels = declared.map(|n| n.labels.clone()).unwrap_or_default();
             worker.exclusive = declared.map(|n| n.exclusive.clone()).unwrap_or_default();
-            worker.hardware = hardware.get(&worker.id).cloned();
+            worker.hardware = hardware
+                .get(&worker.id)
+                .or_else(|| hardware.get(&worker.hostname))
+                .cloned();
             let engines = &config.pool.node_engines;
             worker.declared = Some(DeclaredNode {
                 disk: declared.and_then(|n| n.disk.clone()),

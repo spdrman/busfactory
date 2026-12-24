@@ -252,7 +252,7 @@ fn runtime_summary(w: &WorkerInfo) -> String {
     }
     let os = engine
         .and_then(|e| e.os.as_deref())
-        .map_or_else(|| "OS unknown".to_owned(), capital);
+        .map_or_else(|| "OS unknown".to_owned(), |os| capital(&clean(os, 20)));
     format!(
         "Docker {}, {os} {}, swarm {}",
         known(engine.and_then(|e| e.version.as_deref())),
