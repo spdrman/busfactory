@@ -36,7 +36,7 @@ use busfactory_devq_core::{
     JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
     WorkerInfo,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::{watch, Notify};
 
 use sha2::Digest;
@@ -44,6 +44,7 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::removal;
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -115,7 +116,7 @@ pub struct Coordinator {
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
-    removal_failures: AtomicU64,
+    unremoved: Mutex<HashMap<String, u64>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -439,7 +440,7 @@ impl Coordinator {
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
             last_trim_ms: Mutex::default(),
-            removal_failures: AtomicU64::new(0),
+            unremoved: Mutex::new(HashMap::new()),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
@@ -1872,7 +1873,10 @@ impl Coordinator {
             PoolStatus::default()
         });
         status.observed_at_ms = now;
-        status.stuck_removals = self.removal_failures.load(Ordering::Relaxed);
+        status.stuck_removals = lock(&self.unremoved)
+            .values()
+            .filter(|since| removal::is_stuck(**since, now))
+            .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         status.workers = reply.workers.iter().map(pool::worker_use).collect();
         status
@@ -2267,10 +2271,16 @@ impl Coordinator {
             {
                 Ok(()) if stops.len() > decided => {}
                 Ok(()) => self.settled(&key),
-                Err(e) if self.news(&key, &e.message) => {
-                    tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                Err(e) => {
+                    let pending = self.removal_pending(&name);
+                    if self.news(&key, &format!("{pending} {}", e.message)) {
+                        if pending {
+                            tracing::debug!(job = %record.job.id, error = %e, "the job's service is still being removed");
+                        } else {
+                            tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                        }
+                    }
                 }
-                Err(_) => {}
             }
         }
         if let Err(e) = self.carry_out(stops).await {
@@ -2361,7 +2371,6 @@ impl Coordinator {
             match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
-                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
                     if self.news(&name, &e.message) {
                         tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
                     }
@@ -2617,8 +2626,13 @@ impl Coordinator {
                     lock(&self.observed).reasons.push((attempt, e.message.clone()));
                 }
             }
-            if self.news(&key, &e.message) {
-                tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+            let pending = self.removal_pending(&stop.name);
+            if self.news(&key, &format!("{pending} {}", e.message)) {
+                if pending {
+                    tracing::debug!(job = %stop.job.id, error = %e, "the job's service is still being removed");
+                } else {
+                    tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                }
             }
         }
         Ok(())
@@ -2753,9 +2767,11 @@ impl Coordinator {
         match self.backend.remove(name).await {
             Ok(()) => {
                 lock(&self.holding).remove(name);
+                lock(&self.unremoved).remove(name);
                 Ok(())
             }
             Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
                     .get(name)
@@ -2770,8 +2786,45 @@ impl Coordinator {
                 );
                 Err(e)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e.kind == BackendErrorKind::NotOwned {
+                    lock(&self.unremoved).remove(name);
+                } else {
+                    lock(&self.unremoved).entry(name.to_string()).or_insert(now);
+                }
+                Err(e)
+            }
         }
+    }
+
+    fn removal_stuck(&self, name: &str) -> bool {
+        let now = self.clock.now_ms();
+        lock(&self.unremoved)
+            .get(name)
+            .is_some_and(|since| removal::is_stuck(*since, now))
+    }
+
+    fn removal_pending(&self, name: &str) -> bool {
+        let failing = lock(&self.unremoved).contains_key(name);
+        failing && !self.removal_stuck(name)
+    }
+
+    fn stamp_leftover(
+        &self,
+        job: JobId,
+        attempt: &str,
+        name: &str,
+        worker: &str,
+    ) -> Result<(), DevqError> {
+        let worker = lock(&self.seen_workers)
+            .iter()
+            .find(|w| w.id == worker)
+            .map_or_else(|| worker.to_string(), |w| w.hostname.clone());
+        let reason = format!("{} {worker} for a leftover container of {name}", removal::STAMP);
+        if store::note_leftover(&lock(&self.db), attempt, &reason)? {
+            self.touch(job);
+        }
+        Ok(())
     }
 
     fn settle_cancel(
@@ -3195,15 +3248,9 @@ impl Coordinator {
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
         if let Err(e) = self.remove(name).await {
             if let Some(worker) = &worker {
-                let worker = lock(&self.seen_workers)
-                    .iter()
-                    .find(|w| &w.id == worker)
-                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
-                let reason = format!(
-                    "the container did not stop; check worker {worker} for a leftover container of {name}"
-                );
-                store::note_leftover(&lock(&self.db), &id, &reason)?;
-                self.touch(job.id);
+                if self.removal_stuck(name) {
+                    self.stamp_leftover(job.id, &id, name, worker)?;
+                }
             }
             return Err(backend_error(e));
         }
@@ -3224,6 +3271,18 @@ impl Coordinator {
     /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
     async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DevqError> {
+        let unlisted: Vec<String> = lock(&self.unremoved)
+            .keys()
+            .filter(|name| !owned.iter().any(|seen| seen.name == **name))
+            .cloned()
+            .collect();
+        for name in unlisted {
+            let behind = self.attempt_behind(&name)?;
+            if behind.as_ref().is_none_or(|(_, state, _)| state.is_terminal()) {
+                self.tidy(&name, behind.map(|(job, _, attempt)| (job, attempt)))
+                    .await?;
+            }
+        }
         for seen in owned {
             let (Some(job), Some(attempt)) =
                 (seen.labels.get(LABEL_JOB), seen.labels.get(LABEL_ATTEMPT))
@@ -3241,13 +3300,59 @@ impl Coordinator {
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                match self.remove(&seen.name).await {
-                    Ok(()) => self.settled(&seen.name),
-                    Err(e) => {
-                        self.removal_failures.fetch_add(1, Ordering::Relaxed);
-                        if self.news(&seen.name, &e.message) {
-                            tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
-                        }
+                self.tidy(&seen.name, Some((job, attempt.clone()))).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_behind(&self, service: &str) -> Result<Option<(JobId, JobState, String)>, DevqError> {
+        let prefix = format!("devq-{}-", self.config().pool.name);
+        let Some((job, number)) = service
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.rsplit_once("-a"))
+            .and_then(|(job, number)| Some((job.parse::<JobId>().ok()?, number.parse::<u32>().ok()?)))
+        else {
+            return Ok(None);
+        };
+        let found: Option<(String, String)> = self
+            .readers
+            .get()?
+            .query_row(
+                "SELECT state, id FROM attempts WHERE job_id = ?1 AND number = ?2",
+                params![job.to_string(), number],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some((state, attempt)) = found else {
+            return Ok(None);
+        };
+        Ok(Some((job, state.parse()?, attempt)))
+    }
+
+    async fn tidy(&self, name: &str, attempt: Option<(JobId, String)>) -> Result<(), DevqError> {
+        match self.remove(name).await {
+            Ok(()) => {
+                self.settled(name);
+                if let Some((job, attempt)) = attempt {
+                    if store::clear_leftover(&lock(&self.db), &attempt)? {
+                        self.touch(job);
+                    }
+                }
+            }
+            Err(e) => {
+                let pending = self.removal_pending(name);
+                if let Some((job, attempt)) = attempt.filter(|_| self.removal_stuck(name)) {
+                    if let Some(worker) = attempt.parse().ok().and_then(|id| self.worker_of(id)) {
+                        self.stamp_leftover(job, &attempt, name, &worker)?;
+                    }
+                }
+                if self.news(name, &format!("{pending} {}", e.message)) {
+                    if pending {
+                        tracing::debug!(service = %name, error = %e, "a finished service is still being removed");
+                    } else {
+                        tracing::warn!(service = %name, error = %e, "could not remove a finished service");
                     }
                 }
             }

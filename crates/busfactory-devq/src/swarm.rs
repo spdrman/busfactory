@@ -65,7 +65,7 @@ pub struct SwarmBackend {
     engines: HashMap<String, String>,
 }
 
-const STOP_GRACE: Duration = Duration::from_secs(120);
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(120);
 
 struct Stopping {
     since: tokio::time::Instant,

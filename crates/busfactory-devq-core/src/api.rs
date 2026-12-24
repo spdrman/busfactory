@@ -418,7 +418,7 @@ impl PoolStatus {
                 "cancelled before start (24h) {}",
                 self.cancelled_before_start_day
             ),
-            format!("stuck removals {}", self.stuck_removals),
+            format!("stuck removals now {}", self.stuck_removals),
             format!(
                 "last pass {}",
                 self.pass_duration_ms
@@ -476,7 +476,7 @@ impl PoolStatus {
             "devq_cancelled_before_start_day {}",
             self.cancelled_before_start_day
         ));
-        out.push(format!("devq_stuck_removals_total {}", self.stuck_removals));
+        out.push(format!("devq_stuck_removals {}", self.stuck_removals));
         if let Some(ms) = self.pass_duration_ms {
             out.push(format!("devq_pass_duration_seconds {}", ms as f64 / 1000.0));
         }
