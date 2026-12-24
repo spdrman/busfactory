@@ -53,6 +53,7 @@ mod budget;
 mod cache;
 mod cleaning;
 mod gc;
+mod headroom;
 mod pool;
 mod pool_watch;
 mod runner;
@@ -101,6 +102,8 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    mem_available: Mutex<HashMap<String, (u64, u64)>>,
+    backoff: Mutex<busfactory_devq_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
@@ -430,6 +433,8 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            mem_available: Mutex::default(),
+            backoff: Mutex::default(),
             hardware: Mutex::default(),
             readers,
             janitor: Mutex::default(),

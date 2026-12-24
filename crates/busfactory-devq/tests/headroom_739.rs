@@ -1,0 +1,341 @@
+#[path = "common/runner_rig.rs"]
+mod rig;
+
+use busfactory_devq_core::config::DeriveReserve;
+use busfactory_devq_core::report::Termination;
+use busfactory_devq_core::worker::{LoadReport, NodeLoad};
+use busfactory_devq_core::{JobId, JobRequest, JobState};
+use rig::{operator, request, rig_with, Rig, GIB};
+
+const MIB: u64 = 1 << 20;
+const HOUR_MS: u64 = 3_600_000;
+const DAY_MS: u64 = 24 * HOUR_MS;
+
+fn big(key: &str, command: &str, reserve_gib: Option<u64>) -> JobRequest {
+    let mut wanted = request(key, &[]);
+    wanted.argv = vec!["cargo".into(), command.into()];
+    wanted.resources.nano_cpus = 2_000_000_000;
+    wanted.resources.memory_bytes = 8 * GIB;
+    wanted.reserve_memory_bytes = reserve_gib.map(|g| g * GIB);
+    wanted
+}
+
+async fn pool() -> Rig {
+    rig_with(|config, _| config.pool.max_memory_overcommit = 8.0).await
+}
+
+fn submit(rig: &Rig, wanted: &JobRequest) -> JobId {
+    rig.coordinator.submit(&operator(), wanted).unwrap().job_id
+}
+
+fn reason(rig: &Rig, job: JobId) -> String {
+    rig.status(job).reason.unwrap_or_default()
+}
+
+async fn killed(rig: &Rig, key: &str, command: &str) {
+    let a = rig.start(big(key, command, Some(1))).await;
+    let mut report = a.exited(rig, 137);
+    report.oom_killed = true;
+    report.peak_memory_bytes = Some(8 * GIB);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+}
+
+fn backoffs(rig: &Rig) -> Vec<busfactory_devq::audit::Entry> {
+    rig.coordinator
+        .audit_since(0)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "reserve_backoff")
+        .collect()
+}
+
+#[tokio::test]
+async fn issue_739_a_node_without_headroom_holds_the_overcommitted_job() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 4 * GIB);
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    assert!(reason(&rig, job).contains("headroom"), "{}", reason(&rig, job));
+}
+
+#[tokio::test]
+async fn issue_739_the_held_job_goes_out_once_the_node_has_headroom() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 4 * GIB);
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    rig.coordinator.report_memory_available("w1", 8 * GIB);
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_the_gaps_of_overcommitted_jobs_already_there_count_against_the_headroom() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 10 * GIB);
+    let first = submit(&rig, &big("a", "test", Some(1)));
+    let second = submit(&rig, &big("b", "test", Some(1)));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(first), JobState::Running);
+    assert_eq!(rig.state(second), JobState::Queued);
+    assert!(reason(&rig, second).contains("headroom"), "{}", reason(&rig, second));
+    let a = rig.attempt(first);
+    rig.finish(&a, 0).await;
+    rig.coordinator.report_memory_available("w1", 10 * GIB);
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(second), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_a_node_that_sends_no_memory_reading_holds_the_overcommitted_job_and_says_so() {
+    let rig = pool().await;
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Queued);
+    assert!(reason(&rig, job).contains("memory reading"), "{}", reason(&rig, job));
+}
+
+#[tokio::test]
+async fn issue_739_a_job_that_reserves_its_whole_limit_needs_no_headroom() {
+    let rig = pool().await;
+    let job = submit(&rig, &big("a", "test", None));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_the_probe_report_carries_the_available_memory_to_the_coordinator() {
+    let rig = pool().await;
+    let report = LoadReport {
+        load: NodeLoad::default(),
+        mem_available_bytes: Some(10 * GIB),
+        gpu: None,
+        hardware: None,
+    };
+    rig.client().send_report("w1", &report).await.unwrap();
+    let job = submit(&rig, &big("a", "test", Some(1)));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(job), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_an_oom_kill_of_an_overcommitted_job_backs_off_and_is_audited() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let entries = backoffs(&rig);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].detail.to_string().contains("oom"), "{:?}", entries[0]);
+}
+
+#[tokio::test]
+async fn issue_739_the_class_goes_back_to_its_full_limit_for_a_day() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let held = submit(&rig, &big("b", "test", Some(1)));
+    assert_eq!(rig.status(held).request.reserve_memory_bytes, None);
+    rig.clock.advance(DAY_MS - 1_000);
+    let still = submit(&rig, &big("c", "test", Some(1)));
+    assert_eq!(rig.status(still).request.reserve_memory_bytes, None);
+    rig.clock.advance(2_000);
+    let after = submit(&rig, &big("d", "test", Some(1)));
+    assert_eq!(rig.status(after).request.reserve_memory_bytes, Some(GIB));
+}
+
+#[tokio::test]
+async fn issue_739_another_class_keeps_its_reserve() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let other = submit(&rig, &big("b", "clippy", Some(1)));
+    assert_eq!(rig.status(other).request.reserve_memory_bytes, Some(GIB));
+}
+
+#[tokio::test]
+async fn issue_739_the_node_takes_no_overcommit_for_an_hour() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    let other = submit(&rig, &big("b", "clippy", Some(1)));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(other), JobState::Queued);
+    assert!(reason(&rig, other).contains("no overcommit"), "{}", reason(&rig, other));
+    rig.clock.advance(HOUR_MS + 1_000);
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(other), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_a_job_that_reserves_its_whole_limit_still_runs_on_a_node_that_is_backing_off() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let whole = submit(&rig, &big("b", "clippy", None));
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(whole), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_a_queued_job_of_the_class_loses_its_reserve_when_the_class_backs_off() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 8 * GIB);
+    let a = rig.start(big("a", "test", Some(1))).await;
+    let waiting = submit(&rig, &big("b", "test", Some(1)));
+    rig.tick().await;
+    assert_eq!(rig.state(waiting), JobState::Queued);
+    let mut report = a.exited(&rig, 137);
+    report.oom_killed = true;
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.status(waiting).request.reserve_memory_bytes, None);
+    assert_eq!(rig.state(waiting), JobState::Running);
+}
+
+#[tokio::test]
+async fn issue_739_a_stall_past_the_starved_percent_backs_off_too() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    let a = rig.start(big("a", "test", Some(1))).await;
+    let mut report = a.exited(&rig, 1);
+    report.memory_stall_percent = Some(60);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 1).await;
+    let entries = backoffs(&rig);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].detail.to_string().contains("stall"), "{:?}", entries[0]);
+}
+
+#[tokio::test]
+async fn issue_739_a_starved_termination_backs_off_too() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    let a = rig.start(big("a", "test", Some(1))).await;
+    let mut report = a.exited(&rig, 137);
+    report.termination = Termination::MemoryStarved;
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+    assert_eq!(backoffs(&rig).len(), 1);
+}
+
+#[tokio::test]
+async fn issue_739_a_calm_run_a_small_stall_or_a_plain_failure_back_off_nothing() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    let a = rig.start(big("a", "test", Some(1))).await;
+    let mut report = a.exited(&rig, 1);
+    report.memory_stall_percent = Some(10);
+    rig.report(&a, &report).await;
+    rig.finish(&a, 1).await;
+    let b = rig.start(big("b", "test", Some(1))).await;
+    rig.report(&b, &b.exited(&rig, 0)).await;
+    rig.finish(&b, 0).await;
+    assert!(backoffs(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn issue_739_an_oom_kill_of_a_job_with_no_overcommit_backs_off_nothing() {
+    let rig = pool().await;
+    let a = rig.start(big("a", "test", None)).await;
+    let mut report = a.exited(&rig, 137);
+    report.oom_killed = true;
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+    assert!(backoffs(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn issue_739_repeating_a_submit_after_the_class_backed_off_is_not_a_conflict() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let wanted = big("again", "test", Some(1));
+    let first = rig.coordinator.submit(&operator(), &wanted).unwrap();
+    let second = rig.coordinator.submit(&operator(), &wanted).unwrap();
+    assert!(second.deduplicated);
+    assert_eq!(second.job_id, first.job_id);
+}
+
+async fn sampled(rig: &Rig, runs: u32) {
+    for i in 0..runs {
+        let mut wanted = request(&format!("s{i}"), &[]);
+        wanted.profile = Some("p".into());
+        let a = rig.start(wanted).await;
+        let mut report = a.exited(rig, 0);
+        report.peak_memory_bytes = Some(400 * MIB);
+        rig.report(&a, &report).await;
+        rig.finish(&a, 0).await;
+    }
+}
+
+async fn next_reserve(rig: &Rig) -> Option<u64> {
+    let mut wanted = request("next", &[]);
+    wanted.profile = Some("p".into());
+    let job = rig.coordinator.submit(&operator(), &wanted).unwrap().job_id;
+    rig.status(job).request.reserve_memory_bytes
+}
+
+#[tokio::test]
+async fn issue_739_the_default_suggest_changes_no_reservation() {
+    let rig = rig_with(|config, _| config.pool.max_memory_overcommit = 4.0).await;
+    sampled(&rig, 10).await;
+    assert_eq!(rig.coordinator.config().pool.derive_reserve, DeriveReserve::Suggest);
+    assert_eq!(next_reserve(&rig).await, None);
+}
+
+#[tokio::test]
+async fn issue_739_apply_with_an_overcommit_above_one_derives_the_reserve() {
+    let rig = rig_with(|config, _| {
+        config.pool.max_memory_overcommit = 4.0;
+        config.pool.derive_reserve = DeriveReserve::Apply;
+    })
+    .await;
+    sampled(&rig, 10).await;
+    assert_eq!(next_reserve(&rig).await, Some(500 * MIB));
+}
+
+#[tokio::test]
+async fn issue_739_apply_without_an_overcommit_changes_nothing() {
+    let rig = rig_with(|config, _| config.pool.derive_reserve = DeriveReserve::Apply).await;
+    sampled(&rig, 10).await;
+    assert_eq!(next_reserve(&rig).await, None);
+}
+
+#[tokio::test]
+async fn issue_739_a_derived_reserve_is_not_applied_to_a_class_that_is_backing_off() {
+    let rig = rig_with(|config, _| {
+        config.pool.max_memory_overcommit = 8.0;
+        config.pool.derive_reserve = DeriveReserve::Apply;
+    })
+    .await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    sampled(&rig, 10).await;
+    let mut wanted = request("big", &[]);
+    wanted.profile = Some("p".into());
+    wanted.resources.memory_bytes = 8 * GIB;
+    wanted.reserve_memory_bytes = Some(GIB);
+    let a = rig.start(wanted).await;
+    let mut report = a.exited(&rig, 137);
+    report.oom_killed = true;
+    rig.report(&a, &report).await;
+    rig.finish(&a, 137).await;
+    assert_eq!(backoffs(&rig).len(), 1);
+    assert_eq!(next_reserve(&rig).await, None);
+}
