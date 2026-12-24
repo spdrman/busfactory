@@ -94,3 +94,25 @@ async fn issue_723_without_the_setting_a_silent_node_is_unlimited_as_before() {
     assert_eq!(rig.state(first), JobState::Running);
     assert_eq!(rig.state(second), JobState::Running);
 }
+
+#[tokio::test]
+async fn issue_723_a_node_whose_report_goes_stale_is_capped_until_it_reports_again() {
+    let rig = capped_at_one().await;
+    rig.coordinator.report_load("w1", CALM);
+    let first = submit(&rig, "first-723");
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(first), JobState::Running);
+    rig.clock.advance(61_000);
+    let second = submit(&rig, "second-723");
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(first), JobState::Running);
+    assert_eq!(rig.state(second), JobState::Queued);
+    let reason = rig.status(second).reason.unwrap_or_default();
+    assert!(reason.contains("no load report"), "{reason}");
+    rig.coordinator.report_load("w1", CALM);
+    rig.tick().await;
+    rig.tick().await;
+    assert_eq!(rig.state(second), JobState::Running);
+}
