@@ -1,8 +1,9 @@
 use std::cell::{Cell, RefCell};
 
 use busfactory_core::KeyCode;
+use busfactory_devq_core::api::PoolLimits;
 use busfactory_devq_core::resources::format_cpu;
-use busfactory_devq_core::worker::{GpuCard, Hardware, StorageDevice, StorageKind};
+use busfactory_devq_core::worker::{EngineInfo, GpuCard, Hardware, StorageDevice, StorageKind};
 use busfactory_devq_core::{Availability, JobStatus, WorkerInfo};
 use busfactory_trace::view::clean;
 use ratatui::buffer::Buffer;
@@ -24,6 +25,8 @@ enum Part {
     Gpu(usize),
     Storage,
     Disk(usize),
+    Network,
+    Runtime,
 }
 
 struct Row {
@@ -47,6 +50,7 @@ pub(crate) struct Seen<'a> {
     pub(crate) worker: Option<&'a WorkerInfo>,
     pub(crate) running: Vec<&'a JobStatus>,
     pub(crate) now_ms: u64,
+    pub(crate) limits: Option<PoolLimits>,
 }
 
 impl WorkerView {
@@ -159,9 +163,13 @@ fn cpu_summary(w: &WorkerInfo, hw: Option<&Hardware>) -> String {
     format!("{model}, {count}, {}", w.platform.arch.as_str())
 }
 
-fn memory_kind(hw: Option<&Hardware>) -> String {
+fn on_host(w: &WorkerInfo) -> String {
+    format!("virtual, on {}", clean(w.display_name(), 40))
+}
+
+fn memory_kind(w: &WorkerInfo, hw: Option<&Hardware>) -> String {
     if hw.is_some_and(|h| h.virtualized) {
-        return "virtual".to_owned();
+        return on_host(w);
     }
     let memory = hw.and_then(|h| h.memory.as_ref());
     match (
@@ -171,6 +179,22 @@ fn memory_kind(hw: Option<&Hardware>) -> String {
         (Some(kind), Some(speed)) => format!("{}-{speed}", clean(kind, 20)),
         (Some(kind), None) => clean(kind, 20),
         (None, _) => "type unknown".to_owned(),
+    }
+}
+
+fn memory_slots(hw: Option<&Hardware>) -> Option<String> {
+    let memory = hw.and_then(|h| h.memory.as_ref())?;
+    Some(format!(
+        "{} of {} slots used",
+        memory.slots_used?, memory.slots?
+    ))
+}
+
+fn memory_summary(w: &WorkerInfo, hw: Option<&Hardware>) -> String {
+    let base = format!("{} {}", human(memory_bytes(w, hw)), memory_kind(w, hw));
+    match memory_slots(hw) {
+        Some(slots) if !hw.is_some_and(|h| h.virtualized) => format!("{base}, {slots}"),
+        _ => base,
     }
 }
 
@@ -191,9 +215,9 @@ fn card_summary(card: &GpuCard) -> String {
     )
 }
 
-fn storage_kind(device: &StorageDevice, hw: &Hardware) -> String {
+fn storage_kind(device: &StorageDevice, w: &WorkerInfo, hw: &Hardware) -> String {
     if hw.virtualized {
-        return "virtual".to_owned();
+        return on_host(w);
     }
     match device.kind {
         Some(StorageKind::Nvme) => "NVMe".to_owned(),
@@ -203,13 +227,39 @@ fn storage_kind(device: &StorageDevice, hw: &Hardware) -> String {
     }
 }
 
-fn disk_summary(device: &StorageDevice, hw: &Hardware) -> String {
+fn disk_summary(device: &StorageDevice, w: &WorkerInfo, hw: &Hardware) -> String {
     format!(
         "{}, {}",
-        storage_kind(device, hw),
+        storage_kind(device, w, hw),
         device
             .bytes
             .map_or_else(|| "size unknown".to_owned(), human)
+    )
+}
+
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+fn runtime_summary(w: &WorkerInfo) -> String {
+    let engine = w.engine.as_ref();
+    let kernel = w.hardware.as_ref().and_then(|h| h.kernel.as_deref());
+    if engine.is_none() && kernel.is_none() {
+        return "unknown".to_owned();
+    }
+    let os = engine
+        .and_then(|e| e.os.as_deref())
+        .map_or_else(|| "OS unknown".to_owned(), capital);
+    format!(
+        "Docker {}, {os} {}, swarm {}",
+        known(engine.and_then(|e| e.version.as_deref())),
+        kernel.map_or_else(|| "kernel unknown".to_owned(), |k| clean(k, 60)),
+        engine
+            .and_then(|e| e.role.as_deref())
+            .map_or_else(|| "role unknown".to_owned(), |r| clean(r, 20))
     )
 }
 
@@ -230,12 +280,7 @@ fn tree(w: &WorkerInfo, folded: &[Part]) -> Vec<Row> {
     };
     let top = [
         (Part::Cpu, "CPU", cpu_summary(w, hw), false),
-        (
-            Part::Memory,
-            "Memory",
-            format!("{} {}", human(memory_bytes(w, hw)), memory_kind(hw)),
-            false,
-        ),
+        (Part::Memory, "Memory", memory_summary(w, hw), false),
         (Part::Gpus, "GPU", gpu_summary, cards.len() > 1),
         (
             Part::Storage,
@@ -243,6 +288,13 @@ fn tree(w: &WorkerInfo, folded: &[Part]) -> Vec<Row> {
             storage_summary,
             !devices.is_empty(),
         ),
+        (
+            Part::Network,
+            "Network",
+            known(w.engine.as_ref().and_then(|e| e.addr.as_deref())),
+            false,
+        ),
+        (Part::Runtime, "Runtime", runtime_summary(w), false),
     ];
     let mut rows = vec![Row {
         part: Part::Root,
@@ -275,7 +327,7 @@ fn tree(w: &WorkerInfo, folded: &[Part]) -> Vec<Row> {
                 devices
                     .iter()
                     .enumerate()
-                    .map(|(n, d)| (Part::Disk(n), clean(&d.name, 20), disk_summary(d, hw)))
+                    .map(|(n, d)| (Part::Disk(n), clean(&d.name, 20), disk_summary(d, w, hw)))
                     .collect()
             }),
             _ => Vec::new(),
@@ -322,7 +374,6 @@ fn root_detail(w: &WorkerInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, Str
         Availability::Unknown => "unknown",
     };
     let identity = vec![
-        pair("name", clean(w.display_name(), 80)),
         pair("hostname", clean(&w.hostname, 80)),
         pair("node id", clean(&w.id, 80)),
         pair("devq.host", not_set(w.host.as_deref())),
@@ -376,12 +427,60 @@ fn root_detail(w: &WorkerInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, Str
             human(g.memory_bytes)
         )
     });
+    let declared = w.declared.as_ref();
+    let from_config = |value: Option<Option<String>>| match value {
+        None => "unknown".to_owned(),
+        Some(v) => not_set(v),
+    };
     let config = vec![
         pair("labels", listed(&w.labels)),
         pair("exclusive", listed(&w.exclusive)),
         pair("gpus", gpus),
         pair("disk", not_set(disk)),
+        pair("disk budget", from_config(declared.map(|d| d.disk.clone()))),
+        pair(
+            "disk slots",
+            from_config(declared.map(|d| d.disk_slots.map(|n| n.to_string()))),
+        ),
+        pair(
+            "disk group",
+            from_config(declared.map(|d| d.disk_group.clone())),
+        ),
+        pair(
+            "work volume",
+            from_config(declared.map(|d| d.work_volume.clone())),
+        ),
+        pair(
+            "engine tunnel",
+            declared.map_or_else(
+                || "unknown".to_owned(),
+                |d| if d.engine_tunnel { "yes" } else { "no" }.to_owned(),
+            ),
+        ),
         pair("guard", not_set(guard)),
+    ];
+    let percent = |pick: fn(&PoolLimits) -> u32| {
+        seen.limits.map_or_else(
+            || "unknown".to_owned(),
+            |l| format!("above {}% holds jobs back", pick(&l)),
+        )
+    };
+    let limits = vec![
+        pair("cpu pressure", percent(|l| l.max_cpu_pressure)),
+        pair("io pressure", percent(|l| l.max_io_pressure)),
+        pair("mem pressure", percent(|l| l.max_memory_pressure)),
+        pair(
+            "unreported",
+            seen.limits.map_or_else(
+                || "unknown".to_owned(),
+                |l| {
+                    l.unreported_max_jobs.map_or_else(
+                        || "no cap without a load report".to_owned(),
+                        |n| format!("{n} jobs at most without a load report"),
+                    )
+                },
+            ),
+        ),
     ];
     let (cpu, memory) = match w.reserved {
         Some(r) => (
@@ -443,13 +542,16 @@ fn root_detail(w: &WorkerInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, Str
     vec![
         ("Identity".to_owned(), identity),
         ("Eligibility".to_owned(), eligibility),
-        ("Config".to_owned(), config),
         ("Capacity and load".to_owned(), capacity),
+        ("Config".to_owned(), config),
+        ("Pool limits".to_owned(), limits),
     ]
 }
 
 fn part_detail(part: Part, w: &WorkerInfo) -> Vec<(String, Vec<(String, String)>)> {
     let hw = w.hardware.as_ref();
+    let engine = w.engine.as_ref();
+    let said = |pick: fn(&EngineInfo) -> Option<&String>| known(engine.and_then(pick));
     let pair = |k: &str, v: String| (k.to_owned(), v);
     let reserved = |part: Option<u64>, whole: u64, show: &dyn Fn(u64) -> String| {
         part.map_or_else(
@@ -485,7 +587,8 @@ fn part_detail(part: Part, w: &WorkerInfo) -> Vec<(String, Vec<(String, String)>
                 "Memory detail".to_owned(),
                 vec![
                     pair("size", human(memory_bytes(w, hw))),
-                    pair("type", memory_kind(hw)),
+                    pair("type", memory_kind(w, hw)),
+                    pair("slots", known(memory_slots(hw))),
                     pair(
                         "speed",
                         known(memory.and_then(|m| m.mt_s).map(|s| format!("{s} MT/s"))),
@@ -533,7 +636,7 @@ fn part_detail(part: Part, w: &WorkerInfo) -> Vec<(String, Vec<(String, String)>
                     if matches!(part, Part::Disk(i) if i != n) {
                         continue;
                     }
-                    rows.push(pair(&clean(&device.name, 20), disk_summary(device, hw)));
+                    rows.push(pair(&clean(&device.name, 20), disk_summary(device, w, hw)));
                 }
             }
             if rows.is_empty() {
@@ -549,6 +652,56 @@ fn part_detail(part: Part, w: &WorkerInfo) -> Vec<(String, Vec<(String, String)>
             rows.push(pair("devq may use", not_set(budget)));
             vec![("Storage detail".to_owned(), rows)]
         }
+        Part::Network => vec![(
+            "Network detail".to_owned(),
+            vec![
+                pair("address", said(|e| e.addr.as_ref())),
+                pair(
+                    "engine tunnel",
+                    w.declared.as_ref().map_or_else(
+                        || "unknown".to_owned(),
+                        |d| if d.engine_tunnel { "yes" } else { "no" }.to_owned(),
+                    ),
+                ),
+                pair(
+                    "interfaces",
+                    "unknown, the guard only sees its own container network".to_owned(),
+                ),
+            ],
+        )],
+        Part::Runtime => vec![(
+            "Runtime detail".to_owned(),
+            vec![
+                pair("docker", said(|e| e.version.as_ref())),
+                pair("os", said(|e| e.os.as_ref())),
+                pair("kernel", known(hw.and_then(|h| h.kernel.as_deref()))),
+                pair(
+                    "arch",
+                    known(
+                        engine
+                            .and_then(|e| e.arch.as_deref())
+                            .or_else(|| hw.and_then(|h| h.arch.as_deref())),
+                    ),
+                ),
+                pair(
+                    "virtual",
+                    if hw.is_some_and(|h| h.virtualized) {
+                        on_host(w)
+                    } else if hw.is_some() {
+                        "no".to_owned()
+                    } else {
+                        "unknown".to_owned()
+                    },
+                ),
+                pair("swarm role", said(|e| e.role.as_ref())),
+                pair("swarm state", said(|e| e.state.as_ref())),
+                pair("availability", said(|e| e.availability.as_ref())),
+                pair(
+                    "manager",
+                    engine.map_or_else(|| "unknown".to_owned(), |e| not_set(e.manager.as_deref())),
+                ),
+            ],
+        )],
     }
 }
 
@@ -677,10 +830,7 @@ pub(crate) fn render(
         part_detail(view.at, w)
     };
     let key_w = 13usize;
-    for (n, (heading, pairs)) in sections.iter().enumerate() {
-        if n > 0 {
-            detail.next();
-        }
+    for (heading, pairs) in &sections {
         detail.line(buf, heading, th.focused());
         for (k, v) in pairs {
             let line = detail.next();

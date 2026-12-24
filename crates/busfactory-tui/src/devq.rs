@@ -805,6 +805,7 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<
             worker,
             running,
             now_ms: d.pool_now(),
+            limits: d.pool.as_ref().and_then(|p| p.workers.limits),
         };
         return devq_worker::render(buf, full, view, &seen, th);
     }
