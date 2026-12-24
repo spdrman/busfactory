@@ -203,12 +203,19 @@ fn roster_checks(members: &[crate::roster::Member], expected: &[String]) -> Vec<
         .collect()
 }
 
-fn load_report_checks(workers: &[WorkerInfo], guards: Option<&[String]>) -> Vec<Check> {
+fn load_report_checks(workers: &[WorkerInfo], reported: &[WorkerInfo], guards: Option<&[String]>) -> Vec<Check> {
     let on = workers
         .iter()
         .find(|w| w.hosts_coordinator)
         .map_or_else(|| "on the manager".to_owned(), |w| format!("on {}, the manager,", w.hostname));
-    busfactory_devq_core::pool_watch::silent_nodes(workers)
+    let with_reported_load: Vec<WorkerInfo> = workers
+        .iter()
+        .map(|w| WorkerInfo {
+            load: w.load.or_else(|| reported.iter().find(|r| r.id == w.id).and_then(|r| r.load)),
+            ..w.clone()
+        })
+        .collect();
+    busfactory_devq_core::pool_watch::silent_nodes(&with_reported_load)
         .into_iter()
         .filter_map(|why| workers.iter().find(|w| why.starts_with(&format!("{} ", w.hostname))))
         .map(|w| {
@@ -882,7 +889,7 @@ pub async fn examine(config: &DevqConfig) -> Report {
     checks.extend(cache_node_checks(config));
     checks.extend(cache_engine_checks(config, cache_in_use, &every_worker));
     checks.extend(label_drift_checks(&every_worker, &guard_names));
-    checks.extend(load_report_checks(&every_worker, local.is_ok().then_some(guard_names.as_slice())));
+    checks.extend(load_report_checks(&every_worker, &reported, local.is_ok().then_some(guard_names.as_slice())));
     if !nodes.is_empty() {
         let verdict = if takers.is_empty() {
             Verdict::Fail
@@ -1304,7 +1311,7 @@ mod tests {
 
     #[test]
     fn a_fix_doctor_does_not_run_lists_every_failing_node_s_command_674() {
-        let checks = load_report_checks(&[silent("MARS"), silent("NAS")], None);
+        let checks = load_report_checks(&[silent("MARS"), silent("NAS")], &[], None);
         let said = choose(&checks, "no-load-report").unwrap_err();
         assert!(said.contains("guard update MARS") && said.contains("guard update NAS"), "{said}");
     }
@@ -1379,7 +1386,7 @@ mod tests {
         reporting.load = Some(Default::default());
         let mut ineligible = worker(false, &["no node label devq.enabled=true"]);
         ineligible.hostname = "OLD".into();
-        let checks = load_report_checks(&[silent, reporting, ineligible], None);
+        let checks = load_report_checks(&[silent, reporting, ineligible], &[], None);
         assert_eq!(checks.len(), 1);
         assert_eq!(checks[0].id, "no-load-report");
         assert!(checks[0].verdict == Verdict::Fail);
@@ -1388,10 +1395,25 @@ mod tests {
     }
 
     #[test]
+    fn a_node_read_from_the_manager_passes_when_the_coordinator_has_its_load_report_667() {
+        let mut from_manager = worker(true, &[]);
+        from_manager.id = "p74ta9".into();
+        from_manager.hostname = "MARS".into();
+        let mut from_coordinator = from_manager.clone();
+        from_coordinator.load = Some(Default::default());
+        let mut silent = worker(true, &[]);
+        silent.id = "srgpvq".into();
+        silent.hostname = "docker-desktop".into();
+        let checks = load_report_checks(&[from_manager, silent.clone()], &[from_coordinator, silent], None);
+        assert_eq!(checks.len(), 1, "{:?}", checks.iter().map(|c| &c.detail).collect::<Vec<_>>());
+        assert!(checks[0].fix.contains("guard update docker-desktop"), "{}", checks[0].fix);
+    }
+
+    #[test]
     fn a_pool_whose_guard_is_the_placeholder_still_passes_the_setup_and_connect_gate_667() {
         let mut silent = worker(true, &[]);
         silent.hostname = "MARS".into();
-        let checks = load_report_checks(&[silent], None);
+        let checks = load_report_checks(&[silent], &[], None);
         let report = Report { ok: false, checks, nodes: Vec::new() };
         assert!(gate(&report).is_ok());
         let mut broken = report;
@@ -1775,7 +1797,7 @@ mod tests {
     #[test]
     fn a_silent_node_s_fix_names_its_guard_service_spelling_and_who_runs_it_674() {
         let guards = ["devq-guard-mars".to_owned(), "devq-guard-higara".to_owned()];
-        let checks = load_report_checks(&[silent("MARS"), manager()], Some(&guards));
+        let checks = load_report_checks(&[silent("MARS"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
         assert!(checks[0].fix.contains("busfactory --devq guard update mars"), "{}", checks[0].fix);
         assert!(checks[0].fix.contains("on HIGARA"), "{}", checks[0].fix);
@@ -1786,7 +1808,7 @@ mod tests {
     #[test]
     fn a_silent_node_with_no_guard_service_is_told_to_get_one_not_to_update_it_674() {
         let guards = ["devq-guard-mars".to_owned()];
-        let checks = load_report_checks(&[silent("docker-desktop"), manager()], Some(&guards));
+        let checks = load_report_checks(&[silent("docker-desktop"), manager()], &[], Some(&guards));
         assert_eq!(checks.len(), 1);
         assert!(!checks[0].fix.contains("guard update"), "{}", checks[0].fix);
         assert!(checks[0].fix.contains("devq-guard-docker-desktop"), "{}", checks[0].fix);
@@ -1795,7 +1817,7 @@ mod tests {
 
     #[test]
     fn a_client_that_cannot_see_the_guard_services_still_prints_a_runnable_command_674() {
-        let checks = load_report_checks(&[silent("MARS")], None);
+        let checks = load_report_checks(&[silent("MARS")], &[], None);
         assert!(checks[0].fix.contains("busfactory --devq guard update MARS"), "{}", checks[0].fix);
         assert!(checks[0].fix.contains("on the manager"), "{}", checks[0].fix);
         assert!(!checks[0].fix.contains("<node>"), "{}", checks[0].fix);
