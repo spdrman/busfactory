@@ -56,6 +56,7 @@ mod cleaning;
 mod gc;
 mod pool;
 mod pool_watch;
+mod reap;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -114,6 +115,7 @@ pub struct Coordinator {
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
+    reaping: Mutex<reap::Reaping>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
     unremoved: Mutex<HashMap<String, u64>>,
@@ -439,6 +441,7 @@ impl Coordinator {
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
+            reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
             unremoved: Mutex::new(HashMap::new()),
             cache_swept_ms: AtomicU64::new(opened_ms),
@@ -615,7 +618,7 @@ impl Coordinator {
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
     }
 
     async fn upkeep_loop(&self) {
@@ -2083,6 +2086,7 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
+            reapable: lock(&self.reaping).found(),
             limits: {
                 let config = self.config();
                 let pool = &config.pool;

@@ -99,6 +99,7 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 | a cache key has been destroying for a long time because a node does not answer | `cache-destroy-pending` | busfactory --devq cache list shows the key as destroying and its nodes; bring the node back, or busfactory --devq cache drop --forget-node <node> when it is gone for good |
 | a node's work_volume points at a device, so every cache key on it would share one directory and keyed jobs run there without a saved cache | `cache-shared-volume` | remove work_volume from [nodes.<name>] (or its device entry) so each cache key gets its own named volume, then busfactory --devq reload |
 | keyed jobs are in use but a node has no pool.node_engines or cleanup.docker_hosts entry, so it cannot hold per-key volumes and keyed jobs there run without a saved cache | `cache-no-engine` | set [pool.node_engines] <node> = "unix:///..." or a loopback tcp:// address the coordinator can reach (an ssh-forwarded socket or a TLS socket proxy), then busfactory --devq restart --reason "node engine for <node>", since a reload keeps pool.node_engines as it was |
+| exited task containers of finished attempts sit on a node and cleanup.reap is report | `reapable` | run the ssh <node> docker rm <container> lines the check prints, or set [cleanup] reap = "on" in the coordinator's config and run busfactory --devq reload so the coordinator removes them itself |
 <!-- doctor-checks:end -->
 
 ## Node maintenance

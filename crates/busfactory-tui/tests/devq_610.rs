@@ -158,6 +158,7 @@ fn pool(argv: &[&str]) -> Pool {
             pool_peak_24h: ResourceRequest::default(),
             degraded: Vec::new(),
             sweeps: Vec::new(),
+            reapable: Vec::new(),
             limits: None,
         },
         observed_at_ms: T0,

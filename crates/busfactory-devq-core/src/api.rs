@@ -291,8 +291,19 @@ pub struct WorkersResponse {
     pub degraded: Vec<crate::pool_watch::Degraded>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<LastSweep>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reapable: Vec<Reapable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<PoolLimits>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reapable {
+    pub node: String,
+    pub id: String,
+    pub name: String,
+    pub attempt: String,
+    pub bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
