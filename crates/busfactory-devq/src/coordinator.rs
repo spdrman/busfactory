@@ -2090,6 +2090,7 @@ impl Coordinator {
             };
         }
         drop(loads);
+        hold_changes.extend(self.hold_log.ended(now));
         for (kind, node, detail) in hold_changes {
             self.audit("coordinator", kind, &node, detail);
         }
@@ -4336,7 +4337,15 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
-    ["io pressure ", "memory headroom: "]
+    [
+        "io pressure ",
+        "memory pressure ",
+        "memory headroom: ",
+        "cpu ",
+        "cpu pressure ",
+        "% busy, pressure ",
+        "%, load ",
+    ]
         .into_iter()
         .fold(rest.to_string(), |text, marker| {
             let mut steady = String::new();

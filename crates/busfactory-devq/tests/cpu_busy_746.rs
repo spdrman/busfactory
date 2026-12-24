@@ -29,6 +29,7 @@ fn threads(n: u32) -> Hardware {
 
 struct Pool {
     _dir: tempfile::TempDir,
+    clock: Arc<FakeClock>,
     coordinator: Arc<Coordinator>,
 }
 
@@ -50,8 +51,8 @@ fn pool(workers: &[(&str, u64)]) -> Pool {
         },
     );
     config.pool.max_outstanding_services = 1;
-    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
-    Pool { _dir: dir, coordinator }
+    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    Pool { _dir: dir, clock, coordinator }
 }
 
 impl Pool {
@@ -73,6 +74,22 @@ impl Pool {
 
     fn placed_on(&self, job: JobId) -> Option<String> {
         self.coordinator.status(&alice(), job).unwrap().attempt.worker_id
+    }
+
+    fn audited(&self, kind: &str) -> Vec<serde_json::Value> {
+        self.coordinator
+            .audit_since(0)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| serde_json::json!({ "subject": e.subject, "detail": e.detail }))
+            .collect()
+    }
+
+    async fn read_after_ten_seconds(&self, busy: u32) {
+        self.clock.advance(10_000);
+        self.coordinator.report_load("mars", load(92, Some(busy), 700));
+        self.coordinator.reconcile().await.unwrap();
     }
 
     async fn tick(&self) {
@@ -165,15 +182,7 @@ async fn workers_and_the_queue_name_both_figures() {
 #[tokio::test]
 async fn the_start_and_end_of_a_hold_back_go_into_the_audit_once_each() {
     let pool = pool(&[("mars", 27)]);
-    let entries = |kind: &str| -> Vec<serde_json::Value> {
-        pool.coordinator
-            .audit_since(0)
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == kind)
-            .map(|e| serde_json::json!({ "subject": e.subject, "detail": e.detail }))
-            .collect()
-    };
+    let entries = |kind: &str| pool.audited(kind);
     pool.coordinator.report_load("mars", load(92, Some(95), 700));
     pool.tick().await;
     let started = entries("hold_back_start");
@@ -183,11 +192,42 @@ async fn the_start_and_end_of_a_hold_back_go_into_the_audit_once_each() {
     assert_eq!(started[0]["detail"]["cpu_busy_pct"], 95);
     assert_eq!(started[0]["detail"]["cpu_pct"], 92);
     assert!(entries("hold_back_end").is_empty());
-    pool.coordinator.report_load("mars", load(92, Some(20), 700));
-    pool.tick().await;
+    for _ in 0..12 {
+        pool.read_after_ten_seconds(20).await;
+    }
     let ended = entries("hold_back_end");
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert_eq!(ended[0]["subject"], "mars");
     assert_eq!(ended[0]["detail"]["reason"], "cpu 95% busy, pressure 92%");
     assert_eq!(entries("hold_back_start").len(), 1);
+}
+
+#[tokio::test]
+async fn a_reading_that_swings_around_the_limit_is_one_entry_pair_and_not_one_per_swing() {
+    let pool = pool(&[("mars", 27)]);
+    for _ in 0..20 {
+        pool.read_after_ten_seconds(95).await;
+        pool.read_after_ten_seconds(70).await;
+    }
+    assert_eq!(pool.audited("hold_back_start").len(), 1);
+    assert!(pool.audited("hold_back_end").is_empty());
+    for _ in 0..12 {
+        pool.read_after_ten_seconds(20).await;
+    }
+    let ended = pool.audited("hold_back_end");
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert_eq!(ended[0]["detail"]["held_ms"], 380_000);
+    assert_eq!(ended[0]["detail"]["cpu_busy_pct"], 20);
+}
+
+#[tokio::test]
+async fn a_held_job_is_not_journalled_again_for_every_new_reading() {
+    let pool = pool(&[("mars", 27)]);
+    pool.coordinator.report_load("mars", load(92, Some(95), 700));
+    pool.submit("a");
+    pool.tick().await;
+    let before = pool.coordinator.journal_commits();
+    pool.coordinator.report_load("mars", load(88, Some(97), 810));
+    pool.tick().await;
+    assert_eq!(pool.coordinator.journal_commits(), before);
 }

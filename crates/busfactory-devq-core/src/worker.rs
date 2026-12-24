@@ -87,7 +87,7 @@ impl NodeLoad {
         let (total_before, idle_before) = totals(before)?;
         let (total_after, idle_after) = totals(after)?;
         let total = total_after.checked_sub(total_before).filter(|t| *t > 0)?;
-        let idle = idle_after.checked_sub(idle_before)?.min(total);
+        let idle = idle_after.saturating_sub(idle_before).min(total);
         Some(((total - idle) * 100 + total / 2).div_euclid(total) as u32)
     }
 
