@@ -1,6 +1,8 @@
 #[path = "common/runner_rig.rs"]
 mod rig;
 
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::clock::{Clock, FakeClock};
 use busfactory_devq_core::config::DeriveReserve;
 use busfactory_devq_core::report::Termination;
 use busfactory_devq_core::worker::{LoadReport, NodeLoad};
@@ -40,6 +42,10 @@ async fn killed(rig: &Rig, key: &str, command: &str) {
     report.peak_memory_bytes = Some(8 * GIB);
     rig.report(&a, &report).await;
     rig.finish(&a, 137).await;
+}
+
+fn go(clock: &FakeClock, at: u64) {
+    clock.advance(at - clock.now_ms());
 }
 
 fn backoffs(rig: &Rig) -> Vec<busfactory_devq::audit::Entry> {
@@ -339,4 +345,67 @@ async fn issue_739_a_derived_reserve_is_not_applied_to_a_class_that_is_backing_o
     rig.finish(&a, 137).await;
     assert_eq!(backoffs(&rig).len(), 1);
     assert_eq!(next_reserve(&rig).await, None);
+}
+
+#[tokio::test]
+async fn issue_739_a_restart_keeps_the_back_off_and_counts_it_from_the_trip() {
+    let rig = pool().await;
+    rig.coordinator.report_memory_available("w1", 16 * GIB);
+    killed(&rig, "a", "test").await;
+    let tripped = rig.clock.now_ms();
+    rig.clock.advance(HOUR_MS / 2);
+    let rig::Rig {
+        dir,
+        clock,
+        backend,
+        coordinator,
+        stop,
+        ..
+    } = rig;
+    let config = (*coordinator.config()).clone();
+    stop.notify_one();
+    drop(coordinator);
+    let mut reopened = None;
+    for _ in 0..100 {
+        match Coordinator::open(config.clone(), None, backend.clone(), clock.clone()) {
+            Ok(opened) => {
+                reopened = Some(opened);
+                break;
+            }
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+        }
+    }
+    let coordinator = reopened.expect("the state directory is free after the first coordinator is dropped");
+    let tick = || async {
+        coordinator.report_memory_available("w1", 16 * GIB);
+        coordinator.reconcile().await.unwrap();
+        coordinator.reconcile().await.unwrap();
+    };
+
+    let same_class = coordinator.submit(&operator(), &big("again", "test", Some(1))).unwrap().job_id;
+    let status = |job| coordinator.status(&operator(), job).unwrap();
+    assert_eq!(status(same_class).request.reserve_memory_bytes, None);
+    let other = coordinator.submit(&operator(), &big("other", "clippy", Some(1))).unwrap().job_id;
+    tick().await;
+    assert_eq!(status(other).state, JobState::Queued);
+    assert!(status(other).reason.unwrap_or_default().contains("no overcommit"));
+
+    go(&clock, tripped + HOUR_MS - 1_000);
+    tick().await;
+    assert_eq!(status(other).state, JobState::Queued);
+    go(&clock, tripped + HOUR_MS + 1_000);
+    tick().await;
+    assert_eq!(status(other).state, JobState::Running);
+
+    go(&clock, tripped + DAY_MS - HOUR_MS);
+    tick().await;
+    let entries = coordinator.audit_since(0).unwrap();
+    assert_eq!(entries.iter().filter(|e| e.kind == "reserve_backoff").count(), 1);
+    go(&clock, tripped + DAY_MS - 1_000);
+    let still = coordinator.submit(&operator(), &big("late", "test", Some(1))).unwrap().job_id;
+    assert_eq!(status(still).request.reserve_memory_bytes, None);
+    go(&clock, tripped + DAY_MS + 1_000);
+    let after = coordinator.submit(&operator(), &big("later", "test", Some(1))).unwrap().job_id;
+    assert_eq!(status(after).request.reserve_memory_bytes, Some(GIB));
+    drop(dir);
 }
