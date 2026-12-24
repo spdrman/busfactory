@@ -59,13 +59,16 @@ async fn waits_older_than_the_window_leave_the_hour_but_stay_in_the_day_596() {
 }
 
 #[tokio::test]
-async fn removals_that_will_not_go_are_counted_596() {
+async fn removals_that_will_not_go_are_counted_once_past_the_stop_grace_596() {
     let pool = pool(&[("w1", size(4, 8))]);
     let a = pool.submit("a", 2);
     pool.tick().await;
     assert_eq!(pool.coordinator.pool_status().await.stuck_removals, 0);
     pool.backend.set_removals_fail(true);
     pool.finish(a).await;
+    assert_eq!(pool.coordinator.pool_status().await.stuck_removals, 0);
+    pool.clock.advance(121_000);
+    pool.tick().await;
     assert!(pool.coordinator.pool_status().await.stuck_removals >= 1);
 }
 
@@ -118,6 +121,7 @@ async fn the_peak_memory_a_job_reached_is_set_against_what_it_reserved_596() {
         missing_artifacts: Vec::new(),
         oom_killed: false,
         peak_memory_bytes: Some(GIB / 2),
+        peak_anon_bytes: None,
         cache: None,
         keep: None,
         cpu_usec: None,

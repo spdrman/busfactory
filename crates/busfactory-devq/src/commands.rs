@@ -783,6 +783,11 @@ pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
     )
 }
 
+fn read_mem_available(proc_root: &Path) -> Option<u64> {
+    let meminfo = std::fs::read_to_string(proc_root.join("meminfo")).ok()?;
+    busfactory_devq_core::hardware::memory_available_bytes(&meminfo)
+}
+
 pub async fn probe(
     client: &HttpClient,
     node: &str,
@@ -830,10 +835,10 @@ pub async fn probe(
                 }
                 None => None,
             };
-            let report = LoadReport { load, gpu, hardware: Some(hardware) };
+            let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware) };
             return client.send_report(node, &report).await.map(|()| 0);
         }
-        let report = LoadReport { load, gpu: None, hardware: Some(hardware.clone()) };
+        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()) };
         if let Err(e) = client.send_report(node, &report).await {
             eprintln!("devq probe: {}", plain(&e.message));
         }
@@ -852,7 +857,7 @@ pub async fn probe(
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
                     if let (false, Some(load)) = (hold, read_load(proc_root)) {
-                        let report = LoadReport { load, gpu: Some(gpu), hardware: Some(hardware.clone()) };
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()) };
                         if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
                         }
@@ -1028,6 +1033,9 @@ pub fn describe_lines(job: &JobStatus) -> Vec<String> {
     say(&format!("attempt  {}", job.attempt.number));
     if let Some(peak) = job.attempt.peak_memory_bytes {
         say(&format!("peak     {}", format_bytes(peak)));
+    }
+    if let Some(anon) = job.attempt.peak_anon_bytes {
+        say(&format!("anon     {}", format_bytes(anon)));
     }
     if let Some(usec) = job.attempt.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
@@ -1319,6 +1327,7 @@ async fn send_all(
         pr: job.pr,
         repo: job.repo,
         cache_reset: job.cache_reset,
+        class: job.class,
         branch,
         project: job.project,
         agent: job.agent,
