@@ -1,0 +1,79 @@
+use std::sync::Arc;
+
+use busfactory_devq::auth::Principal;
+use busfactory_devq::coordinator::Coordinator;
+use busfactory_devq_core::api::REPORT_FIELDS;
+use busfactory_devq_core::clock::FakeClock;
+use busfactory_devq_core::config::{DevqConfig, Image};
+use busfactory_devq_core::fake::FakeBackend;
+use busfactory_devq_core::{JobRequest, ResourceRequest};
+use serde_json::json;
+
+const GIB: u64 = 1 << 30;
+
+struct Pool {
+    _dir: tempfile::TempDir,
+    coordinator: Arc<Coordinator>,
+}
+
+fn pool() -> Pool {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(1_000_000));
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    backend.add_worker("w1", ResourceRequest { nano_cpus: 4_000_000_000, memory_bytes: 16 * GIB });
+    let mut config = DevqConfig::default();
+    config.server.state_dir = dir.path().join("state");
+    config.images.insert(
+        "rust".into(),
+        Image {
+            reference: format!("registry.local/devq-rust@sha256:{}", "a".repeat(64)),
+            platform: Default::default(),
+            toolchains: Vec::new(),
+        },
+    );
+    let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
+    Pool { _dir: dir, coordinator }
+}
+
+fn keyed(id: &str, key: &str) -> JobRequest {
+    serde_json::from_value(json!({
+        "argv": ["cargo", "test"],
+        "image": "rust",
+        "resources": {"nano_cpus": 1_000_000_000u64, "memory_bytes": GIB},
+        "execution_timeout_seconds": 600,
+        "idempotency_key": id,
+        "cache_key": key,
+    }))
+    .unwrap()
+}
+
+fn alice() -> Principal {
+    Principal { name: "alice".into(), operator: false }
+}
+
+#[tokio::test]
+async fn the_real_coordinators_wait_message_is_what_the_chain_count_reads_741() {
+    let pool = pool();
+    let first = pool.coordinator.submit(&alice(), &keyed("a", "pr-7")).unwrap().job_id;
+    let second = pool.coordinator.submit(&alice(), &keyed("b", "pr-7")).unwrap().job_id;
+    let third = pool.coordinator.submit(&alice(), &keyed("c", "pr-7")).unwrap().job_id;
+    for _ in 0..4 {
+        pool.coordinator.reconcile().await.unwrap();
+    }
+    for waiter in [second, third] {
+        let reason = pool.coordinator.status(&alice(), waiter).unwrap().reason.unwrap_or_default();
+        assert!(reason.contains(&format!("waits for job {first} on cache key pr-7")), "{reason}");
+    }
+    let queue = pool.coordinator.queue().await.unwrap();
+    assert_eq!(queue.cache_chains.len(), 1, "{:?}", queue.cache_chains);
+    assert_eq!(queue.cache_chains[0].cache_key, "pr-7");
+    assert_eq!(queue.cache_chains[0].waiting, 2);
+}
+
+#[tokio::test]
+async fn the_coordinator_says_which_report_fields_it_sends_741() {
+    let status = pool().coordinator.pool_status().await;
+    for field in REPORT_FIELDS {
+        assert!(status.report_fields.iter().any(|f| f == field), "{field}: {:?}", status.report_fields);
+    }
+}

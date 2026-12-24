@@ -2,12 +2,14 @@ use std::path::Path;
 
 use busfactory_devq::cli::{Action, DevqCli};
 use busfactory_devq::commands::run_with;
-use busfactory_devq::pool_report::{build, collect, FlagKind, PoolReport};
+use busfactory_devq::pool_report::{build, collect, FlagKind, IdleReason, PoolReport};
 use busfactory_devq_core::api::{
-    CacheChain, CacheCopy, CacheKeyInfo, CacheLeftover, CacheStatus, PoolStatus, QueueResponse,
+    Reapable, REPORT_FIELDS, CacheChain, CacheCopy, CacheKeyInfo, CacheLeftover, CacheStatus, PoolStatus, QueueResponse,
     Spread, WorkerUse, WorkersResponse,
 };
 use busfactory_devq_core::client::DevqClient;
+use busfactory_devq_core::io_attribution::IoTop;
+use busfactory_devq_core::slow_pass::SlowPass;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::fake_client::FakeClient;
 use busfactory_devq_core::worker::NodeLoad;
@@ -237,11 +239,148 @@ async fn an_idle_node_while_jobs_of_its_arch_wait_is_flagged_741() {
     assert!(found[0].1.contains("wait"), "{}", found[0].1);
 }
 
+fn idle_reasons(report: &PoolReport, node: &str) -> Vec<IdleReason> {
+    report
+        .flags
+        .iter()
+        .filter(|f| f.kind == FlagKind::IdleNode && f.node.as_deref() == Some(node))
+        .flat_map(|f| f.reasons.clone())
+        .collect()
+}
+
+fn idle_message(report: &PoolReport, node: &str) -> String {
+    report
+        .flags
+        .iter()
+        .find(|f| f.kind == FlagKind::IdleNode && f.node.as_deref() == Some(node))
+        .map(|f| f.message.clone())
+        .unwrap_or_default()
+}
+
 #[tokio::test]
-async fn jobs_waiting_for_another_arch_do_not_blame_an_idle_node_741() {
+async fn jobs_waiting_for_another_arch_flag_an_idle_node_and_say_no_job_of_its_arch_waits_741() {
     let list = vec![worker("mars", "amd64", Some((0, 0)), None)];
     let report = report(list, &[queued(Arch::Arm64).await]);
+    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::OtherArchBackedUp]);
+    let message = idle_message(&report, "mars");
+    assert!(message.contains("no amd64 job"), "{message}");
+}
+
+#[tokio::test]
+async fn a_node_idle_beside_a_memory_bound_node_of_another_arch_is_flagged_741() {
+    let list = vec![worker("mars", "amd64", Some((0, 0)), None), worker("mercury", "arm64", Some((1, 15)), None)];
+    let report = report(list, &[]);
+    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::MemoryBoundElsewhere]);
+    let message = idle_message(&report, "mars");
+    assert!(message.contains("mercury") && message.contains("memory"), "{message}");
+}
+
+#[tokio::test]
+async fn a_job_that_fits_the_idle_node_and_is_not_placed_is_its_own_reason_741() {
+    let list = vec![worker("mars", "amd64", Some((0, 0)), None)];
+    let report = report(list, &[queued(Arch::Amd64).await]);
+    assert_eq!(idle_reasons(&report, "mars"), [IdleReason::FitsHereNotPlaced]);
+    let message = idle_message(&report, "mars");
+    assert!(message.contains("not placed") && !message.contains("no amd64 job"), "{message}");
+}
+
+#[tokio::test]
+async fn every_reason_that_holds_is_named_741() {
+    let list = vec![worker("mars", "amd64", Some((0, 0)), None), worker("mercury", "arm64", Some((1, 15)), None)];
+    let report = report(list, &[queued(Arch::Amd64).await, queued(Arch::Arm64).await]);
+    assert_eq!(
+        idle_reasons(&report, "mars"),
+        [IdleReason::MemoryBoundElsewhere, IdleReason::FitsHereNotPlaced, IdleReason::OtherArchBackedUp]
+    );
+    let message = idle_message(&report, "mars");
+    assert!(!message.contains("no amd64 job"), "{message}");
+}
+
+#[tokio::test]
+async fn a_job_too_big_for_the_idle_node_does_not_count_as_fitting_741() {
+    let mut big = queued(Arch::Amd64).await;
+    big.request.resources.nano_cpus = 8_000_000_000;
+    let report = report(vec![worker("mars", "amd64", Some((0, 0)), None)], &[big]);
+    assert!(idle_reasons(&report, "mars").is_empty());
     assert!(flags(&report, FlagKind::IdleNode).is_empty());
+}
+
+#[test]
+fn the_flag_reasons_travel_as_snake_case_names_741() {
+    assert_eq!(serde_json::to_value(IdleReason::FitsHereNotPlaced).unwrap(), "fits_here_not_placed");
+    assert_eq!(serde_json::to_value(IdleReason::OtherArchBackedUp).unwrap(), "other_arch_backed_up");
+    assert_eq!(serde_json::to_value(IdleReason::MemoryBoundElsewhere).unwrap(), "memory_bound_elsewhere");
+}
+
+fn current() -> PoolStatus {
+    PoolStatus {
+        report_fields: REPORT_FIELDS.iter().map(|f| (*f).to_string()).collect(),
+        ..PoolStatus::default()
+    }
+}
+
+#[test]
+fn a_coordinator_too_old_to_send_the_new_fields_lists_each_as_unavailable_741() {
+    let report = report(vec![worker("mars", "amd64", None, None)], &[]);
+    assert_eq!(report.unavailable.len(), REPORT_FIELDS.len(), "{:?}", report.unavailable);
+    for field in REPORT_FIELDS {
+        assert!(report.unavailable.iter().any(|u| u.contains(field)), "{field}: {:?}", report.unavailable);
+    }
+}
+
+#[test]
+fn a_current_coordinator_with_nothing_to_say_has_nothing_unavailable_741() {
+    let report = build(NOW, &workers(vec![worker("mars", "amd64", None, None)]), &QueueResponse::default(), &current(), None, &[]);
+    assert!(report.unavailable.is_empty(), "{:?}", report.unavailable);
+    assert_eq!(report.passes.slow_pass, None);
+    assert!(report.leftovers.reapable.is_empty());
+    assert_eq!(report.nodes[0].io_top, None);
+}
+
+#[test]
+fn the_slow_pass_breakdown_rides_in_the_passes_section_741() {
+    let slow = SlowPass { duration_ms: 9_000, slowest_phase: Some("place".into()), slowest_phase_ms: Some(7_000), lock_ms: 3, ..SlowPass::default() };
+    let queue = QueueResponse { slow_pass: Some(slow.clone()), ..QueueResponse::default() };
+    let report = build(NOW, &workers(vec![]), &queue, &current(), None, &[]);
+    assert_eq!(report.passes.slow_pass, Some(slow));
+}
+
+#[test]
+fn io_top_sits_on_its_node_by_id_741() {
+    let top = IoTop { read_bytes_per_s: 1, write_bytes_per_s: 2, users: None };
+    let mut reply = workers(vec![worker("mars", "amd64", None, None), worker("mercury", "arm64", None, None)]);
+    reply.io_top.insert("id-mars".into(), top.clone());
+    let report = build(NOW, &reply, &QueueResponse::default(), &current(), None, &[]);
+    assert_eq!(report.nodes[0].io_top, Some(top));
+    assert_eq!(report.nodes[1].io_top, None);
+}
+
+#[test]
+fn reapable_containers_are_listed_with_the_leftovers_741() {
+    let item = Reapable { node: "mars".into(), id: "c1".into(), name: "devq-x".into(), attempt: "a".into(), bytes: 10 };
+    let mut reply = workers(vec![]);
+    reply.reapable = vec![item.clone()];
+    let report = build(NOW, &reply, &QueueResponse::default(), &current(), None, &[]);
+    assert_eq!(report.leftovers.reapable, [item]);
+}
+
+#[tokio::test]
+async fn the_anon_peak_is_set_against_the_reservation_per_node_741() {
+    let mut half = finished_on("mars", 5).await;
+    half.attempt.peak_anon_bytes = Some(GIB / 2);
+    let mut full = finished_on("mars", 6).await;
+    full.attempt.peak_anon_bytes = Some(GIB);
+    let mut old = finished_on("mars", 90).await;
+    old.attempt.peak_anon_bytes = Some(4 * GIB);
+    let mut elsewhere = finished_on("mercury", 5).await;
+    elsewhere.attempt.peak_anon_bytes = Some(GIB);
+    let none = finished_on("mars", 7).await;
+    let list = vec![worker("mars", "amd64", None, None), worker("mercury", "amd64", None, None)];
+    let report = build(NOW, &workers(list), &QueueResponse::default(), &current(), None, &[half, full, old, elsewhere, none]);
+    let mars = report.nodes.iter().find(|n| n.hostname == "mars").unwrap();
+    assert_eq!(mars.anon_peak_percent_of_reserved_hour, Spread { count: 2, p50: 50, p95: 100 });
+    let mercury = report.nodes.iter().find(|n| n.hostname == "mercury").unwrap();
+    assert_eq!(mercury.anon_peak_percent_of_reserved_hour, Spread { count: 1, p50: 100, p95: 100 });
 }
 
 #[tokio::test]
@@ -349,7 +488,7 @@ fn pending_removals_count_stuck_containers_and_cache_keys_being_destroyed_741() 
     };
     let pool = PoolStatus { stuck_removals: 2, ..PoolStatus::default() };
     let report = build(NOW, &workers(vec![]), &QueueResponse::default(), &pool, Some(&cache), &[]);
-    assert_eq!(report.pending_removals.stuck_container_removals, 2);
+    assert_eq!(report.pending_removals.stuck_container_removals_now, 2);
     assert_eq!(report.pending_removals.cache_keys.len(), 1);
     assert_eq!(report.pending_removals.cache_keys[0].key, "goes");
     assert_eq!(report.pending_removals.cache_keys[0].started_ms, Some(NOW - 5 * MINUTE));
