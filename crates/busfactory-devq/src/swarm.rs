@@ -888,6 +888,7 @@ impl SwarmBackend {
                     disk: disk_from_labels(&labels),
                     labels: Vec::new(),
                     exclusive: Vec::new(),
+                    hardware: None,
                     gpus: Gpus {
                         total: u32::try_from(advertised).unwrap_or(0),
                         ..Gpus::default()

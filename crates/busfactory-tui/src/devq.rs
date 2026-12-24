@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use busfactory_core::{KeyCode, KeyEvent};
 use busfactory_devq_core::api::{ListQuery, WorkersResponse, MAX_LIST_LIMIT};
@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, watch};
 
 use crate::devq_detail::{self, Pressed};
 use crate::devq_jobs::{self, Entry, Jobs};
+use crate::devq_worker::{self, Seen, WorkerView};
+use crate::input::DOUBLE_CLICK;
 pub use crate::devq_detail::{Detail, JobView};
 use crate::screens::centred;
 use crate::theme::{Interact, Theme};
@@ -195,8 +197,10 @@ pub struct Devq {
     typing: bool,
     help: bool,
     tip_pinned: bool,
-    /// The job that is open, over the lists.
     detail: Option<Detail>,
+    worker: Option<WorkerView>,
+    worker_rows: RefCell<Vec<(Rect, String)>>,
+    last_press: Option<(Rect, Instant)>,
     watches: u32,
     registered: Jobs,
     cleared: Vec<JobId>,
@@ -240,11 +244,32 @@ impl Devq {
             .map(|(c, _, _)| *c)
     }
 
-    pub fn click(&mut self, x: u16, y: u16) -> bool {
-        let Some(column) = self.column_at(x, y) else {
+    pub fn click(&mut self, x: u16, y: u16, now: Instant) -> bool {
+        if let Some(view) = &mut self.worker {
+            if !view.click(x, y) {
+                self.worker = None;
+            }
+            self.rev += 1;
+            return true;
+        }
+        if let Some(column) = self.column_at(x, y) {
+            self.cycle_sort(column);
+            return true;
+        }
+        let inside = |r: &Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
+        let hit = self.worker_rows.borrow().iter().find(|(r, _)| inside(r)).cloned();
+        let Some((row, id)) = hit else {
+            self.last_press = None;
             return false;
         };
-        self.cycle_sort(column);
+        let double = self
+            .last_press
+            .is_some_and(|(at, when)| at == row && now.saturating_duration_since(when) <= DOUBLE_CLICK);
+        self.last_press = (!double).then_some((row, now));
+        if double {
+            self.worker = Some(WorkerView::new(id));
+            self.rev += 1;
+        }
         true
     }
 
@@ -461,6 +486,13 @@ impl Devq {
         if ev.ctrl || ev.alt {
             return None;
         }
+        if let Some(id) = self.worker.as_ref().map(|v| v.id.clone()) {
+            let info = self.workers().iter().find(|w| w.id == id).cloned();
+            if !self.worker.as_mut().is_some_and(|v| v.key(ev.code, info.as_ref())) {
+                self.worker = None;
+            }
+            return None;
+        }
         let was_pinned = std::mem::take(&mut self.tip_pinned);
         if ev.code == KeyCode::Char('t') && !self.help && !self.typing && self.detail.is_none() {
             self.tip_pinned = !was_pinned;
@@ -539,7 +571,11 @@ impl Devq {
                 self.focus = Focus::Jobs;
             }
             KeyCode::Char('?') => self.help = true,
-            // Only a job that is selected and listed can be opened, and acted on from there.
+            KeyCode::Enter if self.focus == Focus::Workers => {
+                if let Some(w) = self.workers().get(self.worker_top) {
+                    self.worker = Some(WorkerView::new(w.id.clone()));
+                }
+            }
             KeyCode::Enter if self.focus == Focus::Jobs => {
                 let job = self
                     .visible()
@@ -677,6 +713,7 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<
     );
     Clear.render(area, buf);
     d.header_cells.borrow_mut().clear();
+    d.worker_rows.borrow_mut().clear();
     let title = match &d.detail {
         _ if d.help => "devq: keys".to_owned(),
         Some(open) => format!("devq: job {}", short_id(open.job)),
@@ -756,15 +793,31 @@ pub(crate) fn render(buf: &mut Buffer, full: Rect, d: &Devq, th: &Theme) -> Vec<
         "Enter  Tab  s  f  /  r  ? keys  Esc"
     };
     bottom.line(buf, keys, dim);
+    if let Some(view) = &d.worker {
+        let worker = d.workers().iter().find(|w| w.id == view.id);
+        let running = d.pool.as_ref().map_or_else(Vec::new, |p| {
+            p.jobs
+                .iter()
+                .filter(|j| !j.state.is_terminal() && j.attempt.worker_id.as_deref() == Some(view.id.as_str()))
+                .collect()
+        });
+        let seen = Seen {
+            worker,
+            running,
+            now_ms: d.pool_now(),
+        };
+        return devq_worker::render(buf, full, view, &seen, th);
+    }
     body.cuts.append(&mut bottom.cuts);
     body.cuts
 }
 
-const HELP: [&str; 13] = [
+const HELP: [&str; 14] = [
     "Enter             open the selected job: output, artifacts, cancel, retry",
     "Up/Down, j/k      move the selection or scroll the workers",
     "PgUp/PgDn, g/G    a page, the first, the last",
     "Tab               switch between workers and jobs",
+    "Enter on workers  the top worker's detail; a double click opens any worker's",
     "Left/Right        choose a column heading",
     "s, or a click     sort by the chosen heading: descending, ascending, none (newest first)",
     "f                 show: all, waiting, running, settled",
@@ -911,6 +964,7 @@ fn workers(buf: &mut Buffer, body: &mut Lines, d: &Devq, th: &Theme) {
             ),
         };
         let row = body.next();
+        d.worker_rows.borrow_mut().push((row, w.id.clone()));
         if wide {
             let meter = |part: Option<u64>, whole| {
                 part.map_or_else(|| "[ unknown  ]".to_owned(), |p| bar(p, whole, 10))

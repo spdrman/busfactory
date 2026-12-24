@@ -185,6 +185,7 @@ async fn a_node_of_the_other_platform_or_not_in_the_pool_or_down_says_so() {
         ineligible_reasons: Vec::new(),
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         load: None,
         held_back: None,

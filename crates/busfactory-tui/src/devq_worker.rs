@@ -1,0 +1,707 @@
+use std::cell::{Cell, RefCell};
+
+use busfactory_core::KeyCode;
+use busfactory_devq_core::resources::format_cpu;
+use busfactory_devq_core::worker::{GpuCard, Hardware, StorageDevice, StorageKind};
+use busfactory_devq_core::{Availability, JobStatus, WorkerInfo};
+use busfactory_trace::view::clean;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::{Clear, Widget};
+
+use crate::devq::{ago, short_id, Cut, Lines};
+use crate::screens::centred;
+use crate::theme::{Interact, Theme};
+use crate::widgets::{clip, panel, put};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Root,
+    Cpu,
+    Memory,
+    Gpus,
+    Gpu(usize),
+    Storage,
+    Disk(usize),
+}
+
+struct Row {
+    part: Part,
+    prefix: String,
+    label: String,
+    summary: String,
+    branch: bool,
+}
+
+#[derive(Debug)]
+pub struct WorkerView {
+    pub(crate) id: String,
+    at: Part,
+    folded: Vec<Part>,
+    rows: RefCell<Vec<(Rect, Part)>>,
+    area: Cell<Rect>,
+}
+
+pub(crate) struct Seen<'a> {
+    pub(crate) worker: Option<&'a WorkerInfo>,
+    pub(crate) running: Vec<&'a JobStatus>,
+    pub(crate) now_ms: u64,
+}
+
+impl WorkerView {
+    pub(crate) fn new(id: String) -> Self {
+        Self {
+            id,
+            at: Part::Root,
+            folded: Vec::new(),
+            rows: RefCell::new(Vec::new()),
+            area: Cell::new(Rect::default()),
+        }
+    }
+
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> bool {
+        let inside = |r: Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
+        if !inside(self.area.get()) {
+            return false;
+        }
+        let hit = self
+            .rows
+            .borrow()
+            .iter()
+            .find(|(r, _)| inside(*r))
+            .map(|(_, p)| *p);
+        if let Some(part) = hit {
+            if part == self.at {
+                self.toggle(part);
+            } else {
+                self.at = part;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn key(&mut self, code: KeyCode, w: Option<&WorkerInfo>) -> bool {
+        let rows = w.map_or_else(Vec::new, |w| tree(w, &self.folded));
+        let at = rows.iter().position(|r| r.part == self.at).unwrap_or(0);
+        let branch = rows.get(at).is_some_and(|r| r.branch);
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => return false,
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.at = rows
+                    .get(at.saturating_sub(1))
+                    .map_or(Part::Root, |r| r.part);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Some(r) = rows.get(at + 1) {
+                    self.at = r.part;
+                }
+            }
+            KeyCode::Enter if branch => self.toggle(self.at),
+            KeyCode::Right if branch => self.folded.retain(|p| *p != self.at),
+            KeyCode::Left if branch && !self.folded.contains(&self.at) => self.folded.push(self.at),
+            KeyCode::Left => self.at = parent(self.at),
+            _ => {}
+        }
+        true
+    }
+
+    fn toggle(&mut self, part: Part) {
+        if self.folded.contains(&part) {
+            self.folded.retain(|p| *p != part);
+        } else {
+            self.folded.push(part);
+        }
+    }
+}
+
+fn parent(part: Part) -> Part {
+    match part {
+        Part::Gpu(_) => Part::Gpus,
+        Part::Disk(_) => Part::Storage,
+        _ => Part::Root,
+    }
+}
+
+fn human(bytes: u64) -> String {
+    let units = [
+        ("TiB", 1u64 << 40),
+        ("GiB", 1 << 30),
+        ("MiB", 1 << 20),
+        ("KiB", 1 << 10),
+    ];
+    for (unit, size) in units {
+        if bytes >= size {
+            let tenths = (u128::from(bytes) * 10 + u128::from(size) / 2) / u128::from(size);
+            return if tenths % 10 == 0 {
+                format!("{} {unit}", tenths / 10)
+            } else {
+                format!("{}.{} {unit}", tenths / 10, tenths % 10)
+            };
+        }
+    }
+    format!("{bytes} B")
+}
+
+fn known<T: ToString>(value: Option<T>) -> String {
+    value.map_or_else(|| "unknown".to_owned(), |v| clean(&v.to_string(), 80))
+}
+
+fn cpu_summary(w: &WorkerInfo, hw: Option<&Hardware>) -> String {
+    let cpu = hw.and_then(|h| h.cpu.as_ref());
+    let model = known(cpu.and_then(|c| c.model.as_deref()));
+    let count = match (cpu.and_then(|c| c.cores), cpu.and_then(|c| c.threads)) {
+        (Some(c), Some(t)) if c != t => format!("{c} cores / {t} threads"),
+        (Some(c), _) => format!("{c} cores"),
+        (None, Some(t)) => format!("{t} threads"),
+        (None, None) => format!("{} cpus advertised", format_cpu(w.total.nano_cpus)),
+    };
+    format!("{model}, {count}, {}", w.platform.arch.as_str())
+}
+
+fn memory_kind(hw: Option<&Hardware>) -> String {
+    if let Some(host) = hw.and_then(|h| h.virtual_on.as_deref()) {
+        return format!("virtual, on {}", clean(host, 40));
+    }
+    let memory = hw.and_then(|h| h.memory.as_ref());
+    match (
+        memory.and_then(|m| m.kind.as_deref()),
+        memory.and_then(|m| m.mt_s),
+    ) {
+        (Some(kind), Some(speed)) => format!("{}-{speed}", clean(kind, 20)),
+        (Some(kind), None) => clean(kind, 20),
+        (None, _) => "type unknown".to_owned(),
+    }
+}
+
+fn memory_bytes(w: &WorkerInfo, hw: Option<&Hardware>) -> u64 {
+    hw.and_then(|h| h.memory.as_ref())
+        .and_then(|m| m.bytes)
+        .unwrap_or(w.total.memory_bytes)
+}
+
+fn card_summary(card: &GpuCard) -> String {
+    format!(
+        "{}, {}",
+        known(card.model.as_deref()),
+        card.vram_bytes.map_or_else(
+            || "VRAM unknown".to_owned(),
+            |b| format!("{} VRAM", human(b))
+        )
+    )
+}
+
+fn storage_kind(device: &StorageDevice, hw: &Hardware) -> String {
+    if let Some(host) = hw.virtual_on.as_deref() {
+        return format!("virtual, on {}", clean(host, 40));
+    }
+    match device.kind {
+        Some(StorageKind::Nvme) => "NVMe".to_owned(),
+        Some(StorageKind::Ssd) => "SSD".to_owned(),
+        Some(StorageKind::Hdd) => "HDD".to_owned(),
+        None => "type unknown".to_owned(),
+    }
+}
+
+fn disk_summary(device: &StorageDevice, hw: &Hardware) -> String {
+    format!(
+        "{}, {}",
+        storage_kind(device, hw),
+        device
+            .bytes
+            .map_or_else(|| "size unknown".to_owned(), human)
+    )
+}
+
+fn tree(w: &WorkerInfo, folded: &[Part]) -> Vec<Row> {
+    let hw = w.hardware.as_ref();
+    let cards = hw.map_or(&[][..], |h| h.gpus.as_slice());
+    let devices = hw.map_or(&[][..], |h| h.storage.as_slice());
+    let gpu_summary = match cards {
+        [] if w.gpus.total > 0 => format!("{} advertised, model unknown", w.gpus.total),
+        [] => "unknown".to_owned(),
+        [one] => card_summary(one),
+        many => format!("{} cards", many.len()),
+    };
+    let storage_summary = match devices.len() {
+        0 => "unknown".to_owned(),
+        1 => String::new(),
+        n => format!("{n} devices"),
+    };
+    let top = [
+        (Part::Cpu, "CPU", cpu_summary(w, hw), false),
+        (
+            Part::Memory,
+            "Memory",
+            format!("{} {}", human(memory_bytes(w, hw)), memory_kind(hw)),
+            false,
+        ),
+        (Part::Gpus, "GPU", gpu_summary, cards.len() > 1),
+        (
+            Part::Storage,
+            "Storage",
+            storage_summary,
+            !devices.is_empty(),
+        ),
+    ];
+    let mut rows = vec![Row {
+        part: Part::Root,
+        prefix: String::new(),
+        label: clean(w.display_name(), 40),
+        summary: String::new(),
+        branch: false,
+    }];
+    let last_top = top.len() - 1;
+    for (i, (part, label, summary, branch)) in top.into_iter().enumerate() {
+        let last = i == last_top;
+        rows.push(Row {
+            part,
+            prefix: if last { "└─ " } else { "├─ " }.to_owned(),
+            label: label.to_owned(),
+            summary,
+            branch,
+        });
+        if !branch || folded.contains(&part) {
+            continue;
+        }
+        let stem = if last { "   " } else { "│  " };
+        let children: Vec<(Part, String, String)> = match part {
+            Part::Gpus => cards
+                .iter()
+                .enumerate()
+                .map(|(n, c)| (Part::Gpu(n), format!("gpu{n}"), card_summary(c)))
+                .collect(),
+            Part::Storage => hw.map_or_else(Vec::new, |hw| {
+                devices
+                    .iter()
+                    .enumerate()
+                    .map(|(n, d)| (Part::Disk(n), clean(&d.name, 20), disk_summary(d, hw)))
+                    .collect()
+            }),
+            _ => Vec::new(),
+        };
+        let last_child = children.len().saturating_sub(1);
+        for (n, (part, label, summary)) in children.into_iter().enumerate() {
+            rows.push(Row {
+                part,
+                prefix: format!(
+                    "{stem}{}",
+                    if n == last_child {
+                        "└─ "
+                    } else {
+                        "├─ "
+                    }
+                ),
+                label,
+                summary,
+                branch: false,
+            });
+        }
+    }
+    rows
+}
+
+fn not_set<T: ToString>(value: Option<T>) -> String {
+    value.map_or_else(|| "not set".to_owned(), |v| clean(&v.to_string(), 200))
+}
+
+fn listed(values: &[String]) -> String {
+    if values.is_empty() {
+        "not set".to_owned()
+    } else {
+        clean(&values.join(", "), 200)
+    }
+}
+
+fn root_detail(w: &WorkerInfo, seen: &Seen<'_>) -> Vec<(String, Vec<(String, String)>)> {
+    let pair = |k: &str, v: String| (k.to_owned(), v);
+    let availability = match w.availability {
+        Availability::Ready => "ready",
+        Availability::Draining => "draining",
+        Availability::Down => "down",
+        Availability::Unknown => "unknown",
+    };
+    let identity = vec![
+        pair("name", clean(w.display_name(), 80)),
+        pair("hostname", clean(&w.hostname, 80)),
+        pair("node id", clean(&w.id, 80)),
+        pair("devq.host", not_set(w.host.as_deref())),
+        pair(
+            "role",
+            if w.hosts_coordinator {
+                "runs the coordinator".to_owned()
+            } else {
+                "worker".to_owned()
+            },
+        ),
+        pair(
+            "availability",
+            match w.availability_reason.as_deref() {
+                Some(why) => format!("{availability} ({})", clean(why, 120)),
+                None => availability.to_owned(),
+            },
+        ),
+    ];
+    let mut eligibility = vec![pair(
+        "eligible",
+        if w.eligible { "yes" } else { "no" }.to_owned(),
+    )];
+    eligibility.extend(
+        w.ineligible_reasons
+            .iter()
+            .map(|r| pair("because", clean(r, 200))),
+    );
+    let gpus = if w.gpus.is_none() {
+        "not set".to_owned()
+    } else {
+        let mut words = format!("{} of {} reserved", w.gpus.reserved, w.gpus.total);
+        for problem in [&w.gpus.problem, &w.gpus.unhealthy].into_iter().flatten() {
+            words.push_str(&format!(", {}", clean(problem, 120)));
+        }
+        words
+    };
+    let disk = w.disk.map(|d| {
+        format!(
+            "budget {}, {} reserved, {} free of {}",
+            d.budget.map_or_else(|| "not set".to_owned(), human),
+            human(d.reserved),
+            d.free.map_or_else(|| "unknown".to_owned(), human),
+            d.total.map_or_else(|| "unknown".to_owned(), human)
+        )
+    });
+    let guard = w.guard.map(|g| {
+        format!(
+            "{} cpu, {} held for the guard",
+            format_cpu(g.nano_cpus),
+            human(g.memory_bytes)
+        )
+    });
+    let config = vec![
+        pair("labels", listed(&w.labels)),
+        pair("exclusive", listed(&w.exclusive)),
+        pair("gpus", gpus),
+        pair("disk", not_set(disk)),
+        pair("guard", not_set(guard)),
+    ];
+    let (cpu, memory) = match w.reserved {
+        Some(r) => (
+            format!(
+                "{} of {} reserved, {} free",
+                format_cpu(r.nano_cpus),
+                format_cpu(w.total.nano_cpus),
+                format_cpu(w.total.nano_cpus.saturating_sub(r.nano_cpus))
+            ),
+            format!(
+                "{} of {} reserved, {} free",
+                human(r.memory_bytes),
+                human(w.total.memory_bytes),
+                human(w.total.memory_bytes.saturating_sub(r.memory_bytes))
+            ),
+        ),
+        None => (
+            format!("{} total, reserved unknown", format_cpu(w.total.nano_cpus)),
+            format!("{} total, reserved unknown", human(w.total.memory_bytes)),
+        ),
+    };
+    let load = w.load.map_or_else(
+        || "no load report".to_owned(),
+        |l| {
+            format!(
+                "cpu {}%, io {}%, memory {}%, load {}.{:02}",
+                l.cpu_pct,
+                l.io_pct,
+                l.memory_pct,
+                l.load1_x100 / 100,
+                l.load1_x100 % 100
+            )
+        },
+    );
+    let mut capacity = vec![
+        pair("cpu", cpu),
+        pair("memory", memory),
+        pair("load", load),
+        pair("held back", not_set(w.held_back.as_deref())),
+        pair(
+            "observed",
+            format!("{} ago", ago(seen.now_ms.saturating_sub(w.observed_at_ms))),
+        ),
+    ];
+    if seen.running.is_empty() {
+        capacity.push(pair("jobs", "none running here".to_owned()));
+    }
+    for job in &seen.running {
+        capacity.push(pair(
+            "job",
+            format!(
+                "{} {} {}",
+                short_id(job.id),
+                job.state.as_str(),
+                clean(&job.request.argv.join(" "), 120)
+            ),
+        ));
+    }
+    vec![
+        ("Identity".to_owned(), identity),
+        ("Eligibility".to_owned(), eligibility),
+        ("Config".to_owned(), config),
+        ("Capacity and load".to_owned(), capacity),
+    ]
+}
+
+fn part_detail(part: Part, w: &WorkerInfo) -> Vec<(String, Vec<(String, String)>)> {
+    let hw = w.hardware.as_ref();
+    let pair = |k: &str, v: String| (k.to_owned(), v);
+    let reserved = |part: Option<u64>, whole: u64, show: &dyn Fn(u64) -> String| {
+        part.map_or_else(
+            || format!("{} advertised, reserved unknown", show(whole)),
+            |p| format!("{} of {} reserved", show(p), show(whole)),
+        )
+    };
+    match part {
+        Part::Root => Vec::new(),
+        Part::Cpu => {
+            let cpu = hw.and_then(|h| h.cpu.as_ref());
+            vec![(
+                "CPU detail".to_owned(),
+                vec![
+                    pair("model", known(cpu.and_then(|c| c.model.as_deref()))),
+                    pair("cores", known(cpu.and_then(|c| c.cores))),
+                    pair("threads", known(cpu.and_then(|c| c.threads))),
+                    pair("arch", w.platform.arch.as_str().to_owned()),
+                    pair(
+                        "cpus",
+                        reserved(
+                            w.reserved.map(|r| r.nano_cpus),
+                            w.total.nano_cpus,
+                            &format_cpu,
+                        ),
+                    ),
+                ],
+            )]
+        }
+        Part::Memory => {
+            let memory = hw.and_then(|h| h.memory.as_ref());
+            vec![(
+                "Memory detail".to_owned(),
+                vec![
+                    pair("size", human(memory_bytes(w, hw))),
+                    pair("type", memory_kind(hw)),
+                    pair(
+                        "speed",
+                        known(memory.and_then(|m| m.mt_s).map(|s| format!("{s} MT/s"))),
+                    ),
+                    pair(
+                        "for jobs",
+                        reserved(
+                            w.reserved.map(|r| r.memory_bytes),
+                            w.total.memory_bytes,
+                            &human,
+                        ),
+                    ),
+                ],
+            )]
+        }
+        Part::Gpus | Part::Gpu(_) => {
+            let cards = hw.map_or(&[][..], |h| h.gpus.as_slice());
+            let mut rows = Vec::new();
+            for (n, card) in cards.iter().enumerate() {
+                if matches!(part, Part::Gpu(i) if i != n) {
+                    continue;
+                }
+                rows.push(pair(&format!("gpu{n} model"), known(card.model.as_deref())));
+                rows.push(pair(
+                    &format!("gpu{n} VRAM"),
+                    known(card.vram_bytes.map(human)),
+                ));
+            }
+            if cards.is_empty() {
+                rows.push(pair("model", "unknown".to_owned()));
+                rows.push(pair("VRAM", "unknown".to_owned()));
+            }
+            rows.push(pair(
+                "for jobs",
+                format!("{} of {} reserved", w.gpus.reserved, w.gpus.total),
+            ));
+            rows.push(pair("problem", not_set(w.gpus.problem.as_deref())));
+            rows.push(pair("health", not_set(w.gpus.unhealthy.as_deref())));
+            vec![("GPU detail".to_owned(), rows)]
+        }
+        Part::Storage | Part::Disk(_) => {
+            let mut rows = Vec::new();
+            if let Some(hw) = hw {
+                for (n, device) in hw.storage.iter().enumerate() {
+                    if matches!(part, Part::Disk(i) if i != n) {
+                        continue;
+                    }
+                    rows.push(pair(&clean(&device.name, 20), disk_summary(device, hw)));
+                }
+            }
+            if rows.is_empty() {
+                rows.push(pair("devices", "unknown".to_owned()));
+            }
+            let budget = w.disk.map(|d| {
+                format!(
+                    "budget {}, {} reserved",
+                    d.budget.map_or_else(|| "not set".to_owned(), human),
+                    human(d.reserved)
+                )
+            });
+            rows.push(pair("devq may use", not_set(budget)));
+            vec![("Storage detail".to_owned(), rows)]
+        }
+    }
+}
+
+pub(crate) fn render(
+    buf: &mut Buffer,
+    full: Rect,
+    view: &WorkerView,
+    seen: &Seen<'_>,
+    th: &Theme,
+) -> Vec<Cut> {
+    let area = centred(
+        full,
+        full.width.saturating_sub(8).max(40),
+        full.height.saturating_sub(4).max(10),
+    );
+    view.area.set(area);
+    view.rows.borrow_mut().clear();
+    Clear.render(area, buf);
+    let name = seen
+        .worker
+        .map_or_else(|| clean(&view.id, 40), |w| clean(w.display_name(), 40));
+    let inner = panel(buf, area, &format!("Worker detail: {name}"), th.focus, th);
+    let inner = Rect {
+        x: inner.x + 1,
+        width: inner.width.saturating_sub(2),
+        ..inner
+    };
+    let (dim, fg) = (Style::new().fg(th.dim_text), Style::new().fg(th.fg));
+    let foot = 1.min(inner.height);
+    let body = Rect {
+        height: inner.height - foot,
+        ..inner
+    };
+    put(
+        buf,
+        Rect {
+            y: inner.bottom() - foot,
+            height: foot,
+            ..inner
+        },
+        0,
+        0,
+        &clip(
+            "Up/Down move  Enter or a click folds a branch  Left up  Esc close",
+            usize::from(inner.width),
+        ),
+        dim,
+    );
+    let Some(w) = seen.worker else {
+        put(
+            buf,
+            body,
+            0,
+            0,
+            "this worker is no longer in the pool's list",
+            dim,
+        );
+        return Vec::new();
+    };
+    let tree_w = (body.width * 11 / 20).max(20).min(body.width);
+    let left = Rect {
+        width: tree_w,
+        ..body
+    };
+    let right = Rect {
+        x: body.x + tree_w + 2,
+        width: body.width.saturating_sub(tree_w + 2),
+        ..body
+    };
+    let mut cuts = Lines::new(left);
+    for row in tree(w, &view.folded) {
+        let line = cuts.next();
+        if line.height == 0 {
+            break;
+        }
+        let selected = row.part == view.at;
+        let base = if selected {
+            th.interact(Interact::Selected)
+        } else {
+            Style::new()
+        };
+        if selected {
+            put(buf, line, 0, 0, &" ".repeat(usize::from(line.width)), base);
+        }
+        let mut x = put(buf, line, 0, 0, &row.prefix, base.fg(th.dim_text));
+        let label = if row.branch && view.folded.contains(&row.part) {
+            format!("{} +", row.label)
+        } else {
+            row.label.clone()
+        };
+        let label_w = if row.part == Part::Root {
+            label.chars().count()
+        } else {
+            10
+        };
+        put(
+            buf,
+            line,
+            x,
+            0,
+            &clip(&label, label_w),
+            base.fg(th.fg).add_modifier(Modifier::BOLD),
+        );
+        x = x
+            .saturating_add(u16::try_from(label_w).unwrap_or(u16::MAX))
+            .saturating_add(1);
+        let room = usize::from(line.width.saturating_sub(x));
+        put(buf, line, x, 0, &clip(&row.summary, room), base.fg(th.fg));
+        if row.summary.chars().count() > room && room > 0 {
+            cuts.cuts.push(Cut {
+                rect: Rect {
+                    x: line.x + x,
+                    width: line.width.saturating_sub(x),
+                    ..line
+                },
+                text: row.summary.clone(),
+                focus: false,
+            });
+        }
+        view.rows.borrow_mut().push((line, row.part));
+    }
+    let mut detail = Lines::new(right);
+    let sections = if view.at == Part::Root {
+        root_detail(w, seen)
+    } else {
+        part_detail(view.at, w)
+    };
+    let key_w = 13usize;
+    for (n, (heading, pairs)) in sections.iter().enumerate() {
+        if n > 0 {
+            detail.next();
+        }
+        detail.line(buf, heading, th.focused());
+        for (k, v) in pairs {
+            let line = detail.next();
+            put(buf, line, 0, 0, &clip(k, key_w), dim);
+            let x = u16::try_from(key_w + 1).unwrap_or(u16::MAX);
+            let room = usize::from(line.width.saturating_sub(x));
+            put(buf, line, x, 0, &clip(v, room), fg);
+            if v.chars().count() > room && room > 0 {
+                detail.cuts.push(Cut {
+                    rect: Rect {
+                        x: line.x + x,
+                        width: line.width.saturating_sub(x),
+                        ..line
+                    },
+                    text: v.clone(),
+                    focus: false,
+                });
+            }
+        }
+    }
+    let mut all = cuts.cuts;
+    all.append(&mut detail.cuts);
+    all
+}

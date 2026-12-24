@@ -100,6 +100,7 @@ fn worker(
         disk: None,
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         guard: None,
         held_back: None,

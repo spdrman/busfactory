@@ -270,6 +270,7 @@ async fn roster_config_diff_fix_never_adds_the_coordinator_s_control_node_674() 
         observed_at_ms: 0,
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         guard: None,
         held_back: None,

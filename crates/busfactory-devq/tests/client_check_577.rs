@@ -32,6 +32,7 @@ fn worker(id: &str, host: &str, arch: Arch, eligible: bool, availability: Availa
         observed_at_ms: 0,
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         host: None,
         availability_reason: None,

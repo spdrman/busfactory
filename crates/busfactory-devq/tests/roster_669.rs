@@ -109,6 +109,7 @@ fn worker(host: &str, reasons: &[&str]) -> WorkerInfo {
         observed_at_ms: 0,
         labels: Vec::new(),
         exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         host: None,
         availability_reason: None,

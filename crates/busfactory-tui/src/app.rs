@@ -293,7 +293,7 @@ pub fn terminal_events<G: Graph>(
                     MouseEventKind::ScrollUp => KeyCode::Up,
                     MouseEventKind::ScrollDown => KeyCode::Down,
                     MouseEventKind::Down(MouseButton::Left) => {
-                        ui.devq.click(m.column, m.row);
+                        ui.devq.click(m.column, m.row, now);
                         continue;
                     }
                     _ => continue,

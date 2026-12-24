@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Instant;
+
 use busfactory_core::*;
 use busfactory_devq_core::api::WorkersResponse;
 use busfactory_devq_core::config::{DevqConfig, JobSpec};
@@ -7,9 +9,10 @@ use busfactory_devq_core::{
     Arch, AttemptStatus, Availability, JobState, JobStatus, Platform, ResourceRequest, WorkerInfo,
 };
 use busfactory_tui::Theme;
+use busfactory_tui::app::{CtrlC, terminal_events};
 use busfactory_tui::devq::{Devq, Effect, Pool, Update};
 use common::*;
-use crossterm::event::{KeyCode as K, MouseEventKind};
+use crossterm::event::{Event, KeyCode as K, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 const T0: u64 = 1_000_000_000;
 
@@ -91,6 +94,8 @@ fn worker(
         availability_reason: None,
         disk: None,
         labels: Vec::new(),
+        exclusive: Vec::new(),
+        hardware: None,
         gpus: Default::default(),
         load: None,
     }
@@ -150,15 +155,53 @@ fn shown_workers() -> Rig {
     r
 }
 
+fn send(r: &mut Rig, ev: Event) {
+    let mut ctrl_c = CtrlC::default();
+    let mut step = |app: &mut App<busfactory_graph::mini::MiniGraph>, m: Msg| app.step(m);
+    terminal_events(
+        vec![ev],
+        &mut r.app,
+        &mut r.ui,
+        &mut r.input,
+        &mut ctrl_c,
+        true,
+        Instant::now(),
+        &mut step,
+    )
+    .unwrap();
+    r.settle();
+}
+
+fn press(r: &mut Rig, x: u16, y: u16) {
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        send(
+            r,
+            Event::Mouse(MouseEvent {
+                kind,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+    }
+}
+
+fn type_key(r: &mut Rig, code: K) {
+    send(
+        r,
+        Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::NONE)),
+    );
+}
+
 fn double_click_on(r: &mut Rig, needle: &str) {
     let (x, y) = r
         .find(needle)
         .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{}", r.text()));
-    r.down(x, y);
-    r.up(x, y);
-    r.down(x, y);
-    r.up(x, y);
-    r.settle();
+    press(r, x, y);
+    press(r, x, y);
 }
 
 #[test]
@@ -195,9 +238,7 @@ fn issue_724_a_field_the_worker_has_no_value_for_says_not_set() {
 fn issue_724_a_single_click_does_not_open_the_detail() {
     let mut r = shown_workers();
     let (x, y) = r.find(BOX).expect("the worker is listed");
-    r.down(x, y);
-    r.up(x, y);
-    r.settle();
+    press(&mut r, x, y);
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
 }
 
@@ -206,9 +247,9 @@ fn issue_724_escape_closes_the_detail() {
     let mut r = shown_workers();
     double_click_on(&mut r, BOX);
     assert!(r.text().contains("Worker detail"), "{}", r.text());
-    r.key(K::Esc);
-    r.settle();
+    type_key(&mut r, K::Esc);
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
+    assert_eq!(modal(&r).as_deref(), Some("devq"));
 }
 
 fn with_hardware(mut w: WorkerInfo) -> WorkerInfo {
@@ -270,9 +311,7 @@ fn issue_724_selecting_a_branch_shows_its_detail_on_the_right() {
     let mut r = shown_with_hardware();
     double_click_on(&mut r, BOX);
     let (x, y) = r.find("GPU").expect("the GPU branch is shown");
-    r.down(x, y);
-    r.up(x, y);
-    r.settle();
+    press(&mut r, x, y);
     let text = r.text();
     assert!(text.contains("GPU detail"), "{text}");
     assert!(text.contains("VRAM"), "{text}");
@@ -286,4 +325,54 @@ fn issue_724_hardware_the_probe_could_not_read_says_unknown() {
     assert!(text.contains("Memory"), "{text}");
     assert!(text.contains("unknown"), "{text}");
     assert!(!text.contains("DDR"), "{text}");
+}
+
+#[test]
+fn issue_724_enter_on_the_workers_pane_opens_the_detail_and_the_arrows_walk_the_tree() {
+    let mut r = shown_with_hardware();
+    type_key(&mut r, K::Tab);
+    type_key(&mut r, K::Enter);
+    assert!(r.text().contains("Worker detail"), "{}", r.text());
+    type_key(&mut r, K::Down);
+    assert!(r.text().contains("CPU detail"), "{}", r.text());
+    type_key(&mut r, K::Down);
+    assert!(r.text().contains("Memory detail"), "{}", r.text());
+    type_key(&mut r, K::Esc);
+    assert!(!r.text().contains("Worker detail"), "{}", r.text());
+    assert_eq!(modal(&r).as_deref(), Some("devq"));
+}
+
+#[test]
+fn issue_724_enter_folds_and_unfolds_a_branch() {
+    let mut r = shown_with_hardware();
+    double_click_on(&mut r, BOX);
+    for _ in 0..4 {
+        type_key(&mut r, K::Down);
+    }
+    assert!(r.text().contains("Storage detail"), "{}", r.text());
+    type_key(&mut r, K::Enter);
+    assert!(!r.text().contains("└─ nvme0n1"), "{}", r.text());
+    type_key(&mut r, K::Enter);
+    assert!(r.text().contains("└─ nvme0n1"), "{}", r.text());
+}
+
+#[test]
+fn issue_724_a_click_outside_the_pop_up_closes_it() {
+    let mut r = shown_workers();
+    double_click_on(&mut r, BOX);
+    assert!(r.text().contains("Worker detail"), "{}", r.text());
+    press(&mut r, 0, 0);
+    assert!(!r.text().contains("Worker detail"), "{}", r.text());
+    assert_eq!(modal(&r).as_deref(), Some("devq"));
+}
+
+#[test]
+fn issue_724_a_node_with_a_guard_shows_what_the_guard_holds() {
+    let mut pool = with_worker();
+    pool.workers.workers[0].guard = Some(res("1", "1GiB"));
+    let mut r = open((120, 40), Theme::recording());
+    show(&mut r, pool);
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(text.contains("1 cpu, 1 GiB held for the guard"), "{text}");
 }
