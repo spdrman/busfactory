@@ -112,7 +112,10 @@ fn the_anon_peak_is_anon_plus_kernel_plus_shmem_at_the_highest_poll_738() {
 
 #[test]
 fn page_cache_does_not_count_toward_the_anon_peak_738() {
-    let job = job(&stat("anon 100\\nfile 8000000000\\nactive_file 8000000000\\n"));
+    let job = job(&format!(
+        "{}; sleep 0.6",
+        stat("anon 100\\nfile 8000000000\\nactive_file 8000000000\\n")
+    ));
     std::fs::write(job.dir.path().join("memory.peak"), "9000000000\n").unwrap();
     let report = run(&job);
     assert_eq!(report.peak_memory_bytes, Some(9_000_000_000));
@@ -135,5 +138,14 @@ fn no_memory_stat_means_no_anon_peak_738() {
     let job = job("true");
     std::fs::remove_file(job.dir.path().join("memory.stat")).unwrap();
     let report = run(&job);
+    assert_eq!(report.peak_anon_bytes, None, "{report:?}");
+}
+
+#[test]
+fn a_command_that_ends_before_two_polls_reports_no_anon_peak_738() {
+    let job = job(&stat("anon 1000\\nkernel 0\\nshmem 0\\n"));
+    std::fs::write(job.dir.path().join("memory.peak"), "5000\n").unwrap();
+    let report = run(&job);
+    assert_eq!(report.peak_memory_bytes, Some(5000));
     assert_eq!(report.peak_anon_bytes, None, "{report:?}");
 }
