@@ -50,16 +50,20 @@ pub fn fsync_stats(samples_ms: &[f64]) -> Option<FsyncStats> {
     })
 }
 
-pub fn parse_io_pressure(text: &str) -> Option<f64> {
+fn some_pressure(text: &str, field: &str) -> Option<f64> {
     let some = text.lines().find(|l| l.starts_with("some "))?;
     some.split_whitespace()
-        .find_map(|field| field.strip_prefix("avg60="))?
+        .find_map(|found| found.strip_prefix(field))?
         .parse()
         .ok()
 }
 
-pub fn parse_io_pressure_avg10(_text: &str) -> Option<f64> {
-    None
+pub fn parse_io_pressure(text: &str) -> Option<f64> {
+    some_pressure(text, "avg60=")
+}
+
+pub fn parse_io_pressure_avg10(text: &str) -> Option<f64> {
+    some_pressure(text, "avg10=")
 }
 
 fn free_text(bytes: u64) -> String {
