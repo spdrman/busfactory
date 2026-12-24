@@ -103,6 +103,8 @@ Every `busfactory doctor --devq` check has a stable id and prints its fix under 
 
 ## Node maintenance
 
+A host that comes back under a new swarm id clears its own gone line by itself, also when its old down record is only removed later (the audit log has a `node_rejoined` entry with the old and new id), so a gone line you still see is a host that has not come back.
+
 ```sh
 docker node update --availability drain <node>    # no new jobs; running ones are shut down
 busfactory --devq node maintain <node> --why "disk swap"   # no new jobs; running ones finish
