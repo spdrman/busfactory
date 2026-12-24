@@ -13,6 +13,7 @@ use busfactory_devq_core::config::{DevqConfig, Role};
 use busfactory_devq_core::fake::FakeBackend;
 use busfactory_devq_core::report::LogChunk;
 use busfactory_devq_core::WorkerInfo;
+use tokio::sync::Notify;
 
 const START_MS: u64 = 1_000_000;
 const TEN_MIN_MS: u64 = 600_000;
@@ -22,10 +23,15 @@ struct Labels {
     restored: Mutex<Vec<String>>,
     dropped: Mutex<Vec<String>>,
     unreachable: Mutex<bool>,
+    gate: Mutex<Option<Arc<Notify>>>,
 }
 
 impl Labels {
-    fn reach(&self) -> Result<(), BackendError> {
+    async fn reach(&self) -> Result<(), BackendError> {
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         if *self.unreachable.lock().unwrap() {
             return Err(BackendError::new(
                 BackendErrorKind::Unavailable,
@@ -66,12 +72,12 @@ impl Backend for Labels {
         self.inner.remove(name).await
     }
     async fn restore_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.reach()?;
+        self.reach().await?;
         self.restored.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
     async fn drop_node_label(&self, hostname: &str) -> Result<(), BackendError> {
-        self.reach()?;
+        self.reach().await?;
         self.dropped.lock().unwrap().push(hostname.to_owned());
         Ok(())
     }
@@ -94,6 +100,7 @@ fn open(state: &std::path::Path, clock: &Arc<FakeClock>) -> (Arc<Labels>, Arc<Co
         restored: Mutex::default(),
         dropped: Mutex::default(),
         unreachable: Mutex::default(),
+        gate: Mutex::default(),
     });
     let coordinator = Coordinator::open(config, None, backend.clone(), clock.clone()).unwrap();
     (backend, coordinator)
@@ -362,4 +369,142 @@ async fn a_node_added_by_hand_while_its_label_is_still_being_retried_wins_743() 
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(standing(&rig.coordinator, "colima"), Standing::Out);
     assert!(rig.backend.restored.lock().unwrap().is_empty());
+}
+
+async fn a_moment() {
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+#[tokio::test]
+async fn a_coordinator_that_dies_while_it_sets_the_label_still_has_the_lease_743() {
+    let rig = rig();
+    *rig.backend.gate.lock().unwrap() = Some(Arc::new(Notify::new()));
+    let coordinator = rig.coordinator.clone();
+    let asking = tokio::spawn(async move {
+        coordinator
+            .lease_role(&operator(), "colima", &lease(Role::Control))
+            .await
+    });
+    a_moment().await;
+    asking.abort();
+    let _ = asking.await;
+    drop(rig.coordinator);
+    let (backend, second) = open(&rig.state, &rig.clock);
+    assert_eq!(standing(&second, "colima"), Standing::Out);
+    rig.clock.advance(TEN_MIN_MS);
+    second.reconcile().await.unwrap();
+    assert_eq!(standing(&second, "colima"), Standing::In);
+    assert_eq!(role(&second, "colima"), None);
+    assert_eq!(*backend.restored.lock().unwrap(), ["colima"]);
+}
+
+#[tokio::test]
+async fn an_end_that_breaks_off_half_way_is_done_whole_on_the_next_pass_743() {
+    let rig = rig();
+    lease_it(&rig.coordinator, "colima", Role::Control).await;
+    forget_labels(&rig);
+    let journal = rusqlite::Connection::open(rig.state.join("journal.sqlite")).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON audit WHEN NEW.kind = 'role_lease_end'
+             BEGIN SELECT RAISE(ABORT, 'broken off'); END",
+        )
+        .unwrap();
+    run_out(&rig).await;
+    assert_eq!(standing(&rig.coordinator, "colima"), Standing::Out);
+    journal.execute_batch("DROP TRIGGER broken").unwrap();
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(standing(&rig.coordinator, "colima"), Standing::In);
+    assert_eq!(*rig.backend.restored.lock().unwrap(), ["colima"]);
+}
+
+#[tokio::test]
+async fn a_second_lease_keeps_the_label_the_first_one_still_owes_743() {
+    let rig = rig();
+    lease_it(&rig.coordinator, "colima", Role::Control).await;
+    *rig.backend.unreachable.lock().unwrap() = true;
+    run_out(&rig).await;
+    lease_it(&rig.coordinator, "colima", Role::Worker).await;
+    *rig.backend.unreachable.lock().unwrap() = false;
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.backend.restored.lock().unwrap(), ["colima"]);
+    run_out(&rig).await;
+    assert_eq!(standing(&rig.coordinator, "colima"), Standing::In);
+    assert_eq!(role(&rig.coordinator, "colima"), None);
+    assert_eq!(*rig.backend.restored.lock().unwrap(), ["colima"]);
+}
+
+#[tokio::test]
+async fn a_worker_role_by_hand_keeps_the_label_a_lease_still_owes_743() {
+    let rig = rig();
+    lease_it(&rig.coordinator, "colima", Role::Control).await;
+    *rig.backend.unreachable.lock().unwrap() = true;
+    run_out(&rig).await;
+    set_role(&rig.coordinator, "colima", Role::Worker).await;
+    *rig.backend.unreachable.lock().unwrap() = false;
+    rig.coordinator.reconcile().await.unwrap();
+    assert_eq!(*rig.backend.restored.lock().unwrap(), ["colima"]);
+    assert_eq!(role(&rig.coordinator, "colima"), Some(Role::Worker));
+}
+
+#[tokio::test]
+async fn a_lease_taken_while_the_last_ones_label_is_being_set_is_not_lost_743() {
+    let rig = rig();
+    lease_it(&rig.coordinator, "colima", Role::Control).await;
+    let gate = Arc::new(Notify::new());
+    *rig.backend.gate.lock().unwrap() = Some(gate.clone());
+    rig.clock.advance(TEN_MIN_MS);
+    let first = rig.coordinator.clone();
+    let pass = tokio::spawn(async move { first.reconcile().await });
+    a_moment().await;
+    *rig.backend.gate.lock().unwrap() = None;
+    let second = rig.coordinator.clone();
+    let asking = tokio::spawn(async move {
+        second
+            .lease_role(&operator(), "colima", &lease(Role::Control))
+            .await
+    });
+    a_moment().await;
+    gate.notify_one();
+    pass.await.unwrap().unwrap();
+    asking.await.unwrap().unwrap();
+    assert_eq!(standing(&rig.coordinator, "colima"), Standing::Out);
+    run_out(&rig).await;
+    assert_eq!(standing(&rig.coordinator, "colima"), Standing::In);
+    assert_eq!(role(&rig.coordinator, "colima"), None);
+}
+
+#[tokio::test]
+async fn a_clock_that_jumps_back_does_not_stretch_the_lease_743() {
+    let rig = rig();
+    lease_it(&rig.coordinator, "colima", Role::Control).await;
+    drop(rig.coordinator);
+    let early = Arc::new(FakeClock::at(START_MS - 900_000));
+    let (_backend, second) = open(&rig.state, &early);
+    early.advance(TEN_MIN_MS - 1);
+    second.reconcile().await.unwrap();
+    assert_eq!(standing(&second, "colima"), Standing::Out);
+    early.advance(1);
+    second.reconcile().await.unwrap();
+    assert_eq!(standing(&second, "colima"), Standing::In);
+}
+
+#[tokio::test]
+async fn a_role_that_came_from_the_config_file_is_not_written_into_the_roster_743() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::at(START_MS));
+    let mut config = DevqConfig::parse("[nodes.colima]\nrole = \"control\"\n").unwrap();
+    config.server.state_dir = dir.path().join("state");
+    let backend = Arc::new(FakeBackend::new(clock.clone()));
+    let coordinator = Coordinator::open(config, None, backend, clock.clone()).unwrap();
+    lease_it(&coordinator, "colima", Role::Worker).await;
+    clock.advance(TEN_MIN_MS);
+    coordinator.reconcile().await.unwrap();
+    assert_eq!(role(&coordinator, "colima"), None);
+    let in_force = coordinator
+        .config()
+        .node_roles()
+        .find(|(node, _)| *node == "colima")
+        .map(|(_, role)| role);
+    assert_eq!(in_force, Some(Role::Control));
 }

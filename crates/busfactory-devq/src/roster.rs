@@ -133,21 +133,25 @@ pub fn set_role(db: &Connection, now_ms: u64, hostname: &str, change: &RoleChang
         Role::Control => "control",
         Role::Worker => "worker",
     };
-    let tx = db.unchecked_transaction().map_err(internal)?;
-    let was_in = tx
+    let own = if db.is_autocommit() {
+        Some(db.unchecked_transaction().map_err(internal)?)
+    } else {
+        None
+    };
+    let was_in = db
         .query_row("SELECT standing = 'in' FROM roster WHERE hostname = ?1", [hostname], |r| r.get::<_, bool>(0))
         .unwrap_or(false);
-    tx.execute(
+    db.execute(
         "INSERT INTO roster (hostname, standing, why, actor, at_ms, role) VALUES (?1, 'out', ?2, ?3, ?4, ?5)
          ON CONFLICT(hostname) DO UPDATE SET role = excluded.role",
         params![hostname, change.why, actor, int(now_ms), role],
     )
     .map_err(internal)?;
-    audit::record(&tx, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
+    audit::record(db, now_ms, actor, "node_role", hostname, serde_json::json!({ "role": role, "why": change.why }))?;
     if change.role == Role::Control && was_in {
-        set(&tx, now_ms, hostname, Standing::Out, &format!("became a control node: {}", change.why), actor)?;
+        set(db, now_ms, hostname, Standing::Out, &format!("became a control node: {}", change.why), actor)?;
     }
-    tx.commit().map_err(internal)
+    own.map_or(Ok(()), |tx| tx.commit().map_err(internal))
 }
 
 pub enum Difference<'a> {
