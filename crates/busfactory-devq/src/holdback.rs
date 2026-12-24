@@ -4,9 +4,18 @@ use std::sync::Mutex;
 use busfactory_devq_core::worker::NodeLoad;
 use serde_json::Value;
 
+const QUIET_MS: u64 = 120_000;
+
+struct Held {
+    reason: String,
+    reading: Value,
+    since_ms: u64,
+    last_ms: u64,
+}
+
 #[derive(Default)]
 pub struct HoldLog {
-    open: Mutex<HashMap<String, (String, u64)>>,
+    open: Mutex<HashMap<(String, String), Held>>,
 }
 
 impl HoldLog {
@@ -16,40 +25,51 @@ impl HoldLog {
         reason: Option<&str>,
         reading: Option<&NodeLoad>,
         now_ms: u64,
-    ) -> Vec<(&'static str, String, Value)> {
-        let cause = |reason: &str| {
-            reason
-                .trim_start_matches("waits for disk (")
-                .split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let detail = |reason: &str, held_ms: Option<u64>| {
-            let mut detail = serde_json::to_value(reading).unwrap_or(Value::Null);
-            detail["reason"] = reason.into();
-            if let Some(held_ms) = held_ms {
-                detail["held_ms"] = held_ms.into();
-            }
-            detail
-        };
+    ) -> Option<(&'static str, String, Value)> {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-        let mut changes = Vec::new();
-        if let Some((was, since)) = open.get(node).cloned() {
-            if reason.is_some_and(|now| cause(now) == cause(&was)) {
-                return changes;
+        if let Some(reading) = reading.and_then(|r| serde_json::to_value(r).ok()) {
+            for held in open.iter_mut().filter(|((of, _), _)| of == node) {
+                held.1.reading = reading.clone();
             }
-            open.remove(node);
-            changes.push((
-                "hold_back_end",
-                node.to_owned(),
-                detail(&was, Some(now_ms.saturating_sub(since))),
-            ));
         }
-        if let Some(now) = reason {
-            open.insert(node.to_owned(), (now.to_owned(), now_ms));
-            changes.push(("hold_back_start", node.to_owned(), detail(now, None)));
+        let reason = reason?;
+        let cause = reason
+            .trim_start_matches("waits for disk (")
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(held) = open.get_mut(&(node.to_owned(), cause.clone())) {
+            held.last_ms = now_ms;
+            return None;
         }
-        changes
+        let mut detail = serde_json::to_value(reading).unwrap_or(Value::Null);
+        let held = Held {
+            reason: reason.to_owned(),
+            reading: detail.clone(),
+            since_ms: now_ms,
+            last_ms: now_ms,
+        };
+        open.insert((node.to_owned(), cause), held);
+        detail["reason"] = reason.into();
+        Some(("hold_back_start", node.to_owned(), detail))
+    }
+
+    pub fn ended(&self, now_ms: u64) -> Vec<(&'static str, String, Value)> {
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        let over: Vec<(String, String)> = open
+            .iter()
+            .filter(|(_, held)| now_ms.saturating_sub(held.last_ms) >= QUIET_MS)
+            .map(|(key, _)| key.clone())
+            .collect();
+        over.into_iter()
+            .filter_map(|key| {
+                let held = open.remove(&key)?;
+                let mut detail = held.reading;
+                detail["reason"] = held.reason.into();
+                detail["held_ms"] = held.last_ms.saturating_sub(held.since_ms).into();
+                Some(("hold_back_end", key.0, detail))
+            })
+            .collect()
     }
 }

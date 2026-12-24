@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -75,9 +76,14 @@ fn whole_device(sys_root: &Path, name: &str) -> bool {
     if !block.is_dir() {
         return true;
     }
-    block.join(name).is_dir()
-        && std::fs::read_dir(block.join(name).join("holders"))
-            .is_ok_and(|mut holders| holders.next().is_none())
+    let device = block.join(name);
+    let stacked_on = |dir: &Path| {
+        std::fs::read_dir(dir.join("holders")).is_ok_and(|mut holders| holders.next().is_some())
+    };
+    device.is_dir()
+        && !stacked_on(&device)
+        && !std::fs::read_dir(&device)
+            .is_ok_and(|inside| inside.flatten().any(|entry| stacked_on(&entry.path())))
 }
 
 fn cgroup_totals(root: &Path) -> Option<BTreeMap<String, (u64, u64)>> {
@@ -90,8 +96,10 @@ fn cgroup_totals(root: &Path) -> Option<BTreeMap<String, (u64, u64)>> {
         if visited > MAX_CGROUPS {
             break;
         }
-        if let Ok(text) = std::fs::read_to_string(dir.join("io.stat")) {
-            found.insert(name.clone(), group_totals(&text));
+        if !name.is_empty() {
+            if let Ok(text) = std::fs::read_to_string(dir.join("io.stat")) {
+                found.insert(name.clone(), group_totals(&text));
+            }
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -152,41 +160,48 @@ impl IoTop {
         let elapsed = u128::from(after.at_ms.checked_sub(before.at_ms).filter(|ms| *ms > 0)?);
         let rate =
             |now: u64, then: u64| (u128::from(now.saturating_sub(then)) * 1000 / elapsed) as u64;
-        let users = after.groups.as_ref().map(|now| {
-            let empty = BTreeMap::new();
-            let then = before.groups.as_ref().unwrap_or(&empty);
-            let moved: Vec<(&String, u64, u64)> = now
-                .iter()
-                .map(|(name, (read, written))| {
-                    let (before_read, before_written) = then.get(name).copied().unwrap_or((0, 0));
-                    (
-                        name,
-                        rate(*read, before_read),
-                        rate(*written, before_written),
-                    )
-                })
-                .filter(|(_, read, written)| read + written > 0)
-                .collect();
-            let mut leaves: Vec<IoUser> = moved
-                .iter()
-                .filter(|(name, _, _)| {
-                    let inside = format!("{name}/");
-                    !moved.iter().any(|(other, _, _)| other.starts_with(&inside))
-                })
-                .map(|(name, read, written)| IoUser {
-                    name: shorten(name),
-                    read_bytes_per_s: *read,
-                    write_bytes_per_s: *written,
-                })
-                .collect();
-            leaves.sort_by(|a, b| {
-                (b.read_bytes_per_s + b.write_bytes_per_s)
-                    .cmp(&(a.read_bytes_per_s + a.write_bytes_per_s))
-                    .then_with(|| a.name.cmp(&b.name))
+        let users = after
+            .groups
+            .as_ref()
+            .zip(before.groups.as_ref())
+            .map(|(now, then)| {
+                let moved: Vec<(&String, u64, u64)> = now
+                    .iter()
+                    .map(|(name, (read, written))| {
+                        let (before_read, before_written) =
+                            then.get(name).copied().unwrap_or((0, 0));
+                        (
+                            name,
+                            rate(*read, before_read),
+                            rate(*written, before_written),
+                        )
+                    })
+                    .filter(|(_, read, written)| read + written > 0)
+                    .collect();
+                let busy: BTreeSet<&str> = moved.iter().map(|(name, _, _)| name.as_str()).collect();
+                let mut leaves: Vec<IoUser> = moved
+                    .iter()
+                    .filter(|(name, _, _)| {
+                        let inside = format!("{name}/");
+                        !busy
+                            .range::<str, _>((Bound::Included(inside.as_str()), Bound::Unbounded))
+                            .next()
+                            .is_some_and(|other| other.starts_with(&inside))
+                    })
+                    .map(|(name, read, written)| IoUser {
+                        name: shorten(name),
+                        read_bytes_per_s: *read,
+                        write_bytes_per_s: *written,
+                    })
+                    .collect();
+                leaves.sort_by(|a, b| {
+                    (b.read_bytes_per_s + b.write_bytes_per_s)
+                        .cmp(&(a.read_bytes_per_s + a.write_bytes_per_s))
+                        .then_with(|| a.name.cmp(&b.name))
+                });
+                leaves.truncate(TOP_USERS);
+                leaves
             });
-            leaves.truncate(TOP_USERS);
-            leaves
-        });
         Some(IoTop {
             read_bytes_per_s: rate(after.disk_read_bytes, before.disk_read_bytes),
             write_bytes_per_s: rate(after.disk_write_bytes, before.disk_write_bytes),

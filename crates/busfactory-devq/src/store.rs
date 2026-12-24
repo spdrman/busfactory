@@ -1102,6 +1102,13 @@ pub(crate) fn was_starved(report: &FinalReport) -> bool {
         || report.memory_stall_percent.unwrap_or(0) >= STARVED_PERCENT
 }
 
+pub(crate) fn measured_peak(report: &FinalReport) -> Option<u64> {
+    report
+        .peak_anon_bytes
+        .filter(|_| !report.oom_killed)
+        .or(report.peak_memory_bytes)
+}
+
 pub fn recent_peaks(
     db: &Connection,
     principal: &str,
@@ -1133,13 +1140,7 @@ pub fn recent_peaks(
         let same = like_keys.contains(&request.similarity_key());
         if same && was_starved(&report) {
             starved.push(report.memory_stall_percent.unwrap_or(0));
-        } else if let (true, Some(peak)) = (
-            same,
-            report
-                .peak_anon_bytes
-                .filter(|_| !report.oom_killed)
-                .or(report.peak_memory_bytes),
-        ) {
+        } else if let (true, Some(peak)) = (same, measured_peak(&report)) {
             peaks.push(peak);
         }
         if peaks.len() + starved.len() == limit {

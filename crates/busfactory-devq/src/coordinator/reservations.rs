@@ -1,9 +1,10 @@
 use busfactory_devq_core::reservations::{summarize, ReservationReport, ReservationSample, MAX_DAYS};
+use busfactory_devq_core::report::FinalReport;
 use busfactory_devq_core::{DevqError, ErrorCode, JobRequest};
 
 use super::Coordinator;
 use crate::auth::Principal;
-use crate::store::{int, internal};
+use crate::store::{int, internal, measured_peak, was_starved};
 
 const DAY_MS: u64 = 86_400_000;
 
@@ -42,7 +43,7 @@ impl Coordinator {
             let (request, report, started, finished) = row.map_err(internal)?;
             let (Ok(request), Ok(report)) = (
                 serde_json::from_str::<JobRequest>(&request),
-                serde_json::from_str::<serde_json::Value>(&report),
+                serde_json::from_str::<FinalReport>(&report),
             ) else {
                 continue;
             };
@@ -55,10 +56,11 @@ impl Coordinator {
                     || request.argv.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
                     |class| format!("class {class}"),
                 ),
+                limit_memory_bytes: request.resources.memory_bytes,
                 reserved_memory_bytes: request.reservation().memory_bytes,
-                peak_anon_bytes: report["peak_anon_bytes"].as_u64(),
-                cpu_millicores: report["cpu_usec"]
-                    .as_u64()
+                peak_anon_bytes: measured_peak(&report).filter(|_| !was_starved(&report)),
+                cpu_millicores: report
+                    .cpu_usec
                     .filter(|_| run_ms > 0)
                     .map(|usec| usec / run_ms),
             });

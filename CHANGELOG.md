@@ -11,11 +11,15 @@ uses as the release notes, so every release needs its entry before it is merged 
 * Exited task containers are found on every node in `pool.node_engines` or `cleanup.docker_hosts` (#737). `cleanup.reap` is `report` by default, which only lists them in `workers --json` and `doctor --devq`; `on` removes them, `off` never asks. `cleanup.reap_min_age_minutes` (30) counts from the end of the attempt.
 * The runner reports `peak_anon_bytes`, the memory peak without page cache, and the derived reserve uses it (#738). Jobs without a profile get a derived reserve too, and `--class NAME` tells `bash -c` jobs apart. The runner images have to be rebuilt for it.
 * `pool.derive_reserve` is `suggest` by default, which changes no reservation; a derived reserve needs `apply` and `pool.max_memory_overcommit` above 1 (#739). An overcommitted job, one with a reserve set by hand included, goes only to a node with enough `MemAvailable`, and an OOM kill or a memory stall puts its class back to the full limit for 24 hours and keeps overcommit off the node for an hour. After ten minutes without headroom a job goes out at its full limit. The guard images have to be updated for the memory reading.
+* When io pressure on a node stays high, the pool names who is doing it (#735). The guard samples cgroup `io.stat` and the disk counters only during such a plateau, `workers` shows the three busiest users, and the audit log gets one `io_plateau` pair per plateau. The guard needs the host's cgroup tree mounted read-only for the names; without it only the disk rates come through and `doctor --devq` prints the command.
+* `busfactory --devq tune --reservations` compares what jobs reserve with what they used and suggests a `reserve_memory` per profile (#740), after at least 10 measured runs and by the same peaks the derived reserve uses. Operators see the whole pool, everybody else their own jobs.
+* `busfactory --devq node role NAME worker --for 45m` is a lease (#743): when the time is up the coordinator puts the role, the standing and the node label back by itself, after a restart too.
 
 ### Fixed (devq)
 
 * A finished job is no longer marked "the container did not stop" while Swarm is still removing its service (#736). The note comes after the stop grace (120 s) and goes once the removal is confirmed. The metric `devq_stuck_removals_total` is now the gauge `devq_stuck_removals`, and `status` says `stuck removals now N`.
 * A node that comes back under a new swarm id is no longer listed as gone (#744); the audit log gets a `node_rejoined` entry.
+* A busy node with short CPU stalls takes jobs again (#746): the guard reports the busy share of the CPUs and the limit applies to that instead of the pressure figure, which stays the rule for older guards. Each hold back is one `hold_back_start` and `hold_back_end` pair in the audit log, and the worker detail shows both figures. The guard images have to be updated for it.
 
 ## [0.4.0] - 2026-12-24
 
