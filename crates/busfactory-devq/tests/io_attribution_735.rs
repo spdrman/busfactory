@@ -4,6 +4,7 @@ mod rig;
 use std::time::Duration;
 
 use busfactory_devq::commands::{probe, worker_lines};
+use busfactory_devq_core::clock::Clock;
 use busfactory_devq_core::config::DevqConfig;
 use busfactory_devq_core::io_attribution::{IoTop, IoUser};
 use busfactory_devq_core::worker::{LoadReport, NodeLoad};
