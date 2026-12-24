@@ -81,6 +81,7 @@ fn request() -> JobRequest {
         cache_reset: false,
         alternatives: Vec::new(),
         reserve_memory_bytes: None,
+        class: None,
     }
 }
 
@@ -100,6 +101,7 @@ fn status() -> JobStatus {
             freed_bytes: None,
             leftover_note: None,
             cache_start: None,
+            reserved_memory_bytes: None,
             outcome: Some(JobOutcome {
                 outcome: OutcomeKind::CommandFailed,
                 command_exit_code: Some(101),
@@ -109,6 +111,7 @@ fn status() -> JobStatus {
             }),
             cpu_usec: None,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
         },
         request: request(),
         principal: "local".into(),
@@ -270,6 +273,7 @@ fn runner_protocol_and_snapshot() {
             missing_artifacts: Vec::new(),
             oom_killed: false,
             peak_memory_bytes: None,
+            peak_anon_bytes: None,
             cpu_usec: None,
             memory_stall_percent: None,
             refault_bytes: None,

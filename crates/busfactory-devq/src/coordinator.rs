@@ -36,7 +36,7 @@ use busfactory_devq_core::{
     JobState, JobStatus, NodeFit, NodeScore, OomEvidence, OutcomeKind, Placement, Platform, ResourceRequest,
     WorkerInfo,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::{watch, Notify};
 
 use sha2::Digest;
@@ -44,6 +44,8 @@ use crate::audit;
 use crate::auth::Principal;
 use crate::backup;
 use crate::journal_health;
+use crate::removal;
+use crate::role_lease::{self, RoleLeaseChange};
 use crate::roster;
 use crate::store::{self, int, internal, Record};
 use crate::tuning;
@@ -54,8 +56,11 @@ mod budget;
 mod cache;
 mod cleaning;
 mod gc;
+mod headroom;
 mod pool;
 mod pool_watch;
+mod reap;
+mod reservations;
 mod runner;
 
 /// How often the loop looks at the backend when nothing wakes it.
@@ -64,7 +69,7 @@ const GPU_REPORT_TTL_MS: u64 = 180_000;
 const MEMBERSHIP_EVERY_MS: u64 = 30_000;
 const STALLED_PASSES: usize = 3;
 
-type OverBudget = Option<(u64, Option<(Phase, u64)>)>;
+type OverBudget = Option<(u64, busfactory_devq_core::slow_pass::SlowPass)>;
 const AUTO_RETRY_BASE_MS: i64 = 30_000;
 const AUTO_RETRY_WINDOW_MS: i64 = 3_600_000;
 
@@ -102,7 +107,11 @@ pub struct Coordinator {
     disk_placed: Mutex<HashMap<String, u64>>,
     holding: Mutex<HashMap<String, Hold>>,
     loads: Mutex<HashMap<String, (NodeLoad, u64)>>,
+    hold_log: crate::holdback::HoldLog,
+    mem_available: Mutex<HashMap<String, (u64, u64)>>,
+    backoff: Mutex<busfactory_devq_core::headroom::Backoff>,
     hardware: Mutex<HashMap<String, Hardware>>,
+    io_watch: Mutex<crate::io_watch::IoWatch>,
     readers: store::Readers,
     /// What job tokens are made from; see [`runner`].
     runner_key: Vec<u8>,
@@ -114,9 +123,10 @@ pub struct Coordinator {
     live_services: Mutex<std::collections::HashSet<String>>,
     uncleaned: Mutex<HashMap<String, (AttemptId, String)>>,
     last_sweeps: Mutex<std::collections::BTreeMap<String, busfactory_devq_core::api::LastSweep>>,
+    reaping: Mutex<reap::Reaping>,
     last_trim_ms: Mutex<Option<u64>>,
     pulls: Mutex<HashMap<(String, String), bool>>,
-    removal_failures: AtomicU64,
+    unremoved: Mutex<HashMap<String, u64>>,
     cache_swept_ms: AtomicU64,
     cache_forge_ms: AtomicU64,
     upkeep: tokio::sync::Mutex<()>,
@@ -359,6 +369,9 @@ impl Coordinator {
         if let Err(e) = roster::seed(&db, clock.now_ms(), &config.pool.expected_workers, &crate::nodes::removed(dir)) {
             tracing::warn!(error = %e, "could not seed the node roster");
         }
+        if let Err(e) = role_lease::ensure(&db).and_then(|()| role_lease::lapse(&db, clock.now_ms()).map(drop)) {
+            tracing::warn!(error = %e, "could not read the role leases");
+        }
         let roster_roles: Vec<_> = roster::all(&db).unwrap_or_default().into_iter().filter_map(|m| Some((m.hostname, m.role?))).collect();
         match tuning::record_outage_on_start(&db, clock.now_ms()) {
             Ok(Some(seconds)) => {
@@ -385,6 +398,7 @@ impl Coordinator {
             })
             .transpose()?;
         let cooling = store::cooling(&db, clock.now_ms())?;
+        let backoff = Self::restored_backoff(&db, clock.now_ms())?;
         for (job, number, nodes) in store::doubtful_removals(&db)? {
             backend.remember_doubtful(&service_name(&config.pool.name, job, number), nodes);
         }
@@ -431,7 +445,11 @@ impl Coordinator {
             holding: Mutex::default(),
             pulls: Mutex::default(),
             loads: Mutex::default(),
+            hold_log: Default::default(),
+            mem_available: Mutex::default(),
+            backoff: Mutex::new(backoff),
             hardware: Mutex::default(),
+            io_watch: Mutex::default(),
             readers,
             janitor: Mutex::default(),
             config_path: Mutex::default(),
@@ -439,8 +457,9 @@ impl Coordinator {
             live_services: Mutex::default(),
             uncleaned: Mutex::default(),
             last_sweeps: Mutex::default(),
+            reaping: Mutex::default(),
             last_trim_ms: Mutex::default(),
-            removal_failures: AtomicU64::new(0),
+            unremoved: Mutex::new(HashMap::new()),
             cache_swept_ms: AtomicU64::new(opened_ms),
             cache_forge_ms: AtomicU64::new(opened_ms),
             upkeep: tokio::sync::Mutex::new(()),
@@ -518,6 +537,7 @@ impl Coordinator {
         {
             let db = lock(&self.db);
             roster::set_role(&db, self.clock.now_ms(), name, change, &who.name)?;
+            role_lease::release(&db, name)?;
             let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
             let mut next = (**current).clone();
             next.set_node_role(name, change.role);
@@ -528,6 +548,63 @@ impl Coordinator {
         }
         self.wake.notify_one();
         Ok(())
+    }
+
+    pub async fn lease_role(&self, who: &Principal, name: &str, lease: &RoleLeaseChange) -> Result<(), DevqError> {
+        Self::operator_naming_a_host(who, name)?;
+        if lease.for_seconds == 0 || lease.for_seconds > role_lease::MAX_LEASE_SECONDS {
+            return Err(DevqError::new(
+                ErrorCode::InvalidArgument,
+                format!("a role lease lasts from 1 second to {} hours", role_lease::MAX_LEASE_SECONDS / 3600),
+            ));
+        }
+        let held = match role_lease::held(&lock(&self.db), name)? {
+            Some(held) => held,
+            None => role_lease::Held {
+                role: self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role),
+                standing: self.roster()?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(name)).map(|m| m.standing),
+                standing_kept: true,
+            },
+        };
+        let applied = self.set_role(who, name, &roster::RoleChange { role: lease.role, why: lease.why.clone() }).await;
+        let in_force = self.roster()?.into_iter().any(|m| m.hostname.eq_ignore_ascii_case(name) && m.role == Some(lease.role));
+        if applied.is_err() && !in_force {
+            return applied;
+        }
+        role_lease::grant(&lock(&self.db), self.clock.now_ms(), name, lease, held, &who.name)?;
+        applied
+    }
+
+    async fn end_lapsed_role_leases(&self) {
+        let lapsed = match role_lease::lapse(&lock(&self.db), self.clock.now_ms()) {
+            Ok(lapsed) => lapsed,
+            Err(e) => {
+                tracing::warn!(error = %e, "could not end the role leases that ran out");
+                return;
+            }
+        };
+        for (name, role) in lapsed {
+            let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+            let mut next = (**current).clone();
+            match role {
+                Some(role) => next.set_node_role(&name, role),
+                None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
+            }
+            *current = Arc::new(next);
+            self.wake.notify_one();
+        }
+        let pending = role_lease::pending_labels(&lock(&self.db)).unwrap_or_default();
+        for (name, label) in pending {
+            let applied = if label == "restore" { self.backend.restore_node_label(&name).await } else { self.backend.drop_node_label(&name).await };
+            match applied {
+                Ok(()) => {
+                    if let Err(e) = role_lease::release(&lock(&self.db), &name) {
+                        tracing::warn!(error = %e, node = %name, "could not close the role lease after its label was set");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e.message, node = %name, "the node label for the end of its role lease is not set yet, trying again"),
+            }
+        }
     }
 
     pub async fn set_node(&self, who: &Principal, name: &str, change: &roster::NodeChange) -> Result<(), DevqError> {
@@ -550,6 +627,7 @@ impl Coordinator {
             }
         }
         roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+        role_lease::node_changed_by_hand(&lock(&self.db), name)?;
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
             roster::Standing::Out | roster::Standing::Maintenance => self.backend.drop_node_label(name).await,
@@ -615,7 +693,7 @@ impl Coordinator {
     }
 
     pub async fn run(&self) {
-        tokio::join!(self.dispatch_loop(), self.upkeep_loop());
+        tokio::join!(self.dispatch_loop(), self.upkeep_loop(), self.reap_loop());
     }
 
     async fn upkeep_loop(&self) {
@@ -709,30 +787,32 @@ impl Coordinator {
         })
     }
 
-    fn track_budget(&self, duration_ms: u64, slowest: Option<(Phase, u64)>) {
+    fn track_budget(&self, slow: Option<busfactory_devq_core::slow_pass::SlowPass>) {
         let mut over = lock(&self.over_budget);
-        if duration_ms < self.config().limits.pass_budget_ms {
+        let Some(slow) = slow else {
             *over = None;
             return;
-        }
-        let since = over.map_or(self.clock.now_ms(), |(since, _)| since);
-        *over = Some((since, slowest));
+        };
+        let since = over.as_ref().map_or(self.clock.now_ms(), |(since, _)| *since);
+        *over = Some((since, slow));
     }
 
-    fn slow_passes(&self) -> Option<String> {
+    fn slow_passes(&self) -> Option<(String, busfactory_devq_core::slow_pass::SlowPass)> {
         const SLOW_PASSES_MINUTES: u64 = 5;
-        let (since, slowest) = (*lock(&self.over_budget))?;
+        let (since, slow) = lock(&self.over_budget).clone()?;
         let minutes = self.clock.now_ms().saturating_sub(since) / 60_000;
         if minutes < SLOW_PASSES_MINUTES {
             return None;
         }
-        let phase = slowest.map_or(String::new(), |(phase, ms)| {
-            format!("; the slowest phase was {} ({ms} ms)", format!("{phase:?}").to_lowercase())
-        });
-        Some(format!(
-            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes{phase}",
-            self.config().limits.pass_budget_ms
-        ))
+        let io = lock(&self.io_watch)
+            .warning(self.clock.now_ms(), &lock(&self.seen_workers))
+            .map_or_else(String::new, |said| format!("; io plateau on {said}"));
+        let line = format!(
+            "reconcile passes have been over limits.pass_budget_ms ({} ms) for {SLOW_PASSES_MINUTES} minutes; {}{io}",
+            self.config().limits.pass_budget_ms,
+            slow.detail()
+        );
+        Some((line, slow))
     }
 
     pub(crate) fn note_pass(&self, duration_ms: u64) {
@@ -866,6 +946,9 @@ impl Coordinator {
         }
         if moves && (next.is_terminal() || next == JobState::OutcomeUnknown) {
             store::settle_cache_key(db, &id, next, oomed)?;
+            if next.is_terminal() {
+                self.back_off_after(db, &id, oomed)?;
+            }
         }
         let job: String = db
             .query_row("SELECT job_id FROM attempts WHERE id = ?1", [&id], |r| {
@@ -1103,8 +1186,8 @@ impl Coordinator {
             store::job_by_key(&db, &who.name, &request.idempotency_key)?
         {
             let mut stored = job.request.clone();
-            if request.reserve_memory_bytes.is_none() {
-                stored.reserve_memory_bytes = None;
+            if request.reserve_memory_bytes.is_none() || stored.reserve_memory_bytes.is_none() {
+                stored.reserve_memory_bytes = request.reserve_memory_bytes;
             }
             if !stored.alternatives.is_empty() {
                 stored.image = request.image.clone();
@@ -1129,7 +1212,9 @@ impl Coordinator {
             });
         }
         let (peaks, starved) = store::recent_peaks(&db, &who.name, request, SAMPLE_WINDOW)?;
-        let derived = self.derived_reserve(request, &peaks);
+        let derived = self
+            .derived_reserve(request, &peaks)
+            .or_else(|| self.without_reserve(request));
         let request = derived.as_ref().unwrap_or(request);
         self.config().admit(request)?;
         let hint = hint_from(&peaks, &starved, request);
@@ -1261,7 +1346,10 @@ impl Coordinator {
             self.clock.now_ms(),
         );
         response.held = self.degraded();
-        response.slow_passes = self.slow_passes();
+        if let Some((line, slow)) = self.slow_passes() {
+            response.slow_passes = Some(line);
+            response.slow_pass = Some(slow);
+        }
         Ok(response)
     }
 
@@ -1319,10 +1407,12 @@ impl Coordinator {
     }
 
     fn derived_reserve(&self, request: &JobRequest, peaks: &[u64]) -> Option<JobRequest> {
-        let overcommit = self.config().pool.max_memory_overcommit;
+        let config = self.config();
+        let overcommit = config.pool.max_memory_overcommit;
         if request.reserve_memory_bytes.is_some()
-            || request.profile.is_none()
             || overcommit <= 1.0
+            || config.pool.derive_reserve != busfactory_devq_core::config::DeriveReserve::Apply
+            || self.class_held(request)
             || peaks.len() < DERIVE_AFTER
         {
             return None;
@@ -1883,14 +1973,30 @@ impl Coordinator {
             PoolStatus::default()
         });
         status.observed_at_ms = now;
-        status.stuck_removals = self.removal_failures.load(Ordering::Relaxed);
+        status.stuck_removals = lock(&self.unremoved)
+            .values()
+            .filter(|since| removal::is_stuck(**since, now))
+            .count() as u64;
         status.pass_duration_ms = *lock(&self.last_pass_ms);
         status.workers = reply.workers.iter().map(pool::worker_use).collect();
         status
     }
 
     pub fn report_load(&self, node: &str, load: NodeLoad) {
-        lock(&self.loads).insert(node.to_string(), (load, self.clock.now_ms()));
+        let now = self.clock.now_ms();
+        lock(&self.loads).insert(node.to_string(), (load, now));
+        let change = lock(&self.io_watch).observe(node, now, load.io_pct, &self.config().pool);
+        if let Some(detail) = change {
+            self.audit("coordinator", "io_plateau", node, detail);
+        }
+    }
+
+    pub fn report_io_top(&self, node: &str, top: busfactory_devq_core::io_attribution::IoTop) {
+        lock(&self.io_watch).record(node, self.clock.now_ms(), top);
+    }
+
+    pub fn sampling_io(&self, node: &str) -> bool {
+        lock(&self.io_watch).sampling(node)
     }
 
     pub fn report_hardware(&self, node: &str, hardware: Hardware) {
@@ -1912,6 +2018,7 @@ impl Coordinator {
         let heavy_used = self.heavy_in_use(&placed, &workers);
         let unreported_max_jobs = self.config().pool.unreported_max_jobs;
         let loads = lock(&self.loads);
+        let mut hold_changes = Vec::new();
         let hardware = {
             let mut known = lock(&self.hardware);
             known.retain(|node, _| workers.iter().any(|w| &w.id == node || &w.hostname == node));
@@ -1927,7 +2034,13 @@ impl Coordinator {
                 .filter(|r| r.job.attempt.worker_id.as_deref() == Some(worker.id.as_str()))
                 .count() as u32;
             let unreported = unreported_wait_words(&worker.hostname, worker.load.is_none(), jobs, unreported_max_jobs);
-            worker.held_back = self.pressure_held(worker.load.as_ref()).or(unreported).or_else(|| {
+            let threads = hardware
+                .get(&worker.id)
+                .or_else(|| hardware.get(&worker.hostname))
+                .and_then(Hardware::threads);
+            let pressure_held = self.pressure_held(worker.load.as_ref(), threads);
+            hold_changes.extend(self.hold_log.observe(&worker.id, pressure_held.as_deref(), worker.load.as_ref(), now));
+            worker.held_back = pressure_held.or(unreported).or_else(|| {
                 let (key, slots, group) = self.disk_seat(worker);
                 let used = heavy_used.get(&key).copied().unwrap_or(0);
                 slots.filter(|slots| used >= *slots).map(|slots| {
@@ -1987,6 +2100,10 @@ impl Coordinator {
                     }),
             };
         }
+        drop(loads);
+        for (kind, node, detail) in hold_changes {
+            self.audit("coordinator", kind, &node, detail);
+        }
         workers
     }
 
@@ -1994,8 +2111,8 @@ impl Coordinator {
         lock(&self.gpu_reports).insert(node.to_string(), (probe, self.clock.now_ms()));
     }
 
-    fn pressure_held(&self, load: Option<&NodeLoad>) -> Option<String> {
-        load.and_then(|load| self.config().pool.holds_back(load))
+    fn pressure_held(&self, load: Option<&NodeLoad>, threads: Option<u32>) -> Option<String> {
+        load.and_then(|load| self.config().pool.holds_back(load, threads))
             .map(|why| {
                 if why.starts_with("io ") {
                     format!("waits for disk ({why})")
@@ -2080,7 +2197,9 @@ impl Coordinator {
         };
         let seen = workers.clone();
         let (gone, pool_now, pool_peak_24h) = self.node_summary(&workers, now).unwrap_or_default();
+        let io_top = lock(&self.io_watch).tops(self.clock.now_ms(), &workers);
         WorkersResponse {
+            io_top,
             workers,
             observed_at_ms: now,
             backend_healthy: backend_error.is_none(),
@@ -2090,6 +2209,7 @@ impl Coordinator {
             pool_peak_24h,
             degraded: busfactory_devq_core::pool_watch::degraded(&self.expected(), &seen),
             sweeps: lock(&self.last_sweeps).values().cloned().collect(),
+            reapable: lock(&self.reaping).found(),
             limits: {
                 let config = self.config();
                 let pool = &config.pool;
@@ -2170,6 +2290,11 @@ impl Coordinator {
     }
 
     pub async fn reconcile(&self) -> Result<(), DevqError> {
+        self.end_lapsed_role_leases().await;
+        let silent = lock(&self.io_watch).expire(self.clock.now_ms(), LOAD_TTL_MS);
+        for (node, detail) in silent {
+            self.audit("coordinator", "io_plateau", &node, detail);
+        }
         let started = std::time::Instant::now();
         let calls = self.backend.calls();
         let journal_before = self.journal_micros.load(Ordering::Relaxed);
@@ -2179,7 +2304,32 @@ impl Coordinator {
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         *lock(&self.last_pass_ms) = Some(duration_ms);
         self.note_pass(duration_ms);
-        self.track_budget(duration_ms, budget::slowest(&timings));
+        let slowest_call = self.backend.take_slowest_call();
+        let slow = (duration_ms >= self.config().limits.pass_budget_ms).then(|| {
+            let timed = |wanted: Phase| {
+                timings
+                    .iter()
+                    .filter(|(phase, _)| *phase == wanted)
+                    .map(|(_, ms)| *ms)
+                    .sum()
+            };
+            let slowest = budget::slowest(&timings);
+            busfactory_devq_core::slow_pass::SlowPass {
+                duration_ms,
+                slowest_phase: slowest.map(|(phase, _)| format!("{phase:?}").to_lowercase()),
+                slowest_phase_ms: slowest.map(|(_, ms)| ms),
+                lock_ms: timed(Phase::Lock),
+                health_ms: timed(Phase::Health),
+                snapshot_ms: timed(Phase::Snapshot),
+                slowest_call: slowest_call.as_ref().map(|(name, _)| name.clone()),
+                slowest_call_ms: slowest_call.as_ref().map(|(_, ms)| *ms),
+                io_pressure_hundredths: std::fs::read_to_string("/proc/pressure/io")
+                    .ok()
+                    .and_then(|text| busfactory_devq_core::journal_disk::parse_io_pressure_avg10(&text))
+                    .map(|percent| (percent * 100.0).round() as u32),
+            }
+        });
+        self.track_budget(slow.clone());
         let backend_calls = self.backend.calls().saturating_sub(calls);
         let journal_commits = self.journal_commits().saturating_sub(commits_before);
         let journal_ms = self
@@ -2187,15 +2337,20 @@ impl Coordinator {
             .load(Ordering::Relaxed)
             .saturating_sub(journal_before)
             / 1000;
-        if duration_ms >= self.config().limits.pass_budget_ms {
-            let (slowest, slowest_ms) = budget::slowest(&timings).unzip();
+        if let Some(slow) = slow {
             tracing::warn!(
                 duration_ms,
                 backend_calls,
                 journal_ms,
                 journal_commits,
-                slowest_phase = ?slowest,
-                slowest_ms,
+                slowest_phase = ?slow.slowest_phase,
+                slowest_ms = slow.slowest_phase_ms,
+                lock_ms = slow.lock_ms,
+                health_ms = slow.health_ms,
+                snapshot_ms = slow.snapshot_ms,
+                slowest_call = ?slow.slowest_call,
+                slowest_call_ms = slow.slowest_call_ms,
+                io_pressure_hundredths = ?slow.io_pressure_hundredths,
                 "reconcile pass was slow"
             );
         } else {
@@ -2229,10 +2384,15 @@ impl Coordinator {
         started: std::time::Instant,
         timings: &mut Vec<(Phase, u64)>,
     ) -> Result<(), DevqError> {
+        let waiting = std::time::Instant::now();
         let _one = self.tick.lock().await;
+        timings.push((Phase::Lock, elapsed_ms(waiting)));
+        self.backend.take_slowest_call();
         let seq = self.pass_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let budget = Duration::from_millis(self.config().limits.pass_budget_ms);
+        let asked = std::time::Instant::now();
         let health = self.backend.health().await;
+        timings.push((Phase::Health, elapsed_ms(asked)));
         {
             let mut error = lock(&self.backend_error);
             let now = health.as_ref().err().map(|e| e.message.clone());
@@ -2248,13 +2408,16 @@ impl Coordinator {
             }
             return Ok(());
         }
+        let listing = std::time::Instant::now();
+        let snapshot = self.backend.snapshot().await;
+        timings.push((Phase::Snapshot, elapsed_ms(listing)));
+        let snapshot = snapshot.map_err(backend_error)?;
         let followed = std::time::Instant::now();
         let outstanding: Vec<JobState> = JobState::ALL
             .into_iter()
             .filter(|s| s.is_outstanding())
             .collect();
         let records = store::in_states(&*self.readers.get()?, &outstanding)?;
-        let snapshot = self.backend.snapshot().await.map_err(backend_error)?;
         let workers = self.with_disk(self.with_loads(snapshot.workers));
         *lock(&self.seen_workers) = workers.clone();
         let services: HashMap<String, ServiceObservation> = snapshot
@@ -2278,10 +2441,16 @@ impl Coordinator {
             {
                 Ok(()) if stops.len() > decided => {}
                 Ok(()) => self.settled(&key),
-                Err(e) if self.news(&key, &e.message) => {
-                    tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                Err(e) => {
+                    let pending = self.removal_pending(&name);
+                    if self.news(&key, &format!("{pending} {}", e.message)) {
+                        if pending {
+                            tracing::debug!(job = %record.job.id, error = %e, "the job's service is still being removed");
+                        } else {
+                            tracing::warn!(job = %record.job.id, error = %e, "could not follow the job");
+                        }
+                    }
                 }
-                Err(_) => {}
             }
         }
         if let Err(e) = self.carry_out(stops).await {
@@ -2352,7 +2521,7 @@ impl Coordinator {
                 self.watch_output().await;
                 Ok(())
             }
-            Phase::Follow | Phase::Dispatch => Ok(()),
+            Phase::Follow | Phase::Dispatch | Phase::Lock | Phase::Health | Phase::Snapshot => Ok(()),
         };
         timings.push((phase, elapsed_ms(began)));
         result
@@ -2372,7 +2541,6 @@ impl Coordinator {
             match self.remove(&name).await {
                 Ok(()) => self.settled(&name),
                 Err(e) => {
-                    self.removal_failures.fetch_add(1, Ordering::Relaxed);
                     if self.news(&name, &e.message) {
                         tracing::warn!(service = %name, error = %e, "could not tidy an expired attempt");
                     }
@@ -2628,8 +2796,13 @@ impl Coordinator {
                     lock(&self.observed).reasons.push((attempt, e.message.clone()));
                 }
             }
-            if self.news(&key, &e.message) {
-                tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+            let pending = self.removal_pending(&stop.name);
+            if self.news(&key, &format!("{pending} {}", e.message)) {
+                if pending {
+                    tracing::debug!(job = %stop.job.id, error = %e, "the job's service is still being removed");
+                } else {
+                    tracing::warn!(job = %stop.job.id, error = %e, "could not follow the job");
+                }
             }
         }
         Ok(())
@@ -2764,9 +2937,11 @@ impl Coordinator {
         match self.backend.remove(name).await {
             Ok(()) => {
                 lock(&self.holding).remove(name);
+                lock(&self.unremoved).remove(name);
                 Ok(())
             }
             Err(e) if e.kind == BackendErrorKind::Ambiguous => {
+                lock(&self.unremoved).entry(name.to_string()).or_insert(now);
                 let mut holding = lock(&self.holding);
                 let step_ms = holding
                     .get(name)
@@ -2781,8 +2956,45 @@ impl Coordinator {
                 );
                 Err(e)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if e.kind == BackendErrorKind::NotOwned {
+                    lock(&self.unremoved).remove(name);
+                } else {
+                    lock(&self.unremoved).entry(name.to_string()).or_insert(now);
+                }
+                Err(e)
+            }
         }
+    }
+
+    fn removal_stuck(&self, name: &str) -> bool {
+        let now = self.clock.now_ms();
+        lock(&self.unremoved)
+            .get(name)
+            .is_some_and(|since| removal::is_stuck(*since, now))
+    }
+
+    fn removal_pending(&self, name: &str) -> bool {
+        let failing = lock(&self.unremoved).contains_key(name);
+        failing && !self.removal_stuck(name)
+    }
+
+    fn stamp_leftover(
+        &self,
+        job: JobId,
+        attempt: &str,
+        name: &str,
+        worker: &str,
+    ) -> Result<(), DevqError> {
+        let worker = lock(&self.seen_workers)
+            .iter()
+            .find(|w| w.id == worker)
+            .map_or_else(|| worker.to_string(), |w| w.hostname.clone());
+        let reason = format!("{} {worker} for a leftover container of {name}", removal::STAMP);
+        if store::note_leftover(&lock(&self.db), attempt, &reason)? {
+            self.touch(job);
+        }
+        Ok(())
     }
 
     fn settle_cancel(
@@ -3206,15 +3418,9 @@ impl Coordinator {
         let worker = seen.and_then(|s| s.worker_id.clone()).or_else(|| job.attempt.worker_id.clone());
         if let Err(e) = self.remove(name).await {
             if let Some(worker) = &worker {
-                let worker = lock(&self.seen_workers)
-                    .iter()
-                    .find(|w| &w.id == worker)
-                    .map_or_else(|| worker.clone(), |w| w.hostname.clone());
-                let reason = format!(
-                    "the container did not stop; check worker {worker} for a leftover container of {name}"
-                );
-                store::note_leftover(&lock(&self.db), &id, &reason)?;
-                self.touch(job.id);
+                if self.removal_stuck(name) {
+                    self.stamp_leftover(job.id, &id, name, worker)?;
+                }
             }
             return Err(backend_error(e));
         }
@@ -3235,6 +3441,18 @@ impl Coordinator {
     /// Removes this pool's services that nothing waits for any more: their attempt ended, or was
     /// replaced by a retry somebody asked for. Services the journal does not know are left alone.
     async fn sweep(&self, owned: Vec<ServiceObservation>) -> Result<(), DevqError> {
+        let unlisted: Vec<String> = lock(&self.unremoved)
+            .keys()
+            .filter(|name| !owned.iter().any(|seen| seen.name == **name))
+            .cloned()
+            .collect();
+        for name in unlisted {
+            let behind = self.attempt_behind(&name)?;
+            if behind.as_ref().is_none_or(|(_, state, _)| state.is_terminal()) {
+                self.tidy(&name, behind.map(|(job, _, attempt)| (job, attempt)))
+                    .await?;
+            }
+        }
         for seen in owned {
             let (Some(job), Some(attempt)) =
                 (seen.labels.get(LABEL_JOB), seen.labels.get(LABEL_ATTEMPT))
@@ -3252,13 +3470,59 @@ impl Coordinator {
             let current = record.job.attempt.id.to_string() == *attempt;
             if !current || record.job.state.is_terminal() {
                 // One that will not go is tried again next pass; it must not hold up the queue.
-                match self.remove(&seen.name).await {
-                    Ok(()) => self.settled(&seen.name),
-                    Err(e) => {
-                        self.removal_failures.fetch_add(1, Ordering::Relaxed);
-                        if self.news(&seen.name, &e.message) {
-                            tracing::warn!(service = %seen.name, error = %e, "could not remove a finished service");
-                        }
+                self.tidy(&seen.name, Some((job, attempt.clone()))).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_behind(&self, service: &str) -> Result<Option<(JobId, JobState, String)>, DevqError> {
+        let prefix = format!("devq-{}-", self.config().pool.name);
+        let Some((job, number)) = service
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.rsplit_once("-a"))
+            .and_then(|(job, number)| Some((job.parse::<JobId>().ok()?, number.parse::<u32>().ok()?)))
+        else {
+            return Ok(None);
+        };
+        let found: Option<(String, String)> = self
+            .readers
+            .get()?
+            .query_row(
+                "SELECT state, id FROM attempts WHERE job_id = ?1 AND number = ?2",
+                params![job.to_string(), number],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?;
+        let Some((state, attempt)) = found else {
+            return Ok(None);
+        };
+        Ok(Some((job, state.parse()?, attempt)))
+    }
+
+    async fn tidy(&self, name: &str, attempt: Option<(JobId, String)>) -> Result<(), DevqError> {
+        match self.remove(name).await {
+            Ok(()) => {
+                self.settled(name);
+                if let Some((job, attempt)) = attempt {
+                    if store::clear_leftover(&lock(&self.db), &attempt)? {
+                        self.touch(job);
+                    }
+                }
+            }
+            Err(e) => {
+                let pending = self.removal_pending(name);
+                if let Some((job, attempt)) = attempt.filter(|_| self.removal_stuck(name)) {
+                    if let Some(worker) = attempt.parse().ok().and_then(|id| self.worker_of(id)) {
+                        self.stamp_leftover(job, &attempt, name, &worker)?;
+                    }
+                }
+                if self.news(name, &format!("{pending} {}", e.message)) {
+                    if pending {
+                        tracing::debug!(service = %name, error = %e, "a finished service is still being removed");
+                    } else {
+                        tracing::warn!(service = %name, error = %e, "could not remove a finished service");
                     }
                 }
             }
@@ -3287,8 +3551,11 @@ impl Coordinator {
             disk_group: Option<String>,
             awaiting_reading: bool,
             jobs: u32,
+            mem_available: Option<u64>,
+            gaps: u64,
         }
         const DISK_SETTLE_MS: u64 = 10_000;
+        const HEADROOM_HOLD_MS: u64 = 600_000;
         let plus = |a: ResourceRequest, b: ResourceRequest| ResourceRequest {
             nano_cpus: a.nano_cpus.saturating_add(b.nano_cpus),
             memory_bytes: a.memory_bytes.saturating_add(b.memory_bytes),
@@ -3326,6 +3593,7 @@ impl Coordinator {
                 })
             })
         });
+        self.release_backed_off(&mut queued)?;
         if queued.is_empty() {
             return Ok(());
         }
@@ -3343,7 +3611,7 @@ impl Coordinator {
             .iter()
             .filter(|w| w.eligible)
             .filter_map(|w| {
-                self.pressure_held(w.load.as_ref()).map(|why| match why.strip_prefix("waits for disk") {
+                self.pressure_held(w.load.as_ref(), w.hardware.as_ref().and_then(Hardware::threads)).map(|why| match why.strip_prefix("waits for disk") {
                     Some(rest) => format!("waits for disk on {}{rest}", w.hostname),
                     None => format!("{} {why}", w.hostname),
                 })
@@ -3355,7 +3623,9 @@ impl Coordinator {
             .filter(|w| {
                 w.eligible
                     && w.availability == Availability::Ready
-                    && self.pressure_held(w.load.as_ref()).is_none()
+                    && self
+                        .pressure_held(w.load.as_ref(), w.hardware.as_ref().and_then(Hardware::threads))
+                        .is_none()
             })
             .filter(|w| {
                 lock(&self.cooling)
@@ -3391,6 +3661,8 @@ impl Coordinator {
                     });
                 Node {
                     jobs: here.len() as u32,
+                    mem_available: self.memory_available(&w.id),
+                    gaps: here.iter().map(|job| busfactory_devq_core::headroom::gap(&job.request)).sum(),
                     disk_key,
                     disk_slots,
                     disk_group,
@@ -3449,7 +3721,8 @@ impl Coordinator {
             &self.config().pool.arch_share,
             now.saturating_sub(arch_share::WINDOW_MS),
         )?;
-        for Record { job, .. } in queued {
+        let mut made_whole: Vec<JobId> = Vec::new();
+        for Record { mut job, .. } in queued {
             let (not_before, avoid): (Option<i64>, Option<String>) = self.readers.get()?
                 .query_row(
                     "SELECT not_before_ms, avoid_worker FROM attempts WHERE id = ?1",
@@ -3516,6 +3789,16 @@ impl Coordinator {
                     _ => None,
                 }
             };
+            let gap = busfactory_devq_core::headroom::gap(&job.request);
+            let whole = job.request.resources;
+            let held_too_long =
+                gap > 0 && now.saturating_sub(job.created_at_ms) >= HEADROOM_HOLD_MS;
+            let overcommit_wait = |n: &Node, gap: u64| -> Option<String> {
+                if gap == 0 {
+                    return None;
+                }
+                busfactory_devq_core::headroom::wait(&n.name, self.node_backoff_until(&n.id), n.mem_available, n.gaps, gap)
+            };
             let mut holders = Vec::new();
             for (principal, arch, key) in keys_of(&job) {
                 holders.extend(store::cache_holder(
@@ -3534,7 +3817,7 @@ impl Coordinator {
             let preferred = tally
                 .preferred(&self.config().pool.arch_share)
                 .filter(|_| !job.request.alternatives.is_empty());
-            let chosen = nodes
+            let pick = |want: ResourceRequest, gap: u64| nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, n)| outstanding < ceiling && arches.contains(&n.platform.arch))
@@ -3543,6 +3826,7 @@ impl Coordinator {
                 .filter(|(_, n)| disk_short(n).is_none())
                 .filter(|(_, n)| disk_wait(n).is_none())
                 .filter(|(_, n)| unreported_wait(n).is_none())
+                .filter(|(_, n)| overcommit_wait(n, gap).is_none())
                 .filter(|(_, n)| {
                     n.barrier
                         .is_none_or(|(shadow, spare)| ends_at <= shadow || want.fits(&spare))
@@ -3559,6 +3843,13 @@ impl Coordinator {
                     )
                 })
                 .map(|(i, _)| i);
+            let overcommitted = pick(want, gap);
+            let at_full_limit = overcommitted.is_none() && held_too_long;
+            let chosen = if at_full_limit {
+                pick(whole, 0)
+            } else {
+                overcommitted
+            };
             let holder_waited_for = holder.as_ref().filter(|holder| {
                 let young = now.saturating_sub(job.created_at_ms)
                     < self.config().cache.affinity_wait_seconds * 1000;
@@ -3582,6 +3873,11 @@ impl Coordinator {
                             {
                                 return None;
                             }
+                            let want = if held_too_long && whole.fits(&n.total) {
+                                whole
+                            } else {
+                                want
+                            };
                             let mut held = n.held.clone();
                             held.sort_by_key(|(_, end)| *end);
                             let mut free = n.free;
@@ -3608,6 +3904,9 @@ impl Coordinator {
                         reason.push_str(&format!("; {wait}"));
                     }
                     if let Some(wait) = unreported_wait(n) {
+                        reason.push_str(&format!("; {wait}"));
+                    }
+                    if let Some(wait) = overcommit_wait(n, gap) {
                         reason.push_str(&format!("; {wait}"));
                     }
                     let missing: Vec<&str> = requires
@@ -3662,11 +3961,18 @@ impl Coordinator {
                 }
                 continue;
             };
+            let (want, gap) = if at_full_limit { (whole, 0) } else { (want, gap) };
+            if at_full_limit {
+                tracing::info!(job = %job.id, "held for memory headroom too long, placed at its full limit");
+                job.request.reserve_memory_bytes = None;
+                made_whole.push(job.id);
+            }
             let node = &mut nodes[i];
             node.free = minus(node.free, want);
             node.disk_free = node.disk_free.map(|f| f.saturating_sub(disk.unwrap_or(0)));
             node.gpus_free = node.gpus_free.saturating_sub(gpus);
             node.jobs += 1;
+            node.gaps = node.gaps.saturating_add(gap);
             if heavy {
                 *heavy_used.entry(node.disk_key.clone()).or_insert(0) += 1;
                 node.awaiting_reading = node.load.is_some();
@@ -3682,7 +3988,6 @@ impl Coordinator {
             for key in keys_of(&job) {
                 key_holder.insert(key, job.id);
             }
-            let mut job = job;
             let chosen_alternative = job
                 .request
                 .alternatives
@@ -3696,7 +4001,7 @@ impl Coordinator {
             }
             places.push((job, node.id.clone()));
         }
-        let moved = self.journal_dispatch(&waits, &places)?;
+        let moved = self.journal_dispatch(&waits, &places, &made_whole)?;
         let mut failed = None;
         let mut prepared = Vec::new();
         for ((job, node), moved) in places.iter().zip(moved) {
@@ -3733,6 +4038,7 @@ impl Coordinator {
         &self,
         waits: &[(AttemptId, String)],
         places: &[(JobStatus, String)],
+        made_whole: &[JobId],
     ) -> Result<Vec<bool>, DevqError> {
         if waits.is_empty() && places.is_empty() {
             return Ok(Vec::new());
@@ -3749,6 +4055,9 @@ impl Coordinator {
         }
         let mut moved = Vec::with_capacity(places.len());
         for (job, node) in places {
+            if made_whole.contains(&job.id) {
+                store::set_request(&tx, job.id, &job.request)?;
+            }
             let change = Change {
                 worker: Some(node),
                 ..Change::default()
@@ -4081,16 +4390,19 @@ fn steady_reason(reason: &str) -> String {
         .strip_prefix("number ")
         .and_then(|r| r.split_once(" in the queue, "))
         .map_or(reason, |(_, rest)| rest);
-    let marker = "io pressure ";
-    let mut steady = String::new();
-    let mut tail = rest;
-    while let Some(at) = tail.find(marker) {
-        let (head, after) = tail.split_at(at + marker.len());
-        steady.push_str(head);
-        tail = after.trim_start_matches(|c: char| c.is_ascii_digit());
-    }
-    steady.push_str(tail);
-    steady
+    ["io pressure ", "memory headroom: "]
+        .into_iter()
+        .fold(rest.to_string(), |text, marker| {
+            let mut steady = String::new();
+            let mut tail = text.as_str();
+            while let Some(at) = tail.find(marker) {
+                let (head, after) = tail.split_at(at + marker.len());
+                steady.push_str(head);
+                tail = after.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            }
+            steady.push_str(tail);
+            steady
+        })
 }
 
 fn with_position(reason: &str, position: u32) -> String {
@@ -4118,12 +4430,14 @@ fn placement_score(
         .min(share(free_after.memory_bytes, total.memory_bytes));
     let io_pct = load.map(|l| l.io_pct);
     let cpu_pct = load.map(|l| l.cpu_pct);
+    let cpu_busy_pct = load.and_then(|l| l.cpu_busy_pct);
     let pressure = pool.placement_io_weight * f64::from(io_pct.unwrap_or(0)) / 100.0
-        + pool.placement_cpu_weight * f64::from(cpu_pct.unwrap_or(0)) / 100.0;
+        + pool.placement_cpu_weight * f64::from(cpu_busy_pct.unwrap_or(0)) / 100.0;
     NodeScore {
         room_permille: (room * 1000.0).round() as i32,
         io_pct,
         cpu_pct,
+        cpu_busy_pct,
         total_permille: ((room - pressure) * 1000.0).round() as i32,
     }
 }
@@ -4483,19 +4797,27 @@ mod tests {
     #[tokio::test]
     async fn passes_over_budget_for_five_minutes_are_reported_with_the_slowest_phase_670() {
         let (_dir, clock, _backend, coordinator) = open_pool();
-        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        let prepull = || {
+            Some(busfactory_devq_core::slow_pass::SlowPass {
+                duration_ms: 3_000,
+                slowest_phase: Some("prepull".into()),
+                slowest_phase_ms: Some(1_900),
+                ..Default::default()
+            })
+        };
+        coordinator.track_budget(prepull());
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
         clock.advance(299_000);
-        coordinator.track_budget(3_000, Some((Phase::Prepull, 1_900)));
+        coordinator.track_budget(prepull());
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
         clock.advance(2_000);
-        coordinator.track_budget(3_100, Some((Phase::Prepull, 1_900)));
+        coordinator.track_budget(prepull());
         let queue = coordinator.queue().await.unwrap();
         let slow = queue.slow_passes.clone().unwrap();
         assert!(slow.contains("prepull"), "{slow}");
         assert!(slow.contains("5 minutes"), "{slow}");
         assert_eq!(queue.warning(), Some(slow));
-        coordinator.track_budget(300, None);
+        coordinator.track_budget(None);
         assert_eq!(coordinator.queue().await.unwrap().slow_passes, None);
     }
 

@@ -18,6 +18,7 @@ use busfactory_devq_core::report::LogStream;
 use busfactory_devq_core::request::{is_env_name, MAX_EXTRA_SNAPSHOTS};
 use busfactory_devq_core::resources::{format_bytes, format_memory, parse_bytes};
 use busfactory_devq_core::snapshot::{pack, PackOptions, SnapshotLimits};
+use busfactory_devq_core::io_attribution::IoTop;
 use busfactory_devq_core::worker::{DiskInfo, LoadReport, NodeLoad};
 use busfactory_devq_core::GpuProbe;
 use busfactory_devq_core::{
@@ -231,21 +232,32 @@ fn guard_update(node: &str, flag: Option<&str>, gpu: Option<(&str, u32)>, config
     }
 }
 
-fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, config_path: Option<&Path>, json: bool) -> u8 {
+fn change_role(name: &str, role: busfactory_devq_core::config::Role, why: &str, lease: Option<&str>, config_path: Option<&Path>, json: bool) -> u8 {
     let done = DevqConfig::load(discover(config_path).as_deref()).and_then(|config| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| DevqError::new(ErrorCode::Internal, e.to_string()))?;
         let change = crate::roster::RoleChange { role, why: why.to_owned() };
-        runtime.block_on(async { HttpClient::connect_following(&config).await?.set_role(name, &change).await })
+        let for_seconds = lease.map(busfactory_devq_core::config::parse_duration_seconds).transpose()?;
+        runtime.block_on(async {
+            let client = HttpClient::connect_following(&config).await?;
+            match for_seconds {
+                Some(for_seconds) => client.lease_role(name, &crate::role_lease::RoleLeaseChange { role, why: why.to_owned(), for_seconds }).await,
+                None => client.set_role(name, &change).await,
+            }
+        })
     });
     match done {
         Ok(()) => {
             if json {
                 say_json(&serde_json::json!({ "node": name, "role": role, "why": why }));
             } else {
-                say(&format!("{name} is now a {} node in the roster", serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+                let role_name = serde_json::to_value(role).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                match lease {
+                    Some(lease) => say(&format!("{name} is a {role_name} node for {lease}, then it goes back to the role it had")),
+                    None => say(&format!("{name} is now a {role_name} node in the roster")),
+                }
             }
             0
         }
@@ -261,7 +273,7 @@ pub fn run(action: Action, config: Option<&Path>, coordinator: Option<&str>, jso
         use crate::cli::NodeAction;
         use crate::roster::Standing;
         let (name, standing, why) = match node {
-            NodeAction::Role { name, role, why } => return change_role(name, *role, why, config, json),
+            NodeAction::Role { name, role, why, lease } => return change_role(name, *role, why, lease.as_deref(), config, json),
             NodeAction::Add { name, why } => (name, Standing::In, why),
             NodeAction::Maintain { name, why } => (name, Standing::Maintenance, why),
             NodeAction::Remove { name, why } => (name, Standing::Out, why),
@@ -481,6 +493,16 @@ async fn act(
                 }
             }
         }
+        Action::Tune { days, reservations: true } => {
+            let report = client.reservations(days).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.render() {
+                    say(&line);
+                }
+            }
+        }
         Action::Status { job: None } => {
             let pool = client.pool_status().await?;
             if json {
@@ -669,7 +691,7 @@ async fn act(
         Action::Serve
         | Action::State(_)
         | Action::Config(_)
-        | Action::Tune
+        | Action::Tune { reservations: false, .. }
         | Action::LabHost { .. }
         | Action::DiskProbe { .. }
         | Action::BackupDrill { .. }
@@ -725,15 +747,22 @@ pub fn worker_lines(reply: &WorkersResponse) -> Vec<String> {
             gpus
         };
         let measured = w.load.map_or_else(String::new, |l| {
+            let cpu = match l.cpu_busy_pct {
+                Some(busy) => format!("{busy}% busy, pressure {}%", l.cpu_pct),
+                None => format!("pressure {}%", l.cpu_pct),
+            };
             format!(
-                "  measured cpu {}% io {}% mem {}% load {:.2}",
-                l.cpu_pct,
+                "  measured cpu {cpu} io {}% mem {}% load {:.2}",
                 l.io_pct,
                 l.memory_pct,
                 f64::from(l.load1_x100) / 100.0
             )
         });
-        let why = format!("{reason}{note}{measured}{gpus}{tags}");
+        let io = reply
+            .io_top
+            .get(&w.id)
+            .map_or_else(String::new, |top| format!("  {}", plain(&top.describe())));
+        let why = format!("{reason}{note}{measured}{io}{gpus}{tags}");
         lines.push(format!(
             "{:<16}  {:<20}  {:<6}  {:<9}  {:<8}  {:<22}  {:<14}  {}{why}",
             plain(w.display_name()),
@@ -773,6 +802,11 @@ pub fn read_load(proc_root: &Path) -> Option<NodeLoad> {
     )
 }
 
+fn read_mem_available(proc_root: &Path) -> Option<u64> {
+    let meminfo = std::fs::read_to_string(proc_root.join("meminfo")).ok()?;
+    busfactory_devq_core::hardware::memory_available_bytes(&meminfo)
+}
+
 pub async fn probe(
     client: &HttpClient,
     node: &str,
@@ -783,7 +817,11 @@ pub async fn probe(
 ) -> Result<u8, DevqError> {
     let mut pending = None;
     let mut timed_out_before = false;
+    let mut sample_io = false;
+    let mut io_before = None;
+    let started = std::time::Instant::now();
     let sys_root = proc_root.parent().map_or_else(|| Path::new("/sys").to_path_buf(), |p| p.join("sys"));
+    let cgroup_root = proc_root.parent().map_or_else(|| PathBuf::from("/host"), |p| p.join("host")).join("cgroup");
     let mut hardware = busfactory_devq_core::hardware::read(proc_root, &sys_root);
     let gpu_names = |answer: &Result<String, String>| {
         answer.as_ref().ok().map(|text| {
@@ -793,7 +831,12 @@ pub async fn probe(
                 .collect::<Vec<_>>()
         })
     };
+    let read_stat = || std::fs::read_to_string(proc_root.join("stat")).ok();
+    let mut previous_stat = read_stat();
     loop {
+        if once && previous_stat.is_some() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         let Some(load) = read_load(proc_root) else {
             if once {
                 return Err(DevqError::new(
@@ -805,6 +848,15 @@ pub async fn probe(
             tokio::time::sleep(Duration::from_secs(interval.max(1))).await;
             continue;
         };
+        let stat = read_stat();
+        let load = NodeLoad {
+            cpu_busy_pct: previous_stat
+                .as_deref()
+                .zip(stat.as_deref())
+                .and_then(|(before, after)| NodeLoad::busy_between(before, after)),
+            ..load
+        };
+        previous_stat = stat;
         if pending.is_none() {
             pending = cards.map(|(query, _)| query.list());
         }
@@ -820,13 +872,31 @@ pub async fn probe(
                 }
                 None => None,
             };
-            let report = LoadReport { load, gpu, hardware: Some(hardware) };
-            return client.send_report(node, &report).await.map(|()| 0);
+            let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu, hardware: Some(hardware), io_top: None };
+            return client.send_report(node, &report).await.map(|_| 0);
         }
-        let report = LoadReport { load, gpu: None, hardware: Some(hardware.clone()) };
-        if let Err(e) = client.send_report(node, &report).await {
-            eprintln!("devq probe: {}", plain(&e.message));
-        }
+        let io_top = if sample_io {
+            let after = busfactory_devq_core::io_attribution::read_snapshot(
+                started.elapsed().as_millis() as u64,
+                proc_root,
+                &sys_root,
+                &cgroup_root,
+            );
+            let top = io_before.as_ref().zip(after.as_ref()).and_then(|(b, a)| IoTop::between(b, a));
+            io_before = after;
+            top
+        } else {
+            io_before = None;
+            None
+        };
+        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: None, hardware: Some(hardware.clone()), io_top };
+        sample_io = match client.send_report(node, &report).await {
+            Ok(asked) => asked,
+            Err(e) => {
+                eprintln!("devq probe: {}", plain(&e.message));
+                false
+            }
+        };
         let wake = tokio::time::sleep(Duration::from_secs(interval.max(1)));
         tokio::pin!(wake);
         loop {
@@ -841,8 +911,9 @@ pub async fn probe(
                         hardware.gpus = cards;
                     }
                     let gpu = GpuProbe::from_query(answer, expected);
-                    if let (false, Some(load)) = (hold, read_load(proc_root)) {
-                        let report = LoadReport { load, gpu: Some(gpu), hardware: Some(hardware.clone()) };
+                    if let (false, Some(fresh)) = (hold, read_load(proc_root)) {
+                        let load = NodeLoad { cpu_busy_pct: load.cpu_busy_pct, ..fresh };
+                        let report = LoadReport { load, mem_available_bytes: read_mem_available(proc_root), gpu: Some(gpu), hardware: Some(hardware.clone()), io_top: None };
                         if let Err(e) = client.send_report(node, &report).await {
                             eprintln!("devq probe: {}", plain(&e.message));
                         }
@@ -918,7 +989,11 @@ fn node_lines(placement: &Placement) -> Vec<String> {
         let scored = node.score.map_or_else(String::new, |s| {
             let mut parts = vec![format!("room {}", s.room_permille)];
             parts.extend(s.io_pct.map(|p| format!("io {p}%")));
-            parts.extend(s.cpu_pct.map(|p| format!("cpu {p}%")));
+            parts.extend(match (s.cpu_busy_pct, s.cpu_pct) {
+                (Some(busy), Some(p)) => Some(format!("cpu {busy}% busy, pressure {p}%")),
+                (None, Some(p)) => Some(format!("cpu pressure {p}%")),
+                _ => None,
+            });
             format!(" (score {}: {})", s.total_permille, parts.join(", "))
         });
         format!("node     {}: {why}{scored}", plain(&node.worker))
@@ -1018,6 +1093,9 @@ pub fn describe_lines(job: &JobStatus) -> Vec<String> {
     say(&format!("attempt  {}", job.attempt.number));
     if let Some(peak) = job.attempt.peak_memory_bytes {
         say(&format!("peak     {}", format_bytes(peak)));
+    }
+    if let Some(anon) = job.attempt.peak_anon_bytes {
+        say(&format!("anon     {}", format_bytes(anon)));
     }
     if let Some(usec) = job.attempt.cpu_usec {
         say(&format!("cpu time {:.1}s", usec as f64 / 1e6));
@@ -1294,6 +1372,7 @@ async fn send(
         pr: job.pr,
         repo: job.repo,
         cache_reset: job.cache_reset,
+        class: job.class,
         branch,
         project: job.project,
         agent: job.agent,

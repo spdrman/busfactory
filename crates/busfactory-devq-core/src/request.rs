@@ -132,6 +132,8 @@ pub struct JobRequest {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cache_reset: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
 }
@@ -429,6 +431,37 @@ impl JobRequest {
             }
         }
         self.check_cache_key()?;
+        if let Some(class) = &self.class {
+            if !is_name(class) {
+                return invalid(format!(
+                    "class {class:?} is not a plain name (lower case letters, digits, `.`, `_`, `-`, up to 64)"
+                ));
+            }
+        }
         Ok(())
+    }
+
+    pub fn similarity_key(&self) -> String {
+        match (&self.class, &self.profile) {
+            (Some(class), profile) => format!("{:?}", ("class", class, profile, &self.image)),
+            (None, Some(profile)) => format!(
+                "{:?}",
+                (
+                    "profile",
+                    profile,
+                    &self.image,
+                    self.argv.iter().take(2).collect::<Vec<_>>()
+                )
+            ),
+            (None, None) => format!(
+                "{:?}",
+                (
+                    "plain",
+                    &self.image,
+                    self.resources.nano_cpus,
+                    self.resources.memory_bytes
+                )
+            ),
+        }
     }
 }

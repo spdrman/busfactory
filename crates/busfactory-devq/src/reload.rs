@@ -141,6 +141,12 @@ impl DevqClient for ReloadingClient {
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
         through!(self, pool_status())
     }
+    async fn reservations(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_devq_core::reservations::ReservationReport, DevqError> {
+        through!(self, reservations(days))
+    }
     async fn queue(&self) -> Result<QueueResponse, DevqError> {
         through!(self, queue())
     }

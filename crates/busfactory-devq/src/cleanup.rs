@@ -14,6 +14,15 @@ pub struct ImageInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct Exited {
+    pub id: String,
+    pub name: String,
+    pub bytes: u64,
+    pub created_ms: u64,
+    pub labels: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct Resource {
     pub id: String,
     pub name: String,
@@ -57,6 +66,9 @@ pub trait NodeDocker: Send + Sync {
     async fn remove_volume(&self, id: &str) -> Result<(), String>;
     async fn leftovers(&self, service: &str) -> Result<Vec<Resource>, String>;
     async fn keep_volumes(&self) -> Result<Vec<Resource>, String> {
+        Ok(Vec::new())
+    }
+    async fn exited(&self) -> Result<Vec<Exited>, String> {
         Ok(Vec::new())
     }
 }

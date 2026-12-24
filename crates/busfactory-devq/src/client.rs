@@ -239,15 +239,21 @@ impl HttpClient {
         load: &NodeLoad,
         gpu: Option<GpuProbe>,
     ) -> Result<(), DevqError> {
-        self.send_report(node, &LoadReport { load: *load, gpu, hardware: None }).await
+        self.send_report(node, &LoadReport { load: *load, mem_available_bytes: None, gpu, hardware: None, io_top: None }).await.map(drop)
     }
 
-    pub async fn send_report(&self, node: &str, report: &LoadReport) -> Result<(), DevqError> {
+    pub async fn send_report(&self, node: &str, report: &LoadReport) -> Result<bool, DevqError> {
         let body = serde_json::to_vec(report)
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("load: {e}")))?;
-        Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
+        let answer = Self::send(self.call(Method::POST, &["workers", node, "load"]).body(body))
+            .await?
+            .bytes()
             .await
-            .map(drop)
+            .map_err(unreachable)?;
+        Ok(serde_json::from_slice::<serde_json::Value>(&answer)
+            .ok()
+            .and_then(|v| v.get("sample_io")?.as_bool())
+            .unwrap_or(false))
     }
 
     pub async fn audit(&self, from_ms: u64) -> Result<Vec<crate::audit::Entry>, DevqError> {
@@ -274,6 +280,12 @@ impl HttpClient {
         let body = serde_json::to_vec(change)
             .map_err(|e| DevqError::new(ErrorCode::Internal, format!("node: {e}")))?;
         Self::send(self.call(Method::POST, &["nodes", name, "role"]).body(body)).await.map(drop)
+    }
+
+    pub async fn lease_role(&self, name: &str, lease: &crate::role_lease::RoleLeaseChange) -> Result<(), DevqError> {
+        let body = serde_json::to_vec(lease)
+            .map_err(|e| DevqError::new(ErrorCode::Internal, format!("node: {e}")))?;
+        Self::send(self.call(Method::POST, &["nodes", name, "role-lease"]).body(body)).await.map(drop)
     }
 
     pub async fn pending_reload(&self) -> Result<crate::restart::ConfigChanges, DevqError> {
@@ -477,6 +489,17 @@ impl DevqClient for HttpClient {
 
     async fn pool_status(&self) -> Result<PoolStatus, DevqError> {
         Self::json(self.call(Method::GET, &["pool"])).await
+    }
+
+    async fn reservations(
+        &self,
+        days: u32,
+    ) -> Result<busfactory_devq_core::reservations::ReservationReport, DevqError> {
+        Self::json(
+            self.call(Method::GET, &["reservations"])
+                .query(&[("days", days)]),
+        )
+        .await
     }
 
     async fn artifacts(&self, job: JobId) -> Result<ArtifactList, DevqError> {

@@ -103,12 +103,13 @@ impl Pool {
                 serde_json::json!({"principal": who, "token": token(who), "operator": *who == "op"})
             })
             .collect();
-        std::fs::write(&tokens, serde_json::json!({ "tokens": entries }).to_string()).unwrap();
-        std::fs::set_permissions(
+        std::fs::write(
             &tokens,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+            serde_json::json!({ "tokens": entries }).to_string(),
         )
         .unwrap();
+        std::fs::set_permissions(&tokens, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         let tokens = Tokens::load(&tokens).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
