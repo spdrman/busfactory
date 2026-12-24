@@ -210,3 +210,80 @@ fn issue_724_escape_closes_the_detail() {
     r.settle();
     assert!(!r.text().contains("Worker detail"), "{}", r.text());
 }
+
+fn with_hardware(mut w: WorkerInfo) -> WorkerInfo {
+    let mut value = serde_json::to_value(&w).unwrap();
+    value["hardware"] = serde_json::json!({
+        "cpu": {"model": "Intel i7-14700F", "cores": 20, "threads": 28},
+        "memory": {"bytes": 34359738368u64, "kind": "DDR5", "mt_s": 5600},
+        "gpus": [{"model": "NVIDIA RTX 4060", "vram_bytes": 8589934592u64}],
+        "storage": [{"name": "nvme0n1", "kind": "nvme", "bytes": 1000204886016u64}],
+    });
+    w = serde_json::from_value(value).unwrap();
+    w
+}
+
+fn shown_with_hardware() -> Rig {
+    let mut pool = with_worker();
+    let w = pool.workers.workers.remove(0);
+    pool.workers.workers.push(with_hardware(w));
+    let mut r = open((140, 44), Theme::recording());
+    show(&mut r, pool);
+    r
+}
+
+#[test]
+fn issue_724_the_left_pane_is_a_tree_of_cpu_memory_gpu_and_storage() {
+    let mut r = shown_with_hardware();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    for branch in ["CPU", "Memory", "GPU", "Storage"] {
+        assert!(text.contains(branch), "{branch}:\n{text}");
+    }
+    assert!(text.contains("├─") && text.contains("└─"), "{text}");
+}
+
+#[test]
+fn issue_724_leaves_name_the_memory_type_the_vram_and_the_storage_type() {
+    let mut r = shown_with_hardware();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(text.contains("20 cores"), "{text}");
+    assert!(text.contains("DDR5"), "{text}");
+    assert!(text.contains("NVIDIA RTX 4060"), "{text}");
+    assert!(text.contains("8 GiB"), "{text}");
+    assert!(text.contains("nvme0n1"), "{text}");
+    assert!(text.contains("NVMe"), "{text}");
+}
+
+#[test]
+fn issue_724_the_tree_is_on_the_left_and_the_detail_on_the_right() {
+    let mut r = shown_with_hardware();
+    double_click_on(&mut r, BOX);
+    let (tree_x, _) = r.find("Storage").expect("the tree is shown");
+    let (detail_x, _) = r.find("Eligibility").expect("the detail is shown");
+    assert!(tree_x < detail_x, "tree at {tree_x}, detail at {detail_x}");
+}
+
+#[test]
+fn issue_724_selecting_a_branch_shows_its_detail_on_the_right() {
+    let mut r = shown_with_hardware();
+    double_click_on(&mut r, BOX);
+    let (x, y) = r.find("GPU").expect("the GPU branch is shown");
+    r.down(x, y);
+    r.up(x, y);
+    r.settle();
+    let text = r.text();
+    assert!(text.contains("GPU detail"), "{text}");
+    assert!(text.contains("VRAM"), "{text}");
+}
+
+#[test]
+fn issue_724_hardware_the_probe_could_not_read_says_unknown() {
+    let mut r = shown_workers();
+    double_click_on(&mut r, BOX);
+    let text = r.text();
+    assert!(text.contains("Memory"), "{text}");
+    assert!(text.contains("unknown"), "{text}");
+    assert!(!text.contains("DDR"), "{text}");
+}
