@@ -69,8 +69,22 @@ pub struct LoadReport {
 }
 
 impl NodeLoad {
-    pub fn busy_between(_before: &str, _after: &str) -> Option<u32> {
-        None
+    pub fn busy_between(before: &str, after: &str) -> Option<u32> {
+        let totals = |text: &str| -> Option<(u64, u64)> {
+            let line = text.lines().find(|l| l.starts_with("cpu "))?;
+            let ticks = line
+                .split_whitespace()
+                .skip(1)
+                .take(8)
+                .map(|field| field.parse::<u64>().ok())
+                .collect::<Option<Vec<_>>>()?;
+            (ticks.len() >= 4).then(|| (ticks.iter().sum(), ticks[3] + ticks.get(4).copied().unwrap_or(0)))
+        };
+        let (total_before, idle_before) = totals(before)?;
+        let (total_after, idle_after) = totals(after)?;
+        let total = total_after.checked_sub(total_before).filter(|t| *t > 0)?;
+        let idle = idle_after.checked_sub(idle_before)?.min(total);
+        Some(((total - idle) * 100 + total / 2).div_euclid(total) as u32)
     }
 
     pub fn from_proc(cpu: &str, io: &str, memory: &str, loadavg: &str) -> Option<Self> {

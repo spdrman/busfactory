@@ -44,13 +44,14 @@ fn cpu_and_memory_pressure_hold_a_node_back_too() {
     let pool = DevqConfig::default().pool;
     let cpu = NodeLoad {
         cpu_pct: 91,
+        cpu_busy_pct: Some(91),
         ..NodeLoad::default()
     };
     let memory = NodeLoad {
         memory_pct: 45,
         ..NodeLoad::default()
     };
-    assert_eq!(pool.holds_back(&cpu, None).as_deref(), Some("cpu pressure 91%"));
+    assert_eq!(pool.holds_back(&cpu, None).as_deref(), Some("cpu 91% busy, pressure 91%"));
     assert_eq!(pool.holds_back(&memory, None).as_deref(), Some("memory pressure 45%"));
 }
 

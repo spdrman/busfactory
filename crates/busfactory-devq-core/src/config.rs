@@ -130,15 +130,25 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn holds_back(&self, load: &NodeLoad, _threads: Option<u32>) -> Option<String> {
-        [
-            ("io", load.io_pct, self.max_io_pressure),
-            ("cpu", load.cpu_pct, self.max_cpu_pressure),
-            ("memory", load.memory_pct, self.max_memory_pressure),
-        ]
-        .into_iter()
-        .find(|(_, now, limit)| now > limit)
-        .map(|(what, now, _)| format!("{what} pressure {now}%"))
+    pub fn holds_back(&self, load: &NodeLoad, threads: Option<u32>) -> Option<String> {
+        let pressure = |what: &str, now: u32, limit: u32| (now > limit).then(|| format!("{what} pressure {now}%"));
+        let cpu = match (load.cpu_busy_pct, threads) {
+            (Some(busy), _) => (busy > self.max_cpu_pressure)
+                .then(|| format!("cpu {busy}% busy, pressure {}%", load.cpu_pct)),
+            (None, Some(threads)) => (load.cpu_pct > self.max_cpu_pressure
+                && load.load1_x100 >= threads.saturating_mul(100))
+            .then(|| {
+                format!(
+                    "cpu pressure {}%, load {:.2} on {threads} threads",
+                    load.cpu_pct,
+                    f64::from(load.load1_x100) / 100.0
+                )
+            }),
+            (None, None) => None,
+        };
+        pressure("io", load.io_pct, self.max_io_pressure)
+            .or(cpu)
+            .or_else(|| pressure("memory", load.memory_pct, self.max_memory_pressure))
     }
 }
 

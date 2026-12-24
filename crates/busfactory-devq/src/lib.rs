@@ -25,6 +25,7 @@ mod journal_health;
 mod lab_hosts;
 pub mod gpu_probe;
 pub mod guard;
+mod holdback;
 pub mod register;
 pub mod roster;
 pub mod reload;

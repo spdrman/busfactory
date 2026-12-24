@@ -49,6 +49,7 @@ fn pool(workers: &[(&str, u64)]) -> Pool {
             toolchains: Vec::new(),
         },
     );
+    config.pool.max_outstanding_services = 1;
     let coordinator = Coordinator::open(config, None, backend, clock).unwrap();
     Pool { _dir: dir, coordinator }
 }
@@ -147,7 +148,7 @@ async fn an_old_guards_cpu_pressure_does_not_lower_its_score() {
 
 #[tokio::test]
 async fn workers_and_the_queue_name_both_figures() {
-    let pool = pool(&[("mars", 1)]);
+    let pool = pool(&[("mars", 2)]);
     pool.coordinator.report_load("mars", load(92, Some(29), 700));
     pool.submit("running");
     pool.tick().await;
@@ -174,8 +175,7 @@ async fn the_start_and_end_of_a_hold_back_go_into_the_audit_once_each() {
             .collect()
     };
     pool.coordinator.report_load("mars", load(92, Some(95), 700));
-    pool.coordinator.workers().await;
-    pool.coordinator.workers().await;
+    pool.tick().await;
     let started = entries("hold_back_start");
     assert_eq!(started.len(), 1, "{started:?}");
     assert_eq!(started[0]["subject"], "mars");
@@ -184,8 +184,7 @@ async fn the_start_and_end_of_a_hold_back_go_into_the_audit_once_each() {
     assert_eq!(started[0]["detail"]["cpu_pct"], 92);
     assert!(entries("hold_back_end").is_empty());
     pool.coordinator.report_load("mars", load(92, Some(20), 700));
-    pool.coordinator.workers().await;
-    pool.coordinator.workers().await;
+    pool.tick().await;
     let ended = entries("hold_back_end");
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert_eq!(ended[0]["subject"], "mars");

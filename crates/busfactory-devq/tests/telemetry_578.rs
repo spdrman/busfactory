@@ -300,6 +300,6 @@ fn workers_shows_the_measured_pressure_next_to_the_reservations_667() {
     let silent = worker("n2", "mars", Arch::Amd64);
     let lines = worker_lines(&WorkersResponse { workers: vec![busy, silent], ..WorkersResponse::default() });
     let row = |name: &str| lines.iter().find(|l| l.starts_with(name)).unwrap().clone();
-    assert!(row("higara").contains("measured cpu 12% io 55% mem 3% load 1.20"), "{}", row("higara"));
+    assert!(row("higara").contains("measured cpu pressure 12% io 55% mem 3% load 1.20"), "{}", row("higara"));
     assert!(!row("mars").contains("measured"), "{}", row("mars"));
 }
