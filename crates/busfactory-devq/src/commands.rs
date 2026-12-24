@@ -1411,14 +1411,13 @@ async fn send(
         let digest = stage_workspace(client, config, tree).await?;
         request.extra_snapshots.insert(name, digest);
     }
-    let reply = client.submit(&request).await.map_err(|e| {
+    let reply = client.submit(&request).await.inspect_err(|e| {
         if e.code == ErrorCode::CoordinatorUnavailable {
             eprintln!(
                 "devq: the job may have been accepted; to try again without making a second one, add --idempotency-key {}",
                 request.idempotency_key
             );
         }
-        e
     })?;
     Ok((reply, shown))
 }
