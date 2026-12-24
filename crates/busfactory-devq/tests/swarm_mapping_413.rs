@@ -588,7 +588,6 @@ async fn a_pull_that_never_ends_is_stopped_at_the_queue_deadline() {
 
     lock(&api).tasks.clear();
     clock.advance(1100);
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     coordinator.reconcile().await.unwrap();
     let ended = status(&coordinator);
     assert_eq!(ended.state, JobState::TimedOut);
