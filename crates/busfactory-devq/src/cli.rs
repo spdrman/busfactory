@@ -138,6 +138,8 @@ pub enum Action {
     },
     #[command(about = "How deep the queue is, the oldest wait per profile and why the head waits")]
     Queue,
+    #[command(about = "One document for the periodic audit: reserved against measured per node, slow passes, leftovers, pending removals, waits against run times, jobs per arch, and what looks wrong (use --json)")]
+    Report,
     /// Change the config file
     #[command(subcommand)]
     Config(ConfigAction),

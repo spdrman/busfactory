@@ -638,6 +638,16 @@ async fn act(
                 ));
             }
         }
+        Action::Report => {
+            let report = crate::pool_report::collect(client).await?;
+            if json {
+                say_json(&report);
+            } else {
+                for line in report.lines() {
+                    say(&plain(&line));
+                }
+            }
+        }
         Action::Queue => {
             let reply = client.queue().await?;
             if json {

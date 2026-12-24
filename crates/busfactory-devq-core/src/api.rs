@@ -193,6 +193,33 @@ pub struct QueueResponse {
     pub held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slow_passes: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_chains: Vec<CacheChain>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CacheChain {
+    pub principal: String,
+    pub cache_key: String,
+    pub platform: Platform,
+    pub waiting: u32,
+    pub oldest_wait_ms: u64,
+}
+
+impl CacheChain {
+    pub fn is_long(&self) -> bool {
+        self.waiting >= 3 || self.oldest_wait_ms > 10 * 60_000
+    }
+
+    pub fn describe(&self) -> String {
+        format!(
+            "cache key {} ({}) has {} waiting job(s), the oldest for {}",
+            self.cache_key,
+            self.platform.arch.as_str(),
+            self.waiting,
+            span(self.oldest_wait_ms)
+        )
+    }
 }
 
 impl QueueResponse {
@@ -223,6 +250,37 @@ impl QueueResponse {
             }
         }
         profiles.sort_by(|a, b| a.profile.cmp(&b.profile));
+        let mut cache_chains: Vec<CacheChain> = Vec::new();
+        for job in &queued {
+            let Some(key) = &job.request.cache_key else {
+                continue;
+            };
+            if !job.reason.as_deref().is_some_and(|r| r.contains("waits for job ")) {
+                continue;
+            }
+            let waited = now.saturating_sub(job.attempt.created_at_ms);
+            match cache_chains.iter_mut().find(|c| {
+                c.principal == job.principal
+                    && c.cache_key == *key
+                    && c.platform == job.request.platform
+            }) {
+                Some(c) => {
+                    c.waiting += 1;
+                    c.oldest_wait_ms = c.oldest_wait_ms.max(waited);
+                }
+                None => cache_chains.push(CacheChain {
+                    principal: job.principal.clone(),
+                    cache_key: key.clone(),
+                    platform: job.request.platform,
+                    waiting: 1,
+                    oldest_wait_ms: waited,
+                }),
+            }
+        }
+        cache_chains.sort_by(|a, b| {
+            (&a.cache_key, &a.principal, a.platform.arch.as_str())
+                .cmp(&(&b.cache_key, &b.principal, b.platform.arch.as_str()))
+        });
         let timeout = config.limits.queue_timeout_seconds;
         let startable = if queued.is_empty() {
             0
@@ -253,6 +311,7 @@ impl QueueResponse {
             observed_at_ms: now,
             held: None,
             slow_passes: None,
+            cache_chains,
         }
     }
 
@@ -263,14 +322,30 @@ impl QueueResponse {
         if let Some(slow) = &self.slow_passes {
             return Some(slow.clone());
         }
-        (self.queued > self.startable_within_timeout).then(|| {
+        let chains: Vec<String> = self
+            .cache_chains
+            .iter()
+            .filter(|c| c.is_long())
+            .map(CacheChain::describe)
+            .collect();
+        let chains = (!chains.is_empty()).then(|| {
+            format!(
+                "jobs are piling up behind a cache key: {}; submit without the key to run now",
+                chains.join("; ")
+            )
+        });
+        let capacity = (self.queued > self.startable_within_timeout).then(|| {
             format!(
                 "{} jobs are queued and the pool can start about {} of them within the queue timeout of {} minutes, so the rest will time out waiting: add capacity, raise limits.queue_timeout_seconds or hold submissions",
                 self.queued,
                 self.startable_within_timeout,
                 self.queue_timeout_seconds / 60
             )
-        })
+        });
+        match (chains, capacity) {
+            (Some(chains), Some(capacity)) => Some(format!("{chains}; {capacity}")),
+            (chains, capacity) => chains.or(capacity),
+        }
     }
 }
 
