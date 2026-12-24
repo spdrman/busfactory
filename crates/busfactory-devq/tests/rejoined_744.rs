@@ -106,18 +106,19 @@ async fn two_nodes_that_share_a_hostname_are_not_a_rejoin_744() {
 async fn one_rejoin_clears_one_gone_node_of_a_shared_hostname_744() {
     let pool = pool(&[]);
     pool.backend.add_worker_info(host("a", "colima"));
+    pool.backend.add_worker_info(host("b", "colima"));
     pool.tick().await;
     pool.backend.remove_worker("a");
     step(&pool).await;
-    pool.backend.add_worker_info(host("b", "colima"));
-    step(&pool).await;
-    pool.backend.add_worker_info(host("c", "colima"));
     pool.backend.remove_worker("b");
+    step(&pool).await;
+    assert_eq!(pool.coordinator.workers().await.gone.len(), 2);
+    pool.backend.add_worker_info(host("c", "colima"));
     step(&pool).await;
 
     let later = pool.coordinator.workers().await;
     assert_eq!(later.gone.len(), 1, "{:?}", later.gone);
-    assert_eq!(later.gone[0].id, "b");
+    assert_eq!(later.gone[0].id, "a");
     assert_eq!(rejoins(&pool).len(), 1);
 }
 
