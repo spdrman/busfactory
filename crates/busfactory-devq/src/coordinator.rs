@@ -542,10 +542,21 @@ impl Coordinator {
                 format!("a role lease lasts from 1 second to {} hours", role_lease::MAX_LEASE_SECONDS / 3600),
             ));
         }
-        let held = role_lease::previous(&lock(&self.db), name)?;
-        let previous = held.unwrap_or_else(|| self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role));
-        self.set_role(who, name, &roster::RoleChange { role: lease.role, why: lease.why.clone() }).await?;
-        role_lease::grant(&lock(&self.db), self.clock.now_ms(), name, lease, previous, &who.name)
+        let held = match role_lease::held(&lock(&self.db), name)? {
+            Some(held) => held,
+            None => role_lease::Held {
+                role: self.config().node_roles().find(|(node, _)| node.eq_ignore_ascii_case(name)).map(|(_, role)| role),
+                standing: self.roster()?.into_iter().find(|m| m.hostname.eq_ignore_ascii_case(name)).map(|m| m.standing),
+                standing_kept: true,
+            },
+        };
+        let applied = self.set_role(who, name, &roster::RoleChange { role: lease.role, why: lease.why.clone() }).await;
+        let in_force = self.roster()?.into_iter().any(|m| m.hostname.eq_ignore_ascii_case(name) && m.role == Some(lease.role));
+        if applied.is_err() && !in_force {
+            return applied;
+        }
+        role_lease::grant(&lock(&self.db), self.clock.now_ms(), name, lease, held, &who.name)?;
+        applied
     }
 
     async fn end_lapsed_role_leases(&self) {
@@ -557,21 +568,26 @@ impl Coordinator {
             }
         };
         for (name, role) in lapsed {
-            {
-                let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
-                let mut next = (**current).clone();
-                match role {
-                    Some(role) => next.set_node_role(&name, role),
-                    None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
-                }
-                *current = Arc::new(next);
+            let mut current = self.config.write().unwrap_or_else(|e| e.into_inner());
+            let mut next = (**current).clone();
+            match role {
+                Some(role) => next.set_node_role(&name, role),
+                None => next.nodes.iter_mut().filter(|(node, _)| node.eq_ignore_ascii_case(&name)).for_each(|(_, node)| node.role = None),
             }
-            if role == Some(busfactory_devq_core::config::Role::Control) {
-                if let Err(e) = self.backend.drop_node_label(&name).await {
-                    tracing::warn!(error = %e.message, node = %name, "could not drop the node label when its role lease ended");
-                }
-            }
+            *current = Arc::new(next);
             self.wake.notify_one();
+        }
+        let pending = role_lease::pending_labels(&lock(&self.db)).unwrap_or_default();
+        for (name, label) in pending {
+            let applied = if label == "restore" { self.backend.restore_node_label(&name).await } else { self.backend.drop_node_label(&name).await };
+            match applied {
+                Ok(()) => {
+                    if let Err(e) = role_lease::release(&lock(&self.db), &name) {
+                        tracing::warn!(error = %e, node = %name, "could not close the role lease after its label was set");
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e.message, node = %name, "the node label for the end of its role lease is not set yet, trying again"),
+            }
         }
     }
 
@@ -595,6 +611,7 @@ impl Coordinator {
             }
         }
         roster::set(&lock(&self.db), self.clock.now_ms(), name, change.standing, &change.why, &who.name)?;
+        role_lease::node_changed_by_hand(&lock(&self.db), name)?;
         let applied = match change.standing {
             roster::Standing::In => self.backend.restore_node_label(name).await,
             roster::Standing::Out | roster::Standing::Maintenance => self.backend.drop_node_label(name).await,

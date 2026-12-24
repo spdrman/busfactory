@@ -355,8 +355,8 @@ async fn a_node_added_by_hand_while_its_label_is_still_being_retried_wins_743() 
     lease_it(&rig.coordinator, "colima", Role::Control).await;
     *rig.backend.unreachable.lock().unwrap() = true;
     run_out(&rig).await;
-    put(&rig.coordinator, "colima", Standing::Out).await.clone();
     *rig.backend.unreachable.lock().unwrap() = false;
+    put(&rig.coordinator, "colima", Standing::Out).await;
     forget_labels(&rig);
     rig.coordinator.reconcile().await.unwrap();
     assert_eq!(standing(&rig.coordinator, "colima"), Standing::Out);
