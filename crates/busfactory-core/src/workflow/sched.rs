@@ -21,6 +21,8 @@ use super::handoff::{self, Context, Party};
 use super::jev::{self, Request};
 use super::{compile, Mode, Runtime};
 
+const SCHEDULER_RULES: &str = "busfactory-scheduler/2\nroute: a step starts when its forward routes are settled and one was taken\nvalidate: routes only between scheduled steps\nholds: a busfactory step waits for its account; the OpenRouter approval holds for the run; the plan's approvals and handoff consent are asked per attempt\nlimits: max_parallel (default 1), max_agent_runs, write-exclusive without isolation, wall clock\nretry: bounded, retryable only, never over a step with side effects after a failure unless it is the chain's own on_fail\nfailure: nothing new starts, a person is told\nresume: busfactory and OpenRouter steps come back, a vendor CLI step waits for a yes to start a new session, a step with side effects requires reconciliation\n";
+
 /// The run's state (spec 5.3). A plan that fails `Scheduler::new` never gets past validation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -350,9 +352,7 @@ impl Scheduler {
         Ok(Scheduler {
             plan_hash: plan["plan_hash"].as_str().unwrap_or_default().to_owned(),
             policy_revision: policy,
-            scheduler_revision: compile::content_hash(
-                "busfactory-scheduler/2\nroute: a step starts when its forward routes are settled and one was taken\nvalidate: routes only between scheduled steps\nholds: a busfactory step waits for its account; the OpenRouter approval holds for the run; the plan's approvals and handoff consent are asked per attempt\nlimits: max_parallel (default 1), max_agent_runs, write-exclusive without isolation, wall clock\nretry: bounded, retryable only, never over a step with side effects after a failure unless it is the chain's own on_fail\nfailure: nothing new starts, a person is told\nresume: busfactory and OpenRouter steps come back, a vendor CLI step waits for a yes to start a new session, a step with side effects requires reconciliation\n",
-            ),
+            scheduler_revision: compile::content_hash(SCHEDULER_RULES),
             state: RunState::Queued,
             nodes,
             edges,
